@@ -1,0 +1,92 @@
+## click a piece node selects it
+  status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## click an item node selects the item (SC-70)
+  frame 2: select.item item:3
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## click empty space clears the node and wire
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## click a wire selects it
+  status "Ready", item Some(3), lit nodes 1, lit wires 1, Delete Wire true
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## Delete deletes the selected wire
+  frame 3: operandi.rig.unwire piece:4 port:out
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## Backspace takes the selected node off the page (SC-41)
+  frame 3: operandi.rig.schematicRemove workspace:6 nodes:piece:4
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("245.00", "46.00")), zoom Some("1.0000")
+## Delete with the pointer off the canvas does nothing
+  status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## drag a node saves its place once, on release
+  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@336/55
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("356.00", "101.00")), zoom Some("1.0000")
+## drag a node out and back
+  frame 5: operandi.rig.schematicPlace workspace:6 place:piece:4@294/0
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("314.00", "46.00")), zoom Some("1.0000")
+## middle-drag a node pans
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("360.00", "106.00")), zoom Some("1.0000")
+## right-drag a node pans
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("360.00", "106.00")), zoom Some("1.0000")
+## drag empty space pans
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("270.00", "16.00")), zoom Some("1.0000")
+## drag from an output onto + opens the channel picker
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+  the channel picker is open
+## drag from an output onto a node's input wires a link
+  frame 4: operandi.rig.linkAdd driven:3:scl.Z driver:1:pos.X (refused)
+  status "scl.Z is already driven", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## drag from an output onto another output does nothing
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## drag from an output onto empty space does nothing
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## drag from an input moves its node
+  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@326/35
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("346.00", "81.00")), zoom Some("1.0000")
+## a drag pressed on a port but started off it
+  frame 4: operandi.rig.schematicPlace workspace:6 place:item:1@-51/0
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## double-click a stub brings its node beside (SC-14)
+  frame 4: operandi.rig.schematicPlace workspace:6 place:item:2@95/72
+  status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## right-click a node opens its menu
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
+## wheel zooms about the pointer
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("310.95", "45.10")), zoom Some("1.1131")
+## pinch zooms, held at 0.1
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("392.00", "53.20")), zoom Some("0.1000")
+## Fit frames the page (SC-66)
+  frame 0: operandi.rig.schematicFit
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("396.23", "260.97")), zoom Some("1.2208")
+## Fit selected frames the selected node
+  frame 3: operandi.rig.schematicFit selected:true
+  status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire false
+  piece at Some(("147.50", "271.50")), zoom Some("1.5000")
+## a node drag interrupted by the panel closing
+  (panel not drawn for three frames; released)
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("300.00", "46.00")), zoom Some("1.0000")
+## a wire drag interrupted by the panel closing
+  (panel not drawn for three frames; released)
+  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
