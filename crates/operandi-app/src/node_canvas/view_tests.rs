@@ -197,3 +197,31 @@ fn fit_in_a_panel_with_no_room_still_gives_a_finite_view() {
         }
     }
 }
+
+#[test]
+fn fit_of_bounds_near_the_float_limit_gives_a_finite_view() {
+    // Their size fits in an f32 but the sum of their corners doesn't.
+    let bounds = Rect::from_min_max(pos2(1e38, 1e38), pos2(3e38, 3e38));
+    for style in [SHRINK_FIT, PAD_FIT] {
+        let mut v = CanvasView::default();
+        assert!(v.fit(panel(), INSET, bounds, style));
+        assert!(v.pan.x.is_finite() && v.pan.y.is_finite(), "{v:?}");
+        assert_eq!(v.zoom, style.zoom.min);
+        assert!(v.fitted);
+    }
+}
+
+#[test]
+fn fit_refuses_a_pan_too_large_to_hold_and_leaves_the_view_alone() {
+    // Finite bounds whose middle, times even the smallest fit zoom, lands
+    // past the float limit cannot be framed: the view stays as it was.
+    let bounds = Rect::from_min_max(pos2(f32::MAX * 0.9, 0.), pos2(f32::MAX, 10.));
+    let wide = FitStyle {
+        zoom: ZoomLimits { min: 5., max: 10. },
+        ..SHRINK_FIT
+    };
+    let mut v = view([3., 4.], 1.5);
+    let before = v;
+    assert!(!v.fit(panel(), INSET, bounds, wide));
+    assert_eq!(v, before);
+}
