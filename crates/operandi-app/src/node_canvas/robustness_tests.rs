@@ -175,6 +175,24 @@ fn boxes_with_the_same_id_do_not_panic_and_the_topmost_is_reported() {
     assert_eq!(rig.move_log(), ["start bottom", "end bottom Finished"]);
 }
 
+#[test]
+fn the_geometry_finds_the_same_box_as_the_model_for_every_id() {
+    // Duplicate ids resolve to the first box with that id, as
+    // `CanvasModel::index_of` does; missing ids to none.
+    let mut m = stack();
+    m.boxes[2].id = BoxId::new("bottom");
+    let style = CanvasStyle::default();
+    let t = CanvasView::default().transform(panel(), style.anchor);
+    let geo = ScreenGeometry::new(&m, &style, &t);
+    for id in ["bottom", "middle", "top", "nowhere"] {
+        let id = BoxId::new(id);
+        assert_eq!(geo.index_of(&id), m.index_of(&id), "{id:?}");
+    }
+    assert_eq!(
+        geo.rect(&BoxId::new("bottom")),
+        Some(Rect::from_min_size(Pos2::ZERO, vec2(200., 100.)))
+    );
+}
 // -- Missing parts --------------------------------------------------------
 
 /// `pair()` plus wires and stubs that name ports or boxes not there.

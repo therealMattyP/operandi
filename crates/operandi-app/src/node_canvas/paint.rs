@@ -92,8 +92,7 @@ fn paint_stubs(painter: &Painter, geo: &ScreenGeometry, style: &CanvasStyle) {
 }
 
 fn hidden(geo: &ScreenGeometry, id: &BoxId) -> bool {
-    let m = geo.model();
-    m.index_of(id).is_none_or(|i| m.boxes[i].hidden)
+    geo.index_of(id).is_none_or(|i| geo.model().boxes[i].hidden)
 }
 
 fn paint_box(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &CanvasBox, r: Rect) {
