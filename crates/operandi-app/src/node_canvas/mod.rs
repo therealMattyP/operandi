@@ -3,6 +3,8 @@
 //! nothing about rigs or materials; levels hand it a model and act on
 //! what it reports.
 
+#[cfg(test)]
+pub(crate) mod box_extras_tests;
 pub(crate) mod canvas;
 #[cfg(test)]
 pub(crate) mod canvas_tests;
