@@ -16,6 +16,8 @@ pub(crate) mod rig_tab_tests;
 #[cfg(test)]
 pub(crate) mod rig_ui_tests;
 pub(crate) mod rig_user_channels_ui;
+#[cfg(test)]
+pub(crate) mod schematic_canvas_tests;
 pub(crate) mod schematic_ui;
 #[cfg(test)]
 pub(crate) mod skeleton_tool_tests;
