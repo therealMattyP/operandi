@@ -59,7 +59,7 @@ fn a_small_negative_value_rounds_to_negative_zero_and_is_written_minus_zero() {
 
 #[test]
 fn two_places_keep_the_order_they_are_given_joined_by_a_comma_with_no_space() {
-    let places = vec![
+    let places = [
         ("item:1".to_string(), [-51., 0.]),
         ("piece:4".to_string(), [294., 0.]),
     ];
