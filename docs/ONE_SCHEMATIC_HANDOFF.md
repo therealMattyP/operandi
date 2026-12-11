@@ -71,7 +71,24 @@ evaluation changes.
   `schematic_popups` 167, `board_canvas` 449, `graph_canvas` 152). Split
   each one in its own small PR first, with no behaviour change, before
   moving it (step 0). CI fails a PR that edits an allowlisted function
-  without that.
+  without that. This holds for every later step too (Jason, 2026-12-11):
+  if a step edits any function on the allowlist, split that function
+  first in its own small PR. Audit before step 4 (main 28013ec22): no
+  app function step 4 touches is on the allowlist; the only Schematic
+  entries are in core (`schematic_pages.rs` `run`,
+  `schematic_layout.rs` `layout_group`), which step 4 leaves alone.
+- **Modo behaviour study and LXO graphs** (Jason, 2026-12-11, relayed by
+  Matthew Paquin). Automated experiments with Modo through its public
+  scripting are allowed only for a separate agent, never the one writing
+  Operandi code. That agent writes behaviour-only specs (inputs, outputs,
+  what can be seen); the implementing agent works from those specs and
+  never sees Modo, its scripts or its files. A contributor's own original
+  assemblies may be test material; Foundry's shipped assemblies and
+  presets may not. LXO import keeps everything that has an Operandi
+  equivalent and reports what it can't bring over instead of dropping it
+  silently. Full Modo-to-Operandi graph translation is later One
+  Schematic work, after step 4. AGENTS.md and `docs/CLEAN_ROOM.md` stay
+  the rules; this note doesn't change them.
 - **UI bible.** `docs/UI_BIBLE.md`. Cite the rule numbers you follow or
   break in each PR. Any departure, and any new rule, needs the
   maintainer's OK; propose wording in the PR description, don't edit the
@@ -240,6 +257,17 @@ only) onto the module. Delete its own drawing code.
 module. Toolbar, page selector, popups and command sending stay in
 `rigging/`. Core layout code is unchanged; the canvas uses its `Metrics`
 so ports land where the layout put them.
+
+Step 4 decisions (Jason, 2026-12-11):
+- **D-A, lost node drag.** Today a node drag that ends while the
+  Schematic isn't drawn (its panel closed) leaves a stale move behind,
+  and the next drag on empty space moves that node and saves its place.
+  Fix it in its own small PR before step 4, with a regression test; the
+  migration then keeps the fixed behaviour.
+- **D-B, overlapping nodes.** Paint the rig nodes' extras (detail line,
+  port labels) through the canvas's per-box hook,
+  `show_with_box_extras` in `node_canvas/canvas.rs`, as the Node View board does since
+  step 3, so a node above covers the extras of the node below.
 
 **5. One window.** (Q1-Q4 answered in section 7; key bindings to go up
 a level still pending.) New `PanelKind` for the one window. A
