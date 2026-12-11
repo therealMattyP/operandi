@@ -1152,6 +1152,14 @@ impl Operandi {
         let hovered_node = &hits.node;
         let at = &geometry.boxes;
         let accent = crate::theme::orange();
+        // A drag that ended while the Schematic wasn't drawn (its panel
+        // closed or another tab in front) never reported its release here.
+        // Drop what it left behind, so the next drag can't pick it up: the
+        // node stays at its saved place and nothing is wired.
+        if !response.dragged() && !response.drag_stopped() {
+            self.schematic.moving = None;
+            self.schematic.drawing = None;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) && !panning {
             if let Some((key, port, true)) = hovered_port.clone() {
                 self.schematic.drawing = Some((key, port));

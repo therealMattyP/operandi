@@ -698,9 +698,10 @@ fn scripts() -> Vec<Script> {
             l.0.push("  (panel not drawn for three frames; released)".into());
             l.frame(r, vec![Event::PointerMoved(p + vec2(60., 0.))]);
             l.frame(r, vec![]);
-            // A later, unrelated drag on empty space. Today the stale
-            // node move it left behind carries on here and moves the
-            // node (a defect pinned as it is; step 4 decides).
+            // A later, unrelated drag on empty space pans: the lost node
+            // drag was dropped, so the node stays at its saved place.
+            // (Before the fix, the stale move carried on here and moved
+            // the node.)
             let e = empty(r);
             drag(r, l, PointerButton::Primary, e, e - vec2(20., 0.));
         }),

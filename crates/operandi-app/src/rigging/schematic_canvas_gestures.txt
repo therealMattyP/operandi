@@ -84,9 +84,8 @@
   piece at Some(("147.50", "271.50")), zoom Some("1.5000")
 ## a node drag interrupted by the panel closing
   (panel not drawn for three frames; released)
-  frame 11: operandi.rig.schematicPlace workspace:6 place:piece:4@814/526
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("834.00", "572.00")), zoom Some("1.0000")
+  piece at Some(("300.00", "46.00")), zoom Some("1.0000")
 ## a wire drag interrupted by the panel closing
   (panel not drawn for three frames; released)
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
