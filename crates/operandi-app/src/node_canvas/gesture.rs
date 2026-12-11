@@ -344,6 +344,7 @@ impl CanvasState {
                     view.zoom_about(cx.panel, cx.style.anchor, *anchor, factor, cx.style.zoom);
                 }
                 NavKind::BoxZoom => *at = f.pos.unwrap_or(*at),
+                NavKind::Claim => {}
             },
             Gesture::MoveBox { id, grab, now, .. } => {
                 let Some(p) = f.pos else {

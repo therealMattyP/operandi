@@ -434,6 +434,7 @@ fn board_wires(board: &Board) -> (Vec<Wire>, Vec<Stub>) {
             to,
             colour,
             selected: false,
+            ignores_pointer: false,
         });
     }
     (wires, stubs)

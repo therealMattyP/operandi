@@ -211,6 +211,7 @@ fn graph_wires(g: &StoredGraph) -> Vec<Wire> {
                 to: PortRef::new(b.to_string(), l.to.key(), Side::Input),
                 colour,
                 selected: false,
+                ignores_pointer: false,
             })
         })
         .collect()

@@ -87,6 +87,14 @@ pub(crate) enum StubRing {
     /// A ring of `radius` page units with a filled dot of `dot` page
     /// units in it (the board, NE-07).
     Scaled { radius: f32, dot: f32 },
+    /// A ring `extra` points wider than its port's dot, drawn with the
+    /// port, just before the dot, so its box doesn't cover it (the rig
+    /// Schematic, SC-14; step 4, G6). Ring stubs only.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rig Schematic uses it from step 4")
+    )]
+    AroundPort { extra: f32 },
 }
 
 /// Which colour a stub is drawn in.
@@ -132,6 +140,41 @@ pub(crate) enum PortPick {
     /// The first output within its radius, in box and port order; else
     /// the first input (the Node View board, D7).
     OutputsFirst,
+    /// The last port within its radius, in box and port order, whatever
+    /// its distance (the rig Schematic; step 4, G7).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rig Schematic uses it from step 4")
+    )]
+    LastInReach,
+}
+
+/// How far a point is from a wire, for picking it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WirePick {
+    /// To the nearest of the straight pieces along its curve.
+    Segments,
+    /// To the nearest of the sample points along its curve (the rig
+    /// Schematic; step 4, G8).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rig Schematic uses it from step 4")
+    )]
+    Samples,
+}
+
+/// Where a box's title sits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TitleAt {
+    /// Left, centred on the header band, the canvas's text pad in.
+    HeaderCentre,
+    /// Its top-left at the box's corner plus `inset` page units (the rig
+    /// Schematic; step 4, G5).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rig Schematic uses it from step 4")
+    )]
+    TopLeft { inset: [f32; 2] },
 }
 
 /// Where a drag is hit-tested, and where a moved box is grabbed.
@@ -153,6 +196,17 @@ pub(crate) enum WireWidth {
         base: f32,
         min: f32,
     },
+    /// `base * zoom`, kept between `min` and `max` (the rig Schematic;
+    /// step 4, G3).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rig Schematic uses it from step 4")
+    )]
+    Clamped {
+        base: f32,
+        min: f32,
+        max: f32,
+    },
 }
 
 impl WireWidth {
@@ -160,6 +214,7 @@ impl WireWidth {
         match self {
             Self::Fixed(w) => w,
             Self::Scaled { base, min } => (base * zoom).max(min),
+            Self::Clamped { base, min, max } => (base * zoom).clamp(min, max),
         }
     }
 }
@@ -233,6 +288,7 @@ pub(crate) struct PaintStyle {
     pub label_min_zoom: f32,
     /// Box titles' text size.
     pub title: TextSize,
+    pub title_at: TitleAt,
     /// Port labels' text size.
     pub label: TextSize,
     /// Port labels' colour; `None` uses the box's text colour.
@@ -273,6 +329,7 @@ pub(crate) struct CanvasStyle {
     pub wire_spread: f32,
     /// Screen points from a wire's curve that still hit it.
     pub wire_hit: f32,
+    pub wire_pick: WirePick,
     pub stub: StubStyle,
     pub stub_hit: HitRadius,
     pub keys: KeyFocus,
@@ -329,6 +386,7 @@ const PAINT: PaintStyle = PaintStyle {
     label_pad: TEXT_PAD,
     label_min_zoom: 0.5,
     title: TEXT,
+    title_at: TitleAt::HeaderCentre,
     label: TEXT,
     label_colour: None,
     corner: 4.,
@@ -352,6 +410,7 @@ impl Default for CanvasStyle {
             edit_any_button: false,
             wire_spread: WIRE_SPREAD,
             wire_hit: WIRE_HIT,
+            wire_pick: WirePick::Segments,
             stub: StubStyle::Ring,
             stub_hit: HitRadius::Screen(STUB_HIT),
             keys: KeyFocus::Hovered,

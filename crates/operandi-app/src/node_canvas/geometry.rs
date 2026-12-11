@@ -1,7 +1,7 @@
 //! Where a frame's boxes, ports, wires and stubs land on screen, and what
 //! is under a point. Pure: no egui context, so all of it is unit-tested.
 use super::model::{BoxId, CanvasBox, CanvasModel, Port, PortRef, Side, Wire};
-use super::style::{CanvasStyle, PortPick, StubStyle};
+use super::style::{CanvasStyle, PortPick, StubStyle, WirePick};
 use super::view::Transform;
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
@@ -75,6 +75,23 @@ pub(crate) fn wire_distance(pts: [Pos2; 4], p: Pos2) -> f32 {
     };
     (0..WIRE_SAMPLES)
         .map(|i| segment_distance(at(i), at(i + 1), p.to_vec2()))
+        .fold(f32::MAX, f32::min)
+}
+
+/// The cubic bezier's distance from `p` measured to its `WIRE_SAMPLES + 1`
+/// sample points only, not the pieces between them: the rig Schematic's
+/// wire hover before step 4 (`WirePick::Samples`, G8).
+pub(crate) fn wire_distance_to_samples(pts: [Pos2; 4], p: Pos2) -> f32 {
+    (0..=WIRE_SAMPLES)
+        .map(|i| {
+            let t = i as f32 / WIRE_SAMPLES as f32;
+            let u = 1. - t;
+            let q = pts[0].to_vec2() * u * u * u
+                + pts[1].to_vec2() * 3. * u * u * t
+                + pts[2].to_vec2() * 3. * u * t * t
+                + pts[3].to_vec2() * t * t * t;
+            (q - p.to_vec2()).length()
+        })
         .fold(f32::MAX, f32::min)
 }
 
@@ -223,7 +240,8 @@ impl<'a> ScreenGeometry<'a> {
 
     /// The port of a shown box under `p`, within its side's hit radius:
     /// with `PortPick::Nearest` the nearest (the later one on a tie), with
-    /// `PortPick::OutputsFirst` the first output, else the first input.
+    /// `PortPick::OutputsFirst` the first output, else the first input,
+    /// with `PortPick::LastInReach` the last in box and port order.
     pub(crate) fn port_at(&self, p: Pos2) -> Option<PortRef> {
         self.pick_port(p, |_| true)
     }
@@ -251,6 +269,7 @@ impl<'a> ScreenGeometry<'a> {
                     .or_else(|| first(Side::Input))
                     .map(|(_, r, _)| r)
             }
+            PortPick::LastInReach => near().last().map(|(_, r, _)| r),
         }
     }
 
@@ -296,14 +315,18 @@ impl<'a> ScreenGeometry<'a> {
             .map(|s| s.id.clone())
     }
 
-    /// The nearest wire whose curve passes within the style's distance.
+    /// The nearest wire whose curve passes within the style's distance,
+    /// among those that don't ignore the pointer.
     pub(crate) fn wire_at(&self, p: Pos2) -> Option<String> {
         let mut best: Option<(f32, &str)> = None;
-        for w in &self.model.wires {
+        for w in self.model.wires.iter().filter(|w| !w.ignores_pointer) {
             let Some(pts) = self.curve_of(w) else {
                 continue;
             };
-            let d = wire_distance(pts, p);
+            let d = match self.style.wire_pick {
+                WirePick::Segments => wire_distance(pts, p),
+                WirePick::Samples => wire_distance_to_samples(pts, p),
+            };
             if d < self.style.wire_hit && best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, &w.id));
             }

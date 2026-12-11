@@ -3,7 +3,9 @@
 //! (each box, port and wire) and from `PaintStyle` (the canvas's own).
 use super::geometry::ScreenGeometry;
 use super::model::{BoxId, CanvasBox, PortRef, Side, Stub};
-use super::style::{CanvasStyle, HeaderCorners, PaintStyle, StubColour, StubRing, StubStyle};
+use super::style::{
+    CanvasStyle, HeaderCorners, PaintStyle, StubColour, StubRing, StubStyle, TitleAt,
+};
 use eframe::egui::epaint::{CornerRadius, CubicBezierShape};
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 
@@ -108,8 +110,23 @@ fn paint_stubs(painter: &Painter, geo: &ScreenGeometry, style: &CanvasStyle) {
                 painter.circle_stroke(end, radius * zoom, stroke);
                 painter.circle_filled(end, dot * zoom, colour);
             }
+            // Drawn with its port, in `paint_ports`.
+            StubRing::AroundPort { .. } => {}
         }
     }
+}
+
+/// The colour of the stub at `at`, when the style draws rings with their
+/// ports (`StubRing::AroundPort`) and the port has one.
+fn ring_at(geo: &ScreenGeometry, style: &PaintStyle, at: &PortRef) -> Option<Color32> {
+    let StubRing::AroundPort { .. } = style.stub_ring else {
+        return None;
+    };
+    let s = geo.model().stubs.iter().find(|s| &s.at == at)?;
+    Some(match style.stub_colour {
+        StubColour::Style => style.stub,
+        StubColour::Wire => stub_wire_colour(geo, s).unwrap_or(style.stub),
+    })
 }
 
 /// The colour of the wire stub `s` stands for: the first wire between
@@ -152,14 +169,16 @@ fn paint_box(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canvas
     };
     painter.rect_stroke(r, corner, outline, StrokeKind::Inside);
     if let Some(size) = p.title.at(zoom) {
-        let at = pos2(r.left() + TEXT_PAD * zoom, header.center().y);
-        painter.text(
-            at,
-            Align2::LEFT_CENTER,
-            &b.title,
-            FontId::proportional(size),
-            b.look.text,
-        );
+        let (at, align) = match p.title_at {
+            TitleAt::HeaderCentre => (
+                pos2(r.left() + TEXT_PAD * zoom, header.center().y),
+                Align2::LEFT_CENTER,
+            ),
+            TitleAt::TopLeft { inset } => {
+                (r.min + vec2(inset[0], inset[1]) * zoom, Align2::LEFT_TOP)
+            }
+        };
+        painter.text(at, align, &b.title, FontId::proportional(size), b.look.text);
     }
     if b.look.locked {
         paint_lock(
@@ -210,6 +229,9 @@ fn paint_ports(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canv
         let Some(at) = geo.port_pos(&r) else {
             continue;
         };
+        if let (Some(colour), StubRing::AroundPort { extra }) = (ring_at(geo, p, &r), p.stub_ring) {
+            painter.circle_stroke(at, radius + extra, Stroke::new(STUB_WIDTH, colour));
+        }
         painter.circle_filled(at, radius, port.colour);
         let (Some(label), Some(size)) = (port.label.as_ref(), label_size) else {
             continue;
