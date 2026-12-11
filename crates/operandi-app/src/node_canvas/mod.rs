@@ -18,7 +18,11 @@ pub(crate) mod nav;
 #[cfg(test)]
 pub(crate) mod nav_tests;
 pub(crate) mod paint;
+#[cfg(test)]
+pub(crate) mod robustness_tests;
 pub(crate) mod style;
 pub(crate) mod view;
+#[cfg(test)]
+pub(crate) mod view_extremes_tests;
 #[cfg(test)]
 pub(crate) mod view_tests;
