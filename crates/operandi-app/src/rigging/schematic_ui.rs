@@ -85,7 +85,7 @@ struct SchematicDrag<'a> {
     panning: bool,
 }
 
-fn wire_distance(pts: [Pos2; 4], p: Pos2) -> f32 {
+pub(super) fn wire_distance(pts: [Pos2; 4], p: Pos2) -> f32 {
     (0..=16)
         .map(|i| {
             let t = i as f32 / 16.;
@@ -281,7 +281,9 @@ fn kit_driver_line(
 }
 
 /// `key@x/y` pairs for `schematicPlace` / `workspaceAdd`.
-fn place_arg<'a>(places: impl IntoIterator<Item = (&'a String, &'a [f32; 2])>) -> String {
+pub(super) fn place_arg<'a>(
+    places: impl IntoIterator<Item = (&'a String, &'a [f32; 2])>,
+) -> String {
     let list: Vec<String> = places
         .into_iter()
         .map(|(k, p)| format!("{k}@{}/{}", p[0].round(), p[1].round()))

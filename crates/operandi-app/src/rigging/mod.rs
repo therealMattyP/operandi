@@ -19,6 +19,8 @@ pub(crate) mod rig_user_channels_ui;
 #[cfg(test)]
 pub(crate) mod schematic_canvas_tests;
 #[cfg(test)]
+pub(crate) mod schematic_helpers_tests;
+#[cfg(test)]
 pub(crate) mod schematic_lost_drag_tests;
 pub(crate) mod schematic_ui;
 #[cfg(test)]
