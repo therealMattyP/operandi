@@ -14,7 +14,7 @@ use super::nav::SimpleNav;
 use super::style::CanvasStyle;
 use super::view::CanvasView;
 use eframe::egui::{
-    self, CentralPanel, Context, Event, Frame, PointerButton, Pos2, Rect, pos2, vec2,
+    self, CentralPanel, Context, Event, Frame, Modifiers, PointerButton, Pos2, Rect, pos2, vec2,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -238,6 +238,91 @@ fn measure(model: &CanvasModel) -> Costs {
     }
 }
 
+/// Every `GROUP_EVERY`th box is selected for the group-move timings.
+const GROUP_EVERY: usize = 10;
+/// Drag starts timed per graph (each can be slow on big graphs).
+const STARTS: usize = 3;
+
+/// The costs of moving several boxes at once, in milliseconds.
+struct GroupCosts {
+    selected: usize,
+    /// The step that starts a drag on a selected box (gathers the group).
+    group_start: f64,
+    /// Placing the moved group in one frame's geometry (the move preview).
+    group_preview: f64,
+    /// The step that starts a Shift+drag on the first box (gathers the
+    /// boxes it feeds).
+    chain_start: f64,
+}
+
+/// The step that starts a drag at the centre of box `k` with `mods`.
+fn drag_start(model: &CanvasModel, style: &CanvasStyle, k: usize, mods: Modifiers) -> f64 {
+    let view = fitted(model, style);
+    let t = view.transform(panel(), style.anchor);
+    let at = ScreenGeometry::new(model, style, &t)
+        .rect(&model.boxes[k].id)
+        .expect("a box")
+        .center();
+    let cx = StepInput {
+        model,
+        style,
+        nav: &SimpleNav,
+        accepts: &accepts,
+        tool: None,
+        panel: panel(),
+    };
+    per_call(STARTS, |_| {
+        let mut state = CanvasState::default();
+        let mut v = view;
+        let f = PointerFrame {
+            pos: Some(at),
+            hovered: true,
+            press_origin: Some(at),
+            dragging: true,
+            drag_started: Some(PointerButton::Primary),
+            mods,
+            ..PointerFrame::default()
+        };
+        black_box(state.step(&mut v, &cx, &f));
+    })
+}
+
+fn measure_groups(mut model: CanvasModel) -> GroupCosts {
+    let style = CanvasStyle {
+        group_moves: true,
+        ..CanvasStyle::default()
+    };
+    for (k, b) in model.boxes.iter_mut().enumerate() {
+        b.selected = k % GROUP_EVERY == 0;
+    }
+    let moved: Vec<_> = model
+        .boxes
+        .iter()
+        .filter(|b| b.selected)
+        .map(|b| (b.id.clone(), [b.rect[0] + 5., b.rect[1]]))
+        .collect();
+    let group_start = drag_start(&model, &style, 0, Modifiers::NONE);
+    let chain_start = drag_start(&model, &style, 0, Modifiers::SHIFT);
+    let t = fitted(&model, &style).transform(panel(), style.anchor);
+    let group_preview = per_call(STARTS, |_| {
+        let mut geo = ScreenGeometry::new(&model, &style, &t);
+        for (id, to) in &moved {
+            geo = geo.with_moved(id, *to);
+        }
+        black_box(geo);
+    });
+    GroupCosts {
+        selected: moved.len(),
+        group_start,
+        group_preview,
+        chain_start,
+    }
+}
+
+/// Box counts measured; the dense graph stops at `DENSE_MAX`.
+const SIZES: [usize; 5] = [100, 1_000, 5_000, 10_000, 20_000];
+const DENSE_MAX: usize = 10_000;
+
 #[test]
 #[ignore = "timing probe; run by hand (see the module comment)"]
 fn large_graph_probe() {
@@ -245,8 +330,8 @@ fn large_graph_probe() {
     println!("|---|---|---|---|---|---|---|---|");
     let graphs: [(&str, MakeGraph); 3] = [("chain", chain), ("fan-out", fan_out), ("dense", dense)];
     for (name, make) in graphs {
-        for n in [1_000, 5_000, 20_000] {
-            if name == "dense" && n > 5_000 {
+        for n in SIZES {
+            if name == "dense" && n > DENSE_MAX {
                 continue;
             }
             let model = make(n);
@@ -261,5 +346,17 @@ fn large_graph_probe() {
                 c.hover_frame
             );
         }
+    }
+    println!();
+    println!(
+        "| chain boxes | selected | group drag start | group preview | Shift chain drag start |"
+    );
+    println!("|---|---|---|---|---|");
+    for n in SIZES {
+        let g = measure_groups(chain(n));
+        println!(
+            "| {n} | {} | {:.3} | {:.3} | {:.3} |",
+            g.selected, g.group_start, g.group_preview, g.chain_start
+        );
     }
 }
