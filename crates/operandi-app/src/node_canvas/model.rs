@@ -7,6 +7,7 @@
 //! Sizes and port rows are in page units and come from the level, since
 //! each editor has its own (the Schematic from core's `Metrics`).
 use eframe::egui::{Color32, Rect, pos2, vec2};
+use std::collections::HashMap;
 
 /// A box's name as its level knows it ("item:3", a board view name, a
 /// graph node's index).
@@ -182,6 +183,18 @@ pub(crate) struct CanvasModel {
 impl CanvasModel {
     pub(crate) fn index_of(&self, id: &BoxId) -> Option<usize> {
         self.boxes.iter().position(|b| &b.id == id)
+    }
+
+    /// `index_of` for every id at once: each id's first box. For code that
+    /// looks up many boxes in one go (a frame's wires, a group move), so
+    /// it doesn't scan the box list once per lookup. Borrowing the model
+    /// keeps it from changing while the map is in use.
+    pub(crate) fn first_indices(&self) -> HashMap<&BoxId, usize> {
+        let mut index = HashMap::with_capacity(self.boxes.len());
+        for (i, b) in self.boxes.iter().enumerate() {
+            index.entry(&b.id).or_insert(i);
+        }
+        index
     }
 
     /// The page area the boxes `keep` accepts cover, for Fit (SC-66);

@@ -4,6 +4,7 @@ use super::model::{BoxId, CanvasBox, CanvasModel, Port, PortRef, Side, Wire};
 use super::style::{CanvasStyle, PortPick, StubStyle, WirePick};
 use super::view::Transform;
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
+use std::collections::HashMap;
 
 /// Points sampled along a wire's curve when measuring how far the pointer
 /// is from it (the Schematic's wire hover).
@@ -17,6 +18,9 @@ pub(crate) struct ScreenGeometry<'a> {
     zoom: f32,
     /// Index-aligned with `model.boxes`.
     rects: Vec<Rect>,
+    /// Each box id's first index (`CanvasModel::first_indices`), so a
+    /// frame's wire and port lookups don't each scan every box.
+    index: HashMap<&'a BoxId, usize>,
 }
 
 /// Everything under one point. A click reports all of it (the Schematic
@@ -120,18 +124,25 @@ impl<'a> ScreenGeometry<'a> {
             t: *t,
             zoom: t.zoom,
             rects,
+            index: model.first_indices(),
         }
     }
 
     /// Places box `id` with its top-left at the page point `to` instead of
     /// where the model has it: a box being dragged (style `preview_move`).
     pub(crate) fn with_moved(mut self, id: &BoxId, to: [f32; 2]) -> Self {
-        if let Some(i) = self.model.index_of(id) {
+        if let Some(i) = self.index_of(id) {
             let [_, _, w, h] = self.model.boxes[i].rect;
             let page = Rect::from_min_size(pos2(to[0], to[1]), vec2(w, h));
             self.rects[i] = self.t.rect_to_screen(page);
         }
         self
+    }
+
+    /// The index of the first box named `id`: `CanvasModel::index_of`
+    /// without the scan.
+    pub(crate) fn index_of(&self, id: &BoxId) -> Option<usize> {
+        self.index.get(id).copied()
     }
 
     pub(crate) fn model(&self) -> &'a CanvasModel {
@@ -157,14 +168,14 @@ impl<'a> ScreenGeometry<'a> {
 
     /// A box's rectangle on screen.
     pub(crate) fn rect(&self, id: &BoxId) -> Option<Rect> {
-        self.model.index_of(id).map(|i| self.rects[i])
+        self.index_of(id).map(|i| self.rects[i])
     }
 
     /// Where a port sits on screen: its box's left or right edge, its row's
     /// page offset times the zoom below the top. `None` when the box or
     /// the port is missing.
     pub(crate) fn port_pos(&self, port: &PortRef) -> Option<Pos2> {
-        let i = self.model.index_of(&port.node)?;
+        let i = self.index_of(&port.node)?;
         let p = self.model.boxes[i].port(&port.port, port.side)?;
         let r = self.rects[i];
         let x = match port.side {
@@ -175,8 +186,7 @@ impl<'a> ScreenGeometry<'a> {
     }
 
     fn visible(&self, id: &BoxId) -> bool {
-        self.model
-            .index_of(id)
+        self.index_of(id)
             .is_some_and(|i| !self.model.boxes[i].hidden)
     }
 
@@ -231,7 +241,7 @@ impl<'a> ScreenGeometry<'a> {
     /// there opens a level.
     pub(crate) fn go_in_at(&self, p: Pos2) -> Option<BoxId> {
         let id = self.box_at(p)?;
-        let i = self.model.index_of(&id)?;
+        let i = self.index_of(&id)?;
         let b = &self.model.boxes[i];
         (b.opens && go_in_mark(self.rects[i], b.header_h * self.zoom).contains(p)).then_some(id)
     }

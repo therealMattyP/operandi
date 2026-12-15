@@ -646,9 +646,12 @@ fn movers(cx: &StepInput, id: &BoxId, mods: Modifiers) -> Vec<(BoxId, [f32; 2])>
     } else {
         vec![]
     };
+    // One map for the whole group: a lookup per mover would scan every box
+    // once per selected box.
+    let index = cx.model.first_indices();
     ids.iter()
         .filter(|o| *o != id)
-        .filter_map(|o| cx.model.index_of(o).map(|i| &cx.model.boxes[i]))
+        .filter_map(|o| index.get(o).map(|&i| &cx.model.boxes[i]))
         .filter(|b| b.movable && !b.hidden)
         .map(|b| (b.id.clone(), [b.rect[0], b.rect[1]]))
         .collect()
