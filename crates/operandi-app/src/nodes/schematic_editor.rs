@@ -249,6 +249,8 @@ impl Operandi {
         level: &LevelAddress,
         page: Option<&str>,
     ) -> std::result::Result<(), String> {
+        // Going somewhere on purpose forgets a level that went missing.
+        self.graph_window.missing = None;
         let tree = &self.editor.scene.shader_tree;
         match (level.domain(), level.number()) {
             (RIG, _) if level.id().is_none() => {

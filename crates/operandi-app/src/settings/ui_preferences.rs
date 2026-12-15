@@ -125,6 +125,11 @@ pub struct UiPreferences {
     /// Schematic selection drags draw a lasso instead of a box (node graph
     /// spec NG-162, `operandi.graph.tool`). Off by default: box.
     pub graph_lasso: bool,
+    /// Schematic: Open at Top Level. When a Schematic panel's material
+    /// level leaves the scene (undo, New Scene, opening a file), the panel
+    /// stays at the top level instead of going back to the level when it
+    /// returns (schematic_missing_level.rs). Off by default: panels go back.
+    pub graph_open_at_top: bool,
 }
 
 /// A Never delay saved by test builds before Auto-Hide Tool Tabs: read as
@@ -151,6 +156,7 @@ impl Default for UiPreferences {
             stack_hold_ms: 350,
             tool_properties_popover: None,
             graph_lasso: false,
+            graph_open_at_top: false,
         }
     }
 }
@@ -280,6 +286,15 @@ impl crate::Operandi {
                 d.slider_min_max_labels,
                 "Number fields with a lowest and highest value show a bar of where \
                  the value sits, with the two limits underneath",
+            );
+            rows::check_d(
+                ui,
+                "Schematic: Open at Top Level",
+                &mut p.graph_open_at_top,
+                d.graph_open_at_top,
+                "When the level a Schematic panel shows leaves the scene (an undo, \
+                 New Scene, opening a file), keep the panel at the top level. Off: \
+                 the panel goes back to that level when it returns",
             );
         });
         rows::note(

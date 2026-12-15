@@ -17,6 +17,8 @@ A box that opens a level, such as a Material Group inside the one you're in or a
 
 Each level remembers where you were looking, so going out and back in again brings you back to the same view.
 
+If the material a Schematic shows goes away, for example when you undo the import that brought it in, start a New Scene or open another file, the Schematic moves to the top level. When that same material comes back (you redo, or open the scene again), the Schematic goes back to it, unless you went to another level in the meantime. To keep it at the top level instead, turn on **Schematic: Open at Top Level** in Preferences > Defaults > UI.
+
 ## More than one Schematic
 
 Click **New Window** in the bar to open the level you're on in another Schematic window. Each Schematic keeps its own level and view, so you can watch a material and the rig side by side. Extra windows close with their window and aren't saved with the layout.

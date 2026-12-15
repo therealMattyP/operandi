@@ -39,6 +39,11 @@ pub(crate) struct GraphWindow {
     /// (node_graph_canvas.rs) or the board (node_board_canvas.rs),
     /// whichever the window shows. Their view is `pan` and `zoom`.
     pub(crate) canvas: crate::node_canvas::gesture::CanvasState,
+    /// The level shown last left the scene and may come back
+    /// (schematic_missing_level.rs).
+    pub(crate) missing: Option<crate::nodes::schematic_missing_level::MissingLevel>,
+    /// The shown level's name, noted while it is there.
+    pub(crate) level_name: Option<String>,
 }
 
 impl Operandi {
@@ -446,6 +451,7 @@ impl Operandi {
         if self.schematic_follows() {
             self.node_view_follow_selection();
         }
+        self.schematic_level_back();
         // A Material Group edits as its layers and free nodes (node
         // editing); "As rendered" shows the read-only expanded form.
         if let Some(group) = self.graph_window.group
@@ -459,7 +465,7 @@ impl Operandi {
                 Some(Ok(g)) => Some((g, "Read-only · edit it in the Shader Tree".to_string())),
                 Some(Err(e)) => Some((view_graph(empty_material("Nodes")), e)),
                 None => {
-                    self.graph_window.group = None;
+                    self.schematic_level_gone();
                     None
                 }
             }
@@ -471,7 +477,7 @@ impl Operandi {
                     None => (graph, "Read-only in this version".to_string()),
                 }),
                 None => {
-                    self.graph_window.graph = None;
+                    self.schematic_level_gone();
                     None
                 }
             }
@@ -524,7 +530,7 @@ impl Operandi {
     fn group_board_body(&mut self, ui: &mut Ui, group: NodeId) {
         let tree = self.editor.scene.shader_tree.clone();
         let Some(board) = tree.board(group) else {
-            self.graph_window.group = None;
+            self.schematic_level_gone();
             empty_node_view(ui);
             return;
         };
