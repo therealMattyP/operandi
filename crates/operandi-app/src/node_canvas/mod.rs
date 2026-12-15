@@ -15,6 +15,8 @@ pub(crate) mod gesture;
 pub(crate) mod gesture_options_tests;
 #[cfg(test)]
 pub(crate) mod gesture_tests;
+#[cfg(test)]
+pub(crate) mod large_graph_probe_tests;
 pub(crate) mod marking;
 #[cfg(test)]
 pub(crate) mod marking_tests;
