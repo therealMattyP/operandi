@@ -81,11 +81,17 @@ fn check(
     s: Strategy,
     steps: &[String],
     target: Option<&str>,
+    changed: &mut Vec<String>,
 ) -> Result<(Option<Found>, bool), String> {
     let (mut first, mut second) = (Trace::default(), Trace::default());
     let found = replay(s, steps, &mut first);
     if replay(s, steps, &mut second) != found || first != second {
         return Err(format!("{s:?}: two replays of the same steps differ"));
+    }
+    let rejected = found.as_ref().is_some_and(|(_, k)| k == BAD_SELECTION);
+    // Coverage counts from the round-trip replay of a valid workflow only.
+    if s == Strategy::RoundTrip && !rejected {
+        changed.extend(first.changed_words().into_iter().map(str::to_owned));
     }
     let reached = target
         .and_then(|t| t.split(' ').next())
@@ -160,8 +166,9 @@ fn workflows_run() {
         steps_run += steps.len();
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let mut reached = false;
+        let mut changed = Vec::new();
         for s in [Strategy::Topology, Strategy::RoundTrip, Strategy::Graph] {
-            match check(s, &steps, target) {
+            match check(s, &steps, target, &mut changed) {
                 Ok((None, r)) => reached |= r && s == Strategy::RoundTrip,
                 Ok((Some((signature, small)), r)) => {
                     reached |= r && s == Strategy::RoundTrip;
@@ -174,8 +181,10 @@ fn workflows_run() {
                 Err(e) => problems.push(format!("{name}: {e}")),
             }
         }
+        changed.sort();
+        changed.dedup();
         report.push(format!(
-            "{{\"file\":{name:?},\"target\":{:?},\"reached\":{reached}}}",
+            "{{\"file\":{name:?},\"target\":{:?},\"reached\":{reached},\"changed\":{changed:?}}}",
             target.unwrap_or("")
         ));
     }

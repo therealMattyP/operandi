@@ -428,6 +428,15 @@ impl Trace {
     pub(super) fn changed(&self, word: &str) -> bool {
         self.coverage.get(word).is_some_and(|c| c.1 > 0)
     }
+
+    /// The command words that changed the scene at least once, sorted.
+    pub(super) fn changed_words(&self) -> Vec<&str> {
+        self.coverage
+            .iter()
+            .filter(|(_, c)| c.1 > 0)
+            .map(|(w, _)| w.as_str())
+            .collect()
+    }
 }
 
 impl PartialEq for Trace {
