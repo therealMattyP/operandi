@@ -59,6 +59,12 @@ pub enum ShaderTreeEdit {
         node: NodeId,
         image: Option<(String, u32, u32)>,
     },
+    /// A scene image's Colorspace (RP-02, image_colorspace.rs): how
+    /// renders read it, for every layer showing it.
+    SetImageColorspace {
+        image: u64,
+        colorspace: crate::backdrop::ImageColorspace,
+    },
     /// The Texture Locator sub-tab: a locator item's settings and transform
     /// (Position, Rotation and order, Size = scale). `continuing` folds a
     /// drag into one step.
@@ -209,6 +215,9 @@ fn apply_edit(
             "Add Image Maps".into()
         }
         ShaderTreeEdit::SetImage { node, image } => set_image(candidate, node, image)?,
+        ShaderTreeEdit::SetImageColorspace { image, colorspace } => {
+            crate::render::image_colorspace::set(candidate, image, colorspace)?
+        }
         ShaderTreeEdit::SetLocator {
             locator,
             settings,

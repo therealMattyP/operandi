@@ -326,6 +326,7 @@ mod tests {
             at: Pos2::ZERO,
             moved: Vec2::ZERO,
             top_left: None,
+            by_haul: false,
         });
         a.mini_properties_opened_by_key();
         a.answer_space_offer(SpaceAnswer::SelectionModes);

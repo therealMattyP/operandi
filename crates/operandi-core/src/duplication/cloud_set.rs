@@ -20,7 +20,8 @@ impl Editor {
     /// Replaces mesh `item` (default the active item) with a points-only
     /// cloud of `points`, with per-point `rotations` (radians) and
     /// `scales` when given (one per point), as one undo step "Set Point
-    /// Cloud". Refused, leaving the scene as it was, when a list has the
+    /// Cloud". The item's locked and hidden sets go with its old mesh.
+    /// Refused, leaving the scene as it was, when a list has the
     /// wrong length or a value isn't finite.
     pub fn set_cloud(
         &mut self,
@@ -60,6 +61,9 @@ impl Editor {
         self.anim_step("Set Point Cloud", move |e| {
             let i = e.scene.item_mut(id).expect("checked");
             i.mesh = MeshSlot::from(mesh);
+            // A new mesh: lock and hide numbered the old elements, and
+            // kept they made the scene unsaveable (#1517).
+            i.elements = Default::default();
             if e.scene.selection.item == Some(id) {
                 let s = &mut e.scene.selection;
                 s.vertices.clear();

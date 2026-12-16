@@ -301,6 +301,13 @@ pub enum SelKind {
     /// The outline of the polygon selection below (MSS-112).
     #[serde(rename = "operandi.boundaryEdges.selop")]
     BoundaryEdges {},
+    // ---- Meshops full pass 2026-12-16 (reference ids, MFP-01).
+    /// The loops through the selection below (meshop_loop_ring.rs).
+    #[serde(rename = "loop.selop.item")]
+    Loop {},
+    /// The rings (quad strips) through the selection below.
+    #[serde(rename = "ring.selop.item")]
+    Ring {},
     /// A selection group (MSS-80/81): its own rows, bottom first, folded
     /// by the same rules (MSS-11) into one result, which then blends in
     /// with the group row's own Enable / Invert / Blend / Convert. Groups
@@ -324,14 +331,17 @@ impl SelKind {
     /// the first. Provisional, Operandi's own: the ops that answer with a
     /// new selection made from the one below (Symmetric's mirror image,
     /// Conditional Loop's loops, Grow / Shrink's rings, Boundary Edges'
-    /// outline, MSS-Q13) keep Override, so they still mean what
+    /// outline, MSS-Q13; Select Loop and Ring, whose measured default is
+    /// Override, MFP-01) keep Override, so they still mean what
     /// their labels say; Add would keep the selection below as well.
     pub fn default_blend(&self) -> Blend {
         match self {
             Self::Symmetric { .. }
             | Self::ConditionalLoop(_)
             | Self::GrowShrink { .. }
-            | Self::BoundaryEdges {} => Blend::Override,
+            | Self::BoundaryEdges {}
+            | Self::Loop {}
+            | Self::Ring {} => Blend::Override,
             _ => Blend::Add,
         }
     }
@@ -514,6 +524,8 @@ impl SelKind {
             ),
             ("Grow / Shrink", SelKind::GrowShrink { steps: 0 }),
             ("Boundary Edges", SelKind::BoundaryEdges {}),
+            ("Select Loop", SelKind::Loop {}),
+            ("Select Ring", SelKind::Ring {}),
         ]
     }
     pub fn label(&self) -> &'static str {
@@ -549,6 +561,8 @@ impl SelKind {
             Self::ConditionalLoop(_) => "Select Conditional Loop",
             Self::GrowShrink { .. } => "Grow / Shrink",
             Self::BoundaryEdges {} => "Boundary Edges",
+            Self::Loop {} => "Select Loop",
+            Self::Ring {} => "Select Ring",
             Self::Group { .. } => GROUP_LABEL,
         }
     }
@@ -954,6 +968,12 @@ impl SelOp {
                 &el.edges,
                 &el.edge_at,
                 below,
+            )),
+            SelKind::Loop {} => Ok(crate::meshops::meshop_loop_ring::loops(
+                el.mesh, el.element, &el.edges, below,
+            )),
+            SelKind::Ring {} => Ok(crate::meshops::meshop_loop_ring::rings(
+                el.mesh, el.element, &el.edges, below,
             )),
             // MSS-80: the group's rows fold into one result.
             SelKind::Group { resolved, .. } => fold(resolved, el, space),

@@ -30,11 +30,8 @@ impl Editor {
     pub(crate) fn arm_shape(&mut self, kind: ShapeKind) -> Result<()> {
         let name = kind.label();
         self.numeric_arm_guard(name)?;
-        let target = self
-            .scene
-            .active()
-            .ok_or_else(|| format!("Select a mesh; use New Mesh before {name}"))?
-            .id;
+        // PNM-02..04, PNM-D1: find or make the mesh.
+        let target = self.primitive_target()?;
         self.shape_target(target, kind)?;
         let mut requested = self.presets.get::<crate::ShapePreset>().get(kind);
         // GitHub #92: each start draws a new Tube. Its settings (sides,

@@ -49,27 +49,56 @@ fn bevel_values(p: &Parameters) -> (f64, f64, u32) {
     (p.inset, p.shift, p.bevel.segments)
 }
 
-/// AC-1 (TLM-01, TLM-02): Bevel picked again shows its last values, also
-/// after a relaunch, without applying them by itself.
+/// AC3-1 and AC3-6 (TLM3-02, TLM3-09): Bevel picked again keeps its
+/// segments and options but starts its inset and shift at 0, also after a
+/// relaunch, without applying anything by itself.
 #[test]
-fn bevel_comes_back_with_its_last_values_after_a_relaunch() {
+fn bevel_keeps_its_options_but_not_its_amounts_after_a_relaunch() {
     let mut a = polygon_app();
     a.activate(Tool::Bevel);
     let factory = params(&a);
+    let even = !factory.bevel.offset_even;
     set_and_drop(&mut a, |p| {
         p.inset = 0.1;
         p.shift = 0.2;
         p.bevel.segments = 3;
+        p.bevel.offset_even = even;
     });
     let base = a.editor.scene.clone();
     a.activate(Tool::Bevel);
-    assert_eq!(bevel_values(&params(&a)), (0.1, 0.2, 3));
+    let picked = params(&a);
+    assert_eq!(bevel_values(&picked), (factory.inset, factory.shift, 3));
+    assert_eq!(picked.bevel.offset_even, even);
     assert_eq!(a.editor.scene, base, "picking it changes nothing");
     a.run(Command::Cancel);
     let mut b = relaunch(&mut a, "bevel");
     b.activate(Tool::Bevel);
-    assert_eq!(bevel_values(&params(&b)), (0.1, 0.2, 3));
-    assert_ne!(bevel_values(&factory), (0.1, 0.2, 3));
+    let picked = params(&b);
+    assert_eq!(bevel_values(&picked), (factory.inset, factory.shift, 3));
+    assert_eq!(picked.bevel.offset_even, even);
+}
+
+/// AC3-2 (TLM3-01): a primitive keeps every value, so Apply makes the same
+/// shape again, also after a relaunch.
+#[test]
+fn a_cube_keeps_every_value_after_a_relaunch() {
+    let mut a = Operandi::empty();
+    a.run(Command::NewMesh);
+    a.activate(Tool::Box);
+    set_and_drop(&mut a, |p| {
+        p.position = DVec3::new(2., 0.5, 1.);
+        p.size = DVec3::new(2., 1., 3.);
+        p.segments = [3, 1, 1];
+    });
+    a.sync_tool_memory();
+    let mut b = relaunch(&mut a, "cube");
+    b.run(Command::NewMesh);
+    b.activate(Tool::Box);
+    let p = params(&b);
+    assert_eq!(
+        (p.position, p.size, p.segments),
+        (DVec3::new(2., 0.5, 1.), DVec3::new(2., 1., 3.), [3, 1, 1])
+    );
 }
 
 /// AC-2 (TLM-10): Ctrl+D puts the tool back to its factory values, and
@@ -119,6 +148,29 @@ fn move_starts_each_use_at_rest() {
     assert_eq!(params(&a).delta, DVec3::ZERO);
     assert!(params(&a).slip_uvs);
     assert_eq!(a.editor.scene, moved, "nothing moves again by itself");
+}
+
+#[test]
+fn polygon_extrude_starts_each_use_with_zero_extent() {
+    let mut a = polygon_app();
+    a.activate(Tool::Extrude);
+    let mut p = params(&a);
+    p.extent = DVec3::new(0.1, 0.2, 0.5);
+    p.extrude_sides = 3;
+    a.run(Command::ConfigureExtrude(p));
+    assert!(a.last_failure.is_none(), "{}", a.status);
+    let base = a.editor.scene.clone();
+    a.run(Command::Apply);
+    assert!(a.last_failure.is_none(), "{}", a.status);
+    assert_ne!(a.editor.scene, base, "the first extrusion applied");
+    a.run(Command::Drop);
+    assert!(a.editor.session.live.is_none(), "{}", a.status);
+
+    let extruded = a.editor.scene.clone();
+    a.activate(Tool::Extrude);
+    assert_eq!(params(&a).extent, DVec3::ZERO);
+    assert_eq!(params(&a).extrude_sides, 3);
+    assert_eq!(a.editor.scene, extruded, "picking it changes nothing");
 }
 
 /// AC-5 (TLM-07, TLM-14): a new document keeps the tools' memory.

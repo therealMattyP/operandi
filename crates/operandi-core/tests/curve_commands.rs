@@ -236,6 +236,7 @@ fn run_op(id: &str, values: serde_json::Value) -> Mesh {
         notes: Default::default(),
         falloff: None,
         reads: &[],
+        effector: None,
     };
     def.run(&ctx, &v).unwrap()
 }

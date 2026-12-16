@@ -358,6 +358,12 @@ mod edge_slide_stop;
 mod edge_zip_spec;
 #[path = "editor_color.rs"]
 mod editor_color;
+#[path = "effector_items.rs"]
+mod effector_items;
+#[path = "effector_lattice.rs"]
+mod effector_lattice;
+#[path = "effector_procedural.rs"]
+mod effector_procedural;
 #[path = "ellipsoid_clean_spec.rs"]
 mod ellipsoid_clean_spec;
 #[path = "ellipsoid_numeric.rs"]
@@ -429,6 +435,8 @@ mod gaussian_splats;
 mod generator_ops;
 #[path = "gradient.rs"]
 mod gradient;
+#[path = "graph_ports.rs"]
+mod graph_ports;
 #[path = "group_locators.rs"]
 mod group_locators;
 #[path = "group_material_extras.rs"]
@@ -665,6 +673,8 @@ mod meshblend_strips;
 mod meshop_arc;
 #[path = "meshop_assign_selection_set.rs"]
 mod meshop_assign_selection_set;
+#[path = "meshop_bevel_options.rs"]
+mod meshop_bevel_options;
 #[path = "meshop_bevel_regions.rs"]
 mod meshop_bevel_regions;
 #[path = "meshop_bridge.rs"]
@@ -677,6 +687,14 @@ mod meshop_cable_grow;
 mod meshop_cable_sim;
 #[path = "meshop_chamfer_edit.rs"]
 mod meshop_chamfer_edit;
+#[path = "meshop_channel_haul.rs"]
+mod meshop_channel_haul;
+#[path = "meshop_clone_falloff.rs"]
+mod meshop_clone_falloff;
+#[path = "meshop_clone_rotate_mirror.rs"]
+mod meshop_clone_rotate_mirror;
+#[path = "meshop_clone_settings.rs"]
+mod meshop_clone_settings;
 #[path = "meshop_curve_boolean.rs"]
 mod meshop_curve_boolean;
 #[path = "meshop_curve_convert.rs"]
@@ -689,6 +707,8 @@ mod meshop_curve_rebuild;
 mod meshop_curve_rebuild_spans;
 #[path = "meshop_curve_sweep.rs"]
 mod meshop_curve_sweep;
+#[path = "meshop_curve_to_bezier.rs"]
+mod meshop_curve_to_bezier;
 #[path = "meshop_curve_winding.rs"]
 mod meshop_curve_winding;
 #[path = "meshop_deformers_batch10.rs"]
@@ -725,6 +745,8 @@ mod meshop_falloff_old_scenes;
 mod meshop_falloff_stack;
 #[path = "meshop_falloff_weight_map.rs"]
 mod meshop_falloff_weight_map;
+#[path = "meshop_freeze.rs"]
+mod meshop_freeze;
 #[path = "meshop_ghost_view.rs"]
 mod meshop_ghost_view;
 #[path = "meshop_group_rows.rs"]
@@ -733,16 +755,30 @@ mod meshop_group_rows;
 mod meshop_grow_shrink;
 #[path = "meshop_hard_edge.rs"]
 mod meshop_hard_edge;
+#[path = "meshop_inputs_g4_g5.rs"]
+mod meshop_inputs_g4_g5;
 #[path = "meshop_lace.rs"]
 mod meshop_lace;
+#[path = "meshop_loop_ring.rs"]
+mod meshop_loop_ring;
 #[path = "meshop_loop_slice.rs"]
 mod meshop_loop_slice;
 #[path = "meshop_option_order.rs"]
 mod meshop_option_order;
 #[path = "meshop_part_tag.rs"]
 mod meshop_part_tag;
+#[path = "meshop_path_clone_settings.rs"]
+mod meshop_path_clone_settings;
+#[path = "meshop_path_corner_angle.rs"]
+mod meshop_path_corner_angle;
+#[path = "meshop_path_corner_uvs.rs"]
+mod meshop_path_corner_uvs;
 #[path = "meshop_polygon_type.rs"]
 mod meshop_polygon_type;
+#[path = "meshop_primitive_bounds.rs"]
+mod meshop_primitive_bounds;
+#[path = "meshop_primitive_polygon_type.rs"]
+mod meshop_primitive_polygon_type;
 #[path = "meshop_python.rs"]
 mod meshop_python;
 #[path = "meshop_radial_sweep.rs"]
@@ -781,6 +817,8 @@ mod meshop_uv_batch4;
 mod meshop_uv_transform;
 #[path = "meshop_vertex_maps_batch4.rs"]
 mod meshop_vertex_maps_batch4;
+#[path = "meshop_weight_ops.rs"]
+mod meshop_weight_ops;
 #[path = "mid_tool_undo.rs"]
 mod mid_tool_undo;
 #[path = "mode_availability.rs"]
@@ -1006,6 +1044,8 @@ mod primitive_falloff;
 mod primitive_falloff_numeric;
 #[path = "primitive_moved_mesh.rs"]
 mod primitive_moved_mesh;
+#[path = "primitive_no_mesh.rs"]
+mod primitive_no_mesh;
 #[path = "primitive_parity_options.rs"]
 mod primitive_parity_options;
 #[path = "primitive_settings.rs"]

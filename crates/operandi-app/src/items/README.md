@@ -20,7 +20,7 @@ groups.
 - `generator_ui.rs`, `push_apart_ui.rs`, `replicator_ui.rs`: point
   sources, Instancer Properties and the editor commands they record.
 - `meshblend_ui.rs`, `python_meshop_ui.rs`,
-  `rich_text_editor_ui.rs`, `cable_sim_ui.rs`, `cage_ui.rs`, `splat_ui.rs`,
+  `rich_text_editor_ui.rs`, `cable_sim_ui.rs`, `cage_ui.rs`, `effector_ui.rs`, `splat_ui.rs`,
   `volume_ui.rs`: per-kind Properties.
 - `statistics_ui.rs`, `vertex_maps_ui.rs`, `vertex_normal_ui.rs`,
   `groups_ui.rs`, `create_utility.rs`.

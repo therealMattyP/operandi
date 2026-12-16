@@ -339,6 +339,10 @@ impl Editor {
                 self.scene.set_locator_shape(item, *shape)?;
                 "Locator Shape"
             }
+            Command::EditEffector { item, edit } => {
+                self.scene.refuse_locked(&[item])?;
+                self.scene.edit_effector(item, edit)?
+            }
             Command::EditVolume { item, volume } => {
                 self.scene.refuse_locked(&[item])?;
                 let mut volume = *volume;

@@ -21,7 +21,44 @@ pub(super) const MAX_LOAD_BYTES: u64 = 256 << 30;
 // branches merge in another order. The physics stack (#698 to #862) took
 // 97 to 106 on its branch and became 101 to 109 when it merged after
 // main's 97 (stack rows), 99 (generators) and 100.
-const CURRENT_VERSION: u32 = NODE_MAPS_VERSION;
+const CURRENT_VERSION: u32 = OCIO_CONFIG_VERSION;
+
+/// Version 138: a scene's OCIO config other than Standard (RP-01,
+/// ocio_config.rs). Older builds refuse the unknown field; a Standard
+/// scene keeps its older number.
+const OCIO_CONFIG_VERSION: u32 = 138;
+
+fn has_ocio_config(scene: &Scene) -> bool {
+    !scene.render.ocio_config.is_standard()
+}
+
+/// Version 137: a scene image's Colorspace other than Default (RP-02,
+/// image_colorspace.rs). Older builds refuse the unknown field; a scene
+/// without any keeps its older number. (136 is taken by the effector
+/// items, #1532; renumber if they merge in another order.)
+const IMAGE_COLORSPACE_VERSION: u32 = 137;
+
+fn has_image_colorspaces(scene: &Scene) -> bool {
+    crate::render::image_colorspace::scene_has_colorspaces(scene)
+}
+
+/// Version 136: effector items (`ItemCommon::effector`,
+/// meshop_effector.rs, MFP-05). Older builds refuse the unknown field; a
+/// scene without any keeps its older number.
+const EFFECTOR_ITEMS_VERSION: u32 = 136;
+
+fn has_effector_items(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| i.is_effector())
+}
+
+/// Version 135: nodegraph ports on the rig (`Rig::graph_ports`,
+/// graph_ports.rs, NG-64). Older builds refuse the unknown field; a scene
+/// without any keeps its older number.
+const GRAPH_PORTS_VERSION: u32 = 135;
+
+fn has_graph_ports(scene: &Scene) -> bool {
+    !scene.animation.rig.graph_ports.is_empty()
+}
 
 /// Version 134: item nodes' mapped channels on the rig (`Rig::node_maps`,
 /// rig_node_maps.rs, NG-17a). Older builds refuse the unknown field; a
@@ -1487,7 +1524,11 @@ type VersionCheck = fn(&Scene) -> bool;
 
 /// The newest version `scene` needs among these features (96 and later).
 fn native_version_from_96(scene: &Scene) -> Option<u32> {
-    let checks: [(VersionCheck, u32); 36] = [
+    let checks: [(VersionCheck, u32); 40] = [
+        (has_ocio_config, OCIO_CONFIG_VERSION),
+        (has_image_colorspaces, IMAGE_COLORSPACE_VERSION),
+        (has_effector_items, EFFECTOR_ITEMS_VERSION),
+        (has_graph_ports, GRAPH_PORTS_VERSION),
         (has_node_maps, NODE_MAPS_VERSION),
         (has_normal_space, NORMAL_SPACE_VERSION),
         (has_weight_map_falloffs, WEIGHT_MAP_FALLOFF_VERSION),
@@ -1682,13 +1723,46 @@ fn document_unchecked<'a>(
 }
 
 fn encode_document(scene: &Scene, preset: Option<&crate::preset::PresetHeader>) -> Result<Vec<u8>> {
+    let posed = reopen_pose(scene);
+    let scene = posed.as_ref().unwrap_or(scene);
     serde_json::to_vec_pretty(&document_out(scene, preset)?).map_err(|e| e.to_string())
+}
+
+/// Whether a reopened scene starts in Setup mode: SK-01 Setup mode isn't
+/// saved, but a character rig's Setup context is (#1518, PROVISIONAL
+/// SKQ-1).
+fn reopens_in_setup(scene: &Scene) -> bool {
+    scene
+        .animation
+        .rig
+        .characters
+        .iter()
+        .any(|rig| rig.context.is_setup())
+}
+
+/// #1518: the scene posed as it will reopen, when Setup mode now differs
+/// from how it reopens (Setup turned on by hand, or a new rig in a Setup
+/// context before its first guide edit). Items are saved in that pose,
+/// so a reopened scene shows and saves what was saved. `None` (no copy)
+/// in the usual case.
+fn reopen_pose(scene: &Scene) -> Option<Scene> {
+    let setup = reopens_in_setup(scene);
+    if scene.animation.setup == setup {
+        return None;
+    }
+    let mut copy = scene.clone();
+    copy.animation.setup = setup;
+    let now = copy.time.current;
+    crate::animation::pose(&mut copy, now);
+    Some(copy)
 }
 
 /// Encodes `scene` into `out` as it goes, so the encoded file never sits
 /// in memory whole (a 47-million-triangle scene's is 25 GB, on top of the
 /// scene itself).
 fn write_document(scene: &Scene, layout: Layout, out: &mut dyn Write) -> Result<()> {
+    let posed = reopen_pose(scene);
+    let scene = posed.as_ref().unwrap_or(scene);
     let mut doc = document_out(scene, None)?;
     // Big mesh lists go outside the JSON, as raw blocks (block_file.rs).
     if has_v34_packed(scene) || has_v93_packed_normals(scene) {
@@ -2239,11 +2313,17 @@ fn settle_document(
     // DI-07: deformer steps have no Selection input any more; first, so
     // an old step's own rows never become items.
     crate::meshops::meshop_deformer_influence::retire_deformer_selections(&mut scene);
+    // MFP-05: effector steps saved with their own placement get their
+    // effector item, placed to deform as they did.
+    crate::meshops::meshop_effector::adopt_effector_items(&mut scene);
     // MSS-01: an op's own selection rows (older versions) become items.
     crate::meshop_selection_items::adopt_legacy(&mut scene);
     // CHL-70: old item-extras user channels join the rig's user channels.
     crate::rigging::rig_user_adopt::adopt_item_extras_channels(&mut scene);
     scene.validate()?;
+    // #1518: Setup mode follows the rigs' saved context (`reopen_pose`
+    // saved the items in that pose).
+    scene.animation.setup = reopens_in_setup(&scene);
     // TK-42: a reopened scene shows its curves at the saved time; edits
     // that were never keyed don't survive closing it.
     let now = scene.time.current;
@@ -2281,6 +2361,26 @@ fn check_newer_render_rows(doc: &Document) -> Result<()> {
 
 /// [`check_newer_features`] for versions 120 and later.
 fn check_features_from_120(doc: &Document) -> Result<()> {
+    if doc.version < OCIO_CONFIG_VERSION && has_ocio_config(&doc.scene) {
+        return Err(format!(
+            "A scene's OCIO config requires native version {OCIO_CONFIG_VERSION}"
+        ));
+    }
+    if doc.version < IMAGE_COLORSPACE_VERSION && has_image_colorspaces(&doc.scene) {
+        return Err(format!(
+            "An image's Colorspace requires native version {IMAGE_COLORSPACE_VERSION}"
+        ));
+    }
+    if doc.version < EFFECTOR_ITEMS_VERSION && has_effector_items(&doc.scene) {
+        return Err(format!(
+            "Effector items require native version {EFFECTOR_ITEMS_VERSION}"
+        ));
+    }
+    if doc.version < GRAPH_PORTS_VERSION && has_graph_ports(&doc.scene) {
+        return Err(format!(
+            "Nodegraph ports require native version {GRAPH_PORTS_VERSION}"
+        ));
+    }
     if doc.version < NODE_MAPS_VERSION && has_node_maps(&doc.scene) {
         return Err(format!(
             "Mapped Schematic channels require native version {NODE_MAPS_VERSION}"

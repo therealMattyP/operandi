@@ -252,8 +252,8 @@ fn bn45_axis_along_the_spine_moves_nothing() {
     assert_eq!(e.bend_notice(), None);
 }
 
-/// BN-47: Angle, Spine and axis come back on the next use; Reset gives
-/// Angle 0 and Spine (0, 1 m, 0) and keeps the centre.
+/// BN-47 (Angle from TLM3-02): Spine and axis come back on the next use,
+/// the Angle starts at 0; Reset gives Spine (0, 1 m, 0) and keeps the centre.
 #[test]
 fn bn47_values_remembered_and_reset() {
     let mut e = strip_from(0.);
@@ -263,11 +263,13 @@ fn bn47_values_remembered_and_reset() {
     let bent = points(&e);
     e.dispatch(Command::Activate(Tool::Bend)).unwrap();
     let again = live(&e);
-    assert_eq!(again.angle, 60.);
+    // TLM3-02/06 (replaces BN-47's remembered Angle): the options come
+    // back, the Angle starts at 0, and picking bends nothing.
+    assert_eq!(again.angle, 0.);
     assert_eq!(again.spine, used.spine);
     assert_eq!(again.axis, 0);
     assert!(again.both_sides);
-    assert_ne!(points(&e), bent, "the remembered Angle shows at once");
+    assert_eq!(points(&e), bent, "picking applies nothing");
     e.dispatch(Command::Cancel).unwrap();
     assert_eq!(points(&e), bent);
     e.dispatch(Command::Activate(Tool::Bend)).unwrap();

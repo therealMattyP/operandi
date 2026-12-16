@@ -23,6 +23,7 @@
 //! icon can't drift from the shared look by editing its own copy.
 mod channels;
 mod frame_modes;
+mod picker;
 
 use glam::DVec3;
 use operandi_core::shader_tree::{
@@ -1497,10 +1498,12 @@ pub enum Sample {
     /// Pivot selection mode: a clay cube with a selected diamond (the
     /// pivot) and an ink line back to its centre.
     PivotMode,
+    /// Colour picker eyedropper: a glass dropper with a dark bulb.
+    Eyedropper,
 }
 
 impl Sample {
-    pub const ALL: [Sample; 603] = [
+    pub const ALL: [Sample; 604] = [
         Sample::Cube,
         Sample::SelectedFace,
         Sample::Sphere,
@@ -2104,6 +2107,7 @@ impl Sample {
         Sample::CageDeformer,
         Sample::CenterMode,
         Sample::PivotMode,
+        Sample::Eyedropper,
     ];
 
     /// File stem and icon slug.

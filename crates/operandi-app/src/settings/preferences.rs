@@ -1165,7 +1165,7 @@ fn color_row(ui: &mut egui::Ui, entry: &theme::ColorEntry) -> bool {
     let [r, g, b] = rgb.map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
     let color = Color32::from_rgb(r, g, b);
     if [r, g, b] != [before.r(), before.g(), before.b()]
-        || (edit && !overridden && id.follows_accent_by_default())
+        || (edit && !overridden && id.follows_another_by_default())
     {
         theme::set_override(id, Some(color));
         true

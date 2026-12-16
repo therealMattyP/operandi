@@ -153,6 +153,11 @@ pub struct ItemCommon {
     /// Native version 96 for bodies and solvers, 97 for constraints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<Box<crate::physics_items::PhysicsData>>,
+    /// An effector item's rest pose and Deformation Mode
+    /// (meshop_effector.rs, MFP-05). Kept here so every item kind's
+    /// constructor stays as it is. Native version 136.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effector: Option<Box<crate::meshops::meshop_effector::Effector>>,
 }
 
 fn is_default_extras(x: &crate::item_extras::ItemExtras) -> bool {

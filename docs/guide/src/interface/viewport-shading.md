@@ -56,10 +56,13 @@ the Advanced style with **Ghost** transparency and **Overlay** on.
 
 ## View through OCIO
 
-With **Color Space** set to **OCIO**, the view uses the OCIO configuration
-file named by the `OCIO` environment variable when Operandi starts. Without
-one, it uses the standard sRGB view: the usual sRGB curve, with anything
-brighter than white shown as white. That is the same picture as **sRGB**.
+With **Color Space** set to **OCIO**, the view uses the scene's OCIO
+configuration. A new scene takes it from **Default OCIO Config** in
+Preferences > Rendering (see [Color
+management](../panels/preferences.md#color-management)); the `OCIO`
+environment variable wins over both when it is set. The default,
+**Standard (sRGB)**, is the usual sRGB curve with anything brighter than
+white shown as white: the same picture as **sRGB**.
 
 The configuration's default display and view are used. The Operandi log
 names them the first time a view uses OCIO. If the configuration can't be

@@ -229,6 +229,18 @@ pub fn tile_code(t: Tiling) -> u32 {
     }
 }
 
+/// `OC_IMAGE_SPACE_*` for an image of Colorspace `space` read by a number
+/// effect (`data`) or a colour effect (RP-02, image_colorspace.rs).
+fn image_space_code(space: operandi_core::backdrop::ImageColorspace, data: bool) -> u32 {
+    use operandi_core::backdrop::ImageColorspace as C;
+    match space {
+        C::Default => u32::from(data),
+        C::Raw => 1,
+        C::Srgb => 2,
+        C::Linear => 3,
+    }
+}
+
 /// Image filtering codes for the C bridge (`OC_FILTER_*`).
 fn filter_code(f: operandi_core::shader_tree::Filtering) -> u32 {
     use operandi_core::shader_tree::Filtering;
@@ -251,8 +263,9 @@ pub struct RenderShader {
     pub images: Vec<String>,
     /// Per image: its filtering (`OC_FILTER_*`).
     pub image_filters: Vec<u32>,
-    /// Per image: 1 when it is read as plain numbers (a normal map), not
-    /// as colour.
+    /// Per image: how Cycles reads it (`OC_IMAGE_SPACE_*`): 0 colour by
+    /// its file type, 1 plain numbers (a normal map), 2 sRGB, 3 linear.
+    /// From the image's Colorspace (RP-02) and what reads it.
     pub image_raw: Vec<u32>,
     /// Per image: the node giving its lookup vector (an earlier op), or -1
     /// for the mesh UVs.
@@ -541,7 +554,24 @@ impl RenderShader {
         for (v, e) in &p.values {
             out.values[v.index()] = out.emit(e, !v.is_color(), scene, &mut seen);
         }
+        out.apply_image_colorspaces(scene);
         out
+    }
+
+    /// RP-02: each image read takes its scene image's Colorspace. `emit`
+    /// gave every read 0 (colour) or 1 (plain numbers) by what reads it;
+    /// a Colorspace other than Default replaces that. Images are matched
+    /// by file path, the first scene image with the path deciding.
+    fn apply_image_colorspaces(&mut self, scene: &Scene) {
+        for (path, code) in self.images.iter().zip(self.image_raw.iter_mut()) {
+            let space = scene
+                .images
+                .iter()
+                .find(|i| i.path == *path)
+                .map(|i| i.colorspace)
+                .unwrap_or_default();
+            *code = image_space_code(space, *code == 1);
+        }
     }
 
     /// The Node Material's graph with its drivers and coverage as ops. A
@@ -3961,7 +3991,8 @@ mod abi {
     /// direct clamp, light tree / threshold, filter glossy, path guiding).
     /// v37: OcSettings volume steps and tiling (RS-C44, C45, C54).
     /// v38: OcSettings.single_gpu (several graphics cards share a render).
-    pub const OC_ABI_VERSION: u32 = 38;
+    /// v39: OcSurface.image_raw takes OC_IMAGE_SPACE_* codes (RP-02).
+    pub const OC_ABI_VERSION: u32 = 39;
 
     /// One shared struct: its name, its size here and its size in the library.
     pub struct StructSize {
@@ -6741,6 +6772,7 @@ mod tests {
             path: "/tmp/grid.png".into(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -8447,6 +8479,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -8546,6 +8579,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 2,
             height: 2,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut settings = Settings::studio(32, 24, view());
@@ -8586,18 +8620,84 @@ mod tests {
     /// darkened by the sRGB curve.
     #[test]
     fn data_maps_are_read_without_the_colour_conversion() {
-        use operandi_core::shader_tree::{NewLayer, NodeKind, TextureEffect, TextureSource};
+        use operandi_core::backdrop::ImageColorspace;
+        use operandi_core::shader_tree::TextureEffect;
+        let raw = image_space_codes(&[
+            (
+                "colour.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Default,
+            ),
+            (
+                "rough.png",
+                TextureEffect::Roughness,
+                ImageColorspace::Default,
+            ),
+            (
+                "metal.png",
+                TextureEffect::Metallic,
+                ImageColorspace::Default,
+            ),
+            (
+                "height.png",
+                TextureEffect::Displacement,
+                ImageColorspace::Default,
+            ),
+        ]);
+        assert_eq!(raw("colour.png"), 0);
+        assert_eq!(raw("rough.png"), 1);
+        assert_eq!(raw("metal.png"), 1);
+        assert_eq!(raw("height.png"), 1);
+    }
+
+    /// RP-02: an image's Colorspace wins over what it is plugged into.
+    #[test]
+    fn an_image_colorspace_overrides_the_effect_rule() {
+        use operandi_core::backdrop::ImageColorspace;
+        use operandi_core::shader_tree::TextureEffect;
+        let raw = image_space_codes(&[
+            (
+                "colour-raw.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Raw,
+            ),
+            (
+                "colour-linear.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Linear,
+            ),
+            (
+                "rough-srgb.png",
+                TextureEffect::Roughness,
+                ImageColorspace::Srgb,
+            ),
+            (
+                "metal-linear.exr",
+                TextureEffect::Metallic,
+                ImageColorspace::Linear,
+            ),
+        ]);
+        assert_eq!(raw("colour-raw.png"), 1, "OC_IMAGE_SPACE_DATA");
+        assert_eq!(raw("colour-linear.png"), 3, "OC_IMAGE_SPACE_LINEAR");
+        assert_eq!(raw("rough-srgb.png"), 2, "OC_IMAGE_SPACE_SRGB");
+        assert_eq!(raw("metal-linear.exr"), 3);
+    }
+
+    /// One Image Map layer per `(file, effect, colorspace)` on a box's
+    /// material; gives a lookup of each file's `image_raw` code.
+    fn image_space_codes(
+        maps: &[(
+            &str,
+            operandi_core::shader_tree::TextureEffect,
+            operandi_core::backdrop::ImageColorspace,
+        )],
+    ) -> impl Fn(&str) -> u32 {
+        use operandi_core::shader_tree::{NewLayer, NodeKind, TextureSource};
         let mut scene = Scene::default();
         scene.new_mesh().unwrap();
         scene.active_mut().unwrap().mesh =
             Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
-        let effects = [
-            ("colour.png", TextureEffect::DiffuseColor),
-            ("rough.png", TextureEffect::Roughness),
-            ("metal.png", TextureEffect::Metallic),
-            ("height.png", TextureEffect::Displacement),
-        ];
-        for (k, (name, effect)) in effects.iter().enumerate() {
+        for (k, (name, effect, colorspace)) in maps.iter().enumerate() {
             let id = k as u64 + 1;
             scene.images.push(operandi_core::backdrop::SceneImage {
                 id,
@@ -8605,6 +8705,7 @@ mod tests {
                 path: format!("/maps/{name}"),
                 width: 2,
                 height: 2,
+                colorspace: *colorspace,
             });
             let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
             let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -8626,19 +8727,15 @@ mod tests {
             m.displacement_distance = 0.01;
         }
         let meshes = scene_meshes(&scene).unwrap();
-        let shader = meshes[0].shader.as_ref().unwrap();
-        let raw = |name: &str| {
+        let shader = meshes[0].shader.clone().unwrap();
+        move |name: &str| {
             let i = shader
                 .images
                 .iter()
                 .position(|p| p.ends_with(name))
                 .unwrap_or_else(|| panic!("{name} not in {:?}", shader.images));
             shader.image_raw[i]
-        };
-        assert_eq!(raw("colour.png"), 0);
-        assert_eq!(raw("rough.png"), 1);
-        assert_eq!(raw("metal.png"), 1);
-        assert_eq!(raw("height.png"), 1);
+        }
     }
 
     /// A unit box at the origin, its UVs (when `uvs`) laid flat from x
@@ -8847,6 +8944,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 16,
             height: 1,
+            colorspace: Default::default(),
         });
         let mut base = bumped.shader_tree.get(4).unwrap().clone();
         if let NodeKind::Material(m) = &mut base.kind {
@@ -8985,6 +9083,7 @@ mod tests {
             path: "/tmp/grid.png".into(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         // Two layers read the same picture with different filtering.
         for (filter, effect) in [

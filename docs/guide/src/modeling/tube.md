@@ -7,7 +7,10 @@
 
 ## How to use
 
-1. Make sure the mesh you want to add to is selected in the **Items list**.
+1. Select the mesh you want to add to in the **Items list**. With no
+   mesh selected, the shape goes into the mesh you selected last. If
+   there is none, a new **Mesh** item appears to hold it; drop the tool
+   without drawing and that empty mesh goes away again.
 2. Click **Tube** in the **Draw** section of the **Create** tool tab.
 3. Click in the **3D view** to add points on the **Work Plane**. The tube
    appears once there are two.

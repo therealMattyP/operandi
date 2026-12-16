@@ -98,6 +98,9 @@ pub struct UserDefaults {
     pub deselect_after_copy: bool,
     pub select_pasted: bool,
     pub deselect_before_paste: bool,
+    /// Preferences > Rendering > Default OCIO Config: the config new
+    /// scenes get (RP-01, ocio_config.rs).
+    pub ocio_config: crate::render::ocio_config::OcioConfig,
 }
 impl Default for UserDefaults {
     fn default() -> Self {
@@ -118,6 +121,7 @@ impl Default for UserDefaults {
             deselect_after_copy: false,
             select_pasted: true,
             deselect_before_paste: true,
+            ocio_config: Default::default(),
         }
     }
 }

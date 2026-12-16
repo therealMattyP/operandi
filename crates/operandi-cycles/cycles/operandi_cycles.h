@@ -59,7 +59,7 @@ extern "C" {
 /* v34 (viewport quality): OcSettings.texture_size_limit caps uploaded images. */
 /* v35 (Antialiasing Filter, RS-S05): OcSettings.pixel_filter and
  * filter_width at its end. Before, Cycles' own 1 px Box was used. */
-#define OC_ABI_VERSION 38
+#define OC_ABI_VERSION 39
 
 /* v36 (Cycles-only Render item rows, RS-C list): OcSettings
  * max_volume_bounces through guiding_training_samples. */
@@ -68,6 +68,8 @@ extern "C" {
 /* v38 (several graphics cards): OcSettings.single_gpu at its end. 0 (as
  * zeroed settings leave it) renders on every allowed card of the best
  * card's kind together. */
+/* v39 (image Colorspace, RP-02): OcSurface.image_raw takes the
+ * OC_IMAGE_SPACE_* codes; 0 and 1 read as before. */
 /* OcSettings.use_gpu: which device renders. */
 enum {
   /* The processor. */
@@ -181,6 +183,18 @@ enum {
   OC_FILTER_NEAREST = 0,
   OC_FILTER_BILINEAR = 1,
   OC_FILTER_BICUBIC = 2,
+};
+
+/* How a picture is read (OcSurface.image_raw, RP-02). */
+enum {
+  /* Colour, by file type: EXR/HDR/PFM linear, anything else sRGB. */
+  OC_IMAGE_SPACE_COLOUR = 0,
+  /* Plain numbers, no colour conversion (data maps). */
+  OC_IMAGE_SPACE_DATA = 1,
+  /* sRGB-encoded colour, whatever the file type. */
+  OC_IMAGE_SPACE_SRGB = 2,
+  /* Linear colour, whatever the file type. */
+  OC_IMAGE_SPACE_LINEAR = 3,
 };
 typedef struct OcExpr {
   uint32_t op;
@@ -305,7 +319,7 @@ typedef struct OcSurface {
   uint32_t cast_shadows;
   uint32_t shadow_catcher;
   const uint32_t *image_filters; /* OC_FILTER_* per image; NULL = bilinear */
-  /* Per image: 1 = plain numbers (a normal map), 0 = colour. NULL = colour. */
+  /* Per image: OC_IMAGE_SPACE_*. NULL = colour by file type. */
   const uint32_t *image_raw;
   /* Surface relief (G-07). Each is a node index, or -1 for none.
    * bump: the height in scene units, fed to one Bump node (Distance 1,

@@ -1096,6 +1096,7 @@ mod tests {
             path: "Gold_Color.jpg".into(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         }];
         let gold = dir.join("Metal/Gold/Gold.oppreset");
         let plain = dir.join("Plain.oppreset");

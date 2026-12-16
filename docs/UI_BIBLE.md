@@ -256,7 +256,11 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   three at once: Shift = brightness, Ctrl = hue, Alt = saturation. A click
   anywhere on the swatch (no drag) opens the colour picker popover, which
   is non-modal and closes when the pointer leaves it. [ref] Details: CN
-  spec. Double-clicking the numbers to type a value is an Operandi
+  spec. Amended (the maintainer, 2026-12-16, #1513): on macOS and
+  Windows the click opens the system colour picker by default
+  (Preferences > Defaults > Use OS Color Picker); Operandi's popover
+  opens on Linux, for a colour above 1 (HDR), and with the preference
+  off. Double-clicking the numbers to type a value is an Operandi
   addition (an exception to UIC-51).
 - **UIC-59** One preference sets colour units everywhere colours are shown
   or typed: 0–1 decimals (default), percent, 0–255 integers, or hex. [ref]
@@ -303,6 +307,13 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   default, but remappable like any other key, and plain Space can be bound
   to any action (for example Space for Select Next Mode and Shift+Space
   for Items). Whatever key opens it closes it. (the maintainer, 2026-11-30.)
+  **C** (Channel Haul) opens the same popover as the **Channel Haul
+  panel**: one row per channel being hauled (name, value you can drag or
+  type, a yellow dot on a value changed since the panel opened that puts
+  it back when clicked). It opens centred just above the bottom of the 3D
+  view, or where it was last left until you quit, and closes when Channel
+  Haul is dropped; a Space-opened popover stays open. The status line
+  reads "Channel Haul [Snap: ON/OFF]". [OP] (the maintainer, 2026-12-16.)
 
 ## 7. Viewports, windows, drag and drop
 
@@ -381,6 +392,10 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   The Properties panel's keyable number rows have the same cell at the
   row's left edge; there it gives the row's channels to Channel Haul, as
   the Channels panel's Haul column does. [OP] (Jason 2026-12-13.)
+  The cell shows only on picked rows (click a row's name; Shift for a
+  range, Ctrl to toggle) or on rows that already drive a value, so picking
+  a row is what offers it to Channel Haul. Mesh Stack op rows are channels
+  too and get the same light and cell. [OP] (the maintainer, 2026-12-16.)
 - **UIC-77** Tools start live or wait for a click. **A tool that only
   uses your selection starts live:** picking it shows its handles straight
   away (Move, the bevels, Extrude, Smooth Shift, Thicken, Inset). **A tool

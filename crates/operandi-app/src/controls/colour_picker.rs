@@ -3,15 +3,23 @@
 //! closes when the pointer rolls off it or on Esc, and edits whichever
 //! field opened it.
 //!
-//! Left: the picker area (hue/saturation wheel, or a square of two
-//! components) with a strip for the third below. Right: the colour model,
-//! axis and Stops, the five numeric forms of the colour, and the current
-//! colour swatch (with a swap arrow where the context has two colours).
-//! The Options tab holds the Color Unit System (the same preference as
-//! Preferences > Input), the wheel type and the dynamic strip.
+//! Layout (backup picker redesign, mockup approved by the maintainer
+//! 2026-12-16; on Mac and Windows the system picker is the default, UIC-58):
+//! left, a big picker area (hue/saturation wheel, or a square of two
+//! components) with a tall strip beside it for the third. Right: the Old
+//! and New swatches with the eyedropper, the colour model tabs (HSV, RGB,
+//! Kelvin), one row of numbers for that model, Hex, Stops for HDR fields
+//! and a System Picker button. The Options tab holds the Color Unit System
+//! (the same preference as Preferences > Input), Hue as Wheel, the square's
+//! axis, the wheel type and the dynamic strip.
 //!
-//! Harmony rules and presets (B6) are scaffolded only: listed, greyed.
+//! Harmony rules (B6) are scaffolded only: listed, greyed. Colour presets
+//! (#1513) are a strip along the bottom (colour_presets.rs); the New swatch
+//! drags onto it (CS-15) and opens the system colour dialog on a click
+//! (os_color.rs, CS-01). The eyedropper is colour_eyedropper.rs.
 use crate::colour_field::{Options, fill_color, next_gesture};
+use crate::controls::colour_eyedropper;
+use crate::controls::colour_presets::{self, ColourDrag};
 use crate::unavailable::Gate;
 use crate::value_display;
 use crate::value_display::ColorUnits;
@@ -24,8 +32,20 @@ use operandi_core::colour_math::{
 };
 use std::cell::RefCell;
 
-const AREA: f32 = 168.;
-const STRIP: f32 = 14.;
+/// The picker area's side (points): bigger than the first picker's 168
+/// so a small drag moves less (approved mockup).
+const AREA: f32 = 200.;
+/// The strip's width beside the area.
+const STRIP: f32 = 16.;
+/// The right column's width: swatches, model tabs and numbers.
+const RIGHT_COLUMN: f32 = 210.;
+/// The Old and New swatches' size, side by side.
+const SWATCH: egui::Vec2 = vec2(48., 28.);
+/// Room the tabs row and margins take above and below the picker area.
+const CHROME: f32 = 50.;
+/// Room the colour preset strip takes below the picker (CS-10), for
+/// placing the popover above its field when there's no room below.
+const PRESET_STRIP: f32 = 70.;
 /// How far the pointer may stray outside the popover and its field before
 /// it rolls off.
 const ROLL_OFF_MARGIN: f32 = 18.;
@@ -147,6 +167,18 @@ struct Open {
     /// Hue kept through greys and black.
     hue: f64,
     hex: Option<String>,
+    /// The colour when the picker opened (the Old swatch).
+    original: Option<[f64; 3]>,
+}
+
+/// What the swatch row needs from `show_pair`, and what it reports back.
+struct Swatches<'a> {
+    owner: Id,
+    /// The context's second colour (foreground/background), for the swap.
+    other: Option<&'a mut [f64; 3]>,
+    swapped: bool,
+    /// The system dialog took over (CS-01).
+    dialog_open: bool,
 }
 
 thread_local! {
@@ -181,6 +213,9 @@ pub(crate) fn saturation_strip_for_test() {
 }
 
 pub fn open(owner: Id, _anchor: Rect) {
+    // Presets saved elsewhere (another window, by hand) show up.
+    colour_presets::refresh();
+    colour_eyedropper::cancel();
     OPEN.with(|o| {
         *o.borrow_mut() = Some(Open {
             owner,
@@ -190,10 +225,12 @@ pub fn open(owner: Id, _anchor: Rect) {
             kelvin: None,
             hue: 0.,
             hex: None,
+            original: None,
         })
     });
 }
 pub fn close() {
+    colour_eyedropper::cancel();
     OPEN.with(|o| *o.borrow_mut() = None);
 }
 /// Whether a picker is open (Viewport Properties doesn't roll off while
@@ -230,10 +267,23 @@ pub fn show_pair(
     ENCODED.with(|e| e.set(options.encoded));
     let mut opts = options_now();
     let before = *rgb;
-    let mut swapped = false;
+    open.original.get_or_insert(*rgb);
+    // The eyedropper's layer covers the window while it's armed; the
+    // picker stays open meanwhile, and Esc cancels only the eyedropper.
+    let dropping = colour_eyedropper::active();
+    if let Some(colour) = colour_eyedropper::frame(ctx) {
+        *rgb = colour_eyedropper::screen_to_value(colour, options.encoded);
+    }
+    drag_preview(ctx);
+    let mut swatches = Swatches {
+        owner,
+        other,
+        swapped: false,
+        dialog_open: false,
+    };
     // Below the field, or above when there's no room.
     let screen = ctx.content_rect();
-    let height = AREA + STRIP + 120.;
+    let height = AREA + CHROME + PRESET_STRIP;
     let pos = if field.bottom() + height < screen.bottom() {
         field.left_bottom() + vec2(0., 2.)
     } else {
@@ -249,31 +299,16 @@ pub fn show_pair(
                     ui.selectable_value(&mut open.tab, Tab::Options, "Options");
                 });
                 match open.tab {
-                    Tab::Picker => picker_tab(ui, &mut open, &mut opts, rgb, options.hdr),
+                    Tab::Picker => {
+                        picker_tab(ui, &mut open, &mut opts, rgb, options.hdr, &mut swatches);
+                    }
                     Tab::Options => options_tab(ui, &mut opts),
                 }
-                ui.horizontal(|ui| {
-                    // Bottom right: the current colour, with a swap arrow
-                    // where the context has two colours.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(44., 22.), Sense::hover());
-                        ui.painter().rect_filled(r, 2., fill(*rgb));
-                        ui.painter().rect_stroke(
-                            r,
-                            2.,
-                            Stroke::new(1_f32, crate::theme::border()),
-                            egui::StrokeKind::Inside,
-                        );
-                        if let Some(other) = other {
-                            if ui.small_button("⇄").on_hover_text("Swap colors").clicked() {
-                                std::mem::swap(rgb, other);
-                                swapped = true;
-                            }
-                            let (r, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
-                            ui.painter().rect_filled(r, 2., fill(*other));
-                        }
-                    });
-                });
+                // CS-10: the colour preset strip along the bottom.
+                ui.separator();
+                if let Some(loaded) = colour_presets::strip(ui, fill, *rgb) {
+                    *rgb = loaded;
+                }
             });
         });
     let rect = area.response.rect;
@@ -292,19 +327,157 @@ pub fn show_pair(
             || field.expand(ROLL_OFF_MARGIN).contains(p)
             || Rect::from_two_pos(field.center(), rect.center()).contains(p)
     };
-    let rolled_off = pointer.is_some_and(|p| !inside(p)) && !down;
+    let rolled_off = pointer.is_some_and(|p| !inside(p)) && !down && !dropping;
     if !down {
         // The press (if any) ended: the next change is a new step.
         open.gesture.take();
     }
-    let changed = *rgb != before || swapped;
+    let changed = *rgb != before || swatches.swapped;
     let gesture = changed.then(|| *open.gesture.get_or_insert_with(next_gesture));
-    if rolled_off || escape {
+    // The system dialog took over (CS-01): the picker steps aside, and
+    // the field follows the panel.
+    if rolled_off || (escape && !dropping) || swatches.dialog_open {
         close();
     } else {
         OPEN.with(|o| *o.borrow_mut() = Some(open));
     }
     gesture
+}
+
+/// A small swatch under the pointer while the New swatch is dragged
+/// (CS-15), so the drag shows what it carries.
+fn drag_preview(ctx: &Context) {
+    let Some(drag) = egui::DragAndDrop::payload::<ColourDrag>(ctx) else {
+        return;
+    };
+    let Some(p) = ctx.pointer_hover_pos() else {
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        Id::new("colour-drag-preview"),
+    ));
+    let rect = Rect::from_center_size(p + vec2(14., 14.), vec2(18., 18.));
+    painter.rect_filled(rect, 2., fill(drag.0));
+    painter.rect_stroke(
+        rect,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// The eyedropper button's size, points: square, as tall as a small button.
+const EYEDROPPER_BUTTON: f32 = 20.;
+/// Space between the button's edge and its icon, points.
+const EYEDROPPER_INSET: f32 = 2.;
+
+/// The eyedropper's icon button (the icon studio's `eyedropper`), lit on
+/// hover, greyed with the picker.
+fn eyedropper_button(ui: &mut Ui) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(EYEDROPPER_BUTTON), Sense::click());
+    let response = response.on_hover_text(
+        "Eyedropper: click anywhere in the window to take its color. \
+         Esc or right-click cancels.",
+    );
+    if response.hovered() && ui.is_enabled() {
+        ui.painter()
+            .rect_filled(rect, 3., ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let art = rect.shrink(EYEDROPPER_INSET);
+    if ui.is_enabled() {
+        crate::icons::paint(ui, art, crate::icons::Icon::Eyedropper);
+    } else {
+        crate::icons::paint_faded(ui, art, crate::icons::Icon::Eyedropper);
+    }
+    response
+}
+
+/// The Old and New swatches, the eyedropper and (with two colours) the
+/// swap arrow.
+fn swatch_row(ui: &mut Ui, open: &Open, rgb: &mut [f64; 3], s: &mut Swatches) {
+    let original = open.original.unwrap_or(*rgb);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.;
+        let (r, old) = ui.allocate_exact_size(SWATCH, Sense::click());
+        ui.painter().rect_filled(r, 2., fill(original));
+        if old
+            .on_hover_text("Old: the color when the picker opened. Click to go back to it.")
+            .clicked()
+        {
+            *rgb = original;
+        }
+        if let Some(picked) = new_swatch(ui, s.owner, *rgb, &mut s.dialog_open) {
+            *rgb = picked;
+        }
+        ui.add_space(8.);
+        if eyedropper_button(ui).clicked() {
+            colour_eyedropper::start(ui.ctx());
+        }
+        if let Some(other) = s.other.as_deref_mut() {
+            ui.add_space(4.);
+            if ui.small_button("⇄").on_hover_text("Swap colors").clicked() {
+                std::mem::swap(rgb, other);
+                s.swapped = true;
+            }
+            let (r, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
+            ui.painter().rect_filled(r, 2., fill(*other));
+        }
+    });
+}
+
+/// The New swatch: the colour being picked. CS-01: a left click opens the
+/// system colour dialog (`dialog_open` is set when the picker should step
+/// aside for it); CS-14: right-click saves it as a preset; CS-15: drag it
+/// onto the preset strip. Returns a colour the (modal) dialog picked.
+fn new_swatch(ui: &mut Ui, owner: Id, rgb: [f64; 3], dialog_open: &mut bool) -> Option<[f64; 3]> {
+    use crate::os_color::system_dialog_available;
+    let (r, response) = ui.allocate_exact_size(SWATCH, Sense::click_and_drag());
+    ui.painter().rect_filled(r, 2., fill(rgb));
+    ui.painter().rect_stroke(
+        r,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    let tip = if system_dialog_available() {
+        "New: the color you're picking. Click to open the system color dialog, \
+         drag it onto the presets to save it, right-click to save it as a preset."
+    } else {
+        "New: the color you're picking. Drag it onto the presets to save it, \
+         or right-click to save it as a preset."
+    };
+    let response = response.on_hover_text(tip);
+    if response.drag_started() {
+        egui::DragAndDrop::set_payload(ui.ctx(), ColourDrag(rgb));
+    }
+    let picked = if response.clicked() {
+        system_dialog(owner, rgb, dialog_open)
+    } else {
+        None
+    };
+    response.context_menu(|ui| {
+        if ui.button("Save as Preset").clicked() {
+            colour_presets::save_current(rgb);
+            ui.close();
+        }
+    });
+    picked
+}
+
+/// Open the system colour dialog (CS-01). Returns a colour the (modal)
+/// dialog picked; sets `dialog_open` when the panel follows instead.
+fn system_dialog(owner: Id, rgb: [f64; 3], dialog_open: &mut bool) -> Option<[f64; 3]> {
+    use crate::os_color::{SystemDialog, open_dialog_for};
+    match open_dialog_for(owner, rgb) {
+        SystemDialog::Following => {
+            *dialog_open = true;
+            None
+        }
+        SystemDialog::Picked(c) => Some(c),
+        SystemDialog::Cancelled | SystemDialog::Unavailable => None,
+    }
 }
 
 fn fill(rgb: [f64; 3]) -> Color32 {
@@ -321,70 +494,77 @@ fn picker_tab(
     opts: &mut PickerOptions,
     rgb: &mut [f64; 3],
     hdr: bool,
+    swatches: &mut Swatches,
 ) {
     let top = if hdr { f64::INFINITY } else { 1. };
-    let mult = stops_multiplier(opts.stops);
+    // Stops only widen the range of HDR fields; a field capped at 1 picks
+    // across its whole range.
+    let view = PickerOptions {
+        stops: if hdr { opts.stops } else { 1. },
+        ..*opts
+    };
+    let mult = stops_multiplier(view.stops);
     let hsv = rgb_to_hsv(*rgb);
     if hsv.s > 1e-6 && hsv.v > 1e-9 {
         open.hue = hsv.h;
     }
     let hsv = Hsv { h: open.hue, ..hsv };
     ui.horizontal_top(|ui| {
+        area_control(ui, open, &view, rgb, hsv, mult, top);
+        strip_control(ui, open, &view, rgb, hsv, mult, top);
+        ui.add_space(6.);
         ui.vertical(|ui| {
-            area_control(ui, open, opts, rgb, hsv, mult, top);
-            strip_control(ui, open, opts, rgb, hsv, mult, top);
-        });
-        ui.vertical(|ui| {
+            ui.set_width(RIGHT_COLUMN);
             ui.spacing_mut().interact_size.x = 52.;
-            egui::Grid::new("picker-settings")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label("Color Model");
-                    egui::ComboBox::from_id_salt("picker-model")
-                        .selected_text(opts.model.label())
-                        .show_ui(ui, |ui| {
-                            for m in Model::ALL {
-                                ui.selectable_value(&mut opts.model, m, m.label());
-                            }
-                        });
-                    ui.end_row();
-                    if opts.model == Model::Hsv {
-                        ui.label("Hue as Wheel");
-                        ui.checkbox(&mut opts.hue_as_wheel, "");
-                        ui.end_row();
-                    }
-                    if opts.model != Model::Kelvin
-                        && !(opts.model == Model::Hsv && opts.hue_as_wheel)
-                    {
-                        ui.label("Axis");
-                        let names = axis_names(opts.model);
-                        egui::ComboBox::from_id_salt("picker-axis")
-                            .selected_text(names[opts.axis.0.min(2)])
-                            .show_ui(ui, |ui| {
-                                for (i, n) in names.iter().enumerate() {
-                                    ui.selectable_value(&mut opts.axis, Axis(i), *n);
-                                }
-                            });
-                        ui.end_row();
-                    }
-                    ui.label("Stops").on_hover_text(
-                        "Brightness multiplier for picking (stops²): 1.4 ≈ 2×, 2 = 4×. \
-                     Doesn't rescale the color.",
-                    );
-                    ui.add(
-                        crate::numeric_tab::DragValue::new(&mut opts.stops)
-                            .range(0.1..=8.)
-                            .speed(0.01)
-                            .max_decimals(2),
-                    );
-                    ui.end_row();
-                });
-            ui.separator();
-            numeric_fields(ui, open, rgb, top);
+            swatch_row(ui, open, rgb, swatches);
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                for m in Model::ALL {
+                    ui.selectable_value(&mut opts.model, m, m.label());
+                }
+            });
+            numeric_fields(ui, open, opts.model, rgb, top);
+            if hdr {
+                stops_row(ui, opts);
+            }
+            if crate::os_color::system_dialog_available()
+                && ui
+                    .button("System Picker…")
+                    .on_hover_text("Open the system color dialog")
+                    .clicked()
+                && let Some(c) = system_dialog(swatches.owner, *rgb, &mut swatches.dialog_open)
+            {
+                *rgb = c;
+            }
         });
     });
     if opts.model != Model::Kelvin {
         open.kelvin = None;
+    }
+}
+
+/// B4: the brightness multiplier for picking HDR colours.
+fn stops_row(ui: &mut Ui, opts: &mut PickerOptions) {
+    ui.horizontal(|ui| {
+        ui.label("Stops (HDR)").on_hover_text(
+            "Brightness multiplier for picking (stops²): 1.4 ≈ 2×, 2 = 4×. \
+             Doesn't rescale the color.",
+        );
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut opts.stops)
+                .range(0.1..=8.)
+                .speed(0.01)
+                .max_decimals(2),
+        );
+    });
+}
+
+/// Whether the picker area is a square (so the Axis setting applies).
+fn square_shown(opts: &PickerOptions) -> bool {
+    match opts.model {
+        Model::Kelvin => false,
+        Model::Hsv => !opts.hue_as_wheel,
+        Model::Rgb => true,
     }
 }
 
@@ -600,7 +780,7 @@ fn area_position(
 }
 
 /// The strip: value (wheel), the axis component (square), or temperature
-/// (Kelvin). `t` runs 0–1 left to right.
+/// (Kelvin). `t` runs 0–1 bottom to top.
 fn strip_colour(
     opts: &PickerOptions,
     rgb: [f64; 3],
@@ -677,7 +857,7 @@ fn strip_control(
     mult: f64,
     top: f64,
 ) {
-    let (rect, response) = ui.allocate_exact_size(vec2(AREA, STRIP), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(STRIP, AREA), Sense::click_and_drag());
     #[cfg(test)]
     STRIP_RECT.with(|r| r.set(Some(rect)));
     let painter = ui.painter_at(rect.expand(4.));
@@ -689,9 +869,9 @@ fn strip_control(
             strip_colour(opts, *rgb, hsv, mult, t, opts.dynamic_strip),
             mult,
         );
-        let x = rect.left() + rect.width() * t as f32;
-        mesh.colored_vertex(pos2(x, rect.top()), col);
-        mesh.colored_vertex(pos2(x, rect.bottom()), col);
+        let y = rect.bottom() - rect.height() * t as f32;
+        mesh.colored_vertex(pos2(rect.left(), y), col);
+        mesh.colored_vertex(pos2(rect.right(), y), col);
     }
     for i in 0..N as u32 {
         let k = i * 2;
@@ -700,19 +880,14 @@ fn strip_control(
     }
     painter.add(Shape::mesh(mesh));
     let t = strip_position(opts, open, *rgb, hsv, mult) as f32;
-    let x = rect.left() + rect.width() * t;
-    painter.line_segment(
-        [pos2(x, rect.top() - 2.), pos2(x, rect.bottom() + 2.)],
-        Stroke::new(2_f32, Color32::WHITE),
-    );
-    painter.line_segment(
-        [pos2(x, rect.top() - 2.), pos2(x, rect.bottom() + 2.)],
-        Stroke::new(1_f32, Color32::BLACK),
-    );
+    let y = rect.bottom() - rect.height() * t;
+    let marker = [pos2(rect.left() - 2., y), pos2(rect.right() + 2., y)];
+    painter.line_segment(marker, Stroke::new(2_f32, Color32::WHITE));
+    painter.line_segment(marker, Stroke::new(1_f32, Color32::BLACK));
     if let Some(p) = response.interact_pointer_pos()
         && (response.dragged() || response.clicked() || response.is_pointer_button_down_on())
     {
-        let t = f64::from((p.x - rect.left()) / rect.width()).clamp(0., 1.);
+        let t = f64::from((rect.bottom() - p.y) / rect.height()).clamp(0., 1.);
         if opts.model == Model::Kelvin {
             open.kelvin = Some(KELVIN_MIN + t * (KELVIN_MAX - KELVIN_MIN));
         }
@@ -753,90 +928,19 @@ fn component(ui: &mut Ui, value: &mut f64, max: f64) -> bool {
     }
 }
 
-/// B5: the colour in five forms, all editable and live.
-fn numeric_fields(ui: &mut Ui, open: &mut Open, rgb: &mut [f64; 3], top: f64) {
+/// B5: the colour as numbers, all editable and live: one row for the
+/// chosen model (the redesign dropped the other models' rows), then Hex.
+fn numeric_fields(ui: &mut Ui, open: &mut Open, model: Model, rgb: &mut [f64; 3], top: f64) {
     egui::Grid::new("picker-numbers")
         .num_columns(2)
         .show(ui, |ui| {
-            ui.label("RGB (HDR)");
-            ui.horizontal(|ui| {
-                for c in rgb.iter_mut() {
-                    component(ui, c, top);
-                }
-            });
-            ui.end_row();
-            ui.label("RGB");
-            ui.horizontal(|ui| {
-                for c in rgb.iter_mut() {
-                    let mut clipped = c.min(1.);
-                    if component(ui, &mut clipped, 1.) {
-                        *c = clipped;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label("Kelvin");
-            let mut k = open.kelvin.unwrap_or_else(|| cm::rgb_to_kelvin(*rgb));
-            if ui
-                .add(
-                    crate::numeric_tab::DragValue::new(&mut k)
-                        .range(KELVIN_MIN..=KELVIN_MAX)
-                        .speed(10.)
-                        .max_decimals(0)
-                        .suffix(" K"),
-                )
-                .changed()
-            {
-                open.kelvin = Some(k);
-                let v = rgb_to_hsv(*rgb).v.min(1.);
-                let v = if v > 0. { v } else { 1. };
-                *rgb = kelvin_to_rgb(k).map(|c| c * v);
+            match model {
+                Model::Hsv => hsv_row(ui, open, rgb, top),
+                Model::Rgb => rgb_row(ui, rgb, top),
+                Model::Kelvin => kelvin_row(ui, open, rgb),
             }
             ui.end_row();
-            ui.label("HSV");
-            ui.horizontal(|ui| {
-                let mut hsv = rgb_to_hsv(*rgb);
-                if hsv.s <= 1e-6 || hsv.v <= 1e-9 {
-                    hsv.h = open.hue;
-                }
-                let mut v = hsv.v.min(1.);
-                let mut changed = ui
-                    .add(
-                        crate::numeric_tab::DragValue::new(&mut hsv.h)
-                            .range(0.0..=360.)
-                            .speed(1.)
-                            .max_decimals(1)
-                            .suffix("°"),
-                    )
-                    .changed();
-                changed |= ui
-                    .add(
-                        crate::numeric_tab::DragValue::new(&mut hsv.s)
-                            .range(0.0..=1.)
-                            .speed(0.005)
-                            .max_decimals(3),
-                    )
-                    .changed();
-                changed |= component(ui, &mut v, 1.);
-                if changed {
-                    open.hue = hsv.h;
-                    *rgb = hsv_to_rgb(Hsv { v, ..hsv });
-                }
-            });
-            ui.end_row();
-            ui.label("Hex RGB");
-            let display = value_display::display_space();
-            let text = open.hex.get_or_insert_with(|| cm::hex_rgb(*rgb, display));
-            let response = ui.add(egui::TextEdit::singleline(text).desired_width(80.));
-            crate::numeric_tab::register(ui, &response, Some(text.as_str()));
-            if response.lost_focus() {
-                if let Some(c) = cm::parse_hex_rgb(text, display) {
-                    *rgb = c;
-                }
-                open.hex = None;
-            } else if !response.has_focus() {
-                open.hex = None;
-            }
+            hex_row(ui, open, rgb);
             ui.end_row();
         });
     if !open
@@ -844,6 +948,84 @@ fn numeric_fields(ui: &mut Ui, open: &mut Open, rgb: &mut [f64; 3], top: f64) {
         .is_some_and(|k| (KELVIN_MIN..=KELVIN_MAX).contains(&k))
     {
         open.kelvin = None;
+    }
+}
+
+fn rgb_row(ui: &mut Ui, rgb: &mut [f64; 3], top: f64) {
+    ui.label("RGB");
+    ui.horizontal(|ui| {
+        for c in rgb.iter_mut() {
+            component(ui, c, top);
+        }
+    });
+}
+
+fn hsv_row(ui: &mut Ui, open: &mut Open, rgb: &mut [f64; 3], top: f64) {
+    ui.label("HSV");
+    ui.horizontal(|ui| {
+        let mut hsv = rgb_to_hsv(*rgb);
+        if hsv.s <= 1e-6 || hsv.v <= 1e-9 {
+            hsv.h = open.hue;
+        }
+        let mut v = hsv.v.min(top);
+        let mut changed = ui
+            .add(
+                crate::numeric_tab::DragValue::new(&mut hsv.h)
+                    .range(0.0..=360.)
+                    .speed(1.)
+                    .max_decimals(1)
+                    .suffix("°"),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                crate::numeric_tab::DragValue::new(&mut hsv.s)
+                    .range(0.0..=1.)
+                    .speed(0.005)
+                    .max_decimals(3),
+            )
+            .changed();
+        changed |= component(ui, &mut v, top);
+        if changed {
+            open.hue = hsv.h;
+            *rgb = hsv_to_rgb(Hsv { v, ..hsv });
+        }
+    });
+}
+
+fn kelvin_row(ui: &mut Ui, open: &mut Open, rgb: &mut [f64; 3]) {
+    ui.label("Kelvin");
+    let mut k = open.kelvin.unwrap_or_else(|| cm::rgb_to_kelvin(*rgb));
+    if ui
+        .add(
+            crate::numeric_tab::DragValue::new(&mut k)
+                .range(KELVIN_MIN..=KELVIN_MAX)
+                .speed(10.)
+                .max_decimals(0)
+                .suffix(" K"),
+        )
+        .changed()
+    {
+        open.kelvin = Some(k);
+        let v = rgb_to_hsv(*rgb).v;
+        let v = if v > 0. { v } else { 1. };
+        *rgb = kelvin_to_rgb(k).map(|c| c * v);
+    }
+}
+
+fn hex_row(ui: &mut Ui, open: &mut Open, rgb: &mut [f64; 3]) {
+    ui.label("Hex");
+    let display = value_display::display_space();
+    let text = open.hex.get_or_insert_with(|| cm::hex_rgb(*rgb, display));
+    let response = ui.add(egui::TextEdit::singleline(text).desired_width(80.));
+    crate::numeric_tab::register(ui, &response, Some(text.as_str()));
+    if response.lost_focus() {
+        if let Some(c) = cm::parse_hex_rgb(text, display) {
+            *rgb = c;
+        }
+        open.hex = None;
+    } else if !response.has_focus() {
+        open.hex = None;
     }
 }
 
@@ -863,6 +1045,27 @@ fn options_tab(ui: &mut Ui, opts: &mut PickerOptions) {
             if units != value_display::color_units() {
                 value_display::pick_color_units(units);
             }
+            ui.end_row();
+            ui.label("Hue as Wheel").on_hover_text(
+                "HSV model: hue and saturation on a wheel. Off shows a square of \
+                 two components",
+            );
+            ui.checkbox(&mut opts.hue_as_wheel, "");
+            ui.end_row();
+            ui.label("Square Axis")
+                .on_hover_text("Which component the strip changes when the picker shows a square");
+            let reason = (!square_shown(opts))
+                .then_some("Only for the square: RGB, or HSV with Hue as Wheel off");
+            ui.gated_ui(reason, |ui| {
+                let names = axis_names(opts.model);
+                egui::ComboBox::from_id_salt("picker-axis")
+                    .selected_text(names[opts.axis.0.min(2)])
+                    .show_ui(ui, |ui| {
+                        for (i, n) in names.iter().enumerate() {
+                            ui.selectable_value(&mut opts.axis, Axis(i), *n);
+                        }
+                    });
+            });
             ui.end_row();
             ui.label("Wheel");
             ui.horizontal(|ui| {
@@ -884,12 +1087,6 @@ fn options_tab(ui: &mut Ui, opts: &mut PickerOptions) {
                         }
                     });
             });
-            ui.end_row();
-            ui.label("Presets");
-            ui.gated(
-                Some("Color presets come later"),
-                egui::Button::new("Save Current Color"),
-            );
             ui.end_row();
         });
     let _ = KELVIN_DEFAULT;
@@ -922,6 +1119,84 @@ mod tests {
         let warm = strip_pick(&opts, [1.; 3], 0., 0.);
         let cool = strip_pick(&opts, [1.; 3], 0., 1.);
         assert!(warm[0] > warm[2] && cool[2] > cool[0]);
+    }
+
+    /// The redesign stands the strip beside the area: dragging it upwards
+    /// raises its component (here saturation).
+    #[test]
+    fn the_strip_stands_upright_and_drags_upwards() {
+        use eframe::egui::{Event, PointerButton, RawInput};
+        let ctx = Context::default();
+        let owner = Id::new("strip-field");
+        open(owner, Rect::from_min_size(pos2(10., 10.), vec2(200., 20.)));
+        saturation_strip_for_test();
+        let mut rgb = [0.5, 0.4, 0.3];
+        let run = |events: Vec<Event>, rgb: &mut [f64; 3]| {
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let field = ui.allocate_exact_size(vec2(200., 20.), Sense::hover()).0;
+                    show_for(ui.ctx(), owner, field, rgb, Options::scene());
+                });
+            });
+        };
+        run(vec![], &mut rgb);
+        let strip = strip_rect_for_test().expect("strip drawn");
+        assert!(strip.height() > strip.width() * 4., "{strip:?}");
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let low = pos2(strip.center().x, strip.bottom() - strip.height() * 0.1);
+        let high = pos2(strip.center().x, strip.bottom() - strip.height() * 0.9);
+        run(vec![Event::PointerMoved(low)], &mut rgb);
+        run(vec![press(low, true)], &mut rgb);
+        let low_s = rgb_to_hsv(rgb).s;
+        run(vec![Event::PointerMoved(high)], &mut rgb);
+        run(vec![press(high, false)], &mut rgb);
+        let high_s = rgb_to_hsv(rgb).s;
+        assert!((low_s - 0.1).abs() < 0.03, "low {low_s}");
+        assert!((high_s - 0.9).abs() < 0.03, "high {high_s}");
+        close();
+        OPTIONS.with(|o| *o.borrow_mut() = PickerOptions::default());
+    }
+
+    #[test]
+    fn esc_while_the_eyedropper_waits_keeps_the_picker_open() {
+        use eframe::egui::{Event, Key, RawInput};
+        let ctx = Context::default();
+        let owner = Id::new("eyedrop-field");
+        open(owner, Rect::from_min_size(pos2(10., 10.), vec2(200., 20.)));
+        colour_eyedropper::start(&ctx);
+        let mut rgb = [0.2; 3];
+        let esc = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let input = RawInput {
+            events: vec![esc],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let field = ui.allocate_exact_size(vec2(200., 20.), Sense::hover()).0;
+                show_for(ui.ctx(), owner, field, &mut rgb, Options::scene());
+            });
+        });
+        assert!(is_open(), "Esc belongs to the eyedropper while it's armed");
+        close();
+        assert!(
+            !colour_eyedropper::active(),
+            "closing the picker disarms it"
+        );
     }
 
     #[test]

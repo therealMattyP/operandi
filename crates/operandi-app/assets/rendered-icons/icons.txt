@@ -172,6 +172,7 @@ export-glb ExportGlb
 export-gltf ExportGltf
 export-obj ExportObj
 export-usdz ExportUsdz
+eyedropper Eyedropper
 falloff Falloff
 fewer-joints FewerJoints
 first-frame FirstFrame

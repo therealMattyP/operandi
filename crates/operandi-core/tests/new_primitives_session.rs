@@ -66,10 +66,13 @@ fn cancel_leaves_the_scene_as_it_was() {
 }
 
 #[test]
-fn needs_a_mesh() {
+fn with_no_mesh_makes_one_and_takes_it_back_unused() {
+    // PNM-D1 (primitive_no_mesh.rs).
     let mut e = Editor::default();
-    let err = e.dispatch(Command::ArmShape(ShapeKind::Arc)).unwrap_err();
-    assert!(err.contains("New Mesh"), "{err}");
+    e.dispatch(Command::ArmShape(ShapeKind::Arc)).unwrap();
+    assert_eq!(e.scene.items.len(), 1);
+    e.dispatch(Command::Cancel).unwrap();
+    assert!(e.scene.items.is_empty());
     assert!(e.session.shape.is_none());
 }
 

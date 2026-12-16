@@ -84,6 +84,7 @@ fn pack_sizes_reads_scaled_maps_and_keeps_paths_relative() {
         path: "Wall_Color.png".into(),
         width: 1024,
         height: 1024,
+        colorspace: Default::default(),
     });
     let file = dir.join("Wall.oppreset");
     operandi_core::persistence::save_preset(&file, &p).unwrap();

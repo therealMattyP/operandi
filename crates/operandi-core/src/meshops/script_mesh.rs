@@ -6,10 +6,11 @@
 //! a script, the bridge and a typed line make the same edit.
 //!
 //! Writing points alone (same count, no polygons given) keeps the mesh's
-//! polygons, UVs, maps and selection. Writing polygons builds a new mesh:
-//! its UV maps, vertex maps and component selection go, since they number
-//! the old elements; polygons take the first old polygon's material (or
-//! Default).
+//! polygons, UVs, maps, selection and locked/hidden geometry. Writing
+//! polygons builds a new mesh: its UV maps, vertex maps, component
+//! selection and locked/hidden sets go, since they number the old
+//! elements (#1517: kept, they made the scene unsaveable); polygons take
+//! the first old polygon's material (or Default).
 //!
 //! A write can also carry per-polygon data ([`POLYGON_DATA`]), in the
 //! shapes a Python Mesh Op hands back (`meshop_python_data.rs`):
@@ -196,6 +197,10 @@ impl Editor {
         self.anim_step("Set Mesh Data", move |e| {
             let i = e.scene.item_mut(id).expect("checked");
             i.mesh = MeshSlot::from(mesh);
+            if topology {
+                // Lock and hide number the old elements (#1517).
+                i.elements = Default::default();
+            }
             if topology && e.scene.selection.item == Some(id) {
                 let s = &mut e.scene.selection;
                 s.vertices.clear();

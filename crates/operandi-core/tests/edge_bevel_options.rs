@@ -479,14 +479,14 @@ fn options_are_kept_between_uses_and_drop_undo_cancel_and_save_agree() {
     assert_eq!(e.scene, before);
     e.dispatch(Command::Redo).unwrap();
     assert_eq!(e.scene, after);
-    // Next use: options, Segments and width kept (TLM-01/02, #1424; it
-    // replaced EBC-Q10's width back to zero). Picking it changes nothing.
+    // Next use: options and Segments kept, width back to zero (TLM3-02).
+    // Picking it changes nothing.
     e.dispatch(Command::Undo).unwrap();
     e.dispatch(Command::Activate(Tool::EdgeChamfer)).unwrap();
     let again = e.session.live.as_ref().unwrap().params.clone();
     assert_eq!(again.edge_bevel, p.edge_bevel);
     assert_eq!(again.chamfer.segments, 3);
-    assert_eq!(again.chamfer.offset, 0.1);
+    assert_eq!(again.chamfer.offset, 0.);
     assert_eq!(e.scene, before);
     // Cancel leaves the scene as it was.
     let mut q = again.clone();

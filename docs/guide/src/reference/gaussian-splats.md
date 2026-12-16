@@ -52,7 +52,7 @@ The **Cleanup** settings only hide splats in the viewport; the file is untouched
 
 ### Deform
 
-Gaussian Splats bend with the same deformers as meshes. Select the item and add **Bend**, **Twist**, **Vortex**, **Lattice**, **Magnet**, a **Transform** or **Rotate Effector**, or any other deformer in the **Mesh Stack** panel; a deformer's **Falloffs** slot shapes it as on a mesh. Each splat moves with the deformer and also turns and stretches with it, so a stretched area gets longer splats instead of gaps, and the view-dependent colour turns with the splat. Other mesh operations (bevel, extrude ...) can't be added: splats have no polygons.
+Gaussian Splats bend with the same deformers as meshes. Select the item and add **Bend**, **Twist**, **Vortex**, **Lattice**, **Magnet**, a **Transform** or **Rotation Effector**, or any other deformer in the **Mesh Stack** panel; a deformer's **Falloffs** slot shapes it as on a mesh. Each splat moves with the deformer and also turns and stretches with it, so a stretched area gets longer splats instead of gaps, and the view-dependent colour turns with the splat. Other mesh operations (bevel, extrude ...) can't be added: splats have no polygons.
 
 For **Skin** (bones) or **Wrap**, use a proxy:
 

@@ -11,24 +11,32 @@
 //! `Twist Per Unit · h + Spiral Amount · d / Spiral Radius` (the spiral
 //! term times `exp(-|h| / Spiral Radius)` with Spiral Decay on), and its
 //! distance from the axis is scaled by `max(0, 1 + Taper Per Unit · h)`.
-//! Points behind the Center turn and taper the other way. The Center rows
-//! stand in for the deformer's base until deformers become items.
+//! Points behind the effector turn and taper the other way.
+//!
+//! Version 3: its effector item is the twist's base (DVM-02, MFP-05): the
+//! line runs through the effector's position along the Axis turned by the
+//! effector; the effector's scale changes nothing. Older steps open with an
+//! effector item at their Center ([`from_v2`]).
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::meshop_deformer_common::{FOLDER, axis_of, deform, strength};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
+use crate::meshops::meshop_effector::Placement;
 use crate::{Mesh, Result};
-use glam::{DQuat, DVec3};
+use glam::{DMat4, DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const TWIST_ID: &str = "deform.twist.item";
-/// Version 2: the DI-09 rows (version 1 had Angle and Length).
-pub const TWIST_VERSION: u32 = 2;
+/// Version 3: driven by an effector item (version 2 had Center rows,
+/// version 1 Angle and Length).
+pub const TWIST_VERSION: u32 = 3;
+/// The version whose values [`from_vortex`] makes.
+pub const TWIST_CENTER_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", from = "TwistSaved")]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct TwistOp {
-    /// 0 X, 1 Y, 2 Z.
+    /// 0 X, 1 Y, 2 Z, in the effector's space.
     pub axis: u32,
     /// Radians per metre along the axis.
     pub twist_per_unit: f64,
@@ -38,12 +46,43 @@ pub struct TwistOp {
     pub spiral_amount: f64,
     pub spiral_radius: f64,
     pub spiral_decay: bool,
-    pub center_x: f64,
-    pub center_y: f64,
-    pub center_z: f64,
     pub strength: f64,
 }
 impl Default for TwistOp {
+    fn default() -> Self {
+        let v = TwistV2::default();
+        Self {
+            axis: v.axis,
+            twist_per_unit: v.twist_per_unit,
+            taper_per_unit: v.taper_per_unit,
+            spiral_amount: v.spiral_amount,
+            spiral_radius: v.spiral_radius,
+            spiral_decay: v.spiral_decay,
+            strength: v.strength,
+        }
+    }
+}
+
+/// Version 1 and 2 values, before the effector item: with a Center.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "TwistSaved")]
+struct TwistV2 {
+    /// 0 X, 1 Y, 2 Z.
+    axis: u32,
+    /// Radians per metre along the axis.
+    twist_per_unit: f64,
+    /// Fraction of the radius per metre along the axis.
+    taper_per_unit: f64,
+    /// Radians at Spiral Radius from the axis.
+    spiral_amount: f64,
+    spiral_radius: f64,
+    spiral_decay: bool,
+    center_x: f64,
+    center_y: f64,
+    center_z: f64,
+    strength: f64,
+}
+impl Default for TwistV2 {
     fn default() -> Self {
         Self {
             axis: 1,
@@ -94,7 +133,7 @@ struct TwistV1 {
     length: f64,
     strength: f64,
 }
-impl From<TwistSaved> for TwistOp {
+impl From<TwistSaved> for TwistV2 {
     fn from(saved: TwistSaved) -> Self {
         match saved {
             TwistSaved::Now(n) => Self {
@@ -137,7 +176,7 @@ const MIN_LENGTH: f64 = 1e-9;
 /// points further out more, so the look changes.
 pub(crate) fn from_vortex(values: &serde_json::Value) -> serde_json::Value {
     let num = |k: &str, d: f64| values.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
-    let twist = TwistOp {
+    let twist = TwistV2 {
         axis: num("axis", 1.) as u32,
         spiral_amount: num("angle", 90f64.to_radians()),
         spiral_radius: num("radius", 1.),
@@ -145,7 +184,7 @@ pub(crate) fn from_vortex(values: &serde_json::Value) -> serde_json::Value {
         center_y: num("centerY", 0.),
         center_z: num("centerZ", 0.),
         strength: num("strength", 1.),
-        ..TwistOp::default()
+        ..TwistV2::default()
     };
     serde_json::to_value(twist).unwrap_or(serde_json::Value::Null)
 }
@@ -181,18 +220,37 @@ impl TypedOp for TwistOp {
                 self.taper_per_unit,
                 self.spiral_amount,
                 self.spiral_radius,
-                self.center_x,
-                self.center_y,
-                self.center_z,
             ],
             "Twist values",
         )?;
         if self.spiral_radius <= MIN_LENGTH {
             return Err("Twist Spiral Radius must be more than 0".into());
         }
-        let c = DVec3::new(self.center_x, self.center_y, self.center_z);
-        deform(ctx, self.strength, |p| self.place(axis, c, p))
+        let frame = ctx.effector.ok_or("The Twist needs its effector")?;
+        let (turn, c) = frame.pose();
+        if !turn.is_finite() || !c.is_finite() {
+            return Err("The effector's placement can't be read".into());
+        }
+        deform(ctx, self.strength, |p| self.place(turn * axis, c, p))
     }
+}
+
+/// A version 1 or 2 step: its own values without the Center, and an
+/// effector resting at the Center, unturned.
+pub(crate) fn from_v2(v: &serde_json::Value) -> Result<(Placement, serde_json::Value)> {
+    let old: TwistV2 = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+    let at = DMat4::from_translation(DVec3::new(old.center_x, old.center_y, old.center_z));
+    let now = TwistOp {
+        axis: old.axis,
+        twist_per_unit: old.twist_per_unit,
+        taper_per_unit: old.taper_per_unit,
+        spiral_amount: old.spiral_amount,
+        spiral_radius: old.spiral_radius,
+        spiral_decay: old.spiral_decay,
+        strength: old.strength,
+    };
+    let values = serde_json::to_value(now).map_err(|e| e.to_string())?;
+    Ok((Placement::new(at, at), values))
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
@@ -208,9 +266,6 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
             Field::new("spiralAmount", "Spiral Amount", FieldKind::Angle),
             distance("spiralRadius", "Spiral Radius"),
             check("spiralDecay", "Spiral Decay"),
-            distance("centerX", "Center X"),
-            distance("centerY", "Center Y"),
-            distance("centerZ", "Center Z"),
             strength(),
         ],
     ))])

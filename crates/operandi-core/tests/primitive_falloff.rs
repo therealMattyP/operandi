@@ -194,7 +194,7 @@ fn the_cylinder_op_follows_its_falloff_and_matches_the_tool() {
         &mut e,
         id,
         "prim.cylinder.item",
-        serde_json::json!({"falloffScale": 0, "sides": 12, "segments": 6, "makeUVs": false}),
+        serde_json::json!({"falloffScale": 0, "sides": 12, "segments": 6, "uvs": false}),
     );
     // The op's own falloff item (MSF-11: primitives stay shaped).
     let f = add_falloff(&mut e, op, ramp(0.75));
@@ -229,6 +229,7 @@ fn an_old_primitive_ops_own_falloff_copy_is_read_and_ignored() {
             notes: Default::default(),
             falloff: None,
             reads: &[],
+            effector: None,
         };
         def.run(&ctx, values).unwrap()
     };

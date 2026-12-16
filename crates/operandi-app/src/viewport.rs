@@ -59,6 +59,8 @@ use operandi_core::tool_card::{HandleAnchor, HandleAxes, HandleKind};
 use plane_handles::is_plane_handle;
 #[cfg(test)]
 pub(crate) use view_tool_handles::scale_look_handle;
+#[cfg(test)]
+mod add_loop_gesture_tests;
 pub(crate) mod bend_view;
 pub(crate) mod click_start_view;
 pub(crate) mod falloff_screen_view;

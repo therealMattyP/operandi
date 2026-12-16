@@ -9,6 +9,7 @@
     - [The tool bar](interface/tool-bar.md)
     - [Tool Properties](panels/tool-properties.md)
     - [Channels](panels/channels.md)
+    - [The Color Picker](interface/color-picker.md)
     - [Action Centers](interface/action-centers.md)
     - [Dragging tool values (hauling)](interface/hauling.md)
     - [Properties panel](panels/properties.md)

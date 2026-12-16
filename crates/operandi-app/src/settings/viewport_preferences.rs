@@ -215,6 +215,7 @@ impl crate::Operandi {
             ..Default::default()
         };
         self.mesh_items_preferences.fill(&mut defaults);
+        defaults.ocio_config = self.render_preferences.default_ocio_config.clone();
         operandi_core::user_defaults::set_current(defaults);
         crate::camera::set_flatness(v.flatness);
         crate::os_color::set_enabled(d.os_color_picker);

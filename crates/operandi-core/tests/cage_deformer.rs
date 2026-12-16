@@ -2,7 +2,7 @@
 //! step binds a mesh into another mesh item (mean value coordinates), and
 //! moving, scaling, turning, keying, deforming or skinning the cage moves
 //! the mesh inside with it.
-use crate::mesh_stack_tools::{add, with_base};
+use crate::mesh_stack_tools::{add, add_effector, with_base};
 use glam::{DQuat, DVec3};
 use operandi_core::mesh_stack::OpStatus;
 use operandi_core::meshop_cage::{cage_triangles, mean_value_coordinates};
@@ -210,7 +210,7 @@ fn a_keyed_or_deformed_cage_drives_the_mesh() {
     ok(&mut e, "operandi.time.set frame:0");
     assert_eq!(shown(&e, id), inner());
     // The cage's own stack counts: an effector stretching it in Y.
-    add(&mut e, cage, "deform.transform.item", json!({ "sclY": 2. }));
+    add_effector(&mut e, cage, "deform.transform.item", json!({ "sclY": 2. }));
     moved_by(&shown(&e, id), |p| p * DVec3::new(1., 2., 1.), 1e-5);
 }
 

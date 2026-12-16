@@ -542,11 +542,11 @@ fn ea_t11_invalid_recovery_cancellation_drop_save_and_context_guards() {
     assert_eq!(e.scene, expected);
     assert!(e.session.ellipsoid.is_none());
     // A moved mesh takes the Ellipsoid now (primitive_moved_mesh.rs); an
-    // empty selection, a hidden mesh and a non-default action center don't.
-    for setup in 0..3 {
+    // hidden mesh and a non-default action center don't. (An empty
+    // selection takes the last selected mesh: PNM-03, primitive_no_mesh.rs.)
+    for setup in 1..3 {
         let mut e = mapped_fixture();
         match setup {
-            0 => e.scene.select_item(None),
             1 => e.scene.active_mut().unwrap().visible = false,
             _ => e.action_context.center = CenterMode::Origin,
         };

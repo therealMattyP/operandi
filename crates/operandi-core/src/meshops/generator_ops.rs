@@ -127,8 +127,9 @@ pub fn even_points(count: u32, flat: bool, seed: u64) -> Vec<DVec3> {
 }
 
 /// The Scatter op's generator (GO-10..13).
+/// Scatter Clone's values; the effector rows are flattened in, so unknown
+/// names aren't refused on load (edits still refuse them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ScatterOp {
     /// Copies, the source included.
     pub number: u32,
@@ -163,6 +164,10 @@ pub struct ScatterOp {
     pub flip: bool,
     pub merge: bool,
     pub dist: f64,
+    #[serde(flatten)]
+    pub effector: crate::meshops::meshop_clone_effector::EffectorRows,
+    #[serde(flatten)]
+    pub pivot: crate::meshops::meshop_clone_effector::PivotRow,
 }
 impl Default for ScatterOp {
     fn default() -> Self {
@@ -185,6 +190,8 @@ impl Default for ScatterOp {
             flip: false,
             merge: false,
             dist: 0.,
+            effector: Default::default(),
+            pivot: Default::default(),
         }
     }
 }
@@ -239,7 +246,10 @@ impl TypedOp for ScatterOp {
         if source.is_empty() || self.number <= 1 && !self.replace {
             return Ok(ctx.input.clone());
         }
+        self.pivot.check()?;
         let c = faces_centre(ctx.input, &source);
+        // Scale Pivot: each copy is sized about this point of the source.
+        let pivot = self.pivot.pivot(ctx.input, &source);
         let points = self.points()?;
         let base = DVec3::new(self.ang_p, self.ang_h, self.ang_b) * (180. / std::f64::consts::PI);
         let vary =
@@ -258,8 +268,11 @@ impl TypedOp for ScatterOp {
             placed.push(
                 DMat4::from_translation(at)
                     * DMat4::from_quat(turn)
-                    * DMat4::from_scale(DVec3::splat(s))
-                    * DMat4::from_translation(-c),
+                    * DMat4::from_translation(-c)
+                    * crate::meshops::meshop_clone_effector::about(
+                        pivot,
+                        DMat4::from_scale(DVec3::splat(s)),
+                    ),
             );
         }
         let copies = Copies {
@@ -277,6 +290,9 @@ impl TypedOp for ScatterOp {
             WeldAt::Original,
             self.dist,
         )?;
+        if self.effector.vertex_only {
+            return self.effector.points_only(r.mesh, r.new_faces);
+        }
         let mut out = r.mesh;
         let end = out.faces.len() as u32;
         ctx.tag(
@@ -1369,11 +1385,11 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                     angle("varyB", "Vary Rotation Z"),
                     field("scale", "Scale", FieldKind::Percent),
                     field("varyS", "Vary Scale", FieldKind::Percent),
-                    check("replace", "Replace Source"),
-                    check("flip", "Invert Polygons"),
-                    check("merge", "Merge Vertices"),
-                    dist("dist", "Distance"),
-                ],
+                ]
+                .into_iter()
+                .chain(crate::mesh_stack_builtin::effector_fields())
+                .chain([crate::meshops::meshop_clone_effector::pivot_field()])
+                .collect(),
             )
             .with_groups(CLONE_GROUP),
         ),

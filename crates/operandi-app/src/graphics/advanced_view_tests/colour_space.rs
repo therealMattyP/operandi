@@ -61,6 +61,16 @@ fn colour_space_is_per_view_and_quality_preset_chooses_ocio() {
     assert!(app.status.contains("Unknown Color Space"), "{}", app.status);
 }
 
+/// RP-01: the two built-in ACES configs Default OCIO Config offers bake.
+#[test]
+fn the_built_in_aces_configs_bake() {
+    use operandi_core::ocio_config::{ACES_CG_URI, ACES_STUDIO_URI};
+    for uri in [ACES_CG_URI, ACES_STUDIO_URI] {
+        let table = view_colour::bake(uri).unwrap_or_else(|e| panic!("{uri}: {e}"));
+        assert!(table.label.starts_with(uri), "{}", table.label);
+    }
+}
+
 /// A config `$OCIO` may name: here the `ocio` crate's built-in one.
 #[test]
 fn a_config_bakes_a_rising_display_table() {
@@ -132,6 +142,32 @@ fn advanced_colour_space_changes_the_picture_and_yields_to_memory() {
             pixels.save(path).unwrap();
         }
     }
+
+    // RP-01: the scene's config draws the OCIO views; a new config makes
+    // a new table, and Standard draws as sRGB again.
+    use operandi_core::ocio_config::OcioConfig;
+    app.editor.scene.render.ocio_config = OcioConfig::AcesCg;
+    app.hand_viewport_ocio_config();
+    let aces_cg = picture(&mut app, &ctx);
+    assert_eq!(lut_bytes(&app), view_colour::lut_bytes());
+    assert_ne!(aces_cg, srgb);
+    app.editor.scene.render.ocio_config = OcioConfig::AcesStudio;
+    app.hand_viewport_ocio_config();
+    let _ = picture(&mut app, &ctx);
+    assert_eq!(
+        lut_bytes(&app),
+        view_colour::lut_bytes(),
+        "one table at a time"
+    );
+    app.editor.scene.render.ocio_config = OcioConfig::Standard;
+    app.hand_viewport_ocio_config();
+    assert!(
+        picture(&mut app, &ctx) == srgb,
+        "Standard is the plain picture"
+    );
+    assert_eq!(lut_bytes(&app), 0);
+    view_colour::use_config_for_tests("ocio://default");
+    assert!(picture(&mut app, &ctx) == ocio);
 
     // Memory pressure drops the table: OCIO views draw as sRGB. The first
     // readings may shrink the shadow maps first.

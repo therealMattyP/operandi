@@ -379,6 +379,12 @@ pub fn get(scene: &Scene, target: Target, name: &str) -> Result<String> {
     if let Some(answer) = item_tag_get(scene, target, name) {
         return answer;
     }
+    if let Some(answer) = crate::render::image_colorspace::channel_get(scene, target, name) {
+        return answer;
+    }
+    if let Some(answer) = crate::render::ocio_config::channel_get(scene, target, name) {
+        return answer;
+    }
     if let Some(answer) = user_channel_get(scene, target, name) {
         return answer;
     }
@@ -434,6 +440,14 @@ pub fn set(e: &mut Editor, target: Target, name: &str, value: &str) -> Result<()
 /// The one `Command` that sets channel `name` of `target` to `value`.
 pub fn command_for(scene: &Scene, target: Target, name: &str, value: &str) -> Result<Command> {
     if let Some(command) = item_tag_command(scene, target, name, value) {
+        return command;
+    }
+    if let Some(command) =
+        crate::render::image_colorspace::channel_command(scene, target, name, value)
+    {
+        return command;
+    }
+    if let Some(command) = crate::render::ocio_config::channel_command(scene, target, name, value) {
         return command;
     }
     if let Some(command) = layer_field_command(scene, target, name, value) {

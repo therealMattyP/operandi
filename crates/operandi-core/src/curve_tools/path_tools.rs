@@ -27,7 +27,7 @@ pub mod stretch;
 use crate::curves::{self, CurveKind};
 use crate::duplicate::{Copies, WeldAt, copy_faces, reverse_corners, source_faces};
 use crate::{Mesh, Mode, Result, Scene};
-use glam::{DMat4, DQuat, DVec3};
+use glam::{DMat4, DQuat, DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 pub use stretch::{PathStretch, Piece};
 
@@ -164,6 +164,12 @@ pub struct SweepEffector {
     /// tube, on = out. Off (the buttons): Invert follows the source's
     /// winding (CX-Q5).
     pub facing_free: bool,
+    /// The live op's Sweep UVs (measured, research path_curveextrude_*):
+    /// the walls' "Texture" UVs. The buttons write none.
+    pub uvs: SweepUvs,
+    /// The live op's Angle, degrees: the profile turns about the path's
+    /// direction, right-hand rule (measured, research path_curveextrude_*).
+    pub angle: f64,
 }
 impl Default for SweepEffector {
     fn default() -> Self {
@@ -173,9 +179,26 @@ impl Default for SweepEffector {
             cap_end: true,
             size: 1.,
             facing_free: false,
+            uvs: SweepUvs::None,
+            angle: 0.,
         }
     }
 }
+
+/// Which UVs a sweep writes on its walls (measured: a 0.2 m square swept
+/// up a straight path in 4 steps).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SweepUvs {
+    /// No UVs on the walls.
+    #[default]
+    None,
+    /// U runs along the path 0..1 (by step), V round the profile 0..1.
+    U,
+    /// U and V swapped.
+    V,
+}
+/// The UV map a sweep writes.
+const SWEEP_UV_MAP: &str = "Texture";
 
 /// Where a Clone copy is held when it is placed and turned (CX-21).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -184,6 +207,41 @@ pub enum ScalePivot {
     #[default]
     Bottom,
     Center,
+    /// The live ops' other Scale Pivot choices (clone-family settings
+    /// list, research efb9744): the middle of that side of the bounding
+    /// box. Front = −Z, Back = +Z (measured, MFP-Q9a).
+    Top,
+    Left,
+    Right,
+    Front,
+    Back,
+}
+impl ScalePivot {
+    /// The live ops' Scale Pivot choices, in the reference's order (saved
+    /// as the index; the names are in `meshop_clone_effector::SCALE_PIVOTS`).
+    pub const ALL: [ScalePivot; 7] = [
+        Self::Center,
+        Self::Top,
+        Self::Bottom,
+        Self::Left,
+        Self::Right,
+        Self::Front,
+        Self::Back,
+    ];
+    /// This point of the box `lo`..`hi`.
+    pub fn point(self, lo: DVec3, hi: DVec3) -> DVec3 {
+        let mut p = (lo + hi) / 2.;
+        match self {
+            Self::Center => {}
+            Self::Bottom => p.y = lo.y,
+            Self::Top => p.y = hi.y,
+            Self::Left => p.x = lo.x,
+            Self::Right => p.x = hi.x,
+            Self::Front => p.z = lo.z,
+            Self::Back => p.z = hi.z,
+        }
+        p
+    }
 }
 
 /// The Clone effector (CX-02).
@@ -540,6 +598,17 @@ fn corner_widening(tool: &PathTool, path: &[Section], k: usize) -> Option<(DVec3
     (half.cos() > 1e-3).then(|| (across, 1. / half.cos()))
 }
 
+/// Pen Clone's Corner Scale (measured, research path_penclone_corner_*):
+/// a corner copy stretches across the bend by the same 1 / cos(θ / 2) as
+/// a Pen Extrude section; end copies don't.
+fn corner_stretch(tool: &PathTool, path: &[Section], k: usize) -> DMat4 {
+    corner_widening(tool, path, k).map_or(DMat4::IDENTITY, |(w, f)| {
+        DMat4::from_mat3(
+            glam::DMat3::IDENTITY + glam::DMat3::from_cols(w * w.x, w * w.y, w * w.z) * (f - 1.),
+        )
+    })
+}
+
 /// Section scale: 1 at the first section, Size at the last.
 fn scale_at(size: f64, k: usize, count: usize) -> f64 {
     let last = count.saturating_sub(1).max(1) as f64;
@@ -743,7 +812,8 @@ fn sweep_group(
     let last = path.len() - 1;
     let place = |k: usize, q: DVec3| {
         let widen = corner_widening(tool, path, k);
-        let r = turns[k] * ((q - c0) * scale_at(size, k, path.len()));
+        let spin = DQuat::from_axis_angle(path[k].tangent, tool.sweep.angle.to_radians());
+        let r = spin * (turns[k] * ((q - c0) * scale_at(size, k, path.len())));
         let r = widen.map_or(r, |(w, f)| r + w * (r.dot(w) * (f - 1.)));
         path[k].position + offset + r
     };
@@ -788,6 +858,7 @@ fn sweep_group(
             crate::vertex_commands::append_face(&mut b.out, quad, Some(f as usize));
         }
     }
+    let walls_end = b.out.faces.len();
     let cap_end = tool.sweep.cap_end && !b.ring;
     if cap_end {
         for &f in group {
@@ -809,7 +880,30 @@ fn sweep_group(
     }
     // Cap Start keeps the original polygon, turned to face back along the
     // walls.
-    if tool.sweep.cap_start && !attached && !b.ring {
+    let start_cap = tool.sweep.cap_start && !attached && !b.ring;
+    // Sweep UVs with Angle weren't measured to a rule (research: most UVs
+    // drop), so a turned profile gets none (MFP-Q9e).
+    if tool.sweep.uvs != SweepUvs::None && tool.sweep.angle == 0. {
+        let caps = SweepCaps {
+            start: if start_cap {
+                group.to_vec()
+            } else {
+                Vec::new()
+            },
+            end: walls_end..b.out.faces.len(),
+            group: group.to_vec(),
+        };
+        sweep_uvs(
+            &mut b.out,
+            mesh,
+            first_new,
+            &boundary,
+            last,
+            &caps,
+            tool.sweep.uvs,
+        );
+    }
+    if start_cap {
         if !flip {
             b.reversed.extend(group.iter().map(|&f| f as usize));
         }
@@ -820,6 +914,78 @@ fn sweep_group(
         b.removed.extend(group.iter().map(|&f| f as usize));
     }
     Ok(())
+}
+
+/// The cap polygons of one swept group: the kept source polygons and the
+/// end caps' range.
+struct SweepCaps {
+    start: Vec<u32>,
+    end: std::ops::Range<usize>,
+    /// The source polygon of each end cap, in order.
+    group: Vec<u32>,
+}
+
+/// Sweep UVs (measured, research path_curveextrude_*, ce_rect_*) into the
+/// "Texture" map, made if missing. Walls `first_new..` (k = 1..=last,
+/// then one per boundary edge): U = step / steps, by step not distance;
+/// V = edge / edges round the outline, equal per side whatever its
+/// length, from the polygon's first point in winding order. Caps collapse
+/// to a line: start cap U 0, end cap U 1, V = the corner's value. V swaps
+/// U and V.
+fn sweep_uvs(
+    out: &mut Mesh,
+    mesh: &Mesh,
+    first_new: usize,
+    boundary: &[(u32, u32, u32)],
+    last: usize,
+    caps: &SweepCaps,
+    uvs: SweepUvs,
+) {
+    let edges = boundary.len().max(1) as f64;
+    let at = |u: f64, v: f64| {
+        Some(if uvs == SweepUvs::V {
+            DVec2::new(v, u)
+        } else {
+            DVec2::new(u, v)
+        })
+    };
+    // Each outline point's V: where its edge starts.
+    let corner_v: BTreeMap<u32, f64> = boundary
+        .iter()
+        .enumerate()
+        .map(|(i, &(a, _, _))| (a, i as f64 / edges))
+        .collect();
+    let corner_counts: Vec<usize> = out.faces.iter().map(|f| f.vertices.len()).collect();
+    let map = out
+        .uv_maps
+        .entry(SWEEP_UV_MAP.into())
+        .or_insert_with(|| corner_counts.iter().map(|&n| vec![None; n]).collect());
+    for k in 1..=last {
+        let (u0, u1) = ((k - 1) as f64 / last as f64, k as f64 / last as f64);
+        for i in 0..boundary.len() {
+            let (v0, v1) = (i as f64 / edges, (i + 1) as f64 / edges);
+            if let Some(row) = map.get_mut(first_new + (k - 1) * boundary.len() + i) {
+                *row = vec![at(u0, v0), at(u0, v1), at(u1, v1), at(u1, v0)];
+            }
+        }
+    }
+    let cap = |source: usize, u: f64| -> Vec<Option<DVec2>> {
+        mesh.faces[source]
+            .vertices
+            .iter()
+            .map(|v| corner_v.get(v).and_then(|&v| at(u, v)))
+            .collect()
+    };
+    for &f in &caps.start {
+        if let Some(row) = map.get_mut(f as usize) {
+            *row = cap(f as usize, 0.);
+        }
+    }
+    for (slot, &source) in caps.end.clone().zip(&caps.group) {
+        if let Some(row) = map.get_mut(slot) {
+            *row = cap(source as usize, 1.);
+        }
+    }
 }
 
 /// Whether a free-standing group's walls and caps are turned round from
@@ -892,10 +1058,7 @@ pub fn clone_transforms(mesh: &Mesh, source: &[usize], tool: &PathTool) -> Resul
     let path = sections(tool, false)?;
     let faces: Vec<u32> = source.iter().map(|&f| f as u32).collect();
     let (lo, hi) = bounds_of(mesh, &faces).ok_or("Nothing to copy")?;
-    let pivot = match tool.clone.pivot {
-        ScalePivot::Bottom => DVec3::new((lo.x + hi.x) / 2., lo.y, (lo.z + hi.z) / 2.),
-        ScalePivot::Center => (lo + hi) / 2.,
-    };
+    let pivot = tool.clone.pivot.point(lo, hi);
     // Pen paths and Start at Source off use the path where it was drawn.
     let offset = if tool.curve.kind.uses_steps() && tool.steps.start_at_source {
         pivot - path[0].position
@@ -928,6 +1091,7 @@ pub fn clone_transforms(mesh: &Mesh, source: &[usize], tool: &PathTool) -> Resul
         .map(|k| {
             let s = scale_at(size, k, path.len());
             DMat4::from_translation(path[k].position + offset)
+                * corner_stretch(tool, &path, k)
                 * DMat4::from_quat(turns[k])
                 * DMat4::from_scale(DVec3::splat(s))
                 * DMat4::from_translation(-pivot)

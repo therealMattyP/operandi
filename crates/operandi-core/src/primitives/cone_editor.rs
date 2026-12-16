@@ -5,12 +5,11 @@ impl Editor {
     pub(crate) fn arm_cone(&mut self) -> Result<()> {
         // Another open tool was dropped first by `tool_switch`.
         self.numeric_arm_guard("numeric Cone")?;
-        let target = self
-            .scene
-            .active()
-            .filter(|i| i.visible)
-            .ok_or("Select a visible mesh before numeric Cone")?
-            .id;
+        // PNM-02..04, PNM-D1: find or make the mesh.
+        let target = self.primitive_target()?;
+        if !self.scene.item(target).is_some_and(|i| i.visible) {
+            return Err("Select a visible mesh before numeric Cone".into());
+        }
         self.session.cone = Some(NumericCone::armed(
             target,
             self.presets.get::<crate::ConePreset>().clone(),

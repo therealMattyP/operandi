@@ -1,16 +1,17 @@
-//! Tools remember the values they finished with, across restarts (spec
-//! tool-memory-2026-12-14, TLM-01..15, GitHub #1424).
+//! Tools remember what they finished with, across restarts (spec
+//! tool-memory-2026-12-16, TLM3-01..09, which replaces v1 TLM-xx and v2
+//! TLM2-xx; GitHub #1424).
 //!
 //! Two parts:
 //!
 //! - **Every live tool** keeps the panel values it was dropped with
-//!   ([`LiveToolMemory`], one record per tool), and the next pick starts
-//!   from them (TLM-01, TLM-03). Tools with an older memory of their own
-//!   (Extrude, the Slices, Smooth Shift, the primitives ...) keep it: it is
-//!   applied after this one, so it wins where both have a value. What
-//!   belongs to one use only (a drawn path, the element a drag holds, the
-//!   UV view it ran in) is not kept, and transform-like tools start each
-//!   use with no amount (TLM-06): Move moves by 0 until dragged.
+//!   ([`LiveToolMemory`], one record per tool). A primitive keeps all of
+//!   them, so Apply makes the same shape again (TLM3-01). Every other tool
+//!   keeps its counts and options but starts the amounts its drag sets
+//!   ([`PARAMETER_AMOUNTS`]) at their factory values (TLM3-02..05); so do
+//!   the tool preset keys in [`TOOL_PRESET_AMOUNTS`]. Picking never applies anything
+//!   (TLM3-06). What belongs to one use only (a drawn path, the element a
+//!   drag holds, the UV view it ran in) is not kept.
 //! - **The whole memory** ([`ToolMemory`]: the preset store plus the few
 //!   editor fields that hold last-used tool values) is what the app writes
 //!   to the user's data folder and reads back at launch (TLM-02). It is per
@@ -36,15 +37,64 @@ pub fn memory_name(tool: Tool) -> String {
     format!("{tool:?}")
 }
 
-/// Tools whose amount starts at rest on every use (TLM-06, TLM-Q1
-/// provisional): the transforms and the drag-shaped deformers. Their
-/// options (handles, falloff, modes) are still remembered.
-fn amount_starts_at_rest(tool: Tool) -> bool {
-    tool.is_transform()
-        || matches!(
-            tool,
-            Tool::EdgeCrease | Tool::EdgeRelax | Tool::EdgeSlide | Tool::Push | Tool::VertexSlide
-        )
+/// The amounts a live tool's own drag sets (`tool_form_haul::OWN_DRAGS`
+/// in the app, plus the transforms' and Extrude's): what a tool starts
+/// back at its factory value on its next pick (TLM3-02..05). Counts,
+/// switches, choice lists and profiles are kept. Dotted field paths.
+pub const PARAMETER_AMOUNTS: &[&str] = &[
+    "bend.angle",
+    "chamfer.offset",
+    "delta",
+    "edge_bevel.support",
+    "extent",
+    "inset",
+    "jitter.range",
+    "linear_align.weight",
+    "poly_haul_offset",
+    "quantize.step",
+    "radial_align.radius",
+    "radial_align.start_angle",
+    "rotation_delta",
+    "scale_delta",
+    "shift",
+    "smart_inset.offset",
+    "smooth.strength",
+    "symmetry_fix.threshold",
+];
+
+/// The tool preset keys that hold an amount: key name, the tools that start
+/// from it, and the paths of its amounts (as [`PARAMETER_AMOUNTS`]).
+/// Picking one of those tools puts them back to factory values; picking
+/// another tool leaves them alone. Sorted. Other keys (Slice, Vertex
+/// Merge, Bridge, Duplicate ...) hold only options and counts, and command
+/// dialogs (Freeze, Subdivide, Remesh, UV) keep everything. Smooth Shift
+/// and Thicken keep their Offset for now: their saved Tool States are
+/// built on the retained values (surface-tool-states spec; TLM3-Q5,
+/// provisional).
+pub const TOOL_PRESET_AMOUNTS: &[(&str, &[Tool], &[&str])] = &[
+    ("BendPreset", &[Tool::Bend], &["angle"]),
+    ("ChamferPreset", &[Tool::Chamfer], &["offset"]),
+    (
+        "EdgeBevelToolPreset",
+        &[Tool::EdgeBevel],
+        &["options.support"],
+    ),
+    (
+        "EdgeChamferToolPreset",
+        &[Tool::EdgeChamfer],
+        &["options.support"],
+    ),
+    ("ExtrudePreset", &[Tool::Extrude], PARAMETER_AMOUNTS),
+    ("PolyHaulPreset", &[Tool::PolyHaul], &[""]),
+];
+
+/// The amounts to reset when `tool` is picked: `(key name, paths)`.
+pub fn preset_amounts_of(tool: Tool) -> Vec<(&'static str, &'static [&'static str])> {
+    TOOL_PRESET_AMOUNTS
+        .iter()
+        .filter(|(_, tools, _)| tools.contains(&tool))
+        .map(|(name, _, paths)| (*name, *paths))
+        .collect()
 }
 
 impl Parameters {
@@ -66,15 +116,24 @@ impl Parameters {
         p.slice = p.slice.options_only();
         p.duplicate = Box::new(p.duplicate.options_only());
         p.contour = rest.contour;
-        if amount_starts_at_rest(tool) {
-            p.delta = rest.delta;
-            p.rotation_delta = rest.rotation_delta;
-            p.scale_delta = rest.scale_delta;
-            p.extent = rest.extent;
-            p.shift = rest.shift;
-            p.inset = rest.inset;
+        if tool.is_primitive() {
+            // A primitive keeps everything, so Apply can make the same one
+            // again (TLM3-01).
+            return p;
         }
-        p
+        p.without_amounts()
+    }
+
+    /// These values with every amount ([`PARAMETER_AMOUNTS`]) back at its
+    /// factory value, and counts and other settings kept (TLM3-02..05).
+    pub fn without_amounts(&self) -> Parameters {
+        let rest = Parameters::default();
+        let (Ok(kept), Ok(factory)) = (serde_json::to_value(self), serde_json::to_value(&rest))
+        else {
+            return rest;
+        };
+        let kept = crate::tools::preset_store::without_amounts(kept, &factory, PARAMETER_AMOUNTS);
+        serde_json::from_value(kept).unwrap_or(rest)
     }
 }
 
@@ -344,5 +403,53 @@ mod tests {
         let mut sorted = lines.clone();
         sorted.sort_by_key(|l| l.to_ascii_lowercase());
         assert_eq!(lines, sorted, "keep read_every_key sorted");
+    }
+
+    /// Every amount path names a field Parameters has, and both lists stay
+    /// sorted; every preset key named is a real key.
+    #[test]
+    fn every_amount_path_is_a_real_field() {
+        use super::*;
+        let json = serde_json::to_value(Parameters::default()).unwrap();
+        for path in PARAMETER_AMOUNTS {
+            let found = path.split('.').try_fold(&json, |v, key| v.get(key));
+            assert!(found.is_some(), "Parameters has no {path}");
+        }
+        let mut sorted = PARAMETER_AMOUNTS.to_vec();
+        sorted.sort();
+        assert_eq!(PARAMETER_AMOUNTS, sorted.as_slice());
+        let names: Vec<&str> = TOOL_PRESET_AMOUNTS.iter().map(|(n, _, _)| *n).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+        let this = include_str!("tool_memory.rs");
+        for name in names {
+            assert!(
+                this.contains(&format!("::{name}>(saved)")),
+                "no preset key {name}"
+            );
+        }
+    }
+
+    /// TLM3-02: a dropped tool's amounts go, its counts and options stay.
+    #[test]
+    fn a_kept_bevel_loses_its_amounts_and_keeps_its_counts() {
+        use super::*;
+        let mut p = Parameters {
+            inset: 0.28,
+            shift: 0.1,
+            ..Default::default()
+        };
+        p.bevel.segments = 3;
+        p.bevel.offset_even = !p.bevel.offset_even;
+        p.smooth_shift.angle = 45.;
+        let kept = p.remembered(Tool::Bevel);
+        assert_eq!((kept.inset, kept.shift), (0., 0.));
+        assert_eq!(kept.bevel.segments, 3);
+        assert_eq!(kept.bevel.offset_even, p.bevel.offset_even);
+        assert_eq!(kept.smooth_shift.angle, 45.);
+        // A primitive keeps everything (TLM3-01).
+        p.size = glam::DVec3::new(2., 1., 3.);
+        assert_eq!(p.remembered(Tool::Box).size, p.size);
     }
 }
