@@ -1,0 +1,503 @@
+//! State-aware monkey strategies (prototype; design in the QA notes,
+//! provisional): each strategy picks commands that apply to the scene as
+//! it is, with arguments read from the scene, and checks invariants of its
+//! own after every step. Seeded and replayable like `monkey_tests.rs`; a
+//! failure is cut to its fewest steps and named `<what broke> @ <command>`.
+//!
+//! Opt-in:
+//! `OPERANDI_MONKEY_STRATEGY=<topology|roundtrip|graph> OPERANDI_MONKEY_SEEDS=<n> cargo test --locked -p operandi-app monkey_strategy -- --ignored --nocapture`
+//! `OPERANDI_MONKEY_COVERAGE=<file.json>` also writes which commands were
+//! tried and how often they changed the scene.
+use super::monkey_tests::lines;
+use crate::command_contract_tests::{Setup, close_result_windows, differences};
+use crate::*;
+use operandi_core::persistence;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// Steps per session.
+const STEPS: usize = 30;
+/// Seeds per run when `OPERANDI_MONKEY_SEEDS` isn't set.
+const DEFAULT_SEEDS: u64 = 100;
+/// Strategy seeds start here, apart from the other monkey runs.
+const FIRST_SEED: u64 = 200_000;
+/// Past this many polygons the topology strategy undoes instead.
+const MAX_POLYGONS: usize = 3_000;
+/// Mesh items the graph strategy starts with.
+const GRAPH_ITEMS: usize = 4;
+
+/// SplitMix64, as in monkey_tests.rs: the same sequence on every machine.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn pick<'a, T>(&mut self, list: &'a [T]) -> &'a T {
+        &list[self.below(list.len())]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Strategy {
+    /// Modeling commands on a selection that suits them; topology checks.
+    Topology,
+    /// Any command; undo and redo of every step give back exact bytes.
+    RoundTrip,
+    /// Rig graph commands with ids read from the scene; graph checks.
+    Graph,
+}
+
+impl Strategy {
+    fn named(name: &str) -> Strategy {
+        match name {
+            "topology" => Strategy::Topology,
+            "roundtrip" => Strategy::RoundTrip,
+            "graph" => Strategy::Graph,
+            other => panic!("strategy is topology, roundtrip or graph, not {other}"),
+        }
+    }
+
+    /// The scene a session starts from.
+    fn start(self) -> Operandi {
+        match self {
+            Strategy::Topology | Strategy::RoundTrip => Setup::Polygons.app(),
+            Strategy::Graph => {
+                let mut a = Setup::Nothing.app();
+                for _ in 1..GRAPH_ITEMS {
+                    a.execute("item.create mesh");
+                }
+                a
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- picking
+
+/// Modeling lines: polygon, edge and point commands, and plain-word ones.
+/// Set Material is left out: it adds a material on purpose, which the
+/// material check would flag.
+fn modeling_lines() -> Vec<String> {
+    let prefixes = ["poly.", "edge.", "vert.", "mesh."];
+    lines()
+        .into_iter()
+        .filter(|l| {
+            let w = l.split(' ').next().unwrap_or("");
+            (prefixes.iter().any(|p| w.starts_with(p)) || !w.contains('.'))
+                && !w.starts_with("poly.setMaterial")
+        })
+        .collect()
+}
+
+/// The selection mode a modeling line works in, from its name.
+fn mode_for(line: &str) -> Mode {
+    match line.split('.').next().unwrap_or("") {
+        "edge" => Mode::Edge,
+        "vert" => Mode::Vertex,
+        _ => Mode::Polygon,
+    }
+}
+
+/// Picks 1-3 elements of the active mesh in `mode` and returns the step
+/// text (monkey_replay_tests.rs reads the same form), or `None` with no
+/// mesh to pick on.
+fn select_for(a: &Operandi, mode: Mode, rng: &mut Rng) -> Option<String> {
+    let mesh = &a.editor.scene.active()?.mesh;
+    let real: Vec<usize> = (0..mesh.faces.len())
+        .filter(|&f| mesh.faces[f].vertices.len() >= 3)
+        .collect();
+    if real.is_empty() {
+        return None;
+    }
+    let faces: BTreeSet<usize> = (0..1 + rng.below(3)).map(|_| *rng.pick(&real)).collect();
+    Some(match mode {
+        Mode::Edge => {
+            let edges: BTreeSet<(u32, u32)> = faces
+                .iter()
+                .map(|&f| {
+                    let v = &mesh.faces[f].vertices;
+                    let i = rng.below(v.len());
+                    let (p, q) = (v[i], v[(i + 1) % v.len()]);
+                    (p.min(q), p.max(q))
+                })
+                .collect();
+            format!("select edges Edges({:?})", edges.into_iter().collect::<Vec<_>>())
+        }
+        Mode::Vertex => {
+            let points: BTreeSet<u32> = faces
+                .iter()
+                .map(|&f| *rng.pick(&mesh.faces[f].vertices))
+                .collect();
+            format!("select points Points({:?})", points.into_iter().collect::<Vec<_>>())
+        }
+        _ => format!(
+            "select polygons Faces({:?})",
+            faces.into_iter().map(|f| f as u32).collect::<Vec<_>>()
+        ),
+    })
+}
+
+/// Graph lines with ids taken from the scene as it is now.
+fn graph_line(a: &Operandi, rng: &mut Rng) -> String {
+    let scene = &a.editor.scene;
+    let items: Vec<u64> = scene.items.iter().map(|i| i.id).collect();
+    let pieces: Vec<u64> = scene.animation.rig.pieces.iter().map(|p| p.id).collect();
+    let pages: Vec<u64> = scene.animation.rig.workspaces.iter().map(|w| w.id).collect();
+    let (i, j) = (*rng.pick(&items), *rng.pick(&items));
+    let mut choices = vec![
+        format!("operandi.rig.constrain kind:position items:{i} targets:{j}"),
+        format!("operandi.rig.parent items:{i} parent:{j}"),
+        format!("operandi.rig.unparent items:{i}"),
+        format!("operandi.rig.linkAdd driven:{i}:scl.Z driver:{j}:pos.X"),
+        format!("operandi.rig.linkRemove driven:{i}:scl.Z"),
+        format!("operandi.rig.modifierAdd kind:expression output:{i}:rot.Z inputs:d={j}:pos.X expr:{{d * 2}}"),
+        "operandi.rig.workspaceAdd name:Page".to_owned(),
+        "item.create mesh".to_owned(),
+        format!("item.delete item:{i}"),
+        "Undo".to_owned(),
+        "Redo".to_owned(),
+    ];
+    if let Some(&p) = pieces.get(rng.below(pieces.len().max(1))) {
+        choices.push(format!("operandi.rig.remove piece:{p}"));
+        if let Some(&w) = pages.first() {
+            choices.push(format!("operandi.rig.schematicPlace workspace:{w} nodes:item:{i},piece:{p}"));
+        }
+    }
+    if let Some(&w) = pages.get(rng.below(pages.len().max(1))) {
+        choices.push(format!("operandi.rig.schematicPlace workspace:{w} nodes:item:{i}"));
+        choices.push(format!("operandi.rig.schematicRemove workspace:{w} nodes:item:{i}"));
+        choices.push(format!("operandi.rig.workspaceRemove workspace:{w}"));
+        choices.push(format!("operandi.rig.schematicArrange workspace:{w}"));
+    }
+    rng.pick(&choices).clone()
+}
+
+/// The next steps of a session: a selection when the command needs one,
+/// then the command.
+fn next_steps(s: Strategy, a: &Operandi, rng: &mut Rng, pool: &[String]) -> Vec<String> {
+    let can_undo = !a.editor.history.undo.is_empty();
+    match s {
+        Strategy::Graph => vec![graph_line(a, rng)],
+        Strategy::Topology if can_undo && polygons(a) > MAX_POLYGONS => vec!["Undo".into()],
+        Strategy::Topology | Strategy::RoundTrip => {
+            let line = rng.pick(pool).clone();
+            let mut out = vec![];
+            if s == Strategy::Topology
+                && let Some(sel) = select_for(a, mode_for(&line), rng)
+            {
+                out.push(sel);
+            }
+            out.push(line);
+            out
+        }
+    }
+}
+
+fn polygons(a: &Operandi) -> usize {
+    a.editor.scene.items.iter().map(|i| i.mesh.faces.len()).sum()
+}
+
+// ---------------------------------------------------------------- replaying
+
+/// Applies a `select ...` step (the format above); false for other lines.
+fn apply_selection(a: &mut Operandi, step: &str) -> bool {
+    let Some(rest) = step.strip_prefix("select ") else {
+        return false;
+    };
+    let n: Vec<u32> = rest
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse().unwrap())
+        .collect();
+    let mode = match rest.split(' ').next() {
+        Some("points") => Mode::Vertex,
+        Some("edges") => Mode::Edge,
+        _ => Mode::Polygon,
+    };
+    a.run(Command::Mode(mode));
+    let sel = &mut a.editor.scene.selection;
+    sel.faces.clear();
+    sel.edges.clear();
+    sel.vertices.clear();
+    match mode {
+        Mode::Vertex => sel.vertices = n.into(),
+        Mode::Edge => sel.edges = n.chunks(2).map(|p| (p[0], p[1])).collect::<Vec<_>>().into(),
+        _ => sel.faces = n.into(),
+    }
+    true
+}
+
+/// Runs one command step; `Err` on a panic.
+fn run(a: Operandi, step: &str) -> std::result::Result<Operandi, ()> {
+    catch_unwind(AssertUnwindSafe(move || {
+        let mut a = a;
+        a.execute(step);
+        close_result_windows(&mut a);
+        a
+    }))
+    .map_err(|_| ())
+}
+
+// ---------------------------------------------------------------- invariants
+
+fn saved(a: &Operandi) -> std::result::Result<Vec<u8>, String> {
+    persistence::encode(&a.editor.scene).map_err(|e| format!("can't save: {e}"))
+}
+
+/// Every strategy: valid meshes, saves, reopens to the same bytes.
+fn common(a: &Operandi) -> std::result::Result<Vec<u8>, String> {
+    for item in &a.editor.scene.items {
+        item.mesh.validate().map_err(|e| format!("invalid mesh: {e}"))?;
+    }
+    let bytes = saved(a)?;
+    let again = persistence::decode(&bytes)
+        .and_then(|s| persistence::encode(&s))
+        .map_err(|e| format!("doesn't reopen: {e}"))?;
+    if again != bytes {
+        return Err("saves and reopens differently".into());
+    }
+    Ok(bytes)
+}
+
+/// Topology: finite points, no polygon repeating a point, and no material
+/// the scene didn't have before the step.
+fn topology(a: &Operandi, materials_before: &BTreeSet<String>) -> std::result::Result<(), String> {
+    for item in &a.editor.scene.items {
+        let m = &item.mesh;
+        if m.vertices.iter().any(|v| !v.is_finite()) {
+            return Err("a point is not finite".into());
+        }
+        for f in m.faces.iter() {
+            let set: BTreeSet<u32> = f.vertices.iter().copied().collect();
+            if set.len() != f.vertices.len() {
+                return Err("a polygon repeats a point (keyhole)".into());
+            }
+            if !materials_before.contains(&f.material) {
+                return Err("a polygon got a material the scene didn't have".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn materials(a: &Operandi) -> BTreeSet<String> {
+    a.editor
+        .scene
+        .items
+        .iter()
+        .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.clone()).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Graph: every piece's item and targets exist, and every page node names
+/// an item or piece that exists.
+fn graph(a: &Operandi) -> std::result::Result<(), String> {
+    let scene = &a.editor.scene;
+    let items: BTreeSet<u64> = scene.items.iter().map(|i| i.id).collect();
+    let rig = &scene.animation.rig;
+    let pieces: BTreeSet<u64> = rig.pieces.iter().map(|p| p.id).collect();
+    for p in &rig.pieces {
+        if !items.contains(&p.item) || p.targets.iter().any(|t| !items.contains(t)) {
+            return Err("a rig piece names a missing item".into());
+        }
+    }
+    for w in &rig.workspaces {
+        for n in &w.nodes {
+            let ok = match n.key.split_once(':') {
+                Some(("item", id)) => id.parse().is_ok_and(|id: u64| items.contains(&id)),
+                Some(("piece", id)) => id.parse().is_ok_and(|id: u64| pieces.contains(&id)),
+                _ => false,
+            };
+            if !ok {
+                return Err("a workspace node names something missing".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Round trip: undo gives back the bytes before the step, redo the bytes
+/// after it. Only for steps that recorded an undo step.
+fn round_trip(mut a: Operandi, before: &[u8], after: &[u8]) -> std::result::Result<Operandi, String> {
+    let scene_after = a.editor.scene.clone();
+    a = run(a, "Undo").map_err(|_| "Undo panics".to_string())?;
+    if saved(&a)? != before {
+        let what = differences(&persistence::decode(before).unwrap(), &a.editor.scene);
+        return Err(format!("undo doesn't give back the scene before ({what})"));
+    }
+    a = run(a, "Redo").map_err(|_| "Redo panics".to_string())?;
+    if saved(&a)? != after {
+        let what = differences(&scene_after, &a.editor.scene);
+        return Err(format!("redo doesn't give back the scene after ({what})"));
+    }
+    Ok(a)
+}
+
+// ---------------------------------------------------------------- sessions
+
+/// Coverage: per command word, how often tried and how often it changed
+/// the scene.
+type Coverage = BTreeMap<String, (u32, u32)>;
+
+/// Replays `steps` under `s`; the first failure (step index, what broke).
+fn replay(s: Strategy, steps: &[String], cov: &mut Coverage) -> Option<(usize, String)> {
+    let mut a = s.start();
+    for (n, step) in steps.iter().enumerate() {
+        if apply_selection(&mut a, step) {
+            continue;
+        }
+        let before = saved(&a).ok()?;
+        let mats = materials(&a);
+        let depth = a.editor.history.undo.len();
+        a = match run(a, step) {
+            Ok(a) => a,
+            Err(()) => return Some((n, "panics".into())),
+        };
+        let after = match common(&a) {
+            Ok(b) => b,
+            Err(e) => return Some((n, e)),
+        };
+        let word = step.split(' ').next().unwrap_or("").to_owned();
+        let c = cov.entry(word).or_default();
+        c.0 += 1;
+        if after != before {
+            c.1 += 1;
+        }
+        let checked = match s {
+            Strategy::Topology => topology(&a, &mats),
+            Strategy::Graph => graph(&a),
+            Strategy::RoundTrip => Ok(()),
+        };
+        if let Err(e) = checked {
+            return Some((n, e));
+        }
+        let recorded = a.editor.history.undo.len() > depth && step != "Redo";
+        if s == Strategy::RoundTrip && recorded {
+            a = match round_trip(a, &before, &after) {
+                Ok(a) => a,
+                Err(e) => return Some((n, e)),
+            };
+        }
+    }
+    None
+}
+
+/// One seeded session's steps (picked as it goes, so each pick sees the
+/// scene the earlier steps made).
+fn session_steps(s: Strategy, seed: u64, pool: &[String]) -> Vec<String> {
+    let mut rng = Rng(seed);
+    let mut a = s.start();
+    let mut steps = vec![];
+    while steps.len() < STEPS {
+        for step in next_steps(s, &a, &mut rng, pool) {
+            if !apply_selection(&mut a, &step) {
+                a = match run(a, &step) {
+                    Ok(a) => a,
+                    Err(()) => {
+                        steps.push(step);
+                        return steps;
+                    }
+                };
+            }
+            steps.push(step);
+        }
+    }
+    steps
+}
+
+/// Removes steps while the replay still fails with `kind`.
+fn minimize(s: Strategy, mut steps: Vec<String>, kind: &str) -> Vec<String> {
+    let first = |e: &str| e.split(" (").next().unwrap_or(e).to_owned();
+    let want = first(kind);
+    loop {
+        let before = steps.len();
+        let mut i = 0;
+        while i < steps.len() {
+            let mut fewer = steps.clone();
+            fewer.remove(i);
+            match replay(s, &fewer, &mut Coverage::new()) {
+                Some((at, k)) if first(&k) == want => {
+                    fewer.truncate(at + 1);
+                    steps = fewer;
+                }
+                _ => i += 1,
+            }
+        }
+        if steps.len() == before {
+            return steps;
+        }
+    }
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+#[test]
+fn every_strategy_starts_from_a_sound_scene() {
+    for s in [Strategy::Topology, Strategy::RoundTrip, Strategy::Graph] {
+        let a = s.start();
+        assert!(common(&a).is_ok(), "{s:?}");
+        assert!(graph(&a).is_ok(), "{s:?}");
+    }
+    assert!(modeling_lines().len() >= 20, "{}", modeling_lines().len());
+}
+
+#[test]
+fn a_session_replays_to_the_same_result() {
+    let pool = modeling_lines();
+    let steps = session_steps(Strategy::Topology, FIRST_SEED, &pool);
+    assert_eq!(steps, session_steps(Strategy::Topology, FIRST_SEED, &pool));
+    let (mut c1, mut c2) = (Coverage::new(), Coverage::new());
+    assert_eq!(replay(Strategy::Topology, &steps, &mut c1), replay(Strategy::Topology, &steps, &mut c2));
+}
+
+#[test]
+#[ignore = "strategy run: OPERANDI_MONKEY_STRATEGY=topology OPERANDI_MONKEY_SEEDS=100 cargo test --locked -p operandi-app monkey_strategy -- --ignored --nocapture"]
+fn monkey_strategy_long_run() {
+    let s = Strategy::named(&std::env::var("OPERANDI_MONKEY_STRATEGY").unwrap_or_else(|_| "topology".into()));
+    let pool = if s == Strategy::Topology { modeling_lines() } else { lines() };
+    let first = env_u64("OPERANDI_MONKEY_FIRST", FIRST_SEED);
+    let count = env_u64("OPERANDI_MONKEY_SEEDS", DEFAULT_SEEDS);
+    let mut cov = Coverage::new();
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for seed in first..first + count {
+        let steps = session_steps(s, seed, &pool);
+        if let Some((at, kind)) = replay(s, &steps, &mut cov) {
+            let small = minimize(s, steps[..=at].to_vec(), &kind);
+            let command = small
+                .iter()
+                .rev()
+                .find(|l| !l.starts_with("select "))
+                .and_then(|l| l.split(' ').next())
+                .unwrap_or("?");
+            let category = format!("{} @ {command}", kind.split(" (").next().unwrap_or(&kind));
+            found.entry(category).or_default().push(format!(
+                "seed {seed}: {kind}\n      {}",
+                small.join("\n      ")
+            ));
+        }
+    }
+    let tried = cov.len();
+    let changed = cov.values().filter(|c| c.1 > 0).count();
+    println!("MONKEY_STRATEGY {s:?}: {count} sessions, {} failure categories, {tried} commands tried, {changed} changed the scene", found.len());
+    if let Ok(path) = std::env::var("OPERANDI_MONKEY_COVERAGE") {
+        let json: BTreeMap<_, _> = cov
+            .iter()
+            .map(|(k, (t, c))| (k.clone(), serde_json::json!({"tried": t, "changed": c})))
+            .collect();
+        std::fs::write(path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    }
+    let report: Vec<String> = found
+        .iter()
+        .map(|(cat, seeds)| format!("{cat} ({} sessions)\n  {}", seeds.len(), seeds.join("\n  ")))
+        .collect();
+    assert!(found.is_empty(), "\n{}\n", report.join("\n\n"));
+}

@@ -41,7 +41,13 @@ pub(crate) mod mcp_pointer;
 #[cfg(test)]
 pub(crate) mod mcp_pointer_tests;
 #[cfg(test)]
+pub(crate) mod monkey_strategy_tests;
+#[cfg(test)]
 pub(crate) mod monkey_tests;
+#[cfg(test)]
+pub(crate) mod monkey_theme_tests;
+#[cfg(test)]
+pub(crate) mod perf_baseline_tests;
 pub(crate) mod python_ui;
 #[cfg(test)]
 pub(crate) mod python_ui_tests;
