@@ -1,12 +1,15 @@
 //! Viewport colour management (Advanced viewport §6): each Advanced view
-//! shows its surfaces through sRGB (as drawn, the default), Linear (the raw
-//! linear values, no display encoding) or OCIO.
+//! shows its surfaces through OCIO (the default, VCM-01), sRGB (as drawn)
+//! or Linear (the raw linear values, no display encoding).
 //!
-//! OCIO uses the config in `$OCIO`, else the built-in CG config, with its
-//! default display and view. The pure-Rust `ocio` crate bakes that display
-//! transform once into a table the fill shader looks pixels up in
-//! (`view_colour.wgsl`). The table is optional shading: it is made only
-//! when a view chooses OCIO and fits the card-memory headroom, and goes
+//! OCIO uses the config in `$OCIO` with its default display and view. The
+//! pure-Rust `ocio` crate bakes that display transform once into a table
+//! the fill shader looks pixels up in (`view_colour.wgsl`). Without
+//! `$OCIO` the scene's config is the standard one whose default view is
+//! the plain piecewise sRGB curve, clipped at 1 (VCM-02): exactly the
+//! picture as drawn, so no table is made and OCIO views draw as sRGB. The
+//! table is optional shading: it is made only when a view chooses OCIO,
+//! `$OCIO` names a config and it fits the card-memory headroom, and goes
 //! again under memory pressure; without it OCIO views draw as sRGB.
 //! Provisional: VCM-Q01 in docs/SPECIFICATION_QUESTIONS.md.
 use super::*;
@@ -32,8 +35,6 @@ const SOURCE_SPACES: [&str; 4] = [
     "Utility - Linear - sRGB",
     "scene_linear",
 ];
-/// The built-in config used when `$OCIO` names none.
-const BUILTIN_CONFIG: &str = "ocio://default";
 
 /// The card bytes of a full table.
 pub(crate) const fn lut_bytes() -> u64 {
@@ -49,18 +50,37 @@ pub(crate) struct Table {
     pub label: String,
 }
 
-/// The table for this run, baked on first use. The config is read once:
-/// `$OCIO` doesn't change while the app runs.
-pub(crate) fn table() -> Result<Arc<Table>, String> {
-    static TABLE: OnceLock<Result<Arc<Table>, String>> = OnceLock::new();
+/// The config `$OCIO` names, if any. Read once: `$OCIO` doesn't change
+/// while the app runs. (Tests set theirs with `use_config_for_tests`.)
+fn config() -> Option<String> {
+    static CONFIG: OnceLock<Option<String>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| std::env::var("OCIO").ok().filter(|path| !path.is_empty()))
+        .clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CONFIG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: OCIO views on this thread use the config at `path` (as if
+/// `$OCIO` named it), baked afresh.
+#[cfg(test)]
+pub(crate) fn use_config_for_tests(path: &str) {
+    TEST_CONFIG.with(|c| *c.borrow_mut() = Some(path.to_owned()));
+}
+
+/// The table of `$OCIO`'s config, baked on first use; `None` without
+/// `$OCIO` (VCM-02: the standard config's view is the picture as drawn).
+pub(crate) fn table() -> Option<Result<Arc<Table>, String>> {
+    #[cfg(test)]
+    if let Some(path) = TEST_CONFIG.with(|c| c.borrow().clone()) {
+        return Some(bake(&path).map(Arc::new));
+    }
+    static TABLE: OnceLock<Option<Result<Arc<Table>, String>>> = OnceLock::new();
     TABLE
-        .get_or_init(|| {
-            let config = std::env::var("OCIO")
-                .ok()
-                .filter(|path| !path.is_empty())
-                .unwrap_or_else(|| BUILTIN_CONFIG.into());
-            bake(&config).map(Arc::new)
-        })
+        .get_or_init(|| config().map(|path| bake(&path).map(Arc::new)))
         .clone()
 }
 
@@ -191,8 +211,10 @@ impl ViewportGpu {
             return false;
         }
         let table = match table() {
-            Ok(table) => table,
-            Err(error) => {
+            // No `$OCIO`: OCIO views draw as sRGB, which is what they show.
+            None => return false,
+            Some(Ok(table)) => table,
+            Some(Err(error)) => {
                 // Once per run: the table is never retried.
                 if !self.colour_lut_failed {
                     self.colour_lut_failed = true;

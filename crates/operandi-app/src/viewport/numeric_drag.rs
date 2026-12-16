@@ -19,6 +19,7 @@ const SPIKE_STRENGTH_PER_PIXEL: f64 = 0.01;
 impl Operandi {
     /// Start the drag for whichever numeric session is armed.
     pub(crate) fn begin_numeric_drag(&mut self, pos: Pos2, r: Rect) -> input::GestureKind {
+        self.press_apply_numeric();
         if let Some(spike) = &self.editor.session.spike {
             return input::GestureKind::Numeric(NumericDrag::Spike(spike.requested));
         }

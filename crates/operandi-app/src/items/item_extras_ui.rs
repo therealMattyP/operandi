@@ -635,6 +635,11 @@ impl Operandi {
         if self.editor.scene.selection.mode != Mode::Item
             || self.editor.session.live.is_some()
             || ctx.input(|i| crate::anim_keys::owns_arrow(i.modifiers))
+            // #1473: over a list the arrows walk its rows instead.
+            || (crate::controls::tree_list_keys::pointer_over_tree_list(ctx)
+                && !ctx
+                    .pointer_hover_pos()
+                    .is_some_and(|p| self.viewport_rect.contains(p)))
         {
             return false;
         }

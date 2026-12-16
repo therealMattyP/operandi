@@ -8,11 +8,11 @@ What runs, and when (`.github/workflows/discord-bugs.yml`, `scripts/discord-bugs
 
 | When | What happens |
 |---|---|
-| Every 15 minutes | New forum posts become GitHub issues, sorted into Bug, Modo gap or Idea (see "Sorting" below). The bot replies in the post with the link and what happens next. Posts tagged **Question** are left alone. |
+| Every 15 minutes (started from the maintainer's always-on machine, with GitHub's own timer as a fallback) | New forum posts become GitHub issues, sorted into Bug, Modo gap or Idea (see "Sorting" below). The bot replies in the post with the link and what happens next. Posts tagged **Question** are left alone. |
 | With `ANTHROPIC_API_KEY` set | Before filing, Claude sorts the post (see below), tidies it into the bug form's fields, flags likely duplicates (label `possible duplicate`, never closed automatically), and asks the poster for steps when there's too little to go on. The original text is always kept in the issue. |
 | A report is opened on GitHub | If someone outside the team opened it (bug or idea form), it's sorted the same way. A bug or a current Modo gap then gets its own forum post, so testers can see it and add "me too". |
 | An issue with a forum post closes | The bot says so in the post: fixed (and which commit), duplicate, or closed without a fix. |
-| Mondays 15:00 UTC | The Bug Hunter leaderboard, once switched on (see step 5). |
+| Mondays 15:00 UTC (started from the maintainer's always-on machine in `leaderboard` mode) | The Bug Hunter leaderboard, once switched on (see step 5). |
 
 ## Sorting: Bug, Modo gap, Idea (feature freeze)
 

@@ -48,10 +48,29 @@ editor uses yet, which fails the build once it is no longer needed.
   `group_moves` (a selected box drags the selection; Shift and Cmd+Shift
   drag chains, reported as `MovedWith` before the dragged box's
   `MoveEnded`) and `middle_cuts`. Only the rig Schematic opts in so far.
-- `paint.rs`: drawing.
+- `dots.rs` (node graph 1.5, #1387): where a box's port dots sit.
+  Expanded boxes keep their rows; a `Display::Compact` box gets one dot
+  per edge that has wires, on the edge facing its neighbours (free sides,
+  NG-77, inputs only on upstream edges), plus the hover fan (`Fan`,
+  NG-78) of every port, or the ports that accept the wire being drawn.
+  `ScreenGeometry::with_fan` / `port_dot` / `end_dot` read them; a wire
+  leaves straight out of its dot's edge (`curve_between`, NG-130).
+- `paint.rs`: drawing. `paint_fan.rs` draws the fan's pills, the
+  remove ✕ marks and the raised (expanded) box's shadow; `port_looks.rs` gives each port type a
+  colour and dot shape (placeholder colours, NG-110).
 
 ## Gotchas
 
+- The ✕ that removes a port (`Port::removable`, NG-128b) is hit-tested
+  from where the *last* frame drew it (`CanvasState::marks`, returned by
+  `paint`): only the painter knows a pill's width. A click there comes
+  back as `CanvasEvent::RemovePort` instead of `Clicked`, and the fan
+  stays up while the pointer is on one of its pills or marks.
+
+- Compact layout is opt-in: `CanvasStyle::port_fan` turns the fan on and
+  only boxes marked `Display::Compact` lay out free-side dots. Only the
+  rig Schematic does so far. Sides change only after a drop (NG-79): the
+  dots are laid out from the model's page positions, not the drag's.
 - Every `MoveStarted` gets exactly one `MoveEnded`, and every wire drag
   one `WireDropped`, finished or cancelled. A cancelled move means "put
   the box back at `from`".

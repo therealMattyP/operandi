@@ -223,7 +223,12 @@ pub(crate) struct Options {
     pub screen_reflections: ScreenReflections,
     pub shadow_filter: bool,
     pub dither: Dither,
-    #[serde(skip_serializing_if = "ColorSpace::is_srgb")]
+    /// VCM-01: a new view is OCIO; a layout saved before OCIO became the
+    /// default, which left sRGB out, still reads as sRGB.
+    #[serde(
+        default = "ColorSpace::before_ocio_default",
+        skip_serializing_if = "ColorSpace::is_srgb"
+    )]
     pub color_space: ColorSpace,
     pub anisotropic: Anisotropic,
     pub display_override: DisplayOverride,
@@ -273,6 +278,10 @@ impl SurfaceAa {
 impl ColorSpace {
     fn is_srgb(&self) -> bool {
         *self == Self::Srgb
+    }
+
+    fn before_ocio_default() -> Self {
+        Self::Srgb
     }
 
     /// The shader's `look.colour.x` (view_colour.wgsl): 0 leaves the
@@ -336,7 +345,8 @@ impl Default for Options {
             screen_reflections: ScreenReflections::Off,
             shadow_filter: true,
             dither: Dither::Ordered,
-            color_space: ColorSpace::Srgb,
+            // VCM-01: a fresh view and every preset view through OCIO.
+            color_space: ColorSpace::Ocio,
             anisotropic: Anisotropic::Off,
             display_override: DisplayOverride::None,
             curvature_display: CurvatureDisplay::Off,

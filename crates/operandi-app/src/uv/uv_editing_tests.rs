@@ -1317,3 +1317,36 @@ fn uv_tear_off_empty_selection_moves_all_and_invalid_selection_is_refused() {
     );
     assert_eq!(uvs(&a), before);
 }
+
+/// #1491: with Click to Start on (as the app runs), Smooth, Jitter, Shear,
+/// Taper and Bulge are only armed when picked from the UV tab. The press
+/// in a UV view is their starting click (UIC-77, on mouse down UIC-329),
+/// so the same drag changes the UVs and leaves the points alone.
+#[test]
+fn armed_uv_tools_start_on_the_press_and_the_drag_drives_them() {
+    for tool in [
+        "xfrm.smooth",
+        "xfrm.jitter",
+        "xfrm.shear",
+        "xfrm.taper",
+        "xfrm.pole",
+    ] {
+        let ctx = Context::default();
+        let mut a = uv_app(&ctx);
+        a.click_to_start = true;
+        let points = a.editor.scene.active().unwrap().mesh.vertices.clone();
+        a.execute(&format!("tool.set {tool} on"));
+        draw(&mut a, &ctx, SIZE, vec![]);
+        assert!(a.editor.is_armed(), "{tool}: picking only arms it");
+        let before = uvs(&a);
+        let v = view(&a);
+        let c = v.to_screen(v.rect, DVec2::splat(0.4));
+        drag(&mut a, &ctx, c, c + vec2(60., 20.), Modifiers::NONE);
+        assert!(!a.editor.is_armed(), "{tool}: the press started it");
+        assert_ne!(uvs(&a), before, "{tool}: {}", a.status);
+        assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, points);
+        a.run(Command::Drop);
+        a.run(Command::Undo);
+        assert_eq!(uvs(&a), before, "{tool}: one undo step");
+    }
+}

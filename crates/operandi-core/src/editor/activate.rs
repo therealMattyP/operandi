@@ -184,12 +184,25 @@ impl Editor {
             // empty mesh (or one shaped only by its Mesh Stack) transforms
             // like any other item (GitHub issue #3).
             && !item_transform
+            // TP-54: Topology Pen starts on an empty mesh too; its Point,
+            // Ctrl+click quad and Fill make the first geometry (#1446).
+            && !self.topology_pen_starting(t)
             && item.is_mesh()
             && item.mesh.faces.is_empty()
         {
             return Err("The selected mesh is empty".into());
         }
         Ok(())
+    }
+
+    /// Tweak is starting as Topology Pen (its preset row is open).
+    fn topology_pen_starting(&self, t: Tool) -> bool {
+        t == Tool::Tweak
+            && self
+                .session
+                .preset
+                .as_ref()
+                .is_some_and(|p| p.row().actor.topology_pen)
     }
 
     /// The polygon tools' selection rules, and the Symmetry and Deform

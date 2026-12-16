@@ -38,6 +38,9 @@ pub(crate) mod camera_view_menu_tests;
 #[cfg(test)]
 pub(crate) mod camera_view_settle_tests;
 pub(crate) mod cursor_wrap;
+pub(crate) mod curve_edges;
+#[cfg(test)]
+pub(crate) mod curve_edges_tests;
 pub(crate) mod duplicate_view;
 #[cfg(test)]
 pub(crate) mod extend_handles_tests;

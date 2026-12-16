@@ -351,3 +351,40 @@ fn unsupported_topology_and_empty_seeds_report_without_mutation() {
     );
     assert_eq!(e.scene, original);
 }
+
+/// #1477: Ring takes any number of seeds, each in its own strip or not,
+/// and joins their rings; the seeds keep their order first.
+#[test]
+fn ring_joins_the_ring_of_every_selected_edge() {
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    e.scene.active_mut().unwrap().mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap().into();
+    let all = e.scene.active().unwrap().mesh.edges().to_vec();
+    e.scene.selection.mode = Mode::Edge;
+    // Grow the seeds one strip at a time: a box's 12 edges make 3 rings.
+    let mut seeds: Vec<(u32, u32)> = Vec::new();
+    for expected in [4, 8, 12] {
+        let covered: Vec<(u32, u32)> = e.scene.selection.edges.to_vec();
+        let seed = *all
+            .iter()
+            .find(|edge| !covered.contains(edge) || seeds.is_empty())
+            .unwrap();
+        seeds.push(seed);
+        e.scene.selection.edges = seeds.clone().into();
+        e.dispatch(Command::Selection(SelectionOperation::Ring))
+            .unwrap();
+        assert_eq!(e.scene.selection.edges.len(), expected, "{seeds:?}");
+        assert_eq!(&e.scene.selection.edges[..seeds.len()], &seeds[..]);
+    }
+    // Two seeds in the same strip still give that one strip.
+    let first_ring: Vec<(u32, u32)> = {
+        e.scene.selection.edges = vec![seeds[0]].into();
+        e.dispatch(Command::Selection(SelectionOperation::Ring))
+            .unwrap();
+        e.scene.selection.edges.to_vec()
+    };
+    e.scene.selection.edges = vec![first_ring[0], first_ring[2]].into();
+    e.dispatch(Command::Selection(SelectionOperation::Ring))
+        .unwrap();
+    assert_eq!(e.scene.selection.edges.len(), 4);
+}

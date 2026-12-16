@@ -283,6 +283,7 @@ app/window_layout -> app/view
 core/anim -> core/commands
 core/anim -> core/editor
 core/anim -> core/materials
+core/anim -> core/primitives
 core/anim -> core/render
 core/anim -> core/rigging
 core/anim -> core/scene_items

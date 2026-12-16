@@ -415,6 +415,11 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   Duplicate and Paste placing, Pen, Tube and Path points). If the tool
   can't apply, the click changes nothing and the status line says why.
   [OP] (the maintainer, 2026-11-25.)
+- **UIC-329** Viewport clicks act on mouse down; buttons act on release.
+  A tool that acts on a click in a 3D view acts on mouse down; a toolbar
+  or panel button acts on release, so press-and-drag on a button still
+  works. (Built first for Bridge and Spike's applying click, UIC-78.)
+  [OP] (Jason 2026-12-15.)
 - **UIC-306** Grow and Shrink keep a transform tool live. While Move,
   Rotate, Scale or Transform is on, Grow (Shift+Up) and Shrink
   (Shift+Down) change the component selection without dropping the tool:
@@ -1503,3 +1508,4 @@ later rules in the same topic; never renumber an existing rule.
 UIC-325 · 7 Viewports · Items Over Card Memory.
 UIC-326 · 7 Viewports · Haul icon on number fields (FreeHaul).
 UIC-328 · 7 Viewports · Move cross on the transform handle's centre.
+UIC-329 · 7 Viewports · Viewport clicks act on mouse down; buttons on release.

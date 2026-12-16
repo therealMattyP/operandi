@@ -84,6 +84,9 @@ pub(crate) mod toolbar_mode_tests;
 #[cfg(test)]
 pub(crate) mod toolbar_width_tests;
 pub(crate) mod toolbox;
+pub(crate) mod toolbox_flick;
+#[cfg(test)]
+pub(crate) mod toolbox_flick_tests;
 pub(crate) mod toolbox_form;
 #[cfg(test)]
 pub(crate) mod toolbox_form_tests;
@@ -101,6 +104,7 @@ pub(crate) mod workbench;
 #[cfg(test)]
 pub(crate) mod workbench_tests;
 pub(crate) mod workspace;
+pub(crate) mod zone_menu;
 pub(crate) mod zone_toggles;
 #[cfg(test)]
 pub(crate) mod zone_toggles_tests;

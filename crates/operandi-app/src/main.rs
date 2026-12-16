@@ -1213,6 +1213,9 @@ operandi_state! {
     /// next one can make it a double-click (Select Loop).
     last_component_press: Option<(f64, Pos2)>,
     polygon_click_seeds: Option<PolygonClickSeeds>,
+    /// This press applied Bridge or Spike on mouse down (click_finish.rs),
+    /// so its release isn't a second Apply.
+    numeric_press_applied: bool,
     /// The current selection press landed on something (an item in Item
     /// mode). Only such a press carries items to the Items list (#82).
     select_press_hit: bool,
@@ -2779,6 +2782,11 @@ impl Operandi {
             Default::default()
         };
         let selected_whole_item = |id: u64| whole_items.contains(&id);
+        // #1464: every active mesh's components count, not just the
+        // primary item's (a component picked on a second selected mesh
+        // lives in that mesh's own selection).
+        let active_meshes: std::collections::HashSet<u64> =
+            scene.shown_active_meshes().into_iter().collect();
         for i in scene
             .items
             .iter()
@@ -2787,7 +2795,7 @@ impl Operandi {
             let targeted = if scene.selection.mode == Mode::Item {
                 selected_whole_item(i.id)
             } else {
-                Some(i.id) == scene.selection.item
+                Some(i.id) == scene.selection.item || active_meshes.contains(&i.id)
             };
             if selection && !targeted {
                 continue;
@@ -2803,12 +2811,13 @@ impl Operandi {
                 match selected.mode {
                     Mode::Vertex => points.extend(
                         selected
-                            .vertices
+                            .vertices_of(i.id)
                             .iter()
-                            .map(|&v| place(i.mesh.vertices[v as usize])),
+                            .filter_map(|&v| i.mesh.vertices.get(v as usize))
+                            .map(|&v| place(v)),
                     ),
                     Mode::Edge => {
-                        for &(a, b) in &selected.edges {
+                        for &(a, b) in selected.edges_of(i.id) {
                             points.extend([
                                 place(i.mesh.vertices[a as usize]),
                                 place(i.mesh.vertices[b as usize]),
@@ -2816,7 +2825,7 @@ impl Operandi {
                         }
                     }
                     Mode::Polygon => {
-                        for &f in &selected.faces {
+                        for &f in selected.faces_of(i.id) {
                             points.extend(
                                 i.mesh.faces[f as usize]
                                     .vertices

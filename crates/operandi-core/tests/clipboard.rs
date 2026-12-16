@@ -178,12 +178,53 @@ fn copy_or_cut_with_nothing_to_take_is_refused_without_change() {
     assert!(e.dispatch(Command::CutSelection).is_err());
     assert!(e.clipboard.is_none());
     assert_eq!(e.history.undo.len(), undo);
-    // Item mode keeps refusing: items use Duplicate.
+    // Item mode: Copy needs a selected item (#1467); Cut of items isn't
+    // built.
     let mut e = cube_editor();
     e.dispatch(Command::Mode(Mode::Item)).unwrap();
-    assert!(e.copy_selection().is_err());
     assert!(e.dispatch(Command::CutSelection).is_err());
     assert_eq!(mesh(&e).faces.len(), 6);
+    e.scene.selection.item = None;
+    e.scene.selection.also.clear();
+    assert!(e.copy_selection().is_err());
+    assert!(e.clipboard.is_none());
+}
+
+/// #1467: Item-mode Copy, then Paste in another open scene, adds the items
+/// (same world place, selected), one undo step; the clipboard follows the
+/// user between scenes.
+#[test]
+fn items_copy_into_another_scene() {
+    let mut e = cube_editor();
+    e.scene.active_mut().unwrap().transform.translation = DVec3::new(2., 0., 0.);
+    e.scene.active_mut().unwrap().name = "Copied Cube".into();
+    e.dispatch(Command::Mode(Mode::Item)).unwrap();
+    e.copy_selection().unwrap();
+    assert!(e.history.undo.is_empty(), "Copy isn't an undo step");
+    // Switch to a second, empty scene.
+    let mut other = Editor::default();
+    e.swap_document_state(&mut other);
+    let items_before = e.scene.items.len();
+    e.dispatch(Command::PasteSelection).unwrap();
+    let pasted = e
+        .scene
+        .items
+        .iter()
+        .find(|i| i.name == "Copied Cube")
+        .expect("the cube arrived");
+    assert_eq!(pasted.mesh.faces.len(), 6);
+    let at = e.scene.world_matrix(pasted.id).unwrap().w_axis.truncate();
+    assert!((at - DVec3::new(2., 0., 0.)).length() < 1e-9, "{at}");
+    assert!(e.scene.selected_items().contains(&pasted.id));
+    assert_eq!(e.history.undo.last().unwrap().label, "Paste");
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.items.len(), items_before);
+    // The Paste Tool places geometry only.
+    e.dispatch(Command::Redo).unwrap();
+    assert!(
+        e.dispatch(Command::PasteAt(PastePlacement::default()))
+            .is_err()
+    );
 }
 
 #[test]

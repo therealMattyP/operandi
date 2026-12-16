@@ -183,8 +183,8 @@ prefix when typing these commands.
 
 ## Windows and Linux
 
-On Windows and Linux, the top row also has two parts that a Mac keeps
-elsewhere:
+On Windows and Linux, the top row also has the **menu bar**, which a Mac
+keeps elsewhere:
 
 - **Menu bar**: every command in Operandi lives somewhere in these menus.
   On Windows and Linux, click a title to open its menu, then click an item.
@@ -194,9 +194,9 @@ elsewhere:
   Use the scroll wheel to reach more commands when a menu is taller
   than the space below the menu bar.
   On a Mac they are in the macOS menu bar at the top of the screen.
-- **Save, Undo and Redo**: save your scene, or step back and forward
-  through your changes. **Undo** names the change it will take back. On a
-  Mac, use **File > Save** and **Edit > Undo**, or their keys.
+- **Save, Undo and Redo** are in the menus on every system: **File >
+  Save**, **Edit > Undo** and **Edit > Redo**, or their keys. **Undo**
+  names the change it will take back.
 
 When a tool is active, two more parts appear: the **Tool handles** in the
 3D view (drag an arrow, ring or square to change the selection) and the

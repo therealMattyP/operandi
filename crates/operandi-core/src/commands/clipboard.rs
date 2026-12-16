@@ -28,6 +28,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Clipboard {
     pub mode: Mode,
     pub mesh: Mesh,
+    /// Item mode (#1467): the copied items with their branches, materials
+    /// and animation, as an Assembly preset holds them (`mesh` is empty;
+    /// clipboard/item_clipboard.rs).
+    pub items: Option<Box<crate::Scene>>,
 }
 
 /// Where and how big the Paste Tool puts a copy (PST-04): the copy's
@@ -84,6 +88,7 @@ pub(crate) fn whole_faces(mesh: &Mesh, keep: impl Fn(usize) -> bool) -> Vec<Kept
         .collect()
 }
 
+mod item_clipboard;
 /// The function before its split, against the split one.
 #[cfg(test)]
 mod subset_old_vs_new_tests;
@@ -227,7 +232,7 @@ impl Editor {
         let mode = self.scene.selection.mode;
         if mode == Mode::Item {
             return Err(format!(
-                "{what} works on vertices, edges or polygons; use Duplicate for items"
+                "{what} works on vertices, edges or polygons; for items use Copy, or Duplicate"
             ));
         }
         let item = self
@@ -253,8 +258,15 @@ impl Editor {
 
     /// Copy: the clipboard takes the selection; the scene doesn't change.
     pub fn copy_selection(&mut self) -> Result<()> {
+        if self.scene.selection.mode == Mode::Item {
+            return self.copy_items();
+        }
         let (_, mode, mesh) = self.clipboard_source("Copy")?;
-        self.clipboard = Some(Box::new(Clipboard { mode, mesh }));
+        self.clipboard = Some(Box::new(Clipboard {
+            mode,
+            mesh,
+            items: None,
+        }));
         // Deselect Elements after Copying (Preferences > Mesh Items).
         if crate::user_defaults::current().deselect_after_copy {
             let before = self.scene.clone();
@@ -289,7 +301,11 @@ impl Editor {
             self.identities.current = ids_before;
             return Err(e);
         }
-        self.clipboard = Some(Box::new(Clipboard { mode, mesh }));
+        self.clipboard = Some(Box::new(Clipboard {
+            mode,
+            mesh,
+            items: None,
+        }));
         self.record("Cut".into(), before);
         Ok(())
     }
@@ -304,6 +320,9 @@ impl Editor {
             .clipboard
             .clone()
             .ok_or("Nothing to paste; Cut or Copy first")?;
+        if let Some(items) = clip.items {
+            return self.paste_items(*items, placement);
+        }
         let mut mesh = clip.mesh;
         if let Some(p) = placement {
             if !(p.center.is_finite() && p.size.is_finite() && p.bias.is_finite())

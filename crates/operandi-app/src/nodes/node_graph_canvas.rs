@@ -136,6 +136,8 @@ fn graph_box(g: &StoredGraph, i: usize, n: &GraphNode, at: Pos2, selected: bool)
     let rows = ins.len().max(outs.len()).max(1);
     let ports = ports(ins, Side::Input).chain(ports(outs, Side::Output));
     CanvasBox {
+        display: Default::default(),
+        raised: false,
         id: BoxId::new(i.to_string()),
         rect: [at.x, at.y, NODE_W, ROWS_TOP + ROW_H * rows as f32],
         ports: ports.collect(),
@@ -143,6 +145,7 @@ fn graph_box(g: &StoredGraph, i: usize, n: &GraphNode, at: Pos2, selected: bool)
         title: n.name.clone(),
         header_h: HEADER_H,
         look: BoxLook {
+            strip: None,
             fill: theme::panel(),
             header: Some(header),
             outline: theme::text().gamma_multiply(OUTLINE_TINT),

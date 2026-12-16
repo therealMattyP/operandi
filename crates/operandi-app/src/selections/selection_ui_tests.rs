@@ -1170,3 +1170,33 @@ fn control_drag_deselects_on_the_displayed_stack_level_and_can_cancel() {
         }
     }
 }
+/// #1464: Shift+A frames a component picked on a second selected mesh,
+/// not every item (that mesh's components live in its own selection).
+#[test]
+fn frame_selection_sees_every_active_meshs_components() {
+    let mut a = box_app();
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::splat(5.), DVec3::ONE)
+            .unwrap()
+            .into();
+    let ids: Vec<u64> = a.editor.scene.items.iter().map(|i| i.id).collect();
+    a.run(Command::SelectItems(ids.clone()));
+    a.editor.scene.selection.mode = Mode::Vertex;
+    let second = *ids
+        .iter()
+        .find(|&&id| Some(id) != a.editor.scene.selection.item)
+        .unwrap();
+    a.editor
+        .scene
+        .select_component(second, Component::Vertex(0), true, false)
+        .unwrap();
+    assert!(a.editor.scene.selection.vertices_of(second).contains(&0));
+    let point = a.editor.scene.item(second).unwrap().mesh.vertices[0];
+    a.frame(true);
+    assert!(
+        a.camera.target.distance(point) < 1e-9,
+        "framed {} not the picked point {point}",
+        a.camera.target
+    );
+}

@@ -944,6 +944,8 @@ impl Operandi {
             } else {
                 Drag::Pan { last: at }
             }
+        } else if !self.uv_start_armed_tool(r, uv, at) {
+            Drag::Nothing
         } else if self.uv_tool_is(Tool::Tweak) {
             // UVT-131: press on a UV element and drag it; a press on a
             // clicked element's handles drags that one (UVT-Q13).
@@ -1048,6 +1050,24 @@ impl Operandi {
             self.uv_paint_at(r, uv, at, remove);
             Drag::Paint { remove }
         }
+    }
+
+    /// #1491, UIC-77 + UIC-329: a tool picked with Click to Start on is
+    /// only armed; the press in a UV view is its starting click, as a
+    /// press in a 3D view is, so the same drag then drives it. The click
+    /// lands on the UV plane. False when the click couldn't start it (the
+    /// status line says why).
+    fn uv_start_armed_tool(&mut self, r: Rect, uv: &UvView, at: Pos2) -> bool {
+        let Some(tool) = self.editor.armed_tool() else {
+            return true;
+        };
+        if !operandi_core::uv_pipe::runs_on_uvs(tool) || !self.uv_tool_live() {
+            return true;
+        }
+        self.run_ok(Command::ToolClick {
+            point: uv.to_uv(r, at).extend(0.),
+            plane: operandi_core::uv_pipe::UV_WORK_PLANE,
+        })
     }
 
     fn uv_begin_secondary_drag(&mut self, r: Rect, uv: &UvView, at: Pos2) -> Drag {

@@ -13,7 +13,9 @@ A zone's button is lit while the zone is open. Pick it again to close the zone. 
 
 You can also use the three small buttons at the right end of the top bar, one each for the **Left**, **Lower** and **Right Viewport**. Each shows a window with that side filled in. Click one to open its zone, and click it again to close it. A button is lit while its zone is open. The buttons stay in the top bar even when every zone is hidden, so one click brings a zone back.
 
-Hover over a zone button to see its name and any shortcuts you mapped to it. Press **F1**, then click a zone button to open this guide page.
+Each button has a shortcut on the number pad: **Cmd+4** for the Left Viewport, **Cmd+2** for the Lower Viewport and **Cmd+6** for the Right Viewport (**Ctrl** on Windows and Linux). Only the number pad keys work; the number keys above the letters keep their own jobs. On Windows and Linux, Num Lock must be on.
+
+Hover over a zone button to see its name and its shortcuts, including any you mapped to it yourself. To change the keys, look for the zone lines (operandi.layout.zone) in Edit > Input Map. Press **F1**, then click a zone button to open this guide page.
 
 | Zone | Where | Shows at first |
 | --- | --- | --- |
@@ -26,6 +28,10 @@ Hover over a zone button to see its name and any shortcuts you mapped to it. Pre
 Each open zone has a row of icons along its top. Click an icon to show that in the zone; the one it shows is lit. Hover an icon to see its name:
 
 **3D View**, **UV View**, **Preview**, **Render**, **Mesh Stack**, **Schematic**, **Node View**, **Shader Tree** and **Items**.
+
+A zone can show any other panel too, such as **Properties**, **Channels**, **Groups** or **Command History**. Click the small **▾** at the right end of the zone's icon row and pick one from **All Panels**, sorted the same way as the **+** menu of a panel group. While the zone shows a panel that has no icon in the row, its name is written next to the **▾**. The quick show-and-hide still works as before, and the icons bring a usual panel back with one click.
+
+You can also choose from outside the zone, even while it is closed: right-click a zone button at the right end of the top bar, or press and hold it. The list shows the usual panels with their icons first, then **All Panels**. Pick one and the zone opens with it. The small triangle in the button's corner marks that it has this list.
 
 The **Lower Viewport** also offers **Timeline** with a clock icon. It shares
 playback and the current frame with the full-width Timeline, which you can

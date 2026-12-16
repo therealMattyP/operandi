@@ -237,6 +237,28 @@ impl Operandi {
                     }
                 }
             }
+            // #1442: a smooth curve's edges pick along the drawn curve
+            // (CDE-14); a Bezier handle span picks nowhere.
+            let on_curve = crate::view::curve_edges::curve_edge_pieces(&item.mesh, |_| true);
+            for (&(a, b), piece) in &on_curve {
+                on_surface.insert((a, b));
+                let operandi_core::curve_edge_pieces::EdgePiece::Curve(points) = piece else {
+                    if matches!(piece, operandi_core::curve_edge_pieces::EdgePiece::Straight) {
+                        on_surface.remove(&(a, b));
+                    }
+                    continue;
+                };
+                for (wa, wb) in crate::view::curve_edges::piece_segments(points) {
+                    let (wa, wb) = (matrix.transform_point3(wa), matrix.transform_point3(wb));
+                    if let (Some((qa, za)), Some((qb, zb))) =
+                        (projector.project(wa), projector.project(wb))
+                        && Rect::from_two_pos(qa, qb).intersects(reach)
+                    {
+                        out.edges
+                            .push((item.id, a, b, [(qa, za), (qb, zb)], [wa, wb]));
+                    }
+                }
+            }
             for &(a, b) in edges.iter() {
                 if on_surface.contains(&(a.min(b), a.max(b))) {
                     continue;

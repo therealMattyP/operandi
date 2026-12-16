@@ -183,3 +183,117 @@ fn an_unreadable_file_starts_from_the_factory_values() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(memory == ToolMemory::fresh());
 }
+
+/// Draw a Cube in Top view from `from` to `to` (on the ground) and Drop it.
+fn drag_box(a: &mut Operandi, from: DVec3, to: DVec3) {
+    use crate::tests::draw;
+    let ctx = Context::default();
+    a.camera.view = View::Top;
+    a.activate(Tool::Box);
+    for _ in 0..2 {
+        draw(a, &ctx, vec2(1440., 900.), vec![]);
+    }
+    let r = a.viewport_rect;
+    let at = |p| a.camera.project(p, r).unwrap().0;
+    let (s, e) = (at(from), at(to));
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    draw(
+        a,
+        &ctx,
+        vec2(1440., 900.),
+        vec![press(s, true), Event::PointerMoved(e)],
+    );
+    draw(a, &ctx, vec2(1440., 900.), vec![press(e, false)]);
+}
+
+fn faces(a: &Operandi) -> usize {
+    a.editor.scene.active().unwrap().mesh.faces.len()
+}
+
+/// TLM2 AC2-1/AC2-2: picking a used Cube again shows its values in the
+/// panel and draws nothing; a new drag makes its own box; Apply makes the
+/// remembered one.
+#[test]
+fn picking_a_used_cube_draws_nothing_until_drag_or_apply() {
+    let mut a = Operandi::empty();
+    a.run(Command::NewMesh);
+    drag_box(&mut a, DVec3::new(1., 0., 1.), DVec3::new(3., 0., 4.));
+    let mut p = params(&a);
+    p.size.y = 1.5;
+    p.segments = [3, 1, 1];
+    a.run(Command::Preview(p.clone()));
+    a.run(Command::Drop);
+    let made = faces(&a);
+
+    a.activate(Tool::Box);
+    let picked = params(&a);
+    assert!(picked.position.abs_diff_eq(p.position, 1e-6));
+    assert!(picked.size.abs_diff_eq(p.size, 1e-6));
+    assert_eq!(picked.segments, [3, 1, 1]);
+    assert_eq!(faces(&a), made, "picking drew nothing");
+    a.run(Command::Drop);
+    assert_eq!(faces(&a), made, "pick then Drop added nothing");
+
+    // A drag makes the box from the drag; the segments carry over.
+    drag_box(&mut a, DVec3::new(-3., 0., -3.), DVec3::new(-2., 0., -2.));
+    let dragged = params(&a);
+    assert!(
+        dragged
+            .position
+            .abs_diff_eq(DVec3::new(-2.5, 0., -2.5), 1e-6)
+    );
+    assert!((dragged.size.x - 1.).abs() < 1e-6 && (dragged.size.z - 1.).abs() < 1e-6);
+    assert_eq!(dragged.segments, [3, 1, 1]);
+    a.run(Command::Drop);
+
+    // Apply with no drag makes the remembered box.
+    a.activate(Tool::Box);
+    let before = faces(&a);
+    a.run(Command::Apply);
+    assert!(faces(&a) > before, "Apply made the box");
+}
+
+/// TLM2-02 (and TLM2-Q2, provisional): a value typed into a freshly picked
+/// primitive only changes the panel. Apply then makes it with that value.
+#[test]
+fn typing_into_a_fresh_primitive_draws_nothing() {
+    use crate::primitive_panel::PrimitiveFields;
+    use crate::tool_form::ToolFields;
+    for tool in [Tool::Box, Tool::Sphere, Tool::Cylinder] {
+        let mut a = Operandi::empty();
+        a.run(Command::NewMesh);
+        a.activate(tool);
+        let mut p = params(&a);
+        p.size.x += 0.5;
+        p.segments = [2, 2, 2];
+        if let Some(r) = p.radial.as_mut() {
+            r.radius.x += 0.25;
+        }
+        PrimitiveFields::publish(&mut a, p.clone()).unwrap();
+        assert_eq!(faces(&a), 0, "{tool:?}: typing drew nothing");
+        assert_eq!(params(&a), p, "{tool:?}: the panel keeps the typed value");
+        assert!(a.editor.primitive_not_started(), "{tool:?}");
+        a.run(Command::Apply);
+        assert!(faces(&a) > 0, "{tool:?}: Apply made it");
+    }
+}
+
+/// A bad value typed before the first drag is still refused.
+#[test]
+fn a_bad_value_on_a_fresh_primitive_is_refused() {
+    use crate::primitive_panel::PrimitiveFields;
+    use crate::tool_form::ToolFields;
+    let mut a = Operandi::empty();
+    a.run(Command::NewMesh);
+    a.activate(Tool::Sphere);
+    let before = params(&a);
+    let mut p = before.clone();
+    p.radial.as_mut().unwrap().radius.x = f64::NAN;
+    assert!(PrimitiveFields::publish(&mut a, p).is_err());
+    assert_eq!(params(&a), before);
+}

@@ -47,6 +47,38 @@ impl PortRef {
     }
 }
 
+/// How a port's dot is drawn: its type's shape (NG-110), so a type never
+/// reads by colour alone (NG-139).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DotShape {
+    /// Single values.
+    #[default]
+    Circle,
+    /// Composed types (vectors, colours).
+    Square,
+    /// A matrix: a square with a cross.
+    SquareCross,
+    /// Surfaces (shaders).
+    Diamond,
+    /// Meshes and tools.
+    Hexagon,
+    /// Selections and falloffs.
+    Triangle,
+}
+
+/// How a box is laid out (NG-75).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Display {
+    /// A header plus one labelled row per port, dots on fixed sides (the
+    /// look every editor had before NG-75).
+    #[default]
+    Expanded,
+    /// A header with its name and bare dots on the edges facing the
+    /// nodes they're wired to (NG-77); unwired ports show only in the
+    /// port fan (NG-78).
+    Compact,
+}
+
 /// What a drag that starts on a port does (in `Interaction::Edit`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum PortDrag {
@@ -79,11 +111,16 @@ pub(crate) struct Port {
     /// The label's colour; `None` uses the style's, then the box's text.
     pub label_colour: Option<Color32>,
     pub colour: Color32,
+    /// The type's shape (NG-110).
+    pub shape: DotShape,
     pub drag: PortDrag,
     /// A wire let go here counts as let go on empty space: it isn't
     /// refused, and a lifted wire is disconnected (the board's outputs and
     /// target-less inputs, D2).
     pub drops_ignored: bool,
+    /// The user may remove it (a channel mapped on an item node, NG-128b):
+    /// while it has no wire, a small round ✕ beside it does that.
+    pub removable: bool,
 }
 
 /// How a box is painted.
@@ -96,6 +133,9 @@ pub(crate) struct BoxLook {
     pub text: Color32,
     /// A padlock on the header (NE-05).
     pub locked: bool,
+    /// A thin strip along the header's top in the node family's colour
+    /// (NG-92); `None` draws none.
+    pub strip: Option<Color32>,
 }
 
 /// One box. `rect` is in page units: `[x, y, width, height]`.
@@ -119,6 +159,10 @@ pub(crate) struct CanvasBox {
     /// It opens another level (NG-81): a go-in mark in its header's
     /// corner; a double-click on the mark reports `OpenLevel`.
     pub opens: bool,
+    pub display: Display,
+    /// Drawn with a deep drop shadow (NG-76a: the node expanded on a
+    /// compact page). The level puts it last, so it's on top.
+    pub raised: bool,
 }
 
 impl CanvasBox {

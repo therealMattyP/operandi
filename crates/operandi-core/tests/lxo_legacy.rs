@@ -449,3 +449,67 @@ fn a_missing_or_other_encoding_record_reads_strings_as_utf8() {
             .contains_key("encoding 0 read as UTF-8")
     );
 }
+
+/// A VMED SUBV payload: type, dimension, name, then (point A, point B,
+/// weight) per edge, with two-byte point indices.
+fn subv_edges(entries: &[(u16, u16, f32)]) -> Vec<u8> {
+    let mut out = b"SUBV".to_vec();
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(b"Subdivision\0");
+    for (a, b, w) in entries {
+        out.extend_from_slice(&a.to_be_bytes());
+        out.extend_from_slice(&b.to_be_bytes());
+        out.extend_from_slice(&w.to_be_bytes());
+    }
+    out
+}
+
+#[test]
+fn leg_06_subdivision_edge_weights_are_kept() {
+    let (plain, _) = open("LG-01-v40-appv9-tail70.lxo");
+    let first = &plain.items[0].mesh;
+    assert!(first.attributes.creases.is_empty());
+    // Two edges of the first mesh's first polygon (stored B-to-A on one of
+    // them; order doesn't matter), a zero weight, and a point pair that is
+    // no polygon's edge.
+    let f = &first.faces[0].vertices;
+    let (p0, p1, p2) = (f[0] as u16, f[1] as u16, f[2] as u16);
+    let stray = (0..first.vertices.len() as u16)
+        .flat_map(|a| (0..first.vertices.len() as u16).map(move |b| (a, b)))
+        .find(|&(a, b)| a < b && !first.edges().contains(&(u32::from(a), u32::from(b))))
+        .expect("a point pair that is not an edge");
+    let c = patched("LG-01-v40-appv9-tail70.lxo", |b| {
+        let payload = subv_edges(&[
+            (p0, p1, 1.0),
+            (p2, p1, -0.25),
+            (p0, f[3] as u16, 0.0),
+            (stray.0, stray.1, 0.5),
+            // EWL-03: the same point twice is skipped without a note.
+            (p2, p2, 0.75),
+        ]);
+        insert_chunk(b, b"POLS", b"VMED", &payload);
+    })
+    .and_then(|c| c.strict())
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mesh = &c.scene.items[0].mesh;
+    let mut got: Vec<_> = mesh
+        .attributes
+        .creases
+        .iter()
+        .map(|c| ((c.a, c.b), c.weight))
+        .collect();
+    got.sort_by_key(|x| x.0);
+    let key = |a: u16, b: u16| (u32::from(a.min(b)), u32::from(a.max(b)));
+    let mut want = vec![(key(p0, p1), 1.0), (key(p1, p2), -0.25)];
+    want.sort_by_key(|x| x.0);
+    assert_eq!(got, want);
+    // The mesh, its UVs and the other item are untouched.
+    assert_eq!(mesh.faces.len(), first.faces.len());
+    assert_eq!(c.scene.items.len(), plain.items.len());
+    let summary = c.report.summary();
+    assert!(
+        summary.contains("1 edge weights on edges no polygon has"),
+        "{summary}"
+    );
+    assert!(!summary.contains("SUBV map not imported"), "{summary}");
+}

@@ -305,7 +305,13 @@ fn every_parser_name_is_in_the_registry() {
     let missing: BTreeSet<String> = names
         .iter()
         .map(|n| n.trim().to_owned())
-        .filter(|n| !n.is_empty() && registry::find_line(n).is_none())
+        // The app's own host commands count too (the zone toggles' extra
+        // keys run `operandi.layout.zone`, window_pie.rs).
+        .filter(|n| {
+            !n.is_empty()
+                && registry::find_line(n).is_none()
+                && command_handlers::registry().find_line(n).is_none()
+        })
         .collect();
     assert!(
         missing.is_empty(),

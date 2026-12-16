@@ -164,6 +164,7 @@ fn layer(
     validate_layer_topology(mesh, name, legacy, &keyholes, report)?;
     validate_layer_maps(mesh, &mut maps, name, legacy, &mut layer.bad, report, c)?;
     apply_layer_uvs(mesh, &maps, c)?;
+    apply_layer_edge_weights(mesh, &maps, name, report);
     if legacy {
         for map in maps
             .iter()
@@ -541,12 +542,14 @@ impl LayerGeometry<'_> {
         let kind = r.id()?;
         let dimension = r.u16()?;
         let map_name = r.name(c)?;
-        // Formats 2–4 import UVs and populated point weight maps.
-        // Other maps, odd layouts and repeats are left out with a note.
+        // Formats 2–4 import UVs, populated point weight maps and
+        // subdivision edge weights (LEG-06: kept now that Operandi stores
+        // them). Other maps, odd layouts and repeats are left out with a note.
         let uv = kind == *b"TXUV" && dimension == 2 && domain != *b"VMED";
         let weight = kind == *b"WGHT" && dimension == 1 && domain == *b"VMAP" && !r.done();
+        let edge_weight = is_edge_weight_map(domain, kind, dimension);
         if self.legacy
-            && (!(uv || weight)
+            && (!(uv || weight || edge_weight)
                 || (domain == *b"VMAD" && self.poly_base.is_none())
                 || !self.identities.insert((domain, kind, map_name.clone())))
         {
@@ -594,10 +597,12 @@ impl LayerGeometry<'_> {
             }
             c.charge(512)?;
             let a = r.vx()?;
-            let b = if domain == *b"VMAP" {
-                None
-            } else {
-                Some(r.vx()? + self.poly_base.unwrap_or(0))
+            // VMAD's second index is a polygon; VMED's is the edge's other
+            // point, which no polygon offset applies to.
+            let b = match &domain {
+                b"VMAP" => None,
+                b"VMED" => Some(r.vx()?),
+                _ => Some(r.vx()? + self.poly_base.unwrap_or(0)),
             };
             let mut values = Vec::new();
             for _ in 0..dimension {
@@ -804,6 +809,9 @@ fn validate_layer_maps(
             map.entries.iter().all(|(a, b, _)| {
                 (*a as usize) < mesh.vertices.len()
                     && b.is_none_or(|b| {
+                        if map.domain == *b"VMED" {
+                            return (b as usize) < mesh.vertices.len();
+                        }
                         mesh.faces
                             .get(b as usize)
                             .is_some_and(|f| f.vertices.contains(a))
@@ -811,9 +819,7 @@ fn validate_layer_maps(
             })
         });
         for _ in maps.len()..before {
-            report.omit(format!(
-                "{name}: UV map with broken references not imported"
-            ));
+            report.omit(format!("{name}: map with broken references not imported"));
         }
     }
     for map in maps {
@@ -842,8 +848,10 @@ fn validate_layer_maps(
         if map.kind != *b"TXUV" {
             if map.kind == *b"BSPL" && map.name == "B-Spline" && map.entries.is_empty() {
                 report.omit("unused empty BSPL/B-Spline declaration");
+            } else if is_edge_weight_map(map.domain, map.kind, map.dimension) {
+                // Applied as edge weights (`apply_layer_edge_weights`).
             } else if map.kind == *b"SUBV" {
-                // LEG-06: subdivision weights and creases aren't stored yet.
+                // LEG-06: point subdivision weights aren't stored yet.
                 report.omit("subdivision weight/crease map not applied");
             } else {
                 bad.push(format!(
@@ -859,6 +867,55 @@ fn validate_layer_maps(
         }
     }
     Ok(())
+}
+
+/// A subdivision edge weight map: type SUBV, one value per edge, on the
+/// edge domain (lxo-import-phase1 "Edge weights: VMED"; EWL-01: formats
+/// 3.0, 4.0 and 4.1 use the same layout; 2.x is assumed, EWL-Q1).
+fn is_edge_weight_map(domain: [u8; 4], kind: [u8; 4], dimension: u16) -> bool {
+    domain == *b"VMED" && kind == *b"SUBV" && dimension == 1
+}
+
+/// LEG-06: subdivision edge weights become the mesh's edge weights, as
+/// the format 16/17 reader keeps them, raw and unclamped (EWL-03). An
+/// entry naming the same point twice is skipped silently, as Modo does
+/// (EWL-03). Only polygon edges can carry one: weights on edges no polygon
+/// has (curve spans, deleted polygons) are counted in a note. Zero is no
+/// weight.
+fn apply_layer_edge_weights(mesh: &mut Mesh, maps: &[Map], name: &str, report: &mut Report) {
+    let mut weights = BTreeMap::new();
+    for map in maps
+        .iter()
+        .filter(|m| is_edge_weight_map(m.domain, m.kind, m.dimension))
+    {
+        for (a, b, values) in &map.entries {
+            if let (Some(b), Some(&w)) = (b, values.first())
+                && a != b
+            {
+                weights.insert(((*a).min(*b), (*a).max(*b)), w);
+            }
+        }
+    }
+    if weights.is_empty() {
+        return;
+    }
+    let edges: BTreeSet<(u32, u32)> = mesh.edges().into_iter().collect();
+    let mut stray = 0usize;
+    mesh.attributes.creases = weights
+        .into_iter()
+        .filter(|&(_, w)| w != 0.)
+        .filter(|&(edge, w)| {
+            let keep = w.is_finite() && edges.contains(&edge);
+            stray += usize::from(!keep);
+            keep
+        })
+        .map(|((a, b), weight)| crate::MeshCrease { a, b, weight })
+        .collect();
+    if stray > 0 {
+        report.omit(format!(
+            "{name}: {stray} edge weights on edges no polygon has were not imported"
+        ));
+    }
 }
 
 fn apply_layer_uvs(mesh: &mut Mesh, maps: &[Map], c: &mut Control<'_>) -> Result<()> {

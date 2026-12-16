@@ -6,7 +6,8 @@
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire true
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## click empty space clears the node and wire
-  status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  frame 5: select.item item:3 mode:remove
+  status "Ready", item None, lit nodes 0, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## click a wire selects it
   status "Ready", item Some(3), lit nodes 1, lit wires 1, Delete Wire true
@@ -23,13 +24,13 @@
   status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire true
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## drag a node saves its place once, on release
-  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@336/55
+  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@340/60
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("356.00", "101.00")), zoom Some("1.0000")
+  piece at Some(("360.00", "106.00")), zoom Some("1.0000")
 ## drag a node out and back
-  frame 5: operandi.rig.schematicPlace workspace:6 place:piece:4@294/0
+  frame 5: operandi.rig.schematicPlace workspace:6 place:piece:4@300/0
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("314.00", "46.00")), zoom Some("1.0000")
+  piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## middle-drag a node cuts, never moves it (NG-184a)
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
@@ -37,7 +38,8 @@
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
   piece at Some(("360.00", "106.00")), zoom Some("1.0000")
 ## drag empty space selects (NG-162)
-  status "Schematic: 0 node(s), 0 wire(s) selected", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  frame 4: select.item item:3 mode:remove
+  status "Ready", item None, lit nodes 0, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## drag from an output onto + opens the channel picker
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
@@ -54,11 +56,10 @@
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## drag from an input moves its node
-  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@326/35
+  frame 4: operandi.rig.schematicPlace workspace:6 place:piece:4@330/40
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("346.00", "81.00")), zoom Some("1.0000")
+  piece at Some(("350.00", "86.00")), zoom Some("1.0000")
 ## a drag pressed on a port but started off it
-  frame 4: operandi.rig.schematicPlace workspace:6 place:item:1@-51/0
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## double-click a stub brings its node beside (SC-14)
@@ -84,7 +85,8 @@
   piece at Some(("147.50", "271.50")), zoom Some("1.5000")
 ## a node drag interrupted by the panel closing
   (panel not drawn for three frames; released)
-  status "Schematic: 0 node(s), 0 wire(s) selected", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
+  frame 11: select.item item:3 mode:remove
+  status "Ready", item None, lit nodes 0, lit wires 0, Delete Wire false
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## a wire drag interrupted by the panel closing
   (panel not drawn for three frames; released)

@@ -59,6 +59,23 @@ impl SelectionOperation {
         }
     }
 }
+/// The spans of the curve or polyline element `edge` lies on, in curve
+/// order, or `None` when no polyline element has that span (the edge
+/// belongs to ordinary polygons only, so Loop walks it instead).
+fn curve_spans_through(mesh: &crate::Mesh, edge: (u32, u32)) -> Option<Vec<(u32, u32)>> {
+    let element = (0..mesh.faces.len()).find(|&f| {
+        mesh.is_polyline(f)
+            && mesh
+                .element_spans(f)
+                .any(|(a, b)| (a.min(b), a.max(b)) == edge)
+    })?;
+    Some(
+        mesh.element_spans(element)
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect(),
+    )
+}
+
 impl Scene {
     /// Edge-mode double-click: select `edge` of `item` plus its edge loop.
     /// With `add` the loop joins the existing edge selection (kept first,
@@ -81,6 +98,20 @@ impl Scene {
         // Validates the edge and makes `item` active (clearing another
         // item's components) exactly as an ordinary click would.
         self.select_component(item, crate::Component::Edge(edge.0, edge.1), !add, false)?;
+        // #1444: a span of a curve or polyline selects its whole element.
+        if let Some(spans) = self
+            .item(item)
+            .and_then(|i| curve_spans_through(&i.mesh, edge))
+        {
+            let grew = spans.iter().any(|&e| e != edge);
+            let selected = &mut self.selection.edges;
+            let mut seen: std::collections::HashSet<(u32, u32)> =
+                selected.iter().copied().collect();
+            let mut merged = selected.to_vec();
+            merged.extend(spans.into_iter().filter(|e| seen.insert(*e)));
+            *selected = merged.into();
+            return Ok(grew);
+        }
         let kept = std::mem::replace(&mut self.selection.edges, vec![edge].into());
         if self.selection_operation(SelectionOperation::Loop).is_err() {
             self.selection.edges = kept;
@@ -589,21 +620,46 @@ fn grow_or_shrink(p: &Picked, operation: SelectionOperation) -> Result<Picks> {
     })
 }
 
-/// Ring: the quad strip through one or two selected edges.
+/// Ring: the quad strip through each selected edge, joined (#1477; was one
+/// seed, or two in the same strip). The selection keeps its order with the
+/// new edges after it, as Edge Loop's several seeds do (Jason,
+/// 2026-11-06).
 fn ring(p: &Picked, incidence: &LoopIncidence) -> Result<Picks> {
     let (mode, selected) = (p.mode, &p.selected);
-    let faces = &incidence.faces;
-    let incident = |edge: usize| -> &[usize] { &incidence.edge_faces[edge] };
     if mode != Mode::Edge || selected.is_empty() {
         // Spec: SEL-U05
         return Err("Ring needs selected edges".into());
     }
-    if selected.len() > 2 {
-        return Err("Ring supports one seed or two seeds in the same regular quad strip".into());
+    let mut result: Vec<usize> = Vec::with_capacity(p.ordered.len());
+    let mut reached = vec![false; p.edges.len()];
+    for &edge in &p.ordered {
+        if !std::mem::replace(&mut reached[edge], true) {
+            result.push(edge);
+        }
     }
-    let first = *selected.first().ok_or("Select an edge")?;
-    let mut reached = BTreeSet::from([first]);
-    let mut pending = vec![first];
+    // A seed an earlier seed's ring already covered adds nothing new.
+    let mut walked_over = vec![false; p.edges.len()];
+    for &seed in &p.ordered {
+        if walked_over[seed] {
+            continue;
+        }
+        for edge in ring_of(incidence, seed)? {
+            walked_over[edge] = true;
+            if !std::mem::replace(&mut reached[edge], true) {
+                result.push(edge);
+            }
+        }
+    }
+    Ok((mode, result))
+}
+
+/// The quad strip through edge `seed`, in walk order.
+fn ring_of(incidence: &LoopIncidence, seed: usize) -> Result<Vec<usize>> {
+    let faces = &incidence.faces;
+    let incident = |edge: usize| -> &[usize] { &incidence.edge_faces[edge] };
+    let mut reached = BTreeSet::from([seed]);
+    let mut order = vec![seed];
+    let mut pending = vec![seed];
     while let Some(edge) = pending.pop() {
         // A ring stops where it reaches a non-quad, or an
         // edge shared by more than two polygons.
@@ -621,15 +677,12 @@ fn ring(p: &Picked, incidence: &LoopIncidence) -> Result<Picks> {
                 .ok_or("Invalid ring incidence")?;
             let next = faces[face][(index + 2) % 4];
             if reached.insert(next) {
+                order.push(next);
                 pending.push(next);
             }
         }
     }
-    if !selected.is_subset(&reached) {
-        // Spec: SEL-U05
-        return Err("The selected edges aren't in one quad strip; nothing changed".into());
-    }
-    Ok((mode, reached.into_iter().collect()))
+    Ok(order)
 }
 
 /// Edge Loop: the loop of each selected edge.

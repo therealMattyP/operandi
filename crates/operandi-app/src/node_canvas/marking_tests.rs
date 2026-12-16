@@ -37,6 +37,7 @@ impl Canvas {
 
     fn step(&mut self, f: PointerFrame) -> Vec<CanvasEvent> {
         let cx = StepInput {
+            fan: &super::gesture::NO_FAN,
             model: &self.model,
             style: &self.style,
             nav: &SimpleNav,

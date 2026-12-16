@@ -179,7 +179,9 @@ fn strokes_paint_the_same_pixels_as_before_the_speed_pass() {
         ("sharpen", 0x3766798527fde541),
         ("clone", 0x55c1e8c4300aed6f),
         ("eraser rgb", 0x3a535428f74c9e3f),
-        ("airbrush subd angled", 0xa24cbc2df2f68419),
+        // Changed on purpose 2026-12-15: the Sub-D surface now smooths its
+        // UVs (SUV-01), so the stroke lands on other pixels.
+        ("airbrush subd angled", 0x0af830c4c096cf5b),
         ("paintbrush float", 0x5b4d423c8b00c9f4),
         ("airbrush 1024", 0xab3e1e000de82edd),
     ];

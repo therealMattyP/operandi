@@ -30,7 +30,9 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
 ## Common tasks
 
 - **Select a layer**: click it; its settings show in the
-  [Properties panel](properties.md).
+  [Properties panel](properties.md). With the pointer over the tree,
+  **Up** and **Down** select the layer above or below, **Right** opens a
+  group and **Left** closes it or steps out to its group.
 - **Rename a layer or group**: right-click it and choose **Rename…**, or
   select it and press **Enter**. Only
   its label in the tree changes. A material group keeps the same material:

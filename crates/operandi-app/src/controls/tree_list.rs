@@ -1156,6 +1156,17 @@ pub(crate) fn show<K: Copy + Eq + Hash + Debug + 'static>(
         &shown[..]
     };
     let outer = ui.available_rect_before_wrap();
+    // #1468, #1473: plain arrows over the list walk its rows.
+    super::tree_list_keys::note_tree_list_rect(ui.ctx(), outer);
+    if let Some(key) = super::tree_list_keys::take_arrow(ui, outer)
+        && let Some(event) = super::tree_list_keys::arrow_event(rows, state, key)
+    {
+        if let TreeEvent::Click { key, .. } = &event {
+            state.anchor = Some(*key);
+            state.scroll_to = Some(*key);
+        }
+        events.push(event);
+    }
     let height = (outer.height()).max(HEADER + ROW);
     // One horizontal scroll for header and body together; the body scrolls
     // up and down inside it (UIC-131).

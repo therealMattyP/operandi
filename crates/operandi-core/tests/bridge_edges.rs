@@ -308,3 +308,127 @@ fn edges_inside_the_surface_are_refused_with_a_reason() {
     let e = edge_bridge(&m, &[(1, 6), (3, 8)], BridgeParameters::default()).unwrap_err();
     assert!(e.to_string().contains("border edges"), "{e}");
 }
+
+/// Lines (polyline elements) through `lines`' points, open or closed.
+fn lines(points: &[[f64; 3]], lines: &[&[u32]], closed: bool) -> Mesh {
+    let mut m = mesh(points, lines);
+    for _ in lines {
+        m.attributes
+            .representations
+            .push(PolygonRepresentation::Polyline {
+                closed,
+                curve: Default::default(),
+            });
+    }
+    m
+}
+
+/// Bridge `m`'s `edges` (in that selection order) with `p`.
+fn bridged(m: Mesh, edges: Vec<(u32, u32)>, p: BridgeParameters) -> Mesh {
+    let mut e = editor(m, edges);
+    e.dispatch(Command::ArmBridge).unwrap();
+    e.dispatch(Command::ConfigureBridge(p)).unwrap();
+    e.bridge_eligibility().unwrap();
+    e.dispatch(Command::Apply).unwrap();
+    let out = Mesh::clone(&e.scene.active().unwrap().mesh);
+    out.validate().unwrap();
+    out
+}
+
+/// A runs +X along the bottom; B lies above it (+Z), either way round.
+const ABOVE: [[f64; 3]; 4] = [[0., 0., 0.], [1., 0., 0.], [0., 0., 1.], [1., 0., 1.]];
+
+/// #1475, BRL-01..03: two 2-point lines bridge into one polygon, the lines
+/// go (Remove Polygons is on by default), ends pair by nearness whichever
+/// way B runs, and the polygon faces (A's direction) x (across to B).
+#[test]
+fn two_lines_bridge_into_one_polygon_facing_from_the_first_picked() {
+    for second in [[2, 3], [3, 2]] {
+        let m = lines(&ABOVE, &[&[0, 1], &second], false);
+        let out = bridged(m, vec![(0, 1), (2, 3)], BridgeParameters::default());
+        assert_eq!(out.faces.len(), 1, "{:?}", out.faces);
+        assert!(!out.is_polyline(0), "the bridge is a polygon");
+        let mut quad = out.faces[0].vertices.clone();
+        let zero = quad.iter().position(|&v| v == 0).unwrap();
+        quad.rotate_left(zero);
+        assert_eq!(quad, vec![0, 1, 3, 2], "untwisted");
+        assert!(out.normal(0).y < -0.9, "+X cross +Z faces -Y");
+    }
+    // B picked first: B is A now, and the polygon faces the other way.
+    let m = lines(&ABOVE, &[&[0, 1], &[2, 3]], false);
+    let out = bridged(m, vec![(2, 3), (0, 1)], BridgeParameters::default());
+    assert!(out.normal(0).y > 0.9);
+}
+
+/// BRL-04, BRL-05: Flip Polygons turns the bridge round; Reverse Direction
+/// changes nothing on open lines. Remove Polygons off keeps the lines.
+#[test]
+fn line_bridge_flips_ignores_reverse_and_can_keep_the_lines() {
+    let m = lines(&ABOVE, &[&[0, 1], &[2, 3]], false);
+    let flip = params(|p| p.flip = true);
+    let out = bridged(m.clone(), vec![(0, 1), (2, 3)], flip);
+    assert!(out.normal(0).y > 0.9);
+    let reverse = params(|p| p.reverse = true);
+    let out = bridged(m.clone(), vec![(0, 1), (2, 3)], reverse);
+    assert!(out.normal(0).y < -0.9);
+    let keep = params(|p| p.remove = false);
+    let out = bridged(m, vec![(0, 1), (2, 3)], keep);
+    assert_eq!(out.faces.len(), 3);
+    assert!(out.is_polyline(0) && out.is_polyline(1) && !out.is_polyline(2));
+}
+
+/// BRL-06: bridging one edge of each longer line leaves the lines; all
+/// their edges gives one polygon per edge and removes them.
+#[test]
+fn part_of_a_line_bridges_and_keeps_it() {
+    let points = [
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [2., 0., 0.],
+        [0., 0., 1.],
+        [1., 0., 1.],
+        [2., 0., 1.],
+    ];
+    let m = lines(&points, &[&[0, 1, 2], &[3, 4, 5]], false);
+    let out = bridged(m.clone(), vec![(0, 1), (3, 4)], BridgeParameters::default());
+    assert_eq!(out.faces.len(), 3);
+    assert!(out.normal(2).y < -0.9);
+    let all = vec![(0, 1), (1, 2), (3, 4), (4, 5)];
+    let out = bridged(m, all, BridgeParameters::default());
+    assert_eq!(out.faces.len(), 2);
+    assert!((0..2).all(|f| out.normal(f).y < -0.9 && !out.is_polyline(f)));
+}
+
+/// BRL-08: two closed line loops, one above the other, bridge into a band
+/// facing outward whichever way each loop winds; Flip faces it inward.
+#[test]
+fn closed_line_loops_bridge_into_an_outward_band() {
+    let square = |z: f64| [[-1., -1., z], [1., -1., z], [1., 1., z], [-1., 1., z]];
+    let points: Vec<[f64; 3]> = square(0.).into_iter().chain(square(1.)).collect();
+    let loop_edges = |l: &[u32]| {
+        (0..4)
+            .map(|i| (l[i].min(l[(i + 1) % 4]), l[i].max(l[(i + 1) % 4])))
+            .collect::<Vec<_>>()
+    };
+    for top in [[4, 5, 6, 7], [7, 6, 5, 4]] {
+        let m = lines(&points, &[&[0, 1, 2, 3], &top], true);
+        let edges: Vec<_> = loop_edges(&[0, 1, 2, 3])
+            .into_iter()
+            .chain(loop_edges(&top))
+            .collect();
+        for flip in [false, true] {
+            let out = bridged(m.clone(), edges.clone(), params(|p| p.flip = flip));
+            assert_eq!(out.faces.len(), 4, "{:?}", out.faces);
+            for f in 0..4 {
+                let c = out.faces[f]
+                    .vertices
+                    .iter()
+                    .map(|&v| out.vertices[v as usize])
+                    .sum::<DVec3>()
+                    / 4.;
+                let outward = out.normal(f).dot(DVec3::new(c.x, c.y, 0.)) > 0.;
+                assert_eq!(outward, !flip, "face {f}: {:?}", out.faces[f]);
+            }
+        }
+    }
+}

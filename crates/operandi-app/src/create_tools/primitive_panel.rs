@@ -49,6 +49,11 @@ impl ToolFields for PrimitiveFields {
         f
     }
     fn publish(app: &mut Operandi, p: Parameters) -> Result<()> {
+        // TLM2-02: before the first drag or Apply, a typed value only
+        // changes the panel; it never draws the remembered primitive.
+        if app.editor.hold_unstarted_primitive_values(p.clone())? {
+            return Ok(());
+        }
         app.editor.dispatch(Command::Preview(p))
     }
     fn published(app: &mut Operandi) {
@@ -91,9 +96,9 @@ const APPLY_STARTED: &str =
     "Apply works before the first drag; this one is already drawn. Drop it to keep it";
 
 /// TPN-03: Apply makes the primitive once from these values while the tool
-/// is picked and nothing is drawn yet, and keeps the tool picked. Once a
-/// drag or a typed value has drawn it, edits change that one and Apply is
-/// greyed with the reason (UIC-117).
+/// is picked and nothing is drawn yet, and keeps the tool picked. Typed
+/// values only fill the panel until then (TLM2-02). Once a drag has drawn
+/// it, edits change that one and Apply is greyed with the reason (UIC-117).
 fn apply_button(app: &Operandi) -> Button<Parameters> {
     let (ready, why) = if !app.editor.primitive_not_started() {
         (false, APPLY_STARTED)

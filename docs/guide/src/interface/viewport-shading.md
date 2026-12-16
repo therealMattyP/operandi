@@ -30,7 +30,7 @@ still see its material and texture.
 | **Ambient Occlusion** | **Off** by default. Choose **Hybrid** to darken contacts and creases on opaque meshes in Advanced shading. |
 | **AO Radius**, **AO Intensity**, **AO Blur Radius** | Set how far surfaces affect each other, how dark the effect is, and how much the edges soften. |
 | **Dither** | **Ordered** reduces banding across smooth surfaces. |
-| **Color Space** | How the view shows the colour of its Advanced surfaces. **sRGB** is the default and the usual look. **Linear** shows the raw linear values without display encoding, so the picture looks darker. **OCIO** shows them through an OCIO colour configuration's default display and view (see below). Each view keeps its own choice. |
+| **Color Space** | How the view shows the colour of its Advanced surfaces. **OCIO** is the default: it shows them through an OCIO colour configuration's default display and view (see below), which without a configuration of your own is the usual sRGB look. **sRGB** shows them with the standard sRGB curve. **Linear** shows the raw linear values without display encoding, so the picture looks darker. Each view keeps its own choice. |
 | **Anisotropic Filtering** | **GPU Max** keeps textures sharper at shallow viewing angles, where supported by the GPU. |
 | **Surface Anti-Aliasing** | **System** uses the viewport’s standard sample count. **Off** uses one sample. Choose **MSAA** to pick the **Multisample Count** directly. **4x** uses more graphics memory and falls back to one sample on graphics cards that lack support. |
 | **Progressive AA Frames** | Refines mesh edges while the view holds still. Set it to **1** to turn it off. Moving the camera, editing the scene or resizing the view starts the refinement over. When graphics memory is tight, the view can skip refinement. |
@@ -46,7 +46,7 @@ curvature to keep meshes visible.
 
 Choose **Quality** from **Presets** for Full materials, filtered High shadows
 with **x2** cascades, both kinds of surface detail, **Full** wireframe anti-aliasing
-and the **OCIO** color space. Choose **Simplified Modelling**
+and the **OCIO** color space (every preset uses **OCIO**). Choose **Simplified Modelling**
 for Basic materials with shadows, normal maps and bump maps switched off and
 **Screen-Space Normals** curvature and 16 progressive AA frames enabled.
 
@@ -58,9 +58,8 @@ the Advanced style with **Ghost** transparency and **Overlay** on.
 
 With **Color Space** set to **OCIO**, the view uses the OCIO configuration
 file named by the `OCIO` environment variable when Operandi starts. Without
-one, it uses the OCIO CG configuration built into Operandi, whose default
-view is an ACES 2.0 SDR display transform for an sRGB display. It tones
-down bright highlights and keeps colours from clipping harshly.
+one, it uses the standard sRGB view: the usual sRGB curve, with anything
+brighter than white shown as white. That is the same picture as **sRGB**.
 
 The configuration's default display and view are used. The Operandi log
 names them the first time a view uses OCIO. If the configuration can't be

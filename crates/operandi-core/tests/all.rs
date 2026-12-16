@@ -234,6 +234,8 @@ mod curve_commands;
 mod curve_convert;
 #[path = "curve_deformer_items.rs"]
 mod curve_deformer_items;
+#[path = "curve_edge_pieces.rs"]
+mod curve_edge_pieces;
 #[path = "curve_edit.rs"]
 mod curve_edit;
 #[path = "curve_extrude_carry.rs"]
@@ -242,6 +244,8 @@ mod curve_extrude_carry;
 mod curve_fill_uvs;
 #[path = "curve_generator.rs"]
 mod curve_generator;
+#[path = "curve_point_delete.rs"]
+mod curve_point_delete;
 #[path = "cylinder_quad_grid.rs"]
 mod cylinder_quad_grid;
 #[path = "deform_finish.rs"]

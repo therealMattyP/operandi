@@ -79,7 +79,6 @@
 220 crates/operandi-app/src/window_layout/layouts_edit.rs layout_command
 152 crates/operandi-app/src/window_layout/panel_registry.rs group_tabs
 176 crates/operandi-app/src/window_layout/panels.rs dialogs
-176 crates/operandi-app/src/window_layout/toolbox.rs toolbox
 190 crates/operandi-app/src/window_layout/toolbox_form.rs draw_form
 192 crates/operandi-app/src/window_layout/toolbox_form.rs form_button
 217 crates/operandi-app/src/window_layout/workbench.rs workbench_run
@@ -169,7 +168,7 @@
 226 crates/operandi-core/src/rigging/ik_switch.rs run
 157 crates/operandi-core/src/rigging/pose_tool.rs run
 167 crates/operandi-core/src/rigging/schematic_layout.rs layout_group
-239 crates/operandi-core/src/rigging/schematic_pages.rs run
+160 crates/operandi-core/src/rigging/schematic_pages.rs run
 156 crates/operandi-core/src/rigging/skeleton.rs run
 279 crates/operandi-core/src/rigging/skin_weights.rs run
 272 crates/operandi-core/src/scene_items/identity_editor.rs dispatch_selected

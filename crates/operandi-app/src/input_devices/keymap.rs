@@ -300,6 +300,15 @@ pub const SELECT_OUTPUT_ITEMS: &str = "Select Output Items";
 
 /// The factory's extra keys: keys beyond each command's own row (IM-32),
 /// usually panel keys (IM-24).
+/// A global extra key that shows or hides `zone`.
+fn zone_key(chord: &str, zone: crate::window_pie::Zone) -> Binding {
+    Binding {
+        chord: chord.into(),
+        command: zone.line(),
+        scope: Scope::default(),
+    }
+}
+
 pub fn default_extra_keys() -> Vec<Binding> {
     vec![
         // Over the Items list, L adds a locator in every selection mode,
@@ -376,6 +385,15 @@ pub fn default_extra_keys() -> Vec<Binding> {
                 ..Scope::default()
             },
         },
+        // The top bar's zone toggles (#809, zone_toggles.rs), anywhere in
+        // the window: Cmd+keypad 4 / 2 / 6 for the Left, Lower and Right
+        // zones, laid out as the keypad's arrows (Jason, 2026-12-15; Ctrl
+        // off macOS). Keypad keys only, so main-row Ctrl+2/4/6 stay with
+        // their pies. Extra keys, as they run a line with an argument; the
+        // tooltips name them (UIC-04), the buttons themselves show no key.
+        zone_key("Cmd+Numpad4", crate::window_pie::Zone::Left),
+        zone_key("Cmd+Numpad2", crate::window_pie::Zone::Lower),
+        zone_key("Cmd+Numpad6", crate::window_pie::Zone::Right),
         // Over a Schematic, X arms the cut line (NG-184a, NG-240): the
         // next left-drag cuts the wires it crosses.
         Binding {

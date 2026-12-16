@@ -819,60 +819,11 @@ impl Operandi {
                 self.execute(&line);
             }
         }
-        ui.separator();
-        // Save, Undo and Redo stay on this row; the menus have their
-        // own row above it (`toolbar`).
-        if !self.menus_in_system_bar() {
-            if ui.button("Save").clicked() {
-                self.save_current();
-            }
-            // UIC-22: leave room for Redo even when the undo label is
-            // long. The label and its shortcut can shorten to fit.
-            let mut undo_rect = ui.available_rect_before_wrap();
-            let gap = ui.spacing().item_spacing.x;
-            undo_rect.set_width((undo_rect.width() - gap).max(0.) * 0.5);
-            let undo = ui.scope_builder(egui::UiBuilder::new().max_rect(undo_rect), |ui| {
-                self.history_button(ui, false)
-            });
-            if undo.inner.clicked() {
-                self.run(Command::Undo);
-            }
-            if self.history_button(ui, true).clicked() {
-                self.run(Command::Redo);
-            }
-        }
+        // Save, Undo and Redo live in the File and Edit menus (and on
+        // Ctrl+S / Ctrl+Z), the same as on a Mac: this row holds only the
+        // logo and the tool sets (UIC-11; Jason, 2026-12-15).
         // The scene's name and its unsaved mark are in the window title
         // (main.rs), so the bar doesn't repeat them (Jason, 2026-11-19).
-    }
-    fn history_button(&self, ui: &mut Ui, redo: bool) -> Response {
-        let action = if redo { "Redo" } else { "Undo" };
-        let query = self.editor.history_eligibility(if redo {
-            HistoryAction::Redo
-        } else {
-            HistoryAction::Undo
-        });
-        let available = query.is_available();
-        let display = query
-            .label
-            .map(|label| format!("{action} {label}{}", self.shortcut(action)))
-            .unwrap_or_else(|| format!("{action}{}", self.shortcut(action)));
-        let disabled_reason = match &query.availability {
-            HistoryAvailability::Refused(reason) => reason.to_string(),
-            HistoryAvailability::EmptyHistory => "No history available".into(),
-            HistoryAvailability::Available => String::new(),
-        };
-        ui.gated(
-            crate::unavailable::unless(available, &disabled_reason),
-            if available {
-                Button::new(display.as_str())
-            } else {
-                Button::new(RichText::new(display.as_str()).color(theme::disabled_text()))
-                    .fill(theme::panel())
-                    .stroke(Stroke::new(0.5f32, theme::border()))
-            }
-            .truncate(),
-        )
-        .on_hover_text(display)
     }
     pub(crate) fn sidebars(&mut self, ctx: &Context) {
         if self.layouts.mixed_dock {
@@ -1240,30 +1191,6 @@ mod history_widget_tests {
         }
         text
     }
-    fn widget(
-        a: &Operandi,
-        ctx: &Context,
-        redo: bool,
-        time: f64,
-        events: Vec<Event>,
-    ) -> (Response, Vec<(String, Pos2)>) {
-        let mut response = None;
-        let output = ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1800., 600.))),
-                focused: true,
-                time: Some(time),
-                events,
-                ..Default::default()
-            },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    response = Some(a.history_button(ui, redo));
-                });
-            },
-        );
-        (response.unwrap(), texts(&output))
-    }
     fn toolbar(
         a: &mut Operandi,
         ctx: &Context,
@@ -1328,9 +1255,14 @@ mod history_widget_tests {
             menu.bottom() <= model.top(),
             "menu {menu:?} above {model:?}"
         );
-        // Save/Undo/Redo stay on the tool set row.
-        let save = texts.iter().find(|(t, _)| t == "Save").expect("Save").1;
-        assert!(save.y > menu.bottom() && save.y < logo.bottom());
+        // Jason, 2026-12-15: no Save/Undo/Redo buttons on the tool set
+        // row; they are in the File and Edit menus, as on a Mac.
+        assert!(
+            !texts
+                .iter()
+                .any(|(t, _)| t == "Save" || t.starts_with("Undo") || t.starts_with("Redo")),
+            "no Save/Undo/Redo buttons on the top bar: {texts:?}"
+        );
 
         // Collapsed by the logo (UIC-16): the menu row stays, the thin
         // line sits under it.
@@ -1692,49 +1624,11 @@ mod history_widget_tests {
         assert!(menu_title_rects(&closed, bar).is_empty());
     }
 
+    /// The Windows/Linux Edit menu titles Undo with the step it takes and
+    /// the remapped key (HW-C03; the top-bar button it was once checked
+    /// against is gone, Jason 2026-12-15).
     #[test]
-    fn hw_c01_armed_surface_widget_agrees_with_authoritative_undo() {
-        let mut a = app();
-        a.editor.dispatch(Command::Activate(Tool::Bevel)).unwrap();
-        assert!(
-            a.editor
-                .history_eligibility(HistoryAction::Undo)
-                .is_available()
-        );
-        let (response, _) = widget(&a, &context(), false, 0., vec![]);
-        println!(
-            "HW-C01 fixed: widget={}, core=Available",
-            response.enabled()
-        );
-        assert!(response.enabled());
-    }
-    #[test]
-    fn hw_c02_numeric_widget_agrees_with_authoritative_history() {
-        for cone in [false, true] {
-            let mut a = app();
-            a.editor
-                .dispatch(if cone {
-                    Command::ArmCone
-                } else {
-                    Command::ArmEllipsoid
-                })
-                .unwrap();
-            // Undo now runs mid-tool for the primitives (MTU-Q4).
-            assert!(
-                a.editor
-                    .history_eligibility(HistoryAction::Undo)
-                    .is_available()
-            );
-            let (response, _) = widget(&a, &context(), false, 0., vec![]);
-            println!(
-                "HW-C02 fixed: Cone={cone}, widget={}, core=Available",
-                response.enabled()
-            );
-            assert!(response.enabled());
-        }
-    }
-    #[test]
-    fn hw_c03_toolbar_and_fallback_edit_use_local_labels_and_remapping() {
+    fn hw_c03_fallback_edit_uses_local_labels_and_remapping() {
         let mut a = local();
         a.bindings.insert("Undo".into(), "Ctrl+U".into());
         assert_eq!(
@@ -1743,15 +1637,6 @@ mod history_widget_tests {
         );
         let ctx = context();
         let first = toolbar(&mut a, &ctx, 0., vec![]);
-        let expected = "Undo Begin Extrude  [Ctrl+U] ";
-        println!(
-            "HW-C03 toolbar labels: {:?}",
-            first
-                .iter()
-                .filter(|(t, _)| t.starts_with("Undo"))
-                .collect::<Vec<_>>()
-        );
-        assert!(first.iter().any(|(text, _)| text == expected));
         // Headless test process never installs AppKit. Exercise the actual
         // fallback Edit caller by opening its egui menu, without OS changes.
         assert!(!native_menu::installed());
@@ -1776,108 +1661,15 @@ mod history_widget_tests {
             "actual Edit popup must open"
         );
         let menu = toolbar(&mut a, &ctx, 0.4, vec![]);
-        println!(
-            "HW-C03 fallback labels: {:?}",
-            menu.iter()
-                .filter(|(t, _)| t.starts_with("Undo"))
-                .collect::<Vec<_>>()
-        );
-        // The toolbar button keeps its bracketed key; the menu entry paints
-        // its shortcut on its own at the right end (#88, UIC-315).
+        // The menu entry paints its shortcut on its own at the right end
+        // (#88, UIC-315).
         assert!(
-            menu.iter().any(|(text, _)| text == expected)
-                && menu.iter().any(|(text, _)| text == "Undo Begin Extrude")
+            menu.iter().any(|(text, _)| text == "Undo Begin Extrude")
                 && menu
                     .iter()
                     .any(|(text, _)| *text == crate::menu_chord_text::chord_text("Ctrl+U")),
-            "toolbar and fallback popup must each paint the label: {menu:?}"
+            "fallback popup must paint the label: {menu:?}"
         );
-    }
-    fn hovered_text(a: &Operandi) -> Vec<(String, Pos2)> {
-        let ctx = context();
-        let (response, _) = widget(a, &ctx, false, 0., vec![]);
-        assert!(!response.enabled());
-        widget(
-            a,
-            &ctx,
-            false,
-            0.1,
-            vec![Event::PointerMoved(response.rect.center())],
-        );
-        widget(a, &ctx, false, 2., vec![]);
-        widget(a, &ctx, false, 2.2, vec![]).1
-    }
-    #[test]
-    fn hw_c04_empty_and_refused_widgets_show_distinct_real_tooltips() {
-        let mut a = app();
-        let (_, ordinary) = widget(&a, &context(), false, 0., vec![]);
-        // The label carries the input-map chord (Cmd+Z by default).
-        let label = format!("Undo Rename Mesh{}", a.shortcut("Undo"));
-        assert!(ordinary.iter().any(|(t, _)| t == &label));
-        a.editor.history.undo.clear();
-        assert!(
-            hovered_text(&a)
-                .iter()
-                .any(|(t, _)| t == "No history available")
-        );
-        // A tool that still refuses Undo while active.
-        a.editor.dispatch(Command::ArmReduction).unwrap();
-        let expected = match a
-            .editor
-            .history_eligibility(HistoryAction::Undo)
-            .availability
-        {
-            HistoryAvailability::Refused(reason) => reason.to_string(),
-            other => panic!("expected numeric refusal: {other:?}"),
-        };
-        let text = hovered_text(&a);
-        assert!(
-            text.iter().any(|(t, _)| t == &expected),
-            "actual tooltip text: {text:?}"
-        );
-    }
-    #[test]
-    fn hw_c05_widget_queries_are_pure_and_stale_enabled_state_is_not_a_permit() {
-        let mut a = app();
-        let before = a.editor.clone();
-        let marks = (
-            a.editor.identities.next_id().unwrap(),
-            a.editor.i2.serial.next().unwrap(),
-        );
-        let ctx = context();
-        for time in [0., 0.1, 0.2] {
-            assert!(widget(&a, &ctx, false, time, vec![]).0.enabled());
-        }
-        assert!(a.editor == before);
-        assert_eq!(
-            marks,
-            (
-                a.editor.identities.next_id().unwrap(),
-                a.editor.i2.serial.next().unwrap()
-            )
-        );
-        // State changed after the visible Available widget. run still routes to
-        // the same execution guard and cannot consume the old availability.
-        // (Move now keeps running through Undo, so Polygon Reduction is
-        // the refusing owner here.)
-        a.editor.dispatch(Command::ArmReduction).unwrap();
-        let protected = a.editor.clone();
-        a.run(Command::Undo);
-        assert_eq!(a.status, "Drop or Cancel Polygon Reduction before Undo");
-        assert!(a.editor == protected);
-        assert!(!widget(&a, &ctx, false, 0.3, vec![]).0.enabled());
-
-        let mut a = local();
-        let mut p = a.editor.session.live.as_ref().unwrap().params.clone();
-        p.extent = DVec3::Z * 0.5;
-        a.editor.dispatch(Command::Preview(p)).unwrap();
-        let (_, text) = widget(&a, &context(), false, 0., vec![]);
-        let label = format!("Undo Move Extrude{}", a.shortcut("Undo"));
-        assert!(text.iter().any(|(t, _)| t == &label));
-        a.run(Command::Undo);
-        let (_, text) = widget(&a, &context(), true, 0., vec![]);
-        let label = format!("Redo Move Extrude{}", a.shortcut("Redo"));
-        assert!(text.iter().any(|(t, _)| t == &label));
     }
 }
 

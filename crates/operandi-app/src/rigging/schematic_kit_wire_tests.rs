@@ -32,6 +32,7 @@ impl Rig {
     fn new() -> Self {
         crate::anim_switch::set_for_test(true);
         let mut a = box_app();
+        a.ui_preferences.graph_compact = false;
         a.editor.scene.new_mesh().unwrap();
         let ids: Vec<u64> = a.editor.scene.items.iter().map(|i| i.id).collect();
         let (source, owner) = (ids[0], ids[1]);
@@ -204,7 +205,10 @@ fn a_click_on_a_kit_driver_wire_selects_nothing() {
         .skip(seen)
         .map(|r| r.line.as_str())
         .collect();
-    assert!(ran.is_empty(), "{ran:?}");
+    // Kit driver wires ignore the pointer: the click lands on empty
+    // space, which only drops the graph's items from the selection
+    // (NG-164).
+    assert!(ran.iter().all(|l| l.ends_with("mode:remove")), "{ran:?}");
     // The driver node shows its saved wiring though its kind isn't
     // installed.
     let (_, driver) = rig.node(&format!("driver:{}:0", rig.owner));

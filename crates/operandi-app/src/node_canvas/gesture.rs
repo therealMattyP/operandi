@@ -1,6 +1,7 @@
 //! The canvas's pointer and key handling as a pure state machine: one
 //! `PointerFrame` in, the view updated and `CanvasEvent`s out. `canvas.rs`
 //! fills the frame from egui; tests fill it by hand.
+use super::dots::{FAN_REACH, Fan};
 use super::events::{CancelReason, CanvasEvent, MoveEnd, WireDrop};
 use super::geometry::ScreenGeometry;
 use super::marking::{self, CanvasTool, SelectOp};
@@ -9,6 +10,7 @@ use super::nav::{CanvasNav, NavKind};
 use super::style::{CanvasStyle, DragHit, FitMargin, FitStyle};
 use super::view::CanvasView;
 use eframe::egui::{Modifiers, PointerButton, Pos2, Rect, Vec2, pos2};
+use std::collections::BTreeMap;
 
 /// A box-zoom rectangle smaller than this many points either way is a
 /// slip, not a zoom.
@@ -84,6 +86,19 @@ pub(crate) struct StepInput<'a> {
     /// What a primary drag on empty space does: `None` pans (the board
     /// and the graph today); a tool selects or cuts (NG-162, NG-184a).
     pub tool: Option<CanvasTool>,
+    /// The boxes whose port fan is up, with the ports each shows (NG-78):
+    /// their fan dots can be hit like any other.
+    pub fan: &'a BTreeMap<BoxId, Vec<PortRef>>,
+}
+
+/// No port fan: for canvases without one, and tests.
+pub(crate) static NO_FAN: BTreeMap<BoxId, Vec<PortRef>> = BTreeMap::new();
+
+impl StepInput<'_> {
+    /// This frame's screen geometry, with the fan.
+    pub(crate) fn geometry(&self, t: &super::view::Transform) -> ScreenGeometry<'_> {
+        ScreenGeometry::new(self.model, self.style, t).with_fan(self.fan.clone())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -155,11 +170,48 @@ pub(crate) enum Preview {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CanvasState {
     gesture: Gesture,
+    /// The compact box whose port fan is up (NG-78).
+    fan_box: Option<BoxId>,
+    /// Where the last frame drew its fan pills and ✕ marks (NG-128b).
+    pub(crate) marks: super::paint_fan::FanMarks,
 }
 
 impl CanvasState {
     pub(crate) fn is_idle(&self) -> bool {
         self.gesture == Gesture::Idle
+    }
+
+    /// Which port fans are up this frame (NG-78), given where the
+    /// pointer is (`None` off the canvas) on `geo`, drawn without a fan:
+    /// while a wire is drawn, every compact box's that can take it; while
+    /// idle, the compact box under the pointer's, kept while the pointer
+    /// stays within `FAN_REACH` of it; during any other gesture, none.
+    pub(crate) fn next_fan(&mut self, geo: &ScreenGeometry, pointer: Option<Pos2>) -> Fan {
+        if !geo.style().port_fan {
+            return Fan::None;
+        }
+        if let Gesture::DrawWire { from, .. } = &self.gesture {
+            return Fan::Accepting(from.clone());
+        }
+        let compact = |id: &BoxId| {
+            let m = geo.model();
+            m.index_of(id)
+                .is_some_and(|i| m.boxes[i].display == super::model::Display::Compact)
+        };
+        let under = pointer.and_then(|p| geo.box_at(p)).filter(|id| compact(id));
+        let reach = FAN_REACH * geo.transform().zoom;
+        let kept = self.fan_box.take().filter(|id| {
+            // Near the box, or on one of its pills or ✕ marks.
+            let near = |p: Pos2| {
+                geo.rect(id).is_some_and(|r| r.expand(reach).contains(p)) || self.marks.holds(id, p)
+            };
+            compact(id) && pointer.is_some_and(near)
+        });
+        self.fan_box = if self.is_idle() { under.or(kept) } else { None };
+        match &self.fan_box {
+            Some(id) => Fan::Box(id.clone()),
+            None => Fan::None,
+        }
     }
 
     pub(crate) fn preview(&self) -> Preview {
@@ -336,7 +388,7 @@ impl CanvasState {
             return vec![];
         }
         let t = view.transform(cx.panel, cx.style.anchor);
-        let geo = ScreenGeometry::new(cx.model, cx.style, &t);
+        let geo = cx.geometry(&t);
         let hits = geo.hits(origin);
         if let Some(port) = &hits.port {
             match port_drag(cx.model, port) {
@@ -464,20 +516,20 @@ impl CanvasState {
             } => move_ended(id, from, now, &others, MoveEnd::Finished),
             Gesture::Mark { lasso, op, points } => {
                 let t = view.transform(cx.panel, cx.style.anchor);
-                let geo = ScreenGeometry::new(cx.model, cx.style, &t);
+                let geo = cx.geometry(&t);
                 let boxes = marking::marked_boxes(&geo, lasso, &points);
                 let wires = marking::wires_between(cx.model, &boxes);
                 vec![CanvasEvent::Marked { boxes, wires, op }]
             }
             Gesture::Cut { from, at } => {
                 let t = view.transform(cx.panel, cx.style.anchor);
-                let geo = ScreenGeometry::new(cx.model, cx.style, &t);
+                let geo = cx.geometry(&t);
                 let wires = marking::crossed_wires(&geo, from, at);
                 vec![CanvasEvent::Cut { wires }]
             }
             Gesture::DrawWire { from, lifted, at } => {
                 let t = view.transform(cx.panel, cx.style.anchor);
-                let target = ScreenGeometry::new(cx.model, cx.style, &t).drop_port_at(at);
+                let target = cx.geometry(&t).drop_port_at(at);
                 let drop = wire_drop(cx, &from, lifted.as_ref(), target);
                 vec![CanvasEvent::WireDropped { from, lifted, drop }]
             }
@@ -501,7 +553,7 @@ fn wheel_zoom(view: &mut CanvasView, cx: &StepInput, f: &PointerFrame) {
 /// reports clicks only.
 fn clicks(view: &CanvasView, cx: &StepInput, f: &PointerFrame) -> Vec<CanvasEvent> {
     let t = view.transform(cx.panel, cx.style.anchor);
-    let geo = ScreenGeometry::new(cx.model, cx.style, &t);
+    let geo = cx.geometry(&t);
     let edit = cx.model.interaction == Interaction::Edit;
     let mut events = vec![];
     if let Some(p) = f.pos {

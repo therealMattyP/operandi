@@ -1323,14 +1323,147 @@ pub struct PatchDraw {
     /// material program instance (0: none).
     /// Then the HT-5/HT-6 tints (`Tint`), the polygon's average weight.
     pub looks: Vec<[u32; PATCH_LOOK]>,
-    /// Per patch (cage corner), the UV its polygon's material program
-    /// reads there (SDV-15: the patch's UVs are bilinear over the corner,
-    /// its sides' middles and the polygon's middle); `None` when no patch
-    /// polygon has a program.
-    pub uvs: Option<Arc<Vec<[f32; 2]>>>,
+    /// Per patch (cage corner), the UVs its polygon's material program
+    /// reads: a 3 × 3 grid (u, v pairs, `[a * 3 + b]` as
+    /// `PatchNet::grid`) sampled like the positions. Smoothed with the
+    /// surface (SUV-01..06) unless Linear UVs is on, in which case
+    /// bilinear over the corner, its sides' middles and the polygon's
+    /// middle (SDV-15). `None` when no patch polygon has a program.
+    pub uvs: Option<Arc<Vec<[f32; PATCH_UV]>>>,
+    /// The smoothed UV grids `uvs` was written from, per UV map, kept
+    /// while the map and the polygons stay the same (`SmoothedUvs`), so a
+    /// selection change doesn't smooth the whole map again.
+    pub smoothed: Vec<SmoothedUvs>,
     /// The plain wire colour.
     pub wire: Color32,
 }
+/// f32s per patch in `PatchDraw::uvs`: nine (u, v) pairs.
+pub const PATCH_UV: usize = 18;
+
+/// One UV map's smoothed patch grids and what they were made from.
+#[derive(Debug, Clone)]
+pub struct SmoothedUvs {
+    map: String,
+    uv_maps:
+        operandi_core::Shared<std::collections::BTreeMap<String, Vec<Vec<Option<glam::DVec2>>>>>,
+    faces: operandi_core::Shared<Vec<operandi_core::Face>>,
+    representations: Vec<operandi_core::PolygonRepresentation>,
+    settings: (bool, operandi_core::subdivision::BoundaryRule),
+    grids: Arc<operandi_core::subdivision::PatchUvGrids>,
+}
+
+/// A patch polygon's UVs: its corners', and the map they come from when
+/// the surface smooths them (SUV-01; `None`: corners only).
+struct PatchUv {
+    corners: Vec<[f32; 2]>,
+    map: Option<String>,
+}
+
+/// The UV map `uv_rows` reads for polygon `f`, when it is a named one.
+fn uv_map_name<'m>(program: Option<&Instance>, m: &'m Mesh, f: usize) -> Option<&'m str> {
+    let p = program?;
+    match &p.uv_map {
+        Some(name) if name == operandi_core::texture_locator::IMPLICIT_UV_MAP => None,
+        Some(name) => m.uv_maps.get_key_value(name).map(|(k, _)| k.as_str()),
+        None if m.faces[f].uv.is_some() => None,
+        None => m.uv_maps.keys().next().map(String::as_str),
+    }
+}
+
+/// Write `entries` into `uvs` (per patch grids): smoothed from the map
+/// when the item's surface smooths UVs (SUV-01; grids kept in `smoothed`
+/// while still good), else bilinear over the corners (SDV-15, Linear
+/// UVs, and polygons with their own UVs).
+fn write_patch_uvs(
+    item: &Item,
+    net: &operandi_core::subdivision::patches::PatchNet,
+    entries: Vec<(usize, PatchUv)>,
+    smoothed: &mut Vec<SmoothedUvs>,
+    uvs: &mut [[f32; PATCH_UV]],
+) {
+    let settings = item.subdivision.clone().unwrap_or_default();
+    for (f, uv) in entries {
+        let block = net.blocks[f].clone();
+        let grids = uv
+            .map
+            .filter(|_| !settings.linear_uvs)
+            .and_then(|name| smoothed_grids(item, net, &settings, &name, smoothed));
+        for (k, p) in block.enumerate() {
+            let grid = grids.as_ref().and_then(|g| g.at(f, k));
+            uvs[p as usize] = match grid {
+                Some(grid) => std::array::from_fn(|i| grid[i / 2][i % 2]),
+                None => bilinear_patch_uvs(&uv.corners, k),
+            };
+        }
+    }
+}
+
+/// Map `name`'s smoothed grids for `item`, from `smoothed` when it still
+/// matches (same map data, polygons, kinds and UV settings), else made
+/// now and kept there.
+fn smoothed_grids(
+    item: &Item,
+    net: &operandi_core::subdivision::patches::PatchNet,
+    settings: &operandi_core::subdivision::SubdivisionSettings,
+    name: &str,
+    smoothed: &mut Vec<SmoothedUvs>,
+) -> Option<Arc<operandi_core::subdivision::PatchUvGrids>> {
+    use operandi_core::Shared;
+    use operandi_core::subdivision::patches::Scheme;
+    let mesh = &item.mesh;
+    let key = (settings.linear_uvs, settings.uv_boundary_rule);
+    if let Some(s) = smoothed.iter().find(|s| {
+        s.map == name
+            && Shared::same(&s.uv_maps, &mesh.uv_maps)
+            && Shared::same(&s.faces, &mesh.faces)
+            && s.settings == key
+            && s.representations == mesh.attributes.representations
+    }) {
+        return Some(s.grids.clone());
+    }
+    let rows = mesh.uv_maps.get(name)?;
+    let scheme = if net.polygonal() {
+        Scheme::Polygonal
+    } else {
+        Scheme::Curved
+    };
+    let grids = Arc::new(operandi_core::subdivision::patch_uv_grids(
+        mesh, rows, scheme, settings,
+    ));
+    smoothed.retain(|s| s.map != name);
+    smoothed.push(SmoothedUvs {
+        map: name.to_owned(),
+        uv_maps: mesh.uv_maps.clone(),
+        faces: mesh.faces.clone(),
+        representations: mesh.attributes.representations.clone(),
+        settings: key,
+        grids: grids.clone(),
+    });
+    Some(grids)
+}
+
+/// SDV-15: corner `k`'s patch grid, bilinear over the corner's UV, its
+/// sides' middles and the polygon's middle.
+fn bilinear_patch_uvs(corners: &[[f32; 2]], k: usize) -> [f32; PATCH_UV] {
+    let v = |c: [f32; 2]| glam::Vec2::from_array(c);
+    let n = corners.len();
+    let here = v(corners[k]);
+    let next = v(corners[(k + 1) % n]);
+    let prev = v(corners[(k + n - 1) % n]);
+    let middle = corners.iter().map(|&c| v(c)).sum::<glam::Vec2>() / n as f32;
+    let (q1, q3) = ((here + next) * 0.5, (prev + here) * 0.5);
+    let at = |u: f32, w: f32| {
+        here * (1.0 - u) * (1.0 - w) + q1 * u * (1.0 - w) + middle * u * w + q3 * (1.0 - u) * w
+    };
+    let mut out = [0.0; PATCH_UV];
+    for g in 0..9 {
+        let uv = at((g / 3) as f32 * 0.5, (g % 3) as f32 * 0.5);
+        out[2 * g] = uv.x;
+        out[2 * g + 1] = uv.y;
+    }
+    out
+}
+
 /// `PatchDraw::looks` flags.
 pub const PATCH_HIDDEN: u32 = 1;
 /// u32s per cage polygon in `PatchDraw::looks`.
@@ -5785,8 +5918,8 @@ struct Source<'a> {
     /// sides traced along the patches.
     patches: Option<&'a operandi_core::subdivision::patches::PatchNet>,
     patch_looks: std::cell::RefCell<Vec<(usize, [u32; PATCH_LOOK])>>,
-    /// Patch polygons whose material has a program: their corners' UVs.
-    patch_uvs: std::cell::RefCell<Vec<(usize, Vec<[f32; 2]>)>>,
+    /// Patch polygons whose material has a program: their UVs.
+    patch_uvs: std::cell::RefCell<Vec<(usize, PatchUv)>>,
     smoothing: &'a SmoothingSettings,
     materials: &'a MaterialLooks,
     point_faces: Held<'a, operandi_core::topology_cache::PointFaces>,
@@ -6489,18 +6622,21 @@ impl<'a> Source<'a> {
         ));
         // UVs whenever the material has a program, so selecting
         // and deselecting needs no new ones.
-        if let Some(rows) = self
-            .material_program(f)
-            .and_then(|p| uv_rows(Some(&p), mesh, f))
-        {
-            let n = mesh.faces[f].vertices.len();
-            let uv = (0..n).map(|c| rows.at(c).map(|x| x as f32)).collect();
-            self.patch_uvs.borrow_mut().push((f, uv));
+        let n = mesh.faces[f].vertices.len();
+        let program = self.material_program(f);
+        if let Some(rows) = program.as_ref().and_then(|p| uv_rows(Some(p), mesh, f)) {
+            let corners = (0..n).map(|c| rows.at(c).map(|x| x as f32)).collect();
+            let map = uv_map_name(program.as_deref(), mesh, f).map(str::to_owned);
+            self.patch_uvs
+                .borrow_mut()
+                .push((f, PatchUv { corners, map }));
         } else if self.checker_map.is_some() {
             // The Checker reads the selected map (UVT-114).
-            let n = mesh.faces[f].vertices.len();
-            let uv = (0..n).map(|c| self.checker_uv(mesh, f, c)).collect();
-            self.patch_uvs.borrow_mut().push((f, uv));
+            let corners = (0..n).map(|c| self.checker_uv(mesh, f, c)).collect();
+            let map = self.checker_map.clone().filter(|_| self.checker);
+            self.patch_uvs
+                .borrow_mut()
+                .push((f, PatchUv { corners, map }));
         }
     }
 
@@ -7127,20 +7263,17 @@ fn build(
             looks[f] = look;
         }
         let corner_uvs = source.patch_uvs.take();
+        let mut smoothed = Vec::new();
         let uvs = (!corner_uvs.is_empty()).then(|| {
-            let mut uvs = vec![crate::uv_checker::NO_UV; net.patches.len()];
-            for (f, uv) in corner_uvs {
-                let block = net.blocks[f].clone();
-                for (p, uv) in block.zip(uv) {
-                    uvs[p as usize] = uv;
-                }
-            }
+            let mut uvs = vec![[0.0; PATCH_UV]; net.patches.len()];
+            write_patch_uvs(item, net, corner_uvs, &mut smoothed, &mut uvs);
             Arc::new(uvs)
         });
         out.patches = Some(Arc::new(PatchDraw {
             net: net.clone(),
             looks,
             uvs,
+            smoothed,
             wire: palette::wireframe(),
         }));
     }
@@ -7604,11 +7737,7 @@ fn patch(
             && let Some(uvs) = draw.uvs.as_mut()
         {
             let uvs = Arc::make_mut(uvs);
-            for (f, uv) in corner_uvs {
-                for (p, uv) in draw.net.blocks[f].clone().zip(uv) {
-                    uvs[p as usize] = uv;
-                }
-            }
+            write_patch_uvs(item, &draw.net, corner_uvs, &mut draw.smoothed, uvs);
         }
     }
     Some(PatchWork {
@@ -8007,6 +8136,121 @@ fn node_stand_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Subdivision mesh's patch UVs come from the smoothed grids of
+    /// the polygon's map, corner by corner (SUV-01); the grids are made
+    /// once while the map and polygons stay; Linear UVs and polygons
+    /// without a map go back to the bilinear corners (SDV-15).
+    #[test]
+    fn patch_uvs_follow_the_smoothed_surface() {
+        use operandi_core::subdivision::{self, patches};
+        let mut scene = operandi_core::Scene::default();
+        scene.new_mesh().unwrap();
+        let quad = |vertices: Vec<u32>| operandi_core::Face {
+            vertices,
+            uv: None,
+            material: String::new(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        };
+        let mut mesh = Mesh {
+            vertices: (0..9)
+                .map(|i| glam::DVec3::new((i % 3) as f64, (i / 3) as f64, 0.0))
+                .collect(),
+            faces: vec![
+                quad(vec![0, 1, 4, 3]),
+                quad(vec![1, 2, 5, 4]),
+                quad(vec![3, 4, 7, 6]),
+                quad(vec![4, 5, 8, 7]),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        mesh.attributes.representations = vec![operandi_core::PolygonRepresentation::Subdivs; 4];
+        let rows: Vec<Vec<Option<glam::DVec2>>> = mesh
+            .faces
+            .iter()
+            .map(|f| {
+                f.vertices
+                    .iter()
+                    .map(|&v| Some(mesh.vertices[v as usize].truncate() * 0.5))
+                    .collect()
+            })
+            .collect();
+        mesh.uv_maps =
+            std::collections::BTreeMap::from([("Texture".to_string(), rows.clone())]).into();
+        scene.items[0].mesh = mesh.clone().into();
+        let item = scene.items[0].clone();
+        let net = patches::build(&mesh, 2).unwrap();
+        let corners = |f: usize| -> Vec<[f32; 2]> {
+            rows[f]
+                .iter()
+                .map(|u| u.unwrap().as_vec2().to_array())
+                .collect()
+        };
+        let entries = |map: Option<&str>| -> Vec<(usize, PatchUv)> {
+            (0..4)
+                .map(|f| {
+                    (
+                        f,
+                        PatchUv {
+                            corners: corners(f),
+                            map: map.map(str::to_owned),
+                        },
+                    )
+                })
+                .collect()
+        };
+        let mut smoothed = Vec::new();
+        let mut uvs = vec![[0.0; PATCH_UV]; net.patches.len()];
+        write_patch_uvs(
+            &item,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        let settings = item.subdivision.clone().unwrap_or_default();
+        let want = subdivision::patch_uv_grids(&mesh, &rows, patches::Scheme::Curved, &settings);
+        for f in 0..4 {
+            for (k, p) in net.blocks[f].clone().enumerate() {
+                let grid = want.at(f, k).unwrap();
+                let flat: [f32; PATCH_UV] = std::array::from_fn(|i| grid[i / 2][i % 2]);
+                assert_eq!(uvs[p as usize], flat, "polygon {f} corner {k}");
+            }
+        }
+        // Smoothing moves the outer corners' inner controls: not the
+        // bilinear grid.
+        assert_ne!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+        // Kept: a second write reuses the grids.
+        let kept = smoothed[0].grids.clone();
+        write_patch_uvs(
+            &item,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        assert!(Arc::ptr_eq(&kept, &smoothed[0].grids));
+        // No map: the bilinear corners.
+        write_patch_uvs(&item, &net, entries(None), &mut smoothed, &mut uvs);
+        assert_eq!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+        // Linear UVs: the bilinear corners too.
+        let mut linear = scene.items[0].clone();
+        linear.subdivision = Some(subdivision::SubdivisionSettings {
+            linear_uvs: true,
+            ..settings
+        });
+        write_patch_uvs(
+            &linear,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        assert_eq!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+    }
 
     /// A fill's clusters worked out on every core (`FillCull::of`), from
     /// the plain fill or from the same fill indexed in pieces, are the

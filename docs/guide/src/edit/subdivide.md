@@ -30,6 +30,20 @@ selected, it changes all polygons on the active mesh in one undo step.
 The shortcut needs a visible, editable active mesh. For a mesh with a
 Mesh Stack, enter **Edit Base Mesh** to toggle its cage.
 
+### UVs on the smooth surface
+
+A smooth surface smooths its UVs along with its shape, so a texture
+follows the rounded surface. Each UV island smooths on its own: a seam
+keeps its two sides apart. Two settings in the mesh's **Subdivision**
+properties change this:
+
+| Name | What it does | Default |
+|---|---|---|
+| **UV Boundary Rule** | On **Catmull-Clark** polygons, **Crease** keeps the corners of a UV island's border where you put them; **Smooth** and **Crease Edges** let them round off. **Subdivision** polygons round them off either way. | Crease |
+| **Linear UVs** | Splits the UVs straight across each polygon instead of smoothing them. | Off |
+
+**Freeze** keeps the UVs as the surface shows them.
+
 ## Subdivide options
 
 | Name | What it does | Default |

@@ -1,6 +1,8 @@
 //! A click applies a tool that waits for Apply (UIC-78, provisional until
-//! the maintainer OKs the wording): a plain left click in empty space in a
-//! 3D view (off every handle), without a drag, does what Apply does. The tool stays live on
+//! the maintainer OKs the wording): a plain left press in empty space in a
+//! 3D view (off every handle) does what Apply does, on mouse down for
+//! Bridge and Spike (`press_apply_numeric`, #1475) and on a still release
+//! for Polygon Reduction. The tool stays live on
 //! the result, so changing a value reshapes it (still one undo step) until
 //! a new selection or another edit settles it. Drags still drive the tool
 //! (DRAG-Q01, UIC-76). When
@@ -18,10 +20,15 @@ impl Operandi {
     /// The release of a plain left click in a 3D view during a numeric
     /// session's press (`drag` is the gesture the press began).
     pub(crate) fn click_finish_numeric(&mut self, drag: &NumericDrag) {
+        // A press that applied (`press_apply_numeric`) is done; a click on
+        // a live result applies again, as Apply does (settling it).
+        if std::mem::take(&mut self.numeric_press_applied) {
+            return;
+        }
         match drag {
             NumericDrag::Bridge(_) => self.click_apply_bridge(),
-            // A press that already changed Strength applied it as it
-            // dragged (`spike_drag`); its release isn't a second Apply.
+            // A press that already changed Strength reshaped the live
+            // spike as it dragged; its release isn't a second Apply.
             NumericDrag::Spike(base)
                 if self
                     .editor
@@ -32,6 +39,25 @@ impl Operandi {
             NumericDrag::Spike(_) => self.click_apply_spike(),
             NumericDrag::Reduction(..) => self.click_apply_reduction(),
             _ => {}
+        }
+    }
+
+    /// The maintainer's rule (2026-12-15, #1475): a tool that acts on a
+    /// click in the viewport acts on mouse DOWN; a toolbar button still
+    /// acts on release. So a press in a 3D view applies Bridge or Spike at
+    /// once, unless its last result is still live, and the drag that
+    /// follows reshapes that result. Before, a drag before the first Apply
+    /// changed only the panel and a click that wandered 3 px did nothing,
+    /// so Bridge looked dead. Polygon Reduction keeps its press (which
+    /// readies the mesh) and its release (which keeps a changed preview).
+    pub(crate) fn press_apply_numeric(&mut self) {
+        self.numeric_press_applied = false;
+        if self.editor.session.bridge.is_some() && !self.editor.bridge_result_live() {
+            self.click_apply_bridge();
+            self.numeric_press_applied = true;
+        } else if self.editor.session.spike.is_some() && !self.editor.spike_result_live() {
+            self.click_apply_spike();
+            self.numeric_press_applied = true;
         }
     }
 

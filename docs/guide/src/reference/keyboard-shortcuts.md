@@ -227,4 +227,7 @@ These keys work only where the second column says, and there they win over the s
 | Select Input Items | Over the Channels panel · any mode | **I** |
 | Select Output Items | Over the Channels panel · any mode | **O** |
 | operandi.graph.levelUp | Over a Schematic · any mode | **Ctrl+Up Arrow** |
+| operandi.layout.zone zone:left | Anywhere · any mode | **Ctrl+Numpad 4** |
+| operandi.layout.zone zone:lower | Anywhere · any mode | **Ctrl+Numpad 2** |
+| operandi.layout.zone zone:right | Anywhere · any mode | **Ctrl+Numpad 6** |
 | operandi.graph.tool value:cut | Over a Schematic · any mode | **X** |

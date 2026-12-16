@@ -66,6 +66,13 @@ of 10 cm and 3 **Segments**, and the next **Bevel** shows the same.
 Picking a tool shows the remembered settings but doesn't apply them by
 itself.
 
+**Cube**, **Sphere** and **Cylinder** remember their position and size
+too, but picking one draws nothing. Drag in the viewport to draw a new
+one: the drag sets its position and size, and the remembered segments,
+sides and other shape settings carry over. Typing values into the panel
+before you draw only changes the panel; click **Apply** to make the shape
+from those values without dragging.
+
 Each tool button keeps its own settings: changing **Rotate**'s options
 doesn't change **Move**'s. **Move**, **Rotate**, **Scale**,
 **Transform**, **Tweak**, **Push**, **Slide** and **Edge Weight**

@@ -34,6 +34,7 @@
 ## Tips
 
 - In Polygons mode, clicking a curve of this kind turns this tool on in **Edit** mode with its points ready to drag. Click past the points to go back to selecting. **Preferences > Selection: Selecting a Curve Opens Its Tool** turns this off.
+- In Edges mode, each edge is the stretch of curve between two of its points. Hover or click the curve where you see it.
 
 ## Related
 

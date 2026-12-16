@@ -1,9 +1,11 @@
 //! Where a frame's boxes, ports, wires and stubs land on screen, and what
 //! is under a point. Pure: no egui context, so all of it is unit-tested.
+use super::dots::{self, Dot, DotInput, Edge};
 use super::model::{BoxId, CanvasBox, CanvasModel, Port, PortRef, Side, Wire};
 use super::style::{CanvasStyle, PortPick, StubStyle, WirePick};
 use super::view::Transform;
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
+use std::collections::BTreeMap;
 
 /// Points sampled along a wire's curve when measuring how far the pointer
 /// is from it (the Schematic's wire hover).
@@ -17,6 +19,11 @@ pub(crate) struct ScreenGeometry<'a> {
     zoom: f32,
     /// Index-aligned with `model.boxes`.
     rects: Vec<Rect>,
+    /// The boxes whose port fan is up, with the ports each shows (NG-78).
+    fan: BTreeMap<BoxId, Vec<PortRef>>,
+    /// Every dot on screen (`dots::layout`), redone when a box moves or
+    /// the fan changes.
+    dots: Vec<Dot>,
 }
 
 /// Everything under one point. A click reports all of it (the Schematic
@@ -114,13 +121,44 @@ impl<'a> ScreenGeometry<'a> {
             .iter()
             .map(|b| t.rect_to_screen(b.page_rect()))
             .collect();
-        Self {
+        let mut geo = Self {
             model,
             style,
             t: *t,
             zoom: t.zoom,
             rects,
-        }
+            fan: BTreeMap::new(),
+            dots: Vec::new(),
+        };
+        geo.lay_out_dots();
+        geo
+    }
+
+    /// Shows the port fan of these boxes (`dots::fan_ports`).
+    pub(crate) fn with_fan(mut self, fan: BTreeMap<BoxId, Vec<PortRef>>) -> Self {
+        self.fan = fan;
+        self.lay_out_dots();
+        self
+    }
+
+    fn lay_out_dots(&mut self) {
+        self.dots = dots::layout(&DotInput {
+            model: self.model,
+            rects: &self.rects,
+            zoom: self.zoom,
+            orientation: self.style.orientation,
+            fan: &self.fan,
+        });
+    }
+
+    /// Every dot, the boxes' own first, then fan dots.
+    pub(crate) fn dots(&self) -> &[Dot] {
+        &self.dots
+    }
+
+    /// Whether box `id`'s port fan is up.
+    pub(crate) fn fan_up(&self, id: &BoxId) -> bool {
+        self.fan.contains_key(id)
     }
 
     /// Places box `id` with its top-left at the page point `to` instead of
@@ -130,12 +168,17 @@ impl<'a> ScreenGeometry<'a> {
             let [_, _, w, h] = self.model.boxes[i].rect;
             let page = Rect::from_min_size(pos2(to[0], to[1]), vec2(w, h));
             self.rects[i] = self.t.rect_to_screen(page);
+            self.lay_out_dots();
         }
         self
     }
 
     pub(crate) fn model(&self) -> &'a CanvasModel {
         self.model
+    }
+
+    pub(crate) fn style(&self) -> &'a CanvasStyle {
+        self.style
     }
 
     pub(crate) fn transform(&self) -> Transform {
@@ -160,18 +203,41 @@ impl<'a> ScreenGeometry<'a> {
         self.model.index_of(id).map(|i| self.rects[i])
     }
 
-    /// Where a port sits on screen: its box's left or right edge, its row's
-    /// page offset times the zoom below the top. `None` when the box or
-    /// the port is missing.
+    /// Where a port sits on screen: on an expanded box, its fixed side at
+    /// its row; on a compact one, its first dot, else its fan dot.
+    /// `None` when the box or the port is missing, or a compact box's
+    /// port has no dot this frame.
     pub(crate) fn port_pos(&self, port: &PortRef) -> Option<Pos2> {
-        let i = self.model.index_of(&port.node)?;
-        let p = self.model.boxes[i].port(&port.port, port.side)?;
-        let r = self.rects[i];
-        let x = match port.side {
-            Side::Input => r.left(),
-            Side::Output => r.right(),
+        self.port_dot(port).map(|d| d.pos)
+    }
+
+    /// A port's dot: its box's own first, else its fan dot.
+    pub(crate) fn port_dot(&self, port: &PortRef) -> Option<&Dot> {
+        let mine = || self.dots.iter().filter(|d| &d.port == port);
+        mine().find(|d| !d.fan).or_else(|| mine().next())
+    }
+
+    /// The dot a wire from `port` to box `other` ends on: on a compact
+    /// box, the one on the edge facing `other` (NG-77).
+    fn end_dot(&self, port: &PortRef, other: &BoxId) -> Option<&Dot> {
+        let mut own = self.dots.iter().filter(|d| &d.port == port && !d.fan);
+        let first = own.next()?;
+        let (Some(i), Some(j)) = (self.model.index_of(&port.node), self.model.index_of(other))
+        else {
+            return Some(first);
         };
-        Some(pos2(x, r.top() + p.y * self.zoom))
+        let want = dots::facing(
+            port.side,
+            self.model.boxes[i].page_rect().center(),
+            self.model.boxes[j].page_rect().center(),
+            self.style.orientation,
+        );
+        Some(
+            std::iter::once(first)
+                .chain(own)
+                .find(|d| d.edge == want)
+                .unwrap_or(first),
+        )
     }
 
     fn visible(&self, id: &BoxId) -> bool {
@@ -183,8 +249,33 @@ impl<'a> ScreenGeometry<'a> {
     /// The four control points of a wire's curve from `from` to `to`,
     /// leaving each port horizontally (SC-33).
     pub(crate) fn curve(&self, from: Pos2, to: Pos2) -> [Pos2; 4] {
-        let dx = ((to.x - from.x).abs() * 0.5).max(self.style.wire_spread * self.zoom);
-        [from, from + vec2(dx, 0.), to - vec2(dx, 0.), to]
+        self.curve_between(from, Edge::Right, to, Edge::Left)
+    }
+
+    /// A wire's curve leaving `from` straight out of `from_edge` and
+    /// arriving at `to` straight into `to_edge` (NG-130).
+    pub(crate) fn curve_between(
+        &self,
+        from: Pos2,
+        from_edge: Edge,
+        to: Pos2,
+        to_edge: Edge,
+    ) -> [Pos2; 4] {
+        let d = to - from;
+        let along = |e: Edge| {
+            let reach = if e.out().x != 0. {
+                d.x.abs()
+            } else {
+                d.y.abs()
+            };
+            (reach * 0.5).max(self.style.wire_spread * self.zoom)
+        };
+        [
+            from,
+            from + from_edge.out() * along(from_edge),
+            to + to_edge.out() * along(to_edge),
+            to,
+        ]
     }
 
     /// The curve of the wire `id`, when both ends exist and are shown.
@@ -198,7 +289,9 @@ impl<'a> ScreenGeometry<'a> {
         if !self.visible(&w.from.node) || !self.visible(&w.to.node) {
             return None;
         }
-        Some(self.curve(self.port_pos(&w.from)?, self.port_pos(&w.to)?))
+        let from = self.end_dot(&w.from, &w.to.node)?;
+        let to = self.end_dot(&w.to, &w.from.node)?;
+        Some(self.curve_between(from.pos, from.edge, to.pos, to.edge))
     }
 
     /// Where a stub is drawn and hit.
@@ -282,25 +375,20 @@ impl<'a> ScreenGeometry<'a> {
         }
     }
 
-    /// Every port of a shown box within its side's hit radius of `p`,
-    /// with its distance, in box and port order.
+    /// Every dot of a shown box within its side's hit radius of `p`,
+    /// with its distance: the boxes' own dots in box and port order, then
+    /// fan dots (which win a `LastInReach` pick over a dot they cover).
     fn ports_near(&self, p: Pos2) -> impl Iterator<Item = (f32, PortRef, &'a Port)> + '_ {
-        let boxes = self.model.boxes.iter().filter(|b| !b.hidden);
-        boxes.flat_map(move |b| {
-            b.ports.iter().filter_map(move |port| {
-                let r = PortRef {
-                    node: b.id.clone(),
-                    port: port.name.clone(),
-                    side: port.side,
-                };
-                let radius = match port.side {
-                    Side::Input => self.style.input_hit,
-                    Side::Output => self.style.output_hit,
-                }
-                .at(self.zoom);
-                let d = self.port_pos(&r)?.distance(p);
-                (d < radius).then_some((d, r, port))
-            })
+        self.dots.iter().filter_map(move |dot| {
+            let b = &self.model.boxes[self.model.index_of(&dot.port.node)?];
+            let port = b.port(&dot.port.port, dot.port.side)?;
+            let radius = match port.side {
+                Side::Input => self.style.input_hit,
+                Side::Output => self.style.output_hit,
+            }
+            .at(self.zoom);
+            let d = dot.pos.distance(p);
+            (d < radius).then(|| (d, dot.port.clone(), port))
         })
     }
 

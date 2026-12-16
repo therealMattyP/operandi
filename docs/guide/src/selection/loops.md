@@ -14,7 +14,7 @@ A loop is a line of edges or polygons that runs straight on across the mesh; a r
 | **Previous Loop** | **Left Arrow** | The parallel loop on the other side. |
 | **Add Next Loop** | **Shift+Right Arrow** | Grows the band of loops on the **Next Loop** side, or takes back the other side's loops first. |
 | **Add Previous Loop** | **Shift+Left Arrow** | The same on the **Previous Loop** side. |
-| **Ring** | **Alt+L** | From one or more edges, selects the ring of edges across their strip. |
+| **Ring** | **Alt+L** | From one or more edges, selects the ring of edges across each one's strip. Edges in different strips each get their own ring. |
 | **Close Loop** | **Shift+]** | From two neighbouring polygons, selects the loop they start. |
 | **Conditional Loop** |  | Grows the last selected edge into a loop until a stop rule ends it. |
 | **Conditional Loop Tool** |  | Opens the stop rules, then runs **Conditional Loop**. |

@@ -24,6 +24,19 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("value", ArgType::Choice(&["box", "lasso", "cut"]), N)])
         .example("operandi.graph.tool value:lasso")
         .ui(),
+    script("operandi.graph.display", Items, "How Schematic nodes are drawn (node graph spec NG-75, NG-76a): display:compact draws each node as its name with bare dots on the edges facing its wires, and its other ports in a fan on hover; display:expanded draws every port on its own row. With node:<key>, expands or shrinks that one node on a compact page; one node is expanded at a time.")
+        .operandi()
+        .args(&[
+            arg("display", ArgType::Choice(&["compact", "expanded", "toggle"]), N),
+            opt("node", TEXT, N, None),
+        ])
+        .example("operandi.graph.display display:compact")
+        .ui(),
+    script("operandi.graph.orientation", Items, "Which way data flows on the rig Schematic (NG-44): horizontal, left to right, or vertical, top to bottom. Compact nodes' dots face their wires either way (NG-77). A user preference for the rigging domain.")
+        .operandi()
+        .args(&[arg("value", ArgType::Choice(&["horizontal", "vertical", "toggle"]), N)])
+        .example("operandi.graph.orientation value:vertical")
+        .ui(),
     script("operandi.graph.newWindow", Items, "Opens another Schematic window at the level of the panel last used, with Follow selection off, so it keeps that level.")
         .operandi()
         .ui(),

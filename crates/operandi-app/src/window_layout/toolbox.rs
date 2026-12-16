@@ -998,6 +998,21 @@ impl Operandi {
                 Rect::from_center_size(line.center(), vec2(line.width(), 2. * layout::EDGE_GRAB));
             self.tool_divider_layer = Some(ui.layer_id());
         }
+        self.tool_list(ui, list_rect, compact, compact_look);
+        if combined && !compact_here {
+            self.tool_properties_panel(ui, props_rect, !self.is_floating(floating::Panel::Toolbox));
+        }
+    }
+
+    /// The tool drawer: the shown tab's form in a scroll area with no
+    /// scroll bar, plus its scroll arrows.
+    fn tool_list(
+        &mut self,
+        ui: &mut Ui,
+        list_rect: Rect,
+        compact: bool,
+        compact_look: crate::toolbar_mode::BarButtons,
+    ) {
         // A child, not a scope: a row wider than the drawer (the UV form's
         // in the column layouts, no longer masked by the tab strip's band)
         // must not widen the column frame after frame.
@@ -1009,14 +1024,20 @@ impl Operandi {
             let ui = &mut list;
             // Jason, 2026-11-28: no scroll bar; the wheel, or dragging the
             // tools up and down, scrolls them, and an arrow at the top or
-            // bottom shows there are more (toolbar_mode.rs).
+            // bottom shows there are more (toolbar_mode.rs). A flick keeps
+            // them coasting (Jason, 2026-12-15; toolbox_flick.rs), which
+            // does the drag itself, so the area takes only the wheel.
             let jump = crate::toolbar_mode::take_scroll_jump(ui);
+            let flick_id = ui.id().with("toolbox-flick");
             let mut area = ScrollArea::vertical()
                 .id_salt("toolbox-body")
                 .auto_shrink([false, false])
                 .max_height(list_rect.height())
+                .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-            if let Some(offset) = jump {
+            if let Some(offset) =
+                crate::window_layout::toolbox_flick::before(ui, list_rect, flick_id, jump)
+            {
                 area = area.vertical_scroll_offset(offset);
             }
             let scrolled = area.show(ui, |ui| {
@@ -1039,10 +1060,8 @@ impl Operandi {
                 self.toolbar.drawing_compact = false;
                 self.toolbar.bar_icons = None;
             });
+            crate::window_layout::toolbox_flick::after(ui, flick_id, &scrolled);
             self.tool_scroll_cues(ui, &scrolled);
-        }
-        if combined && !compact_here {
-            self.tool_properties_panel(ui, props_rect, !self.is_floating(floating::Panel::Toolbox));
         }
     }
 

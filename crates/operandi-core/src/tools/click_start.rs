@@ -211,6 +211,25 @@ impl Editor {
         Ok(())
     }
 
+    /// TLM2-02 (tool-memory-2026-12-15): a value typed into a primitive
+    /// that's picked but not drawn only changes its values. Nothing appears
+    /// until a viewport drag or Apply, so a typed value can't pop out the
+    /// remembered box at its old spot. The values are checked on a copy so
+    /// a bad one is still refused. Returns false (and does nothing) once the
+    /// primitive is drawn: edits then change that one as before.
+    pub fn hold_unstarted_primitive_values(&mut self, p: Parameters) -> Result<bool> {
+        if !self.primitive_not_started() {
+            return Ok(false);
+        }
+        let mut check = self.clone();
+        check.session.dispatch_depth += 1;
+        check.preview(p.clone(), true)?;
+        let live = self.session.live.as_mut().ok_or("No active tool")?;
+        live.params = p;
+        live.preview_error = None;
+        Ok(true)
+    }
+
     /// Runs the live tool once with its current values as one undo step,
     /// then leaves it as it was (armed, or picked and not started) with the
     /// result as its new start. `run` is what to run when that isn't the

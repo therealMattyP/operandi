@@ -1506,6 +1506,22 @@ impl Operandi {
                             (BoundaryRule::CreaseEdges, "Crease Edges"),
                         ],
                     );
+                    // SUV-05: corners of UV borders on Catmull-Clark
+                    // polygons; SUV-07: Linear UVs skips the smoothing.
+                    crate::option_row::choice(
+                        ui,
+                        "subdivision-uv-boundary-rule",
+                        "UV Boundary Rule",
+                        &mut next.uv_boundary_rule,
+                        &[
+                            (BoundaryRule::Crease, "Crease"),
+                            (BoundaryRule::Smooth, "Smooth"),
+                            (BoundaryRule::CreaseEdges, "Crease Edges"),
+                        ],
+                    );
+                    crate::option_row::check(ui, "Linear UVs", &mut next.linear_uvs).on_hover_text(
+                        "Split the UVs straight on the smooth surface instead of smoothing them with it",
+                    );
                     let can_freeze = operandi_core::subdivision::slot_has_smooth(&item.mesh)
                         || operandi_core::patch_live::has_patches(&item.mesh);
                     if ui

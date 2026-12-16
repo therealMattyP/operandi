@@ -19,9 +19,11 @@ name. You can change how the buttons look in **Compact** and in
    show as one column of icons in the same order, the groups split by a
    small gap. Rest the pointer on an icon to see its name. There is no
    scroll bar in either mode: scroll the tools with the mouse wheel, or
-   drag them up and down. A small arrow at the top or bottom means there
-   are more tools that way; click it to scroll a page. A button
-   without an icon shows its initials. **Compact** leaves the keys off
+   drag them up and down. Flick them (drag quickly and let go while still
+   moving) and they keep scrolling, slowing to a stop or stopping at the
+   end of the list; press anywhere on the tools to stop them. A small
+   arrow at the top or bottom means there are more tools that way; click
+   it to scroll a page. A button without an icon shows its initials. **Compact** leaves the keys off
    its buttons; to show them, open the tab's form in the **Form Editor**
    and turn on **Keys in Compact**.
 3. **Tool Tabs**: a strip of tabs down the right side of the tools, inside

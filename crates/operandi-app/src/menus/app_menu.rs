@@ -315,8 +315,7 @@ impl Operandi {
         self.kit_menus(&mut menus, &item);
         menus
     }
-    /// Whether File…Help (and Save/Undo/Redo beside them) live in the system
-    /// menu bar, so the window's top row leaves them out: the installed Mac
+    /// Whether File…Help live in the system menu bar, so the window's top row leaves them out: the installed Mac
     /// menu, or the offscreen QA harness standing in for it.
     pub(crate) fn menus_in_system_bar(&self) -> bool {
         self.menus_in_system_bar || native_menu::installed()

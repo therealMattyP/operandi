@@ -54,6 +54,9 @@ pub(super) struct Scene {
 fn scene() -> Scene {
     crate::anim_switch::set_for_test(true);
     let mut a = box_app();
+    // These pin the expanded look (every port on its row); compact
+    // nodes have their own tests (`schematic_display_tests.rs`).
+    a.ui_preferences.graph_compact = false;
     a.editor.scene.new_mesh().unwrap();
     a.editor.scene.new_mesh().unwrap();
     let all: Vec<u64> = a.editor.scene.items.iter().map(|i| i.id).collect();
@@ -108,7 +111,7 @@ fn scene() -> Scene {
 /// The Schematic docked in a window, and the history line count before
 /// the last frame.
 pub(super) struct Rig {
-    ctx: Context,
+    pub(super) ctx: Context,
     pub(super) s: Scene,
     seen: usize,
     /// Modifier keys held in every frame (step 5B's Shift and Cmd drags).

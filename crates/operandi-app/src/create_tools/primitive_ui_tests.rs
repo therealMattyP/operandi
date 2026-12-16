@@ -785,10 +785,11 @@ fn n21_drawn_round_primitives_have_move_arrows_at_their_centre() {
     for tool in [Tool::Sphere, Tool::Cylinder] {
         let mut a = box_app();
         a.activate(tool);
-        for (key, text) in [("radius0", "1 m"), ("radius1", "1 m"), ("radius2", "1 m")] {
-            a.fields.insert(key.into(), text.into());
-            assert!(a.confirm_fields(), "{}: {}", tool.label(), a.status);
-        }
+        // Drawn as a viewport drag draws it (typed values before the first
+        // drag only fill the panel, TLM2-02).
+        let mut p = a.editor.session.live.as_ref().unwrap().params.clone();
+        p.radial.as_mut().unwrap().radius = DVec3::ONE;
+        a.run(Command::Preview(p));
         let ctx = Context::default();
         theme::install(&ctx);
         let size = vec2(1440., 900.);

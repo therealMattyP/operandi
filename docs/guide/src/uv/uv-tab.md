@@ -13,6 +13,8 @@ Use the **UV** tab to create and edit the UV coordinates that place textures on 
 | **Symmetry** | Switch UV symmetry **Off**, **U**, or **V**, or use **Symmetrize…** and **Center**. |
 | **Utilities** | Find errors, work on UDIM tiles, and select or edit UVs. **Edit UVs** includes **Merge UV Maps…** and **Transfer UVs**. Use **Export** to save an SVG or EPS layout, or **Real World Size…** to set the 3D length of one UV unit. |
 
+**Smooth**, **Jitter**, **Shear**, **Taper**, and **Pole** wait for a click when you pick them. Press in the UV view and drag: the press starts the tool and the same drag changes the UVs. You can also set values and click **Apply**.
+
 Click a section heading to collapse or reopen it. To run a one-shot unwrap, use **Unwrap…** or **Atlas Unwrap…** on the **Edit** tab.
 
 To stop brushing with **Split and Sew Tool**, press **Q** or press **Esc** with the pointer over a viewport. Starting another tool also turns off the brush.

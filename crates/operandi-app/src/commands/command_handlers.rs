@@ -877,8 +877,14 @@ fn schematic_panels(r: &mut Commands) {
     on(r, &["operandi.graph.newWindow"], |a, _| {
         a.schematic_new_window()
     });
+    on_words(r, &["operandi.graph.display"], |a, c| {
+        a.graph_display_command(c.rest)
+    });
     on_words(r, &["operandi.graph.openLevel"], |a, c| {
         a.schematic_open_level_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.orientation"], |a, c| {
+        a.graph_orientation_command(c.rest)
     });
     on(r, &["operandi.graph.panels"], |a, _| {
         a.status = a.schematic_panels_text()

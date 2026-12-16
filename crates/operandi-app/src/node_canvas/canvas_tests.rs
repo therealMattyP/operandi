@@ -362,6 +362,7 @@ fn labelled_box() -> CanvasModel {
             title: "Noise".into(),
             header_h: 22.,
             look: BoxLook {
+                strip: None,
                 fill: Color32::from_gray(40),
                 header: Some(Color32::from_rgb(90, 60, 20)),
                 outline: Color32::from_gray(90),
@@ -549,4 +550,40 @@ fn show_fitting_frames_before_the_frame() {
     assert_eq!(view, want);
     // The frame already drew with the fitted view.
     assert_eq!(first.map(|t| t.zoom), Some(want.zoom));
+}
+
+/// Sylvain's QA of #1441: on the frame a move is let go, the dropped
+/// boxes are drawn where they landed, not at their old places (the page
+/// saves the new places only after that frame is painted).
+#[test]
+fn a_dropped_move_is_drawn_where_it_landed_on_its_last_frame() {
+    use super::canvas::with_dropped;
+    use super::geometry::ScreenGeometry;
+    use super::geometry_tests::{at, pair};
+    let model = pair();
+    let style = CanvasStyle::default();
+    let events = vec![
+        CanvasEvent::MovedWith {
+            boxes: vec![(BoxId::new("b"), [300., 100.], [350., 140.])],
+            end: MoveEnd::Finished,
+        },
+        CanvasEvent::MoveEnded {
+            id: BoxId::new("a"),
+            from: [0., 0.],
+            to: [40., 20.],
+            end: MoveEnd::Finished,
+        },
+    ];
+    let geo = with_dropped(ScreenGeometry::new(&model, &style, &at(1.)), &events);
+    assert_eq!(geo.rect(&BoxId::new("a")).unwrap().min, pos2(40., 20.));
+    assert_eq!(geo.rect(&BoxId::new("b")).unwrap().min, pos2(350., 140.));
+    // A cancelled move goes back: nothing is drawn moved.
+    let cancelled = vec![CanvasEvent::MoveEnded {
+        id: BoxId::new("a"),
+        from: [0., 0.],
+        to: [40., 20.],
+        end: MoveEnd::Cancelled(CancelReason::Escape),
+    }];
+    let geo = with_dropped(ScreenGeometry::new(&model, &style, &at(1.)), &cancelled);
+    assert_eq!(geo.rect(&BoxId::new("a")).unwrap().min, pos2(0., 0.));
 }

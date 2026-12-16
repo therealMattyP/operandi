@@ -2,15 +2,25 @@
 use super::*;
 use crate::gpu::view_colour;
 
+/// VCM-01: a new view is OCIO. sRGB is left out of saved layouts, as
+/// before OCIO became the default, so an older layout keeps its sRGB.
 #[test]
-fn colour_space_defaults_to_srgb_and_saves_only_when_chosen() {
+fn colour_space_defaults_to_ocio_and_older_layouts_keep_srgb() {
     let options = Options::default();
-    assert_eq!(options.color_space, ColorSpace::Srgb);
-    let json = serde_json::to_string(&options).unwrap();
+    assert_eq!(options.color_space, ColorSpace::Ocio);
+    let back: Options = serde_json::from_str(&serde_json::to_string(&options).unwrap()).unwrap();
+    assert_eq!(back, options);
+    let srgb = Options {
+        color_space: ColorSpace::Srgb,
+        ..options
+    };
+    let json = serde_json::to_string(&srgb).unwrap();
     assert!(
         !json.contains("color_space"),
         "older layouts stay as they were"
     );
+    let back: Options = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, srgb);
     let linear = Options {
         color_space: ColorSpace::Linear,
         ..options
@@ -29,17 +39,19 @@ fn colour_space_is_per_view_and_quality_preset_chooses_ocio() {
     app.start_layouts();
     app.display.settings.active.style = Style::Advanced;
     set(&mut app, "advancedColorSpace", "?");
-    assert_eq!(app.status, "sRGB");
+    assert_eq!(app.status, "OCIO");
     set(&mut app, "advancedColorSpace", "Linear");
     set(&mut app, "advancedColorSpace", "?");
     assert_eq!(app.status, "Linear");
     app.split_view();
-    set(&mut app, "advancedColorSpace", "OCIO");
+    set(&mut app, "advancedColorSpace", "sRGB");
+    // VCM-01: the presets view through OCIO too.
     set(&mut app, "advancedPreset", "{Simplified Modelling}");
     assert_eq!(
         app.display.settings.drawing.advanced.color_space,
-        ColorSpace::Srgb
+        ColorSpace::Ocio
     );
+    set(&mut app, "advancedColorSpace", "sRGB");
     set(&mut app, "advancedPreset", "Quality");
     assert_eq!(
         app.display.settings.drawing.advanced.color_space,
@@ -49,8 +61,9 @@ fn colour_space_is_per_view_and_quality_preset_chooses_ocio() {
     assert!(app.status.contains("Unknown Color Space"), "{}", app.status);
 }
 
+/// A config `$OCIO` may name: here the `ocio` crate's built-in one.
 #[test]
-fn the_builtin_config_bakes_a_rising_display_table() {
+fn a_config_bakes_a_rising_display_table() {
     let table = view_colour::bake("ocio://default").unwrap();
     let n = view_colour::LUT_SIZE as usize;
     assert_eq!(table.rgba.len(), n * n * n * 4);
@@ -89,8 +102,19 @@ fn advanced_colour_space_changes_the_picture_and_yields_to_memory() {
     sample_scene(&mut app);
     set(&mut app, "advancedDither", "Off");
     let lut_bytes = |app: &Operandi| app.viewport_gpu.as_ref().unwrap().colour_lut_bytes();
+    set(&mut app, "advancedColorSpace", "sRGB");
     let srgb = picture(&mut app, &ctx);
     assert_eq!(lut_bytes(&app), 0, "no table until a view asks for OCIO");
+
+    // VCM-02: without `$OCIO`, OCIO shows the standard sRGB view, which
+    // is the picture as drawn: no table.
+    set(&mut app, "advancedColorSpace", "OCIO");
+    assert!(
+        picture(&mut app, &ctx) == srgb,
+        "OCIO without a config is sRGB"
+    );
+    assert_eq!(lut_bytes(&app), 0);
+    view_colour::use_config_for_tests("ocio://default");
 
     set(&mut app, "advancedColorSpace", "Linear");
     let linear = picture(&mut app, &ctx);

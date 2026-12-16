@@ -1,0 +1,210 @@
+//! Compact boxes' free port sides and the port fan (node graph spec
+//! NG-77, NG-78, NG-79, NG-130).
+use super::dots::{Edge, Fan, Orientation, facing, fan_ports};
+use super::geometry::ScreenGeometry;
+use super::geometry_tests::{at, node, port, wire};
+use super::gesture::CanvasState;
+use super::model::{BoxId, CanvasModel, Display, PortRef, Side};
+use super::style::CanvasStyle;
+use eframe::egui::{Pos2, pos2};
+
+/// Compact boxes: `src` with outputs `out` and `spare`, and two targets,
+/// one to its right and one below it, each with an input `in`.
+fn compact_trio() -> CanvasModel {
+    let mut m = CanvasModel {
+        boxes: vec![
+            node(
+                "src",
+                [0., 0., 100., 30.],
+                vec![
+                    port("out", Side::Output, 0.),
+                    port("spare", Side::Output, 0.),
+                ],
+            ),
+            node(
+                "right",
+                [300., 0., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
+            node(
+                "below",
+                [0., 300., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
+        ],
+        wires: vec![
+            wire("r", ("src", "out"), ("right", "in")),
+            wire("b", ("src", "out"), ("below", "in")),
+        ],
+        ..CanvasModel::default()
+    };
+    for b in &mut m.boxes {
+        b.display = Display::Compact;
+    }
+    m
+}
+
+fn dots_of(geo: &ScreenGeometry, node: &str, name: &str) -> Vec<(Pos2, Edge, bool)> {
+    geo.dots()
+        .iter()
+        .filter(|d| d.port.node.0 == node && d.port.port == name)
+        .map(|d| (d.pos, d.edge, d.fan))
+        .collect()
+}
+
+#[test]
+fn ng77_a_compact_dot_faces_the_node_at_the_other_end_inputs_upstream_outputs_downstream() {
+    let o = Orientation::Horizontal;
+    let c = pos2(0., 0.);
+    assert_eq!(facing(Side::Output, c, pos2(100., 10.), o), Edge::Right);
+    assert_eq!(facing(Side::Output, c, pos2(10., 100.), o), Edge::Bottom);
+    // An output never leaves from the left or top, even to a node behind.
+    assert_eq!(facing(Side::Output, c, pos2(-100., 0.), o), Edge::Right);
+    assert_eq!(facing(Side::Output, c, pos2(0., -100.), o), Edge::Bottom);
+    assert_eq!(facing(Side::Input, c, pos2(-100., 0.), o), Edge::Left);
+    assert_eq!(facing(Side::Input, c, pos2(0., -100.), o), Edge::Top);
+}
+
+#[test]
+fn ng79_near_the_diagonal_the_orientations_side_wins() {
+    let c = pos2(0., 0.);
+    // 50° below the horizontal: inside the 10° margin around 45°.
+    let near = pos2(100., 119.);
+    assert_eq!(
+        facing(Side::Output, c, near, Orientation::Horizontal),
+        Edge::Right
+    );
+    assert_eq!(
+        facing(Side::Output, c, near, Orientation::Vertical),
+        Edge::Bottom
+    );
+    // Well past it, the other side.
+    assert_eq!(
+        facing(Side::Output, c, pos2(100., 200.), Orientation::Horizontal),
+        Edge::Bottom
+    );
+}
+
+#[test]
+fn ng77_a_port_wired_two_ways_has_a_dot_on_each_edge_and_an_unwired_port_none() {
+    let model = compact_trio();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let mut out = dots_of(&geo, "src", "out");
+    out.sort_by_key(|d| d.1);
+    assert_eq!(
+        out,
+        vec![
+            (pos2(100., 15.), Edge::Right, false),
+            (pos2(50., 30.), Edge::Bottom, false),
+        ]
+    );
+    assert!(dots_of(&geo, "src", "spare").is_empty());
+    assert_eq!(
+        geo.port_pos(&PortRef::new("src", "spare", Side::Output)),
+        None
+    );
+    assert_eq!(
+        dots_of(&geo, "below", "in"),
+        vec![(pos2(50., 300.), Edge::Top, false)]
+    );
+}
+
+#[test]
+fn ng130_wires_leave_and_arrive_straight_out_of_their_dots_edges() {
+    let model = compact_trio();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let down = geo.wire_curve("b").unwrap();
+    assert_eq!(down[0], pos2(50., 30.));
+    assert_eq!(down[3], pos2(50., 300.));
+    assert_eq!(down[1].x, 50., "leaves downward from the bottom edge");
+    assert!(down[1].y > 30.);
+    assert_eq!(down[2].x, 50., "arrives downward into the top edge");
+    assert!(down[2].y < 300.);
+    let across = geo.wire_curve("r").unwrap();
+    assert_eq!(across[0], pos2(100., 15.));
+    assert_eq!(across[1].y, 15.);
+}
+
+#[test]
+fn ng79_dots_keep_their_side_while_a_box_is_dragged() {
+    let model = compact_trio();
+    let style = CanvasStyle::default();
+    // Drag "below" up and to the right: by position its input would face
+    // left now, but sides change only on release.
+    let geo =
+        ScreenGeometry::new(&model, &style, &at(1.)).with_moved(&BoxId::new("below"), [400., 20.]);
+    let input = dots_of(&geo, "below", "in");
+    assert_eq!(input, vec![(pos2(450., 20.), Edge::Top, false)]);
+}
+
+#[test]
+fn ng78_a_hovered_compact_box_fans_out_every_port_and_its_fan_dots_take_hits() {
+    let model = compact_trio();
+    let style = CanvasStyle::default();
+    let fan = fan_ports(&model, &Fan::Box(BoxId::new("src")), &|_, _| true);
+    let geo = ScreenGeometry::new(&model, &style, &at(1.)).with_fan(fan);
+    let spare = dots_of(&geo, "src", "spare");
+    assert_eq!(spare.len(), 1);
+    let (p, edge, is_fan) = spare[0];
+    assert!(is_fan);
+    assert_eq!(edge, Edge::Right);
+    assert!(p.x > 100., "outside the box's downstream edge");
+    assert!(geo.fan_up(&BoxId::new("src")));
+    assert_eq!(
+        geo.port_at(p),
+        Some(PortRef::new("src", "spare", Side::Output)),
+        "an unwired port can start a wire from its fan dot"
+    );
+}
+
+#[test]
+fn ng78_while_a_wire_is_drawn_other_compact_boxes_fan_the_ports_that_take_it() {
+    let model = compact_trio();
+    let from = PortRef::new("src", "spare", Side::Output);
+    let only_right = |_: &PortRef, to: &PortRef| to.node.0 == "right";
+    let fan = fan_ports(&model, &Fan::Accepting(from.clone()), &only_right);
+    assert_eq!(fan.get(&BoxId::new("src")), Some(&vec![from]));
+    assert_eq!(
+        fan.get(&BoxId::new("right")),
+        Some(&vec![PortRef::new("right", "in", Side::Input)])
+    );
+    assert!(
+        !fan.contains_key(&BoxId::new("below")),
+        "it refuses the wire"
+    );
+}
+
+#[test]
+fn ng78_the_fan_stays_up_near_its_box_and_drops_further_away() {
+    let model = compact_trio();
+    let style = CanvasStyle {
+        port_fan: true,
+        ..Default::default()
+    };
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let mut state = CanvasState::default();
+    let over = pos2(50., 15.);
+    assert_eq!(
+        state.next_fan(&geo, Some(over)),
+        Fan::Box(BoxId::new("src"))
+    );
+    // 40 units right of the box, within reach: still up.
+    assert_eq!(
+        state.next_fan(&geo, Some(pos2(140., 15.))),
+        Fan::Box(BoxId::new("src"))
+    );
+    // Far away, or off the canvas: down.
+    assert_eq!(state.next_fan(&geo, Some(pos2(200., 150.))), Fan::None);
+    assert_eq!(
+        state.next_fan(&geo, Some(over)),
+        Fan::Box(BoxId::new("src"))
+    );
+    assert_eq!(state.next_fan(&geo, None), Fan::None);
+    // Expanded boxes have no fan.
+    let mut expanded = compact_trio();
+    expanded.boxes[0].display = Display::Expanded;
+    let geo = ScreenGeometry::new(&expanded, &style, &at(1.));
+    assert_eq!(state.next_fan(&geo, Some(over)), Fan::None);
+}

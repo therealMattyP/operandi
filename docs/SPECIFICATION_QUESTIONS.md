@@ -662,10 +662,13 @@ Not built:
   by shared edges) that holds both kinds is subdivided as all Catmull-Clark
   at the Catmull-Clark level, so it stays closed. Regions of one kind keep
   their own rule and level. Not tested against SDV-O-MIX-subd3-psub3-L1.
-- SDV-Q06: Freeze keeps UVs as a linear subdivision per polygon (SDV-15);
-  multi-quad island smoothing, Linear UVs and UV Boundary Rule are open.
-  Freeze drops weights on frozen edges; Face polygons' edges keep theirs
-  (EW-10).
+- SDV-Q06: answered by spec subd-uv-colour-edgew-2026-12-15 (SUV-01..07)
+  and built: the display surface, its patches and Freeze smooth UVs on the
+  UV mesh (seams cut it), UV corners pin per SUV-04/05, Linear UVs and UV
+  Boundary Rule are mesh settings. Provisional: SUV-Q1 (extraordinary
+  points and n-gons on the UV mesh use the kind's own rule), SUV-Q2 (no
+  edge weights on the UV mesh). Freeze drops weights on frozen edges; Face
+  polygons' edges keep theirs (EW-10).
 
 - **SDV-02, active mesh scope.** The maintainer clarified that with no selection, Tab toggles every polygon of the active mesh only. Both subdivision shortcuts use the same scope. Empty meshes, line elements and stack results outside Edit Base Mesh are skipped.
 - **PF-10, Tab is Catmull-Clark (approved departure, Jason 2026-12-14).** The factory keys are swapped: Tab toggles Catmull-Clark and Shift+Tab toggles Subdivision, the reverse of the reference. Only the factory map changed; a key the user set themselves still wins. *Decided; not a research question.*
@@ -6750,6 +6753,16 @@ Built as an Operandi improvement (Jason, 2026-11-14), not a reference match.
   Provisional: a channel stored twice keeps its value when both agree;
   disagreeing values, unreadable CHNV vector types and unreadable ACTN value
   types refuse only a modeled owner's group. Are any of these unsafe?
+- **LXO-LEG-Q06** (2026-12-15, branch lxo-legacy-edge-weights) LEG-06
+  said to keep subdivision edge weights once Operandi can store them; it
+  can. Formats 2–4 now read a VMED SUBV map (dimension 1) with the format
+  16/17 layout (type, dimension, name, then point A, point B, weight) and
+  keep its weights as the mesh's edge weights, like the 16/17 reader:
+  zero is no weight, and weights on edges no polygon has are counted in a
+  note; an entry naming the same point twice is skipped silently.
+  Answered 2026-12-15 by spec subd-uv-colour-edgew EWL-01..03 (formats
+  3.0/4.0/4.1 confirmed; 2.x still assumed, EWL-Q1). Point subdivision
+  weights (SUBV on VMAP) are still left out with a note.
 - **LXO-OLD-Q01** (2026-11-14, branch lxoxide-borrow) LXO formats 2.x and
   3.x (Modo older than 8) are read by the format 4.x reader, mesh content
   only, using lxoxide (MIT, ea7ede6) as the reference for record layouts.
@@ -11477,14 +11490,20 @@ The menu provisionally runs Flip U, Rotate Polygons and Mirror about U = 0.5.
 ### Viewport colour management (Advanced viewport §6, provisional)
 
 - **VCM-Q01.** In an Advanced view, choose Color Space OCIO, sRGB or
-  Linear. sRGB is the default and keeps the earlier drawing; Quality sets
-  OCIO (§11). OCIO reads `$OCIO`, else the built-in CG config (Operandi has
-  no global OCIO setting yet), and uses its default display and view from
-  linear Rec.709. The shading is display-referred 8-bit, so OCIO sees only
-  0–1 linear values (no HDR highlights) and is baked into a 33³ table.
-  Only Advanced surfaces change; wire, grid, background and overlays don't.
-  The §6 preference that turns colour management on for all views is not
-  built. Which of these should differ, and does OCIO cover the background?
+  Linear. OCIO is the default for new views and every preset (VCM-01,
+  spec subd-uv-colour-edgew-2026-12-15); a layout saved earlier without
+  the setting keeps sRGB. OCIO reads `$OCIO`; without it the scene config
+  is the standard one whose view is the plain piecewise sRGB curve clipped
+  at 1 (VCM-02), which is the picture as drawn, so no table is baked
+  (Operandi has no global OCIO setting yet). A `$OCIO` config uses its
+  default display and view from linear Rec.709. Open: whether Modo's
+  plain sRGB mode is a 2.2 power curve (VCM-Q1). The shading is
+  display-referred 8-bit, so OCIO sees only 0–1 linear values (no HDR
+  highlights) and is baked into a 33³ table. Only Advanced surfaces change;
+  wire, grid, background and overlays don't. The §6 preference that turns
+  colour management on for all views is not built; it is off by default
+  and left Shaded unchanged (VCM-04), so the other styles stay uncorrected.
+  Does OCIO cover the background?
 
 ### Progressive depth of field (Advanced viewport §8, provisional)
 
@@ -12011,9 +12030,24 @@ One shared layer, `operandi_core::haul::Feel` (Jason: "fix the feel globally for
 
 - **TLM-04 action centre per tool.** AC-3 says Rotate's action centre doesn't change Move's. Operandi keeps one action centre for all tools (AC rules; its Last Selected default is already remembered across restarts), so only each tool's own options are per tool. Starting state: Rotate with Origin, then pick Move. Unclear: is the action centre really kept per toolbar entry, or is AC-3 a reading of the stored tool records?
 - **TLM-04 toolbar preset rows.** A preset row (Soft Move, Scale Absolute, the Duplicate rows ...) starts from the row's values every time and its drop isn't kept as the tool's memory. Unclear: does each row keep its own last values?
-- **TLM-06 / TLM-Q1 amounts.** Move, Rotate, Scale, Transform, Tweak, Push, Edge and Vertex Slide, Edge Weight and Edge Relax start each use with no amount; every other tool (Bevel, Inset, Extrude, Bend ...) keeps its amounts as AC-1 shows. Confirm the list.
+- **TLM2-Q2 typing into a fresh primitive (provisional, 2026-12-15).** Spec tool-memory-2026-12-15 (TLM2-02) says picking shows and changes nothing. Operandi: a value typed into a picked Cube, Sphere or Cylinder before the first drag only changes the panel; Apply or a drag makes it (until now a typed value drew it at once at the remembered place). Unclear: does the reference's UI panel create it at once? (Scripted value changes didn't.)
+- **TLM-06 / TLM-Q1 amounts.** (TLM2-04 says the reference keeps the amount in the panel but never applies it on pick; Operandi still shows it at rest, which the spec allows.) Move, Rotate, Scale, Transform, Tweak, Push, Edge and Vertex Slide, Edge Weight and Edge Relax start each use with no amount; every other tool (Bevel, Inset, Extrude, Bend ...) keeps its amounts as AC-1 shows. Confirm the list.
 - **Not built yet:** Lock (TLM-12, TLM-Q2), the shared Lock UVs / Update Morphs switches (TLM-05: Operandi has no such shared switches yet), falloff settings per falloff type beyond Linear and Radial, and sculpt brush values (TLM-Q3; the sculpt panel keeps its own settings file).
 
 ### Edge Bevel Square corners (EBQ-01..09, 2026-12-14, provisional)
 
 - **EBQ-Q2.** Only Inset mode, Square, Round Level 0, Mitering Offset 0 was measured (Jason's cylinder with boxes, matched exactly). Sharp, Width mode, Mitering Offset above 0 and falloff weights use the same rule: where two or more strips meet, the old point stays and each strip's middle row ends the Inset (times the point's weight) along its edge. *Provisional.*
+
+### Curve display and Edge picking (curve-display-1442, CDE-xx, #1442, provisional)
+
+- **CDE-Q5 (CDE-13, Bezier edges).** The spec says a Bezier's edges run anchor to anchor and its handles are on no edge. Operandi's Bezier edges still join every stored point (anchor, handle, handle, anchor), and changing that would change the edge model under every edge tool. So for now the curve between two anchors picks and lights the middle span (out handle to next in handle), and the anchor–handle spans are not pickable or drawn in Edge mode. *Provisional.* Making real anchor-to-anchor edges is a follow-up for Jason to schedule.
+- **CDE-Q1 / CDE-Q2 / CDE-Q3** as the spec states: picking uses the same pieces as the highlight; each B-Spline edge lights its own piece (the reference's glitch is not copied); a closed B-Spline has N edges over N equal parameter steps.
+- **Not built yet:** CDE-16 (small hollow circle at a selected curve's first point in Polygon mode). CDE-20..25 (control lines only with a curve tool, and the tool starting on click) were not changed: clicking a curve in Polygon mode already opens its tool (Selecting a Curve Opens Its Tool); whether each tool draws exactly the lines CDE-21..23 list is not checked.
+
+### Bug batch 2026-12-15-b (#1464 #1467 #1468 #1473 #1475 #1477, provisional)
+
+- **BRI-Q1475 (bridge-lines-1475, BRL-01..10).** Edge-mode Bridge takes edges of lines (polyline elements): ends pair by nearness, open lines face by the first-picked line (BRL-03), Flip Polygons turns them (BRL-04), Reverse Direction does nothing on open lines (BRL-05), Remove Polygons deletes only lines whose every edge is selected (BRL-01/06), closed loops face away from the loops' middle (BRL-08/10). **Not built:** BRL-07 (curves are bridged along their control points, not resampled; sample count is BRL-Q1), BRL-09 (Reverse Direction on closed line loops). A line bridged to a polygon border keeps the border's facing (not measured).
+- **Mouse-down rule (the maintainer, 2026-12-15).** A tool that acts on a click in the 3D view acts on mouse down; toolbar buttons still act on release. Built for Bridge and Spike: the press applies (when no result is live) and the drag reshapes it. A press on a live result still applies again on a still release, as before. Polygon Reduction keeps press-to-ready, release-to-keep. Bible wording waits for the maintainer.
+- **SEL-Q1477 (Ring, several seeds).** Ring joins the ring of every selected edge, seeds first in pick order, as Edge Loop's several seeds do (2026-11-06); it no longer refuses edges in different strips.
+- **CLP-Q1467 (items).** Item-mode Copy takes the selected items as an Assembly preset does (branches, materials, animation, world placement); Paste adds and selects them in any open scene, one undo step. Cut of items and the Paste Tool for items are not built.
+- **#1468 / #1473 (list arrow keys).** With the pointer over a tree list (Items list, Shader Tree), plain Up/Down select the row above/below and Right/Left open/close or step in/out; the input map's arrow bindings and Item-mode pick walk stand aside there.

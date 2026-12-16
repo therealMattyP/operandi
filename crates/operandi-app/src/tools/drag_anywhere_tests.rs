@@ -686,7 +686,9 @@ fn poly_haul_shift_click_keeps_the_extrusion_and_starts_on_its_caps() {
 
 /// Jason, 2026-12-14: with Spike just picked, a plain left/right drag
 /// spikes the selected polygon straight away (no click first), right
-/// raises the point, the press is one undo step, and up/down does nothing.
+/// raises the point and the press is one undo step. Since the mouse-down
+/// rule (2026-12-15) the press itself spikes, so an up/down drag spikes
+/// too, with the panel's Strength.
 #[test]
 fn spike_fresh_sideways_drag_spikes_without_a_click() {
     let mut rig = Rig::new(Mode::Polygon);
@@ -694,20 +696,30 @@ fn spike_fresh_sideways_drag_spikes_without_a_click() {
     rig.frame(vec![]);
     let source = rig.a.editor.scene.active().unwrap().mesh.clone();
 
-    // Up/down does nothing.
+    // The mouse-down rule (the maintainer, 2026-12-15, #1475): the press
+    // spikes at once with the panel's Strength; up/down changes nothing
+    // more.
     rig.drag(rig.corner(), vec2(0., -60.));
-    assert_eq!(rig.a.editor.scene.active().unwrap().mesh, source);
-    assert!(rig.a.editor.history.undo.is_empty(), "{}", rig.a.status);
+    let pressed = rig.a.editor.scene.active().unwrap().mesh.clone();
+    assert_eq!(
+        pressed.faces.len(),
+        source.faces.len() + 3,
+        "{}",
+        rig.a.status
+    );
+    assert_eq!(rig.a.editor.history.undo.len(), 1, "one press, one step");
 
-    // A fresh right drag: the quad becomes four triangles around a raised
-    // point, at once.
+    // A right drag reshapes that spike: the point rises, still one step.
     rig.drag(rig.corner(), vec2(60., 0.));
     let mesh = rig.a.editor.scene.active().unwrap().mesh.clone();
     assert_eq!(mesh.faces.len(), source.faces.len() + 3, "{}", rig.a.status);
     assert_eq!(mesh.vertices.len(), source.vertices.len() + 1);
     let apex = *mesh.vertices.last().unwrap();
-    assert!(apex.z > 0., "right raises the point: {apex}");
-    assert_eq!(rig.a.editor.history.undo.len(), 1, "one press, one step");
+    assert!(
+        apex.z > pressed.vertices.last().unwrap().z,
+        "right raises the point: {apex}"
+    );
+    assert_eq!(rig.a.editor.history.undo.len(), 1);
 
     // The release wasn't a click: nothing was spiked twice.
     assert_eq!(rig.a.editor.scene.selection.faces.len(), 4);
@@ -717,7 +729,7 @@ fn spike_fresh_sideways_drag_spikes_without_a_click() {
     let mesh = rig.a.editor.scene.active().unwrap().mesh.clone();
     assert_eq!(mesh.faces.len(), source.faces.len() + 3);
     let lower = *mesh.vertices.last().unwrap();
-    assert!(lower.z < apex.z && lower.z > 0., "{lower} vs {apex}");
+    assert!(lower.z < apex.z, "{lower} vs {apex}");
     assert_eq!(rig.a.editor.history.undo.len(), 1);
 
     // One undo brings the quad back.

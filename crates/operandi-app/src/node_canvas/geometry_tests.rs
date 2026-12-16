@@ -53,7 +53,7 @@ pub(super) fn pair() -> CanvasModel {
 }
 
 /// Page coordinates equal screen coordinates scaled by `zoom`.
-fn at(zoom: f32) -> Transform {
+pub(super) fn at(zoom: f32) -> Transform {
     CanvasView {
         pan: vec2(0., 0.),
         zoom,

@@ -235,9 +235,11 @@ fn freeze_keeps_uvs_as_a_linear_subdivision() {
     cube.uv_maps.insert("Texture".into(), uvs);
     for (toggle_kind, level) in [(Toggle::CatmullClark, 2), (Toggle::Subdivision, 3)] {
         let smooth = toggle(&cube, &[], toggle_kind).unwrap();
+        // SUV-07: with Linear UVs on (smoothed UVs: smooth_uvs/tests.rs).
         let settings = SubdivisionSettings {
             catmull_clark_level: level,
             subdivision_level: level,
+            linear_uvs: true,
             ..Default::default()
         };
         let frozen = freeze(&smooth, &settings).unwrap();

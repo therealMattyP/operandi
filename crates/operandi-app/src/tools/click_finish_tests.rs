@@ -119,23 +119,33 @@ fn values_reshape_the_live_bridge_in_one_step() {
     assert!(!a.editor.bridge_result_live());
 }
 
-/// A drag before any click sets Segments and changes nothing; the click
-/// then bridges with them.
+/// #1475, mouse-down rule (the maintainer, 2026-12-15): the press of a
+/// drag bridges at once and the drag sets Segments on that bridge, one
+/// undo step; before, a drag only changed the panel.
 #[test]
-fn a_drag_before_the_click_only_sets_segments() {
+fn a_drag_bridges_on_the_press_and_sets_segments() {
     let ctx = Context::default();
     let mut a = bridge_app(&ctx);
-    let before = a.editor.scene.clone();
     let at = a.viewport_rect.center();
     drag(&mut a, &ctx, at, vec2(40., 0.), Modifiers::NONE);
     assert_eq!(
         a.editor.session.bridge.as_ref().unwrap().requested.segments,
         3
     );
-    assert_eq!(a.editor.scene, before);
-    assert!(a.editor.history.undo.is_empty());
-    click(&mut a, &ctx);
-    assert_eq!(faces(&a), 12);
+    assert_eq!(faces(&a), 12, "{}", a.status);
+    assert_eq!(a.editor.history.undo.len(), 1);
+    assert!(a.editor.bridge_result_live());
+}
+
+/// A press that wanders past the click slop still bridges (it used to do
+/// nothing: neither a click nor a drag that applied).
+#[test]
+fn a_wobbly_click_still_bridges() {
+    let ctx = Context::default();
+    let mut a = bridge_app(&ctx);
+    let at = a.viewport_rect.center();
+    drag(&mut a, &ctx, at, vec2(5., 0.), Modifiers::NONE);
+    assert!(a.editor.bridge_result_live(), "{}", a.status);
     assert_eq!(a.editor.history.undo.len(), 1);
 }
 

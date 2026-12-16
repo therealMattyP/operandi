@@ -11,6 +11,17 @@ commands that build, convert and offset them.
 
 **Hair Guide** is greyed: hair isn't available yet.
 
+## Select and delete curve points
+
+Curves answer to the selection modes like other geometry:
+
+- In **Vertices** mode, select points and press **Delete**: they leave
+  their curve and the curve closes up around them. A **Bezier** point goes
+  with its two handles, and a selected handle takes its point too. A curve
+  left with too few points to draw is deleted.
+- In **Edges** mode, double-click a span to select the whole curve.
+- In **Polygons** mode, select a curve and press **Delete** to delete it.
+
 ## Related
 
 - [Freeze](../edit/freeze.md)

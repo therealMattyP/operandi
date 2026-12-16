@@ -26,6 +26,9 @@ The modifier keys work whatever the **Mode**:
 | **Control**+drag | Slide points along their edges, or make a new quad in empty space |
 | **Shift**+**Control**+drag | Smooth |
 
+It also starts on an empty mesh: **Control**-click empty space for a
+first quad, or use **Point** or **Fill**, and build out from there.
+
 **Topology Pen** on the **Topology** tool tab starts the same tool with the
 background constraint on and snapping off, ready for drawing over a
 background model. They go back as they were when you drop it.

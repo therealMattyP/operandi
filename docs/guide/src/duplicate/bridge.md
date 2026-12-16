@@ -6,21 +6,42 @@
 ## How to use
 
 1. Select two or more polygons (or groups of them) that share no edge, or
-   two or more border edges, edge runs or loops. Select them in the order
+   two or more border edges, edge runs or loops. Edges of lines and curves
+   with no polygons work too (see below). Select them in the order
    you want them joined: Bridge joins the first to the second, the second
    to the third, and so on.
 2. Click **Bridge** on the **Duplicate** tool tab.
-3. Click anywhere in the 3D view, or click **Apply** in **Tool Properties**.
-   The bridge appears and Bridge stays on.
+3. Press the mouse button anywhere in the 3D view, or click **Apply** in
+   **Tool Properties**. The bridge appears as soon as you press, and Bridge
+   stays on.
 4. Change **Segments**, **Twist** or any other value. The bridge you just
-   made changes as you go. You can also drag left or right in the view to
-   add or remove segments.
+   made changes as you go. You can also keep the button down and drag left
+   or right to add or remove segments.
 5. Press **Q** to keep the bridge and turn Bridge off.
 
 The bridge and all your changes to it are one undo step. **Cancel** removes
 the bridge. While Bridge is on, clicks in the view don't select anything, so
 select both sides first. To bridge another pair, press **Q**, select the next
 pair, and pick **Bridge** again.
+
+## Bridging lines
+
+Bridge also joins lines: elements made only of points and edges, with no
+polygons, such as two-point lines. Select edges of each line and use
+Bridge as usual.
+
+- Each end joins the nearest end of the other line, whichever way the
+  lines were drawn.
+- The new polygons face the way set by the line you selected first:
+  select the lines in the other order, or turn on **Flip Polygons**, to
+  face them the other way. **Reverse Direction** changes nothing on open
+  lines.
+- With **Remove Polygons** on, a line whose every edge you selected is
+  replaced by the bridge. Bridge only part of a line and the line stays.
+- Two closed lines (loops) make a band whose polygons face outward.
+  **Flip Polygons** faces them inward.
+- Curves bridge along their control points, so a bridge from a curve can
+  look coarser than the curve.
 
 ## Sides of different sizes
 

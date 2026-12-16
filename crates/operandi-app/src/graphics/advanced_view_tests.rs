@@ -248,7 +248,8 @@ fn advanced_shader_options_reach_independent_uniform_fields() {
         ..Default::default()
     });
     let defaults = look.advanced_uniform();
-    assert_eq!(defaults, [2., 1., 1., 1., 1., 1., 16., 0., 0., 0., 0., 0.]);
+    // Colour code 2: a new view is OCIO (VCM-01).
+    assert_eq!(defaults, [2., 1., 1., 1., 1., 1., 16., 0., 2., 0., 0., 0.]);
     for (index, edit) in [
         (
             0,

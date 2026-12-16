@@ -35,6 +35,7 @@
 ## Tips
 
 - In Polygons mode, clicking a curve of this kind turns this tool on in **Edit** mode with its points ready to drag. Click past the points to go back to selecting. **Preferences > Selection: Selecting a Curve Opens Its Tool** turns this off.
+- In Edges mode, each edge is a piece of the curve itself: with five points the curve splits into four equal pieces, one per edge. Hover or click the curve where you see it.
 
 ## Related
 
