@@ -1197,8 +1197,8 @@ pub struct ViewportGpu {
     reflection_placeholder: screen_reflections::Snapshot,
     /// The OCIO table, or its stand-in (view_colour.rs).
     colour_lut: view_colour::Lut,
-    /// Baking the OCIO table failed (logged once).
-    colour_lut_failed: bool,
+    /// Configs whose OCIO table failed to bake (each logged once).
+    colour_lut_failed: std::collections::HashSet<String>,
     pub(crate) state: egui_wgpu::RenderState,
     /// The outline pass may bind the depth buffer read-only. Not on
     /// DirectX 12: there that pass's command list fails to close
@@ -1466,7 +1466,7 @@ impl ViewportGpu {
             optional_surface_headroom: u64::MAX,
             reflection_placeholder,
             colour_lut,
-            colour_lut_failed: false,
+            colour_lut_failed: Default::default(),
             progressive_aa: None,
             materials,
             matcaps,
@@ -2764,7 +2764,7 @@ impl ViewportGpu {
         let mut state = operandi_core::fxhash::FxHasher::default();
         state.write_u64(self.changes);
         state.write_u64(crate::theme::generation());
-        state.write_u64(self.colour_lut_bytes());
+        state.write_u64(self.colour_lut_key());
         // The colours themselves too: they differ between view kinds
         // (theme.rs `use_scheme`) with the theme unchanged.
         for colour in [

@@ -1,0 +1,30 @@
+//! The key light and haul cell on a Mesh Stack op's number rows (FreeHaul,
+//! OH-01 / OH-31, UIC-112, UIC-326; Jason 2026-12-16: "hauling needs to be
+//! added to all of the numeric properties for mesh ops").
+//!
+//! Each number value of an op is channel `op<id>.<name>` of its mesh item
+//! (`meshop_channels.rs`), so its Properties row takes the same light and
+//! haul cell as an item's Position or a user channel: a click keys it, a
+//! drag on the cell assigns a mouse button and direction, and with the
+//! channel picked, Channel Haul (C) drags it in a 3D view.
+use crate::anim::anim_ui::RowLight;
+use crate::*;
+use operandi_core::animation::ChannelKey;
+
+/// The channel name of value `name` of op `op` (`op<id>.<name>`).
+pub(crate) fn op_channel(op: u64, name: &str) -> String {
+    format!("op{op}.{name}")
+}
+
+impl Operandi {
+    /// The light (and haul cell) of the row for value `name` of op `op` on
+    /// mesh item `item`, or `None` when that value isn't a number channel
+    /// (text, a link, a list) or animation's UI is off.
+    pub(crate) fn op_row_light(&self, item: u64, op: u64, name: &str) -> Option<RowLight> {
+        let key = ChannelKey::new(item, &op_channel(op, name));
+        let scene = &self.editor.scene;
+        operandi_core::animation::keyable(scene, key.item, &key.channel)
+            .then(|| self.row_light(std::slice::from_ref(&key)))
+            .flatten()
+    }
+}

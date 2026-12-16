@@ -40,6 +40,7 @@ fn run(id: &str, input: &Mesh, values: serde_json::Value, links: &[Linked]) -> M
         notes: Default::default(),
         falloff: None,
         reads: &[],
+        effector: None,
     };
     def.run(&ctx, &v).unwrap()
 }

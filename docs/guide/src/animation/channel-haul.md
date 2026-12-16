@@ -5,8 +5,8 @@ Channel Haul changes the selected channels when you drag in a 3D view, with the 
 
 ## How to use
 
-1. In the [Channels panel](../panels/channels.md), press a mouse button on a channel's **Haul** cell and drag sideways or up and down. In the [Properties panel](../panels/properties.md), the small mouse at the left edge of a channel's row (Position, Rotation, Scale and other numbers) works the same way. That button and direction now belong to the channel, the channel is selected, and Channel Haul turns on.
-2. To turn the tool on or off without assigning, press **C** over a 3D view. **Q** and **Esc** turn it off, like any tool. Starting another tool also turns it off, and Channel Haul replaces the tool that was open.
+1. In the [Channels panel](../panels/channels.md), press a mouse button on a channel's **Haul** cell and drag sideways or up and down. In the [Properties panel](../panels/properties.md), click a row's name to pick its channel (**Shift**-click picks a run of rows, **Control**-click (**Command** on a Mac) adds or removes one). A picked row shows a small mouse at its left edge that works the same way. This goes for Position, Rotation, Scale and other numbers, and for every number row of a Mesh Stack operation (a generator's Size or Segments, a deformer's Angle). That button and direction now belong to the channel, the channel is selected, and Channel Haul turns on.
+2. To turn the tool on or off without assigning, press **C** over a 3D view. Pressing **C** also opens the Channel Haul panel at the bottom of the 3D view: each channel the tool will change, with its name and value. Drag a value there, or click it and type a new one. A value you've changed gets a yellow dot at its right; click the dot to put the value back. You can drag the panel by its top strip, and it opens there next time. It closes when the tool turns off, and the status line reads **Channel Haul [Snap: OFF]** (or ON) while the tool is on. **Q** and **Esc** turn it off, like any tool. Starting another tool also turns it off, and Channel Haul replaces the tool that was open.
 3. Drag in a 3D view with the assigned button and direction. The channels change as you drag, and a box next to the pointer lists them with their values (the first six, then how many more).
 4. Hold **Shift** to change them ten times faster, or **Control** (**Option** on a Mac) ten times slower. Press the key after the mouse button goes down; the speed changes from then on, without a jump.
 5. Release to finish. The whole drag is one undo step, and a drag that ends where it started adds none. **Esc**, switching away from the window, changing the time or running a command during a drag cancels it and puts the values back.
@@ -24,7 +24,7 @@ A drag changes:
 - the channels you selected in the Channels panel, and
 - every channel with its own assignment on the items you selected.
 
-Tool Properties lists them while the tool is on, each with its mouse mark, its name and its button and direction.
+Tool Properties and the Channel Haul panel list them while the tool is on, each with its mouse mark, its name and its value. Point at a name to see its button and direction.
 
 ## Changing or clearing assignments
 
@@ -44,7 +44,7 @@ Deleting an item or a user channel removes its choices. A user channel you creat
 
 | Name | What it does | Default |
 |---|---|---|
-| Channel list | The channels a drag would change now, with each one's button and direction. Read-only: make choices in the Channels panel. | Empty until channels are selected |
+| Channel list | The channels a drag would change now, with each one's value. Drag a value to change it, or click it to type one (one undo step either way). Make button and direction choices with the Haul cells. | Empty until channels are selected |
 
 ## Tips
 

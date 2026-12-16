@@ -5,6 +5,7 @@
 use crate::prefs_file::PrefsFile;
 use crate::unavailable::Gate;
 use eframe::egui;
+use operandi_core::ocio_config::OcioConfig;
 use serde::{Deserialize, Serialize};
 
 pub const THREAD_RANGE: std::ops::RangeInclusive<u32> = 1..=256;
@@ -46,7 +47,7 @@ impl RenderDevice {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderPreferences {
     version: u8,
@@ -65,6 +66,13 @@ pub struct RenderPreferences {
     /// The Preview opens paused (as it has so far). Provisional: on.
     pub preview_start_paused: bool,
     pub(crate) cycles_viewport: crate::render::cycles_view_settings::Settings,
+    /// Color Management > Default OCIO Config (RP-01): the config NEW
+    /// scenes get. Default Standard (the plain sRGB picture, as before).
+    pub default_ocio_config: OcioConfig,
+    /// Color Management > Affect System Color Dialog (RP-06): the system
+    /// colour dialog shows sRGB values (on, the default) or the raw linear
+    /// numbers (off).
+    pub affect_system_color_dialog: bool,
 }
 impl Default for RenderPreferences {
     fn default() -> Self {
@@ -77,6 +85,8 @@ impl Default for RenderPreferences {
             block_sleep: true,
             preview_start_paused: true,
             cycles_viewport: Default::default(),
+            default_ocio_config: OcioConfig::Standard,
+            affect_system_color_dialog: true,
         }
     }
 }
@@ -242,10 +252,12 @@ impl crate::Operandi {
     }
 
     /// Once per frame: apply the Rendering preferences that act outside
-    /// the page (sleep blocking, the Render Device).
+    /// the page (sleep blocking, the Render Device, the OCIO config).
     pub(crate) fn apply_render_preferences(&mut self) {
         self.keep_awake_while_rendering();
         self.hand_cycles_render_device();
+        self.hand_viewport_ocio_config();
+        crate::os_color::set_affect_dialog(self.render_preferences.affect_system_color_dialog);
     }
 
     /// Keep the Mac awake while a final render runs.
@@ -268,7 +280,8 @@ impl crate::Operandi {
 
     /// Preferences > Rendering.
     pub(crate) fn rendering_page(&mut self, ui: &mut egui::Ui) {
-        let before = self.render_preferences;
+        self.color_management_preferences(ui);
+        let before = self.render_preferences.clone();
         let samples_before = self.preview.saved.samples;
         let p = &mut self.render_preferences;
         use crate::form::{Unit, rows};
@@ -428,6 +441,34 @@ mod tests {
             RenderDevice::Automatic
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    /// RP-01: Default OCIO Config saves, old files read Standard, and new
+    /// scenes take it.
+    #[test]
+    fn default_ocio_config_saves_and_reaches_new_scenes() {
+        let p = RenderPreferences {
+            default_ocio_config: OcioConfig::Custom("/configs/show.ocio".into()),
+            ..RenderPreferences::default()
+        };
+        let path =
+            std::env::temp_dir().join(format!("operandi-render-ocio-{}.json", std::process::id()));
+        p.save(&path).unwrap();
+        assert_eq!(RenderPreferences::load(&path), p);
+        std::fs::write(&path, r#"{"version":1}"#).unwrap();
+        assert_eq!(
+            RenderPreferences::load(&path).default_ocio_config,
+            OcioConfig::Standard
+        );
+        let _ = std::fs::remove_file(path);
+
+        let mut a = crate::Operandi::empty();
+        a.render_preferences.default_ocio_config = OcioConfig::AcesCg;
+        a.apply_user_defaults();
+        a.editor.scene.use_new_scene_render_settings();
+        assert_eq!(a.editor.scene.render.ocio_config, OcioConfig::AcesCg);
+        a.render_preferences.default_ocio_config = OcioConfig::Standard;
+        a.apply_user_defaults();
     }
 
     #[test]

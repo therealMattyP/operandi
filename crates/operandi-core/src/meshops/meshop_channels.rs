@@ -173,3 +173,73 @@ pub fn names(scene: &Scene, item: u64) -> Vec<String> {
     }
     out
 }
+
+/// How an op channel's number reads, so the Channels panel, the
+/// Properties rows and Channel Haul show and haul it in the op's own
+/// units (a Radius in metres, an Angle in degrees), not as a bare number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpUnit {
+    Plain,
+    /// Metres.
+    Distance,
+    /// Stored in radians, shown in degrees.
+    Angle,
+    /// Stored as a fraction, shown as a percentage.
+    Percent,
+    /// A whole number (a count or a choice).
+    Whole,
+    /// A switch, 1 or 0.
+    Switch,
+}
+
+/// The unit of channel `name` of item `item`: `None` when it isn't an op
+/// channel, or its op is gone.
+pub fn unit(scene: &Scene, item: u64, name: &str) -> Option<OpUnit> {
+    use crate::meshop_python::ChannelKind;
+    use crate::meshop_types::FieldKind;
+    let (id, value, _) = parse(name)?;
+    let op = scene
+        .item(item)?
+        .mesh_stack
+        .as_ref()?
+        .ops
+        .iter()
+        .find(|o| o.id == id)?;
+    let values = op.kind.values();
+    let py = values
+        .get(PY_CHANNELS)
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().find(|c| c.get("name") == Some(&json!(value))));
+    if let Some(c) = py {
+        let kind: Option<ChannelKind> = c
+            .get("type")
+            .and_then(|t| serde_json::from_value(t.clone()).ok());
+        return Some(match kind {
+            Some(ChannelKind::Integer) => OpUnit::Whole,
+            Some(ChannelKind::Boolean) => OpUnit::Switch,
+            Some(ChannelKind::Distance | ChannelKind::Xyz) => OpUnit::Distance,
+            Some(ChannelKind::Angle) => OpUnit::Angle,
+            Some(ChannelKind::Percent) => OpUnit::Percent,
+            _ => OpUnit::Plain,
+        });
+    }
+    let kind = op.kind.revived();
+    let field = kind.def().and_then(|d| {
+        d.fields()
+            .iter()
+            .find(|f| f.key == value)
+            .map(|f| f.kind.clone())
+    });
+    Some(match field {
+        Some(FieldKind::Distance) => OpUnit::Distance,
+        Some(FieldKind::Angle) => OpUnit::Angle,
+        Some(FieldKind::Percent) => OpUnit::Percent,
+        Some(FieldKind::Count { .. } | FieldKind::Choice(_)) => OpUnit::Whole,
+        Some(FieldKind::Check) => OpUnit::Switch,
+        _ => match values.get(value) {
+            Some(Value::Bool(_)) => OpUnit::Switch,
+            Some(Value::Number(n)) if n.is_i64() || n.is_u64() => OpUnit::Whole,
+            _ => OpUnit::Plain,
+        },
+    })
+}

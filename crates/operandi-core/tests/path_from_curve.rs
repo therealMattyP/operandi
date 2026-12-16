@@ -373,7 +373,7 @@ fn a_gone_path_item_passes_the_mesh_through_with_a_note() {
 
 #[test]
 fn ec26_curve_index_has_no_effect_and_a_curves_list_with_no_curve_passes_through() {
-    let (e, id, _) = live(json!({ "curveIndex": 3 }));
+    let (e, id, _) = live(json!({ "index": 3 }));
     assert_eq!(statuses(&e, id), vec![OpStatus::Ok]);
     for list in ["5", "0 1", "all"] {
         let (e, id, _) = live(json!({ "curves": list }));

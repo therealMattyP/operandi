@@ -2,7 +2,7 @@
 //! 2026-12-11): no Selection input; an Influence Type and Name pick the
 //! points; Vortex and Weight Influence load as Twist and Transform
 //! Effector; old scenes open with their deformers' Selections converted.
-use crate::mesh_stack_tools::{add, cube, with_base};
+use crate::mesh_stack_tools::{add, add_effector, cube, with_base};
 use glam::{DQuat, DVec3};
 use operandi_core::mesh_stack::OpStatus;
 use operandi_core::mesh_stack_editor::{OpRef, SelOpEdit};
@@ -68,7 +68,7 @@ fn deformers_take_no_selection() {
         }
     }
     let (mut e, id) = with_base(tagged());
-    let op = add(&mut e, id, MOVE, up());
+    let op = add_effector(&mut e, id, MOVE, up());
     let refused = e.dispatch(Command::MeshOpSelOp {
         op,
         edit: SelOpEdit::Add(SelOp::new(SelKind::Index {
@@ -110,7 +110,7 @@ fn each_influence_type_picks_its_points() {
     ];
     for (kind, name, want) in cases {
         let (mut e, id) = with_base(base.clone());
-        let op = add(&mut e, id, MOVE, up());
+        let op = add_effector(&mut e, id, MOVE, up());
         set(
             &mut e,
             op,
@@ -133,7 +133,7 @@ fn each_influence_type_picks_its_points() {
 fn a_missing_name_moves_nothing_with_a_note() {
     for (kind, name) in [(1, ""), (1, "Nope"), (2, "Nope"), (3, "Nope"), (4, "Nope")] {
         let (mut e, id) = with_base(tagged());
-        let op = add(&mut e, id, MOVE, up());
+        let op = add_effector(&mut e, id, MOVE, up());
         set(
             &mut e,
             op,
@@ -152,7 +152,7 @@ fn a_missing_name_moves_nothing_with_a_note() {
 #[test]
 fn a_step_turned_off_passes_the_mesh_through() {
     let (mut e, id) = with_base(tagged());
-    let op = add(&mut e, id, MOVE, up());
+    let op = add_effector(&mut e, id, MOVE, up());
     e.dispatch(Command::MeshOpEnable { op, on: false }).unwrap();
     let (out, statuses) = result(&e, id);
     assert_eq!(out.vertices, tagged().vertices);
@@ -163,7 +163,7 @@ fn a_step_turned_off_passes_the_mesh_through() {
 #[test]
 fn influence_saves_reopens_and_undoes() {
     let (mut e, id) = with_base(tagged());
-    let op = add(&mut e, id, MOVE, up());
+    let op = add_effector(&mut e, id, MOVE, up());
     set(
         &mut e,
         op,
@@ -209,7 +209,7 @@ fn the_add_browser_offers_the_specs_deformers() {
         "Push Influence",
         "Morph Influence",
         "Transform Effector",
-        "Rotate Effector",
+        "Rotation Effector",
     ] {
         assert!(deformers.contains(&label), "{label}");
     }

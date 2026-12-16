@@ -419,7 +419,11 @@ pub(crate) static GROUPS: &[Group] = &[
         [Rendering],
         render_preferences,
         render_preferences::RenderPreferences,
-        save_to!(render_preferences, render_preferences)
+        // Default OCIO Config reaches new scenes at once (RP-01).
+        |a, old| {
+            a.apply_user_defaults();
+            save_to!(render_preferences, render_preferences)(a, old)
+        }
     ),
     // The Rendering page's Render Window section.
     group!(

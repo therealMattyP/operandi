@@ -78,6 +78,7 @@ fn every_row_saves_and_reopens() {
     let mut e = new_scene();
     let settings = RenderSettings {
         samples: 1024,
+        ocio_config: Default::default(),
         denoise: true,
         adaptive_threshold: 0.05,
         frame: [1000, 500],

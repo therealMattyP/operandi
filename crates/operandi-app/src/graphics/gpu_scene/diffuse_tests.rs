@@ -275,7 +275,7 @@ fn small_box_draw_colour_matches_the_baked_fill() {
 fn held_swatch_and_picker_draw_each_move_without_uploading_geometry() {
     use crate::tests::{draw, pointer};
     use crate::{Operandi, gpu, material_layout, theme, ui_inventory};
-    use eframe::egui::{Context, Event, Modifiers, Pos2, pos2, vec2};
+    use eframe::egui::{Context, Event, Modifiers, Pos2, Vec2, pos2, vec2};
     let Some(state) = crate::performance_tests::headless_gpu() else {
         eprintln!("no graphics device for colour readback");
         return;
@@ -306,14 +306,14 @@ fn held_swatch_and_picker_draw_each_move_without_uploading_geometry() {
     }
     let swatch = ui_inventory::take_rects()["Diffuse Color"];
     let swatch_pos = pos2(swatch.left() + swatch.width() / 6., swatch.center().y);
-    let held = |app: &mut Operandi, from: Pos2| {
+    let held = |app: &mut Operandi, from: Pos2, dir: Vec2| {
         frame(app, vec![Event::PointerMoved(from)]);
         frame(app, vec![pointer(from, true, Modifiers::NONE)]);
         let before = app.rebuild_totals();
         let mut previous = picture(app);
         let mut at = from;
         for dx in [8., 16., 24.] {
-            at = from + vec2(dx, 0.);
+            at = from + dir * dx;
             frame(app, vec![Event::PointerMoved(at)]);
             let live = picture(app);
             assert!(
@@ -332,7 +332,7 @@ fn held_swatch_and_picker_draw_each_move_without_uploading_geometry() {
         assert_eq!(after.uploaded, before.uploaded);
         frame(app, vec![pointer(at, false, Modifiers::NONE)]);
     };
-    held(&mut app, swatch_pos);
+    held(&mut app, swatch_pos, vec2(1., 0.));
     crate::colour_picker::saturation_strip_for_test();
     frame(
         &mut app,
@@ -349,6 +349,8 @@ fn held_swatch_and_picker_draw_each_move_without_uploading_geometry() {
     let strip = crate::colour_picker::strip_rect_for_test().expect("picker strip drawn");
     held(
         &mut app,
-        pos2(strip.left() + strip.width() * 0.2, strip.center().y),
+        pos2(strip.center().x, strip.bottom() - strip.height() * 0.2),
+        // The strip stands beside the picker area: drag it upwards.
+        vec2(0., -1.),
     );
 }

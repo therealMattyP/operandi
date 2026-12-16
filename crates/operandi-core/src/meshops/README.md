@@ -30,6 +30,12 @@ each and look alike, so it is easier than it looks.
   selecting on a stack's result.
 - `meshop_tool_chain.rs`, `meshop_tool_pipe.rs`: falloffs and tool-pipe
   steps (Symmetry, Work Plane) inside a stack.
+- `meshop_effector.rs`, `meshop_effector_commands.rs`: effector items
+  (a deformer's own locator, its rest pose and Deformation Mode) and
+  their `operandi.effector.*` commands; `meshop_deformer_influence.rs`
+  links a step to its effector and hands the op its frame.
+  `meshop_effector_controls.rs`: control locators under an effector
+  (Lattice Points) and the reads that place them.
 - `evaluate.rs`, `eval_graph.rs`, `eval_build.rs`, `eval_state.rs`: the
   evaluated scene and the graph of who reads whom.
 - `eval_drivers.rs`, `eval_driver_nodes.rs`: API 4 driver and constraint
@@ -62,6 +68,11 @@ else in the stack changes. Add a test file in `tests/` and a guide page.
   placeholder that keeps its data, and runs once a kit registers it. Never
   drop unknown ops' data.
 - A deformer op only moves points; it never changes topology.
+- Effector steps (Transform, Rotation Effector) read their effector item
+  in the mesh's space through `scene_reads`, so moving either item
+  re-runs the stack. Never read an effector's placement from the step's
+  own values: the old placement numbers exist only to make the item when
+  a scene opens (`meshop_effector::adopt_effector_items`).
 - Tool Chain falloffs are read in the mesh item's own space, falloff
   item placement included (FLS-01/02): never feed the mesh's world
   matrix into a falloff, or moving the item re-runs its stack. The

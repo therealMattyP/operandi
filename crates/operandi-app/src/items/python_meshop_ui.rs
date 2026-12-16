@@ -20,6 +20,10 @@ use operandi_core::mesh_stack::OpStatus;
 use operandi_core::meshop_python::{self as py, Channel, ChannelKind, PyOpValues};
 use serde_json::{Map, Value, json};
 
+/// The light and haul cell of the row for a channel of this op, by the
+/// channel's name (`mesh_op_channel_rows.rs`); `None`: no light.
+pub(crate) type OpLight<'a> = dyn Fn(&str) -> Option<crate::anim::anim_ui::RowLight> + 'a;
+
 /// The draft of one op's script: (the code it started from, the text).
 type Draft = (String, String);
 /// A unit with its shown-from-stored and stored-from-shown conversions.
@@ -34,6 +38,7 @@ pub(crate) fn sections(
     values: &Value,
     status: Option<&OpStatus>,
     changes: &mut Map<String, Value>,
+    light: &OpLight,
 ) -> bool {
     let v = match PyOpValues::read(values) {
         Ok(v) => v,
@@ -43,7 +48,7 @@ pub(crate) fn sections(
         }
     };
     script_section(ui, item, op, &v, status, changes);
-    channels_section(ui, item, op, &v, changes)
+    channels_section(ui, item, op, &v, changes, light)
 }
 
 fn script_section(
@@ -160,13 +165,14 @@ fn channels_section(
     op: u64,
     v: &PyOpValues,
     changes: &mut Map<String, Value>,
+    light: &OpLight,
 ) -> bool {
     let mut channels = v.channels.clone();
     let mut dragged = false;
     let mut changed = false;
     rows::section(ui, "Channels", false, |ui| {
         for c in &mut channels {
-            let (d, c_changed) = channel_rows(ui, c);
+            let (d, c_changed) = channel_rows(ui, c, light);
             dragged |= d;
             changed |= c_changed;
         }
@@ -254,8 +260,20 @@ fn channels_section(
 }
 
 /// One channel's row (three for a vector). Returns (dragged, changed).
-fn channel_rows(ui: &mut egui::Ui, c: &mut Channel) -> (bool, bool) {
+fn channel_rows(ui: &mut egui::Ui, c: &mut Channel, light: &OpLight) -> (bool, bool) {
     let label = c.shown_label().to_owned();
+    // OH-01/OH-31, UIC-326: a number channel's row keys and hauls (its
+    // light and haul cell); a three-number one, each part's row.
+    let (name, start) = (c.name.clone(), c.value.clone());
+    let lit = |part: Option<usize>| {
+        let (channel, v) = match part {
+            Some(i) => (format!("{name}.{}", ["X", "Y", "Z"][i]), &start[i]),
+            None => (name.clone(), &start),
+        };
+        if let Some(l) = light(&channel) {
+            l.apply(v.as_f64().is_some_and(|x| x != 0.0));
+        }
+    };
     let tip = format!("{label} (channels[\"{}\"], {})", c.name, c.kind.word());
     let mut dragged = false;
     let mut changed = false;
@@ -280,6 +298,7 @@ fn channel_rows(ui: &mut egui::Ui, c: &mut Channel) -> (bool, bool) {
             }
         }
         ChannelKind::Integer => {
+            lit(None);
             let mut n = c.value.as_i64().unwrap_or(0);
             let r = rows::number_d(
                 ui,
@@ -315,6 +334,7 @@ fn channel_rows(ui: &mut egui::Ui, c: &mut Channel) -> (bool, bool) {
                 } else {
                     (*axis).to_owned()
                 };
+                lit(Some(i));
                 if number(ui, &row, &mut xyz[i], unit) {
                     c.value = json!(xyz);
                     changed = true;
@@ -329,6 +349,7 @@ fn channel_rows(ui: &mut egui::Ui, c: &mut Channel) -> (bool, bool) {
                 _ => (Unit::Scalar, |v| v, |v| v),
             };
             let mut x = shown(c.value.as_f64().unwrap_or(0.0));
+            lit(None);
             if number(ui, &label, &mut x, unit) {
                 c.value = json!(back(x));
                 changed = true;

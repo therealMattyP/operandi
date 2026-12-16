@@ -137,6 +137,12 @@ impl DirectCaustics {
 pub struct RenderSettings {
     /// Maximum Quality: samples per pixel at most (RI-S03).
     pub samples: u32,
+    /// The scene's OCIO config (RP-01, ocio_config.rs). New scenes get
+    /// Preferences > Rendering > Default OCIO Config; files from before it
+    /// (and Standard ones, which leave it out) are Standard, the plain
+    /// sRGB picture they always had. Native version 138.
+    #[serde(skip_serializing_if = "crate::render::ocio_config::OcioConfig::is_standard")]
+    pub ocio_config: crate::render::ocio_config::OcioConfig,
     /// Denoise the finished picture: the Final Color output's Denoising
     /// row (RI-Q05, `Scene::render_denoise`).
     pub denoise: bool,
@@ -293,6 +299,7 @@ impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             samples: DEFAULT_SAMPLES,
+            ocio_config: Default::default(),
             denoise: true,
             adaptive_threshold: 0.0,
             frame: crate::camera_light_defaults::RENDER_FRAME,
@@ -332,6 +339,8 @@ impl RenderSettings {
             caustics: Caustics::RefractionOnly,
             preview_convergence: 0.975,
             preview_time_limit: 5.0,
+            // RP-01: Default OCIO Config is for NEW scenes.
+            ocio_config: crate::user_defaults::current().ocio_config,
             ..Self::default()
         }
     }

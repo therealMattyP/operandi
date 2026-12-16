@@ -73,7 +73,17 @@ impl Editor {
             return Err("Finish the current tool first".into());
         }
         staged.dispatch(cmd)?;
+        // PNM-D1: a primitive that starts again after the command doesn't
+        // make a new mesh (deleting its mesh would bring one straight
+        // back); with no mesh left it stays closed.
+        let kept =
+            crate::primitives::primitive_target::starts_primitive(&restart).then(|| staged.clone());
         let _ = staged.dispatch(restart);
+        if let Some(kept) = kept
+            && staged.session.primitive_mesh.is_some()
+        {
+            staged = kept;
+        }
         *self = *staged;
         Ok(())
     }

@@ -51,11 +51,8 @@ fn ellipsoid_flip_plane_and_hole_size_are_stored_and_change_nothing() {
 fn mesh_stack_ops_take_the_new_options() {
     // The ops take the rows, and they change nothing there either.
     for (op, values) in [
-        (
-            "prim.ellipsoid.item",
-            json!({ "flipPlane": true, "holeSize": 4.0 }),
-        ),
-        ("prim.cone.item", json!({ "flipPlane": true })),
+        ("prim.ellipsoid.item", json!({ "flip": true, "hole": 4.0 })),
+        ("prim.cone.item", json!({ "flip": true })),
     ] {
         let (mut e, id) = with_base(Mesh::default());
         add(&mut e, id, op, values);

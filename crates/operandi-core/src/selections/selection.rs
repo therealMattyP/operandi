@@ -654,7 +654,7 @@ fn ring(p: &Picked, incidence: &LoopIncidence) -> Result<Picks> {
 }
 
 /// The quad strip through edge `seed`, in walk order.
-fn ring_of(incidence: &LoopIncidence, seed: usize) -> Result<Vec<usize>> {
+pub(crate) fn ring_of(incidence: &LoopIncidence, seed: usize) -> Result<Vec<usize>> {
     let faces = &incidence.faces;
     let incident = |edge: usize| -> &[usize] { &incidence.edge_faces[edge] };
     let mut reached = BTreeSet::from([seed]);

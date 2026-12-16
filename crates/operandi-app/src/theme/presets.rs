@@ -41,7 +41,7 @@ impl Preset {
 
     fn color(self, id: ColorId) -> Option<Color32> {
         match self {
-            Self::ClassicGrey => (!id.follows_accent_by_default()
+            Self::ClassicGrey => (!id.follows_another_by_default()
                 || matches!(id, ColorId::Selection | ColorId::SelectionFill))
             .then_some(id.entry().classic_default),
             Self::Steel => steel_color(id),

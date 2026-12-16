@@ -690,7 +690,7 @@ fn polygon_stack_bevel_options_share_the_direct_result_and_read_v1() {
         1,
         json!({"shift": 0.4, "inset": 0.1, "group": true}),
     );
-    assert_eq!(old.def().unwrap().version(), 2);
+    assert_eq!(old.def().unwrap().version(), 3);
     assert_eq!(old.values()["segments"], 1);
     assert_eq!(old.values()["autoWeld"], false);
     assert_eq!(old.values()["falloffShift"], true);
@@ -705,4 +705,74 @@ fn polygon_stack_bevel_options_share_the_direct_result_and_read_v1() {
         .is_err()
     );
     assert_eq!(e.scene, before);
+}
+
+/// Adds effector step `type_id` (Transform or Rotation Effector) and
+/// moves its effector item as the step's own numbers in `values` used to
+/// (posX.., rotX.. in radians, sclX.., centerX..; angle and axis for the
+/// Rotation Effector), from a rest at the Center. Other values are set on
+/// the step. The mesh must sit at the origin.
+pub(crate) fn add_effector(e: &mut Editor, item: u64, type_id: &str, values: Value) -> OpRef {
+    use glam::{DMat4, DQuat, EulerRot};
+    let map = values.as_object().unwrap();
+    let n = |k: &str, d: f64| map.get(k).and_then(Value::as_f64).unwrap_or(d);
+    let c = DVec3::new(n("centerX", 0.), n("centerY", 0.), n("centerZ", 0.));
+    let now = if type_id == "deform.rotate.item" {
+        let axis = [DVec3::X, DVec3::Y, DVec3::Z][n("axis", 1.) as usize];
+        DMat4::from_rotation_translation(
+            DQuat::from_axis_angle(axis, n("angle", 90f64.to_radians())),
+            c,
+        )
+    } else {
+        let m = DVec3::new(n("posX", 0.), n("posY", 0.), n("posZ", 0.));
+        let turn = DQuat::from_euler(EulerRot::ZYX, n("rotZ", 0.), n("rotY", 0.), n("rotX", 0.));
+        let scale = DVec3::new(n("sclX", 1.), n("sclY", 1.), n("sclZ", 1.));
+        DMat4::from_scale_rotation_translation(scale, turn, c + m)
+    };
+    let placement = [
+        "centerX", "centerY", "centerZ", "posX", "posY", "posZ", "rotX", "rotY", "rotZ", "sclX",
+        "sclY", "sclZ", "angle", "axis",
+    ];
+    let rest: serde_json::Map<String, Value> = map
+        .iter()
+        .filter(|(k, _)| !placement.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let op = add(e, item, type_id, Value::Object(rest));
+    let effector = effector_of(e, op);
+    let like = operandi_core::scene::Transform::default();
+    let at = |m: DMat4| operandi_core::item_shear::from_matrix(m, &like).unwrap();
+    e.scene
+        .item_mut(effector)
+        .unwrap()
+        .common
+        .effector
+        .as_mut()
+        .unwrap()
+        .rest = at(DMat4::from_translation(c));
+    e.dispatch(Command::ItemTransform {
+        item: effector,
+        transform: at(now),
+    })
+    .unwrap();
+    // Back to the step's mesh, as the old helper left things.
+    e.scene.select_item(Some(item));
+    op
+}
+
+/// The effector item step `op` links.
+pub(crate) fn effector_of(e: &Editor, op: OpRef) -> u64 {
+    let kind = &e
+        .scene
+        .item(op.item)
+        .unwrap()
+        .mesh_stack
+        .as_ref()
+        .unwrap()
+        .ops
+        .iter()
+        .find(|o| o.id == op.op)
+        .unwrap()
+        .kind;
+    operandi_core::meshop_effector::effector_of(kind).expect("an effector item")
 }

@@ -157,6 +157,8 @@ impl Default for Backdrop {
     }
 }
 
+pub use super::image_colorspace::ImageColorspace;
+
 /// A loaded still image, referred to by its file path (BD-03, BD-50).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +170,10 @@ pub struct SceneImage {
     /// right while the file is missing (BD-Q13).
     pub width: u32,
     pub height: u32,
+    /// Colorspace (RP-02): how renders read the picture. Default (left
+    /// out of the file) keeps the rule by what it's plugged into.
+    #[serde(default, skip_serializing_if = "ImageColorspace::is_default")]
+    pub colorspace: ImageColorspace,
 }
 
 /// Panel edits, one per control, so each is its own undo step.
@@ -436,6 +442,7 @@ impl Scene {
             path: path.to_owned(),
             width,
             height,
+            colorspace: Default::default(),
         });
         Ok(id)
     }

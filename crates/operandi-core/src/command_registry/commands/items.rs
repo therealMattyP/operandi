@@ -483,6 +483,28 @@ pub(super) const COMMANDS: &[Entry] = &[
             )],
         )
         .example("deformer.rebind deformer:op:2:5"),
+    // Effector items (meshop_effector.rs, MFP-05), Operandi's own names.
+    script("operandi.effector.mode", Modeling, "Sets an effector item's Deformation Mode: world, local, localYZ, localXZ or localXY.")
+        .on_editor(
+            "Set an effector item's Deformation Mode: world reads the effector's move in the world; local reads it against each deformed mesh's setup placement, as if the mesh were still at rest; the three local rotation modes apply only the effector's turn. One undo step.",
+            &[
+            jreq("mode", "string", "world, local, localYZ, localXZ or localXY."),
+            jopt("item", "integer", "The effector item (default the active item)."),
+        ],
+            crate::meshops::meshop_effector_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.effector.mode mode:local"),
+    script("operandi.effector.setRest", Modeling, "Set Rest Pose: an effector item's rest pose becomes where it is now, so it deforms nothing until moved again.")
+        .on_editor(
+            "Make an effector item's rest pose its current local transform. The meshes it drives go back to their undeformed shape until the effector moves again. One undo step.",
+            &[jopt("item", "integer", "The effector item (default the active item).")],
+            crate::meshops::meshop_effector_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.effector.setRest"),
     // The Cage Deformer (meshop_cage.rs, meshop_cage_commands.rs;
     // deformer sources step 6), Operandi's own names, reachable over MCP.
     script("operandi.cage.add", Modeling, "Add Cage Deformer: any mesh item becomes a cage that deforms another mesh, bound as things are now.")

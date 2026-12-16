@@ -36,7 +36,7 @@ pub(super) fn slug(sample: Sample) -> Option<&'static str> {
     Some(match sample {
         Sample::CenterMode => "center-mode",
         Sample::PivotMode => "pivot-mode",
-        _ => return None,
+        _ => return super::picker::slug(sample),
     })
 }
 
@@ -45,7 +45,7 @@ pub(super) fn sample_mesh(sample: Sample) -> Result<Option<Mesh>> {
     Ok(Some(match sample {
         Sample::CenterMode => center_mode()?,
         Sample::PivotMode => pivot_mode()?,
-        _ => return Ok(None),
+        _ => return super::picker::sample_mesh(sample),
     }))
 }
 

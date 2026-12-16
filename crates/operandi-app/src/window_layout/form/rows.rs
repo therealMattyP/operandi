@@ -278,6 +278,12 @@ fn haul_controls(ui: &mut Ui, row_rect: Rect, row: &AnimRow) {
     let Some(haul) = &row.haul else {
         return;
     };
+    // CC-30 (provisional, pending Jason's UIC-326 OK): only a selected
+    // channel's row (or one with its own assignment) shows the haul
+    // button; the column stays reserved so rows don't shift.
+    if !row.selected && !haul.own {
+        return;
+    }
     let rect = Rect::from_min_size(row_rect.min, vec2(HAUL_CELL, ROW_HEIGHT));
     let id = ui.id().with(("row-haul", &row.channels));
     // Where tests find the cell.

@@ -83,6 +83,25 @@ To pick a file for an existing **Image Map**, use **Browse…** under
 **Replace Image…**. The picker accepts PNG, JPEG, TIFF, OpenEXR, HDR, TGA
 and BMP.
 
+## Image colour space
+
+**Colorspace**, under **Image** in an Image Map's **Properties**, says how
+renders read the picture:
+
+- **Default**: by what the picture is used for. Colour effects (such as
+  **Diffuse Color**) read it as sRGB, or as linear for OpenEXR, HDR and PFM
+  files. Number effects (roughness, metal, bump, normal and the like) read
+  it as plain numbers.
+- **sRGB**: always sRGB colour, wherever it is used.
+- **Linear**: always linear colour, as it is.
+- **Raw**: always plain numbers, with no colour change. Use it for data
+  maps.
+
+The setting belongs to the picture, so every Image Map showing it changes
+together. It changes renders (Cycles); the 3D view draws the picture as
+before. Scripts use `item.channel layer:<id> name:colorspace value:raw`
+(`default`, `srgb`, `linear` or `raw`; `?` reads it).
+
 ## In the 3D view
 
 Set a view's shading to **Texture** or **Advanced** to see the layers on

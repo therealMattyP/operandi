@@ -596,6 +596,11 @@ pub mod viewport {
     pub fn shaded_wireframe() -> Color32 {
         color(ColorId::ShadedWireframe)
     }
+    /// The user's Curves colour, if they picked one; None draws curves in
+    /// the usual wire colour (CTC-03).
+    pub fn curve() -> Option<Color32> {
+        override_of(ColorId::Curve)
+    }
     pub fn solid() -> Color32 {
         color(ColorId::Solid)
     }
@@ -969,6 +974,9 @@ colors! {
         Wireframe "viewport.wireframe" "Wireframe" = viewport::WIREFRAME;
         InactiveWireframe "viewport.inactive_wireframe" "Inactive Wireframe" = viewport::INACTIVE_WIREFRAME;
         ShadedWireframe "viewport.shaded_wireframe" "Shaded Wireframe" = viewport::SHADED_WIREFRAME;
+        // Operandi addition (Jason 2026-12-16; spec CTC-01: the reference
+        // has no curve colour). Unset, curves follow the wire colours.
+        Curve "viewport.curve" "Curves" = viewport::WIREFRAME;
         Vertex "viewport.vertex" "Vertex" = viewport::VERTEX;
         Solid "viewport.solid" "Solid" = viewport::SOLID;
         EdgeBacking "viewport.edge_backing" "Edge Backing" = viewport::EDGE_BACKING;
@@ -1074,6 +1082,13 @@ impl ColorId {
     pub fn follows_accent_by_default(self) -> bool {
         self.legacy_accent_default().is_some()
     }
+    /// Swatches whose default tracks another colour: an explicit choice
+    /// is kept even when it equals the fixed default, and schemes leave
+    /// them alone unless they name them. Curves follow the wire colours
+    /// until the user picks one (CTC-01..03).
+    pub fn follows_another_by_default(self) -> bool {
+        self.follows_accent_by_default() || self == Self::Curve
+    }
     /// The live default, ignoring this swatch's own override.
     pub fn default_color(self) -> Color32 {
         // The polygon fill follows the (resolved) Selection colour, so a
@@ -1082,6 +1097,9 @@ impl ColorId {
         // amber but the fill had gone Accent blue).
         if self == Self::SelectionFill {
             return color(Self::Selection);
+        }
+        if self == Self::Curve {
+            return viewport::wireframe();
         }
         if self.follows_accent_by_default() {
             orange()
@@ -1182,7 +1200,7 @@ pub fn override_of(id: ColorId) -> Option<Color32> {
 /// Sets or clears (None) one override. Fixed defaults need no override.
 /// Accent followers keep explicit colours even when they match Accent.
 pub fn set_override(id: ColorId, value: Option<Color32>) {
-    let value = value.filter(|c| id.follows_accent_by_default() || *c != id.entry().default);
+    let value = value.filter(|c| id.follows_another_by_default() || *c != id.entry().default);
     if override_of(id) == value {
         return;
     }
@@ -1262,6 +1280,26 @@ mod tests {
         super::set_selection_fill(0);
         assert_eq!(selection_fill_over(fill, under), under);
         super::set_selection_fill(100);
+    }
+    /// CTC-01..03: unset, curves follow the wire (the swatch shows the
+    /// wire colour); an explicit pick is kept even when it equals the fixed
+    /// default, and Classic Grey doesn't pin it.
+    #[test]
+    fn curve_colour_follows_the_wire_until_picked() {
+        use super::{ColorId, color, set_override, viewport};
+        assert_eq!(viewport::curve(), None);
+        assert_eq!(color(ColorId::Curve), viewport::wireframe());
+        let pick = ColorId::Curve.entry().default;
+        set_override(ColorId::Curve, Some(pick));
+        assert_eq!(viewport::curve(), Some(pick), "an explicit pick is kept");
+        set_override(ColorId::Curve, None);
+        assert_eq!(viewport::curve(), None);
+        assert!(
+            !super::presets::Preset::ClassicGrey
+                .colors()
+                .any(|(id, _)| id == ColorId::Curve),
+            "schemes leave Curves following the wire"
+        );
     }
     /// #68: a ten-entry dropdown (the viewport's view menu) opens without a
     /// scrollbar.

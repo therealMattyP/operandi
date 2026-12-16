@@ -25,11 +25,8 @@ impl Editor {
     }
     pub(crate) fn arm_ellipsoid(&mut self) -> Result<()> {
         self.numeric_arm_guard("Ellipsoid")?;
-        let target = self
-            .scene
-            .active()
-            .ok_or("Select a mesh; use New Mesh before Ellipsoid")?
-            .id;
+        // PNM-02..04, PNM-D1: find or make the mesh.
+        let target = self.primitive_target()?;
         self.ellipsoid_target(target)?;
         if self
             .presets

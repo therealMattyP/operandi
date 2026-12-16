@@ -435,10 +435,13 @@ mod tests {
             name: None,
             id: 1,
             enabled: true,
-            kind: operandi_core::mesh_stack::OpKind::new("deform.transform.item")
-                .unwrap()
-                .with_values(serde_json::json!({ "posY": 2.0 }).as_object().unwrap())
-                .unwrap(),
+            // Saved as a version 1 step: no scene, so it runs from its
+            // own placement, not an effector item (meshop_effector.rs).
+            kind: operandi_core::mesh_stack::OpKind::from_raw(
+                "deform.transform.item",
+                1,
+                serde_json::json!({ "posY": 2.0 }),
+            ),
             selection: Vec::new(),
             falloffs: Vec::new(),
         };

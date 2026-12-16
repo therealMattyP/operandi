@@ -122,10 +122,11 @@ pub use meshops::volume_stack;
 pub use meshops::{
     eval_build, eval_graph, eval_state, evaluate, generator_ops, mesh_stack, mesh_stack_deform,
     mesh_stack_editor, mesh_stack_items, mesh_stack_selection, mesh_stack_tools, meshop_cage,
-    meshop_cage_commands, meshop_conditional_loop, meshop_curve_source, meshop_deformer_influence,
-    meshop_lattice, meshop_screw, meshop_selection, meshop_selection_items, meshop_tool_chain,
-    meshop_tool_pipe, meshop_types, meshop_uv_transform, meshop_wrap, procedural, screw_parts,
-    script_mesh, splat_stack,
+    meshop_cage_commands, meshop_channels, meshop_conditional_loop, meshop_curve_source,
+    meshop_deformer_influence, meshop_effector, meshop_effector_controls, meshop_lattice,
+    meshop_screw, meshop_selection, meshop_selection_items, meshop_tool_chain, meshop_tool_pipe,
+    meshop_types, meshop_uv_transform, meshop_wrap, procedural, screw_parts, script_mesh,
+    splat_stack,
 };
 #[allow(unused_imports)]
 pub(crate) use meshops::{
@@ -179,6 +180,7 @@ pub use unit_insert::UnitShape;
 mod render;
 #[allow(unused_imports)]
 pub(crate) use render::environment_channels;
+pub use render::ocio_config;
 #[allow(unused_imports)]
 pub use render::{
     backdrop, camera_light, camera_light_defaults, camera_props, environment,

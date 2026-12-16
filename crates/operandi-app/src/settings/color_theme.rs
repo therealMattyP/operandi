@@ -42,7 +42,7 @@ impl Scheme {
                 preset
                     .colors()
                     .filter(|(id, color)| {
-                        id.follows_accent_by_default() || *color != id.entry().default
+                        id.follows_another_by_default() || *color != id.entry().default
                     })
                     .collect(),
             ),
@@ -179,7 +179,7 @@ impl ColorFile {
 }
 
 fn discard_defaults(colors: &mut Overrides) {
-    colors.retain(|id, color| id.follows_accent_by_default() || *color != id.entry().default);
+    colors.retain(|id, color| id.follows_another_by_default() || *color != id.entry().default);
 }
 
 fn read_colors<'de, D: serde::Deserializer<'de>>(
@@ -358,7 +358,8 @@ mod tests {
             assert_eq!(
                 colors.len(),
                 match preset {
-                    Preset::ClassicGrey => COLORS.len() - 4,
+                    // Accent followers but Selection, and Curves (CTC-03).
+                    Preset::ClassicGrey => COLORS.len() - 5,
                     Preset::Steel => 41,
                     _ => 42,
                 },

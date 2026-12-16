@@ -46,6 +46,9 @@ fn a_drag_on_a_position_rows_haul_cell_assigns_it_and_turns_channel_haul_on() {
     let mut a = box_app();
     a.run(Command::Mode(Mode::Item));
     let id = a.editor.scene.active().unwrap().id;
+    // CC-30: only selected channels' rows show the haul button.
+    let picked = [ChannelKey::new(id, "pos.X"), ChannelKey::new(id, "pos.Y")];
+    a.editor.select_channels(&picked, false);
     frames(&mut a, &ctx, 3);
     let rect = cell(&ctx, id, "pos.Y");
     let label = cell(&ctx, id, "pos.X");
@@ -102,4 +105,26 @@ fn only_number_channels_get_a_cell_and_clear_this_removes_the_assignment() {
         a.execute(&line);
     }
     assert!(!a.editor.scene.animation.hauls.contains_key(&key));
+}
+
+#[test]
+fn an_unselected_row_shows_no_haul_button_until_its_channel_is_picked() {
+    // CC-30: the haul button is for picked channels (and ones with an
+    // assignment of their own); the label click picks (CC-20).
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Item));
+    let id = a.editor.scene.active().unwrap().id;
+    frames(&mut a, &ctx, 3);
+    let has = |ctx: &Context, name: &str| {
+        let channels = format!("{id}:{name}");
+        ctx.data(|d| d.get_temp::<Rect>(Id::new(("row-haul", channels.as_str()))))
+            .is_some()
+    };
+    assert!(!has(&ctx, "pos.Z"));
+    a.editor
+        .select_channels(&[ChannelKey::new(id, "pos.Z")], false);
+    frames(&mut a, &ctx, 2);
+    assert!(has(&ctx, "pos.Z"));
 }
