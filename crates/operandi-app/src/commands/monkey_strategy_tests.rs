@@ -367,19 +367,26 @@ fn graph(a: &Operandi) -> std::result::Result<(), String> {
 }
 
 /// Round trip: undo gives back the bytes before the step, redo the bytes
-/// after it. Only for steps that recorded an undo step.
+/// after it. Only for steps that recorded an undo step. A step can record
+/// more than one: a command run while a tool is open drops the tool first
+/// (its own undo step), so all `recorded` steps are undone and redone.
 fn round_trip(
     mut a: Operandi,
     before: &[u8],
     after: &[u8],
+    recorded: usize,
 ) -> std::result::Result<Operandi, String> {
     let scene_after = a.editor.scene.clone();
-    a = run(a, "Undo").map_err(|_| "Undo panics".to_string())?;
+    for _ in 0..recorded {
+        a = run(a, "Undo").map_err(|_| "Undo panics".to_string())?;
+    }
     if saved(&a)? != before {
         let what = differences(&persistence::decode(before).unwrap(), &a.editor.scene);
         return Err(format!("undo doesn't give back the scene before ({what})"));
     }
-    a = run(a, "Redo").map_err(|_| "Redo panics".to_string())?;
+    for _ in 0..recorded {
+        a = run(a, "Redo").map_err(|_| "Redo panics".to_string())?;
+    }
     if saved(&a)? != after {
         let what = differences(&scene_after, &a.editor.scene);
         return Err(format!("redo doesn't give back the scene after ({what})"));
@@ -482,9 +489,9 @@ fn replay_from(
         if let Err(e) = checked {
             return Some((n, e));
         }
-        let recorded = a.editor.history.undo.len() > depth && step != "Redo";
-        if s == Strategy::RoundTrip && recorded {
-            a = match round_trip(a, &before, &after) {
+        let recorded = a.editor.history.undo.len().saturating_sub(depth);
+        if s == Strategy::RoundTrip && recorded > 0 && step != "Redo" {
+            a = match round_trip(a, &before, &after, recorded) {
                 Ok(a) => a,
                 Err(e) => return Some((n, e)),
             };
