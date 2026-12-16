@@ -604,7 +604,7 @@ fn a_session_replays_to_the_same_result() {
 }
 
 /// Stack for replays on their own thread, as `wiring_sweep_tests` does.
-const REPLAY_STACK: usize = 64 << 20;
+pub(super) const REPLAY_STACK: usize = 64 << 20;
 
 /// Every strategy, a few seeds: the same steps, the same failure, the
 /// same state after every step and the same coverage. Comparing the
@@ -634,6 +634,17 @@ fn replays_match() {
 #[test]
 #[ignore = "strategy run: OPERANDI_MONKEY_STRATEGY=topology OPERANDI_MONKEY_SEEDS=100 cargo test --locked -p operandi-app monkey_strategy -- --ignored --nocapture"]
 fn monkey_strategy_long_run() {
+    // On its own deep stack, so a scheduled run needs no RUST_MIN_STACK
+    // (without it, a debug-build session overflows the default stack).
+    std::thread::Builder::new()
+        .stack_size(REPLAY_STACK)
+        .spawn(strategy_long_run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn strategy_long_run() {
     let s = Strategy::named(
         &std::env::var("OPERANDI_MONKEY_STRATEGY").unwrap_or_else(|_| "topology".into()),
     );

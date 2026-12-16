@@ -12,7 +12,9 @@
 //! and the command it happened at, so one defect found by ten workflows
 //! is reported once. `OPERANDI_MONKEY_POOL_OUT=<file>` writes the command
 //! lines a workflow may use, for the generator's prompt.
-use super::monkey_strategy_tests::{Strategy, Trace, minimize, replay, workflow_pool};
+use super::monkey_strategy_tests::{
+    REPLAY_STACK, Strategy, Trace, minimize, replay, workflow_pool,
+};
 use std::collections::BTreeMap;
 
 /// The steps of a workflow file: every line that isn't blank or a `#`
@@ -56,6 +58,16 @@ fn a_workflow_file_is_its_steps_without_comments() {
 #[test]
 #[ignore = "workflow replay: OPERANDI_MONKEY_WORKFLOWS=<folder> cargo test --locked -p operandi-app monkey_workflows -- --ignored --nocapture"]
 fn monkey_workflows() {
+    // Deep stack, as for the strategy run: no RUST_MIN_STACK needed.
+    std::thread::Builder::new()
+        .stack_size(REPLAY_STACK)
+        .spawn(workflows_run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn workflows_run() {
     if let Ok(out) = std::env::var("OPERANDI_MONKEY_POOL_OUT") {
         std::fs::write(&out, workflow_pool().join("\n") + "\n").unwrap();
     }
