@@ -45,7 +45,7 @@ impl Rng {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Strategy {
+pub(super) enum Strategy {
     /// Modeling commands on a selection that suits them; topology checks.
     Topology,
     /// Any command; undo and redo of every step give back exact bytes.
@@ -80,6 +80,11 @@ impl Strategy {
 }
 
 // ---------------------------------------------------------------- picking
+
+/// The lines a workflow file may use: the modeling lines.
+pub(super) fn workflow_pool() -> Vec<String> {
+    modeling_lines()
+}
 
 /// Modeling lines: polygon, edge and point commands, and plain-word ones.
 /// Set Material is left out: it adds a material on purpose, which the
@@ -162,6 +167,11 @@ fn graph_line(a: &Operandi, rng: &mut Rng) -> String {
         .iter()
         .map(|w| w.id)
         .collect();
+    // With every item deleted there is nothing to link: make one. (Picking
+    // from the empty list panicked the harness, not the app.)
+    if items.is_empty() {
+        return "item.create mesh".to_owned();
+    }
     let (i, j) = (*rng.pick(&items), *rng.pick(&items));
     let mut choices = vec![
         format!("operandi.rig.constrain kind:position items:{i} targets:{j}"),
@@ -386,10 +396,22 @@ type Coverage = BTreeMap<String, (u32, u32)>;
 /// What a replay saw: the coverage map, and a fingerprint of the state
 /// after every step (saved bytes, selection, undo and redo depth), so two
 /// replays can be compared step by step, not only by their failure.
-#[derive(Default, Debug, PartialEq)]
-struct Trace {
+#[derive(Default, Debug)]
+pub(super) struct Trace {
     coverage: Coverage,
     states: Vec<u64>,
+    /// Nanoseconds each command took, for steps whose checks all passed
+    /// (a step that broke something is a functional failure first and
+    /// never a speed sample). Timed around the command alone: the checks,
+    /// saves and undo/redo round trips are outside the clock. Not part of
+    /// the comparison between replays, since times vary.
+    timings: Vec<(String, u64)>,
+}
+
+impl PartialEq for Trace {
+    fn eq(&self, other: &Self) -> bool {
+        self.coverage == other.coverage && self.states == other.states
+    }
 }
 
 /// A fingerprint of everything a replay should reproduce after a step.
@@ -406,7 +428,7 @@ fn fingerprint(a: &Operandi, bytes: &[u8]) -> u64 {
 }
 
 /// Replays `steps` under `s`; the first failure (step index, what broke).
-fn replay(s: Strategy, steps: &[String], trace: &mut Trace) -> Option<(usize, String)> {
+pub(super) fn replay(s: Strategy, steps: &[String], trace: &mut Trace) -> Option<(usize, String)> {
     replay_from(s.start(), s, steps, trace)
 }
 
@@ -435,17 +457,19 @@ fn replay_from(
         };
         let mats = materials(&a);
         let depth = a.editor.history.undo.len();
+        let clock = std::time::Instant::now();
         a = match run(a, step) {
             Ok(a) => a,
             Err(()) => return Some((n, "panics".into())),
         };
+        let nanos = u64::try_from(clock.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let after = match common(&a) {
             Ok(b) => b,
             Err(e) => return Some((n, e)),
         };
         trace.states.push(fingerprint(&a, &after));
         let word = step.split(' ').next().unwrap_or("").to_owned();
-        let c = trace.coverage.entry(word).or_default();
+        let c = trace.coverage.entry(word.clone()).or_default();
         c.0 += 1;
         if after != before {
             c.1 += 1;
@@ -465,6 +489,7 @@ fn replay_from(
                 Err(e) => return Some((n, e)),
             };
         }
+        trace.timings.push((word, nanos));
     }
     None
 }
@@ -493,7 +518,7 @@ fn session_steps(s: Strategy, seed: u64, pool: &[String]) -> Vec<String> {
 }
 
 /// Removes steps while the replay still fails with `kind`.
-fn minimize(s: Strategy, steps: Vec<String>, kind: &str) -> Vec<String> {
+pub(super) fn minimize(s: Strategy, steps: Vec<String>, kind: &str) -> Vec<String> {
     minimize_with(steps, kind, |fewer| replay(s, fewer, &mut Trace::default()))
 }
 
@@ -636,6 +661,15 @@ fn monkey_strategy_long_run() {
             ));
         }
     }
+    print_speed_candidates(&trace.timings);
+    if let Ok(path) = std::env::var("OPERANDI_MONKEY_TIMINGS") {
+        let rows: Vec<String> = trace
+            .timings
+            .iter()
+            .map(|(c, ns)| format!("{{\"command\":{c:?},\"ns\":{ns}}}"))
+            .collect();
+        std::fs::write(path, rows.join("\n") + "\n").unwrap();
+    }
     let cov = &trace.coverage;
     assert!(!cov.is_empty(), "no command ran in {count} sessions");
     let tried = cov.len();
@@ -656,6 +690,44 @@ fn monkey_strategy_long_run() {
         .map(|(cat, seeds)| format!("{cat} ({} sessions)\n  {}", seeds.len(), seeds.join("\n  ")))
         .collect();
     assert!(found.is_empty(), "\n{}\n", report.join("\n\n"));
+}
+
+/// Commands run at least this often before their times are summarised.
+const SPEED_MIN_RUNS: usize = 5;
+/// How many of the slowest commands (by p95) to list.
+const SPEED_LIST: usize = 10;
+
+/// Per-command times as candidates only: median, p95 and worst of the
+/// command's own runs, slowest p95 first. Nothing here passes or fails:
+/// a candidate needs a paired release-build confirmation before it is a
+/// finding (Codex's monkey performance proposal, 2026-12-16).
+fn print_speed_candidates(timings: &[(String, u64)]) {
+    let mut by: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for (c, ns) in timings {
+        by.entry(c.as_str()).or_default().push(*ns);
+    }
+    let mut rows: Vec<(u64, String)> = by
+        .into_iter()
+        .filter(|(_, v)| v.len() >= SPEED_MIN_RUNS)
+        .map(|(c, mut v)| {
+            v.sort_unstable();
+            let at = |q: f64| v[((v.len() as f64 * q).ceil() as usize).clamp(1, v.len()) - 1];
+            let ms = |ns: u64| ns as f64 / 1e6;
+            let line = format!(
+                "{c}: {} runs, median {:.2} / p95 {:.2} / worst {:.2} ms",
+                v.len(),
+                ms(at(0.5)),
+                ms(at(0.95)),
+                ms(at(1.0))
+            );
+            (at(0.95), line)
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    println!("SPEED_CANDIDATES (debug build: compare only within one build)");
+    for (_, line) in rows.iter().take(SPEED_LIST) {
+        println!("  {line}");
+    }
 }
 
 /// Correctness of the harness itself (independent review, 2026-12-16):
@@ -706,6 +778,47 @@ mod harness_checks {
         let (at, what) = found.expect("an unsaveable scene after a selection is a failure");
         assert_eq!(at, 0);
         assert!(what.starts_with("can't save"), "{what}");
+    }
+
+    /// The graph picker makes an item when the scene has none, instead of
+    /// panicking on an empty list (found by the 60-session graph run).
+    #[test]
+    fn the_graph_picker_copes_with_an_empty_scene() {
+        let mut a = Strategy::Graph.start();
+        a.editor.scene.items.clear();
+        assert_eq!(graph_line(&a, &mut Rng(1)), "item.create mesh");
+    }
+
+    /// Only steps that passed every check are timed.
+    #[test]
+    fn a_failing_step_is_not_a_speed_sample() {
+        std::thread::Builder::new()
+            .stack_size(REPLAY_STACK)
+            .spawn(failing_steps_are_not_timed)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn failing_steps_are_not_timed() {
+        let mut a = Strategy::RoundTrip.start();
+        let item = a
+            .editor
+            .scene
+            .items
+            .first_mut()
+            .expect("the start has an item");
+        item.elements.locked.vertices = [u32::MAX].into_iter().collect();
+        let mut t = Trace::default();
+        assert!(replay_from(a, Strategy::RoundTrip, &["Undo".to_owned()], &mut t).is_some());
+        assert!(t.timings.is_empty());
+        let mut ok = Trace::default();
+        let steps = [
+            "select polygons Polygons([0])".to_owned(),
+            "poly.flip".to_owned(),
+        ];
+        assert_eq!(replay(Strategy::RoundTrip, &steps, &mut ok), None);
+        assert_eq!(ok.timings.len(), 1, "{:?}", ok.timings);
     }
 
     /// A count or seed that isn't a number stops the run.

@@ -47,6 +47,8 @@ pub(crate) mod monkey_tests;
 #[cfg(test)]
 pub(crate) mod monkey_theme_tests;
 #[cfg(test)]
+pub(crate) mod monkey_workflow_tests;
+#[cfg(test)]
 pub(crate) mod perf_baseline_tests;
 pub(crate) mod python_ui;
 #[cfg(test)]
