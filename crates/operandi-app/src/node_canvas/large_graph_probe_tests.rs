@@ -9,7 +9,7 @@ use super::geometry::ScreenGeometry;
 use super::geometry_tests::{node, port, wire};
 use super::gesture::{CanvasState, PointerFrame, StepInput};
 use super::gesture_tests::accepts;
-use super::model::{CanvasModel, PortDrag, Side};
+use super::model::{CanvasModel, Display, PortDrag, Side};
 use super::nav::SimpleNav;
 use super::style::CanvasStyle;
 use super::view::CanvasView;
@@ -92,6 +92,28 @@ fn dense(n: usize) -> CanvasModel {
         }
     }
     m
+}
+
+/// `make`'s graph with every box compact (node graph 1.5): dots sit on
+/// the edges that face their wires, laid out per frame.
+fn compact(model: CanvasModel) -> CanvasModel {
+    let mut m = model;
+    for b in &mut m.boxes {
+        b.display = Display::Compact;
+    }
+    m
+}
+
+fn compact_chain(n: usize) -> CanvasModel {
+    compact(chain(n))
+}
+
+fn compact_fan_out(n: usize) -> CanvasModel {
+    compact(fan_out(n))
+}
+
+fn compact_dense(n: usize) -> CanvasModel {
+    compact(dense(n))
 }
 
 /// The view that frames the whole graph.
@@ -324,16 +346,28 @@ fn measure_groups(mut model: CanvasModel) -> GroupCosts {
 /// Box counts measured; the dense graph stops at `DENSE_MAX`.
 const SIZES: [usize; 5] = [100, 1_000, 5_000, 10_000, 20_000];
 const DENSE_MAX: usize = 10_000;
+/// Compact graphs stop here: their dot layout reads every wire per port,
+/// so bigger ones take minutes per row.
+const COMPACT_MAX: usize = 5_000;
 
 #[test]
 #[ignore = "timing probe; run by hand (see the module comment)"]
 fn large_graph_probe() {
     println!("| graph | boxes | wires | geometry | hits | wire_at | drag step | egui frame |");
     println!("|---|---|---|---|---|---|---|---|");
-    let graphs: [(&str, MakeGraph); 3] = [("chain", chain), ("fan-out", fan_out), ("dense", dense)];
+    let graphs: [(&str, MakeGraph); 6] = [
+        ("chain", chain),
+        ("fan-out", fan_out),
+        ("dense", dense),
+        ("compact chain", compact_chain),
+        ("compact fan-out", compact_fan_out),
+        ("compact dense", compact_dense),
+    ];
     for (name, make) in graphs {
         for n in SIZES {
-            if name == "dense" && n > DENSE_MAX {
+            if (name.ends_with("dense") && n > DENSE_MAX)
+                || (name.starts_with("compact") && n > COMPACT_MAX)
+            {
                 continue;
             }
             let model = make(n);
@@ -354,11 +388,16 @@ fn large_graph_probe() {
         "| chain boxes | selected | group drag start | group preview | Shift chain drag start |"
     );
     println!("|---|---|---|---|---|");
-    for n in SIZES {
-        let g = measure_groups(chain(n));
-        println!(
-            "| {n} | {} | {:.3} | {:.3} | {:.3} |",
-            g.selected, g.group_start, g.group_preview, g.chain_start
-        );
+    for (label, make) in [("", chain as MakeGraph), (" compact", compact_chain)] {
+        for n in SIZES {
+            if !label.is_empty() && n > COMPACT_MAX {
+                continue;
+            }
+            let g = measure_groups(make(n));
+            println!(
+                "| {n}{label} | {} | {:.3} | {:.3} | {:.3} |",
+                g.selected, g.group_start, g.group_preview, g.chain_start
+            );
+        }
     }
 }
