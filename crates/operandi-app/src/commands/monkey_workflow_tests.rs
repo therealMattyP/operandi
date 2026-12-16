@@ -11,7 +11,15 @@
 //! (single-deletion minimal) and grouped by signature: strategy, failure
 //! and the command it happened at, so one defect found by ten workflows
 //! is reported once. `OPERANDI_MONKEY_POOL_OUT=<file>` writes the command
-//! lines a workflow may use, for the generator's prompt.
+//! lines a workflow may use, each with its one-line help, for the
+//! generator's prompt.
+//!
+//! Coverage-guided workflows name the command they set up for in a
+//! `# target: <line>` header. `OPERANDI_MONKEY_WORKFLOW_REPORT=<file>`
+//! writes one JSON line per file: its target and whether the target
+//! changed the scene in the round-trip replay. That is the acceptance
+//! test for a generated workflow: it reached a command the seeded runs
+//! never got to work.
 use super::monkey_strategy_tests::{
     REPLAY_STACK, Strategy, Trace, minimize, replay, workflow_pool,
 };
@@ -27,23 +35,57 @@ fn workflow_steps(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `# target: <line>` header of a workflow file, if any.
+fn workflow_target(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("# target:"))
+        .map(str::trim)
+}
+
+/// A pool line with its registry help, tab-separated.
+fn with_help(line: &str) -> String {
+    let help = operandi_core::command_registry::find_line(line)
+        .map(|(e, _)| e.help)
+        .unwrap_or("");
+    format!("{line}\t{help}")
+}
+
+/// A failure's signature and its cut-down steps.
+type Found = (String, Vec<String>);
+
 /// What one workflow found under one strategy, if anything: its signature
 /// and its cut-down steps.
-fn check(s: Strategy, steps: &[String]) -> Result<Option<(String, Vec<String>)>, String> {
+fn check(
+    s: Strategy,
+    steps: &[String],
+    target: Option<&str>,
+) -> Result<(Option<Found>, bool), String> {
     let (mut first, mut second) = (Trace::default(), Trace::default());
     let found = replay(s, steps, &mut first);
     if replay(s, steps, &mut second) != found || first != second {
         return Err(format!("{s:?}: two replays of the same steps differ"));
     }
+    let reached = target
+        .and_then(|t| t.split(' ').next())
+        .is_some_and(|w| first.changed(w));
     let Some((at, kind)) = found else {
-        return Ok(None);
+        return Ok((None, reached));
     };
     let small = minimize(s, steps[..=at].to_vec(), &kind);
     let command = small
         .last()
         .and_then(|l| l.split(' ').next())
         .unwrap_or("?");
-    Ok(Some((format!("{s:?}: {kind} @ {command}"), small)))
+    Ok((Some((format!("{s:?}: {kind} @ {command}"), small)), reached))
+}
+
+#[test]
+fn a_workflow_names_its_target_in_a_header() {
+    assert_eq!(
+        workflow_target("# model x\n# target: poly.bevel\nUndo\n"),
+        Some("poly.bevel")
+    );
+    assert_eq!(workflow_target("Undo\n"), None);
 }
 
 #[test]
@@ -69,7 +111,8 @@ fn monkey_workflows() {
 
 fn workflows_run() {
     if let Ok(out) = std::env::var("OPERANDI_MONKEY_POOL_OUT") {
-        std::fs::write(&out, workflow_pool().join("\n") + "\n").unwrap();
+        let lines: Vec<String> = workflow_pool().iter().map(|l| with_help(l)).collect();
+        std::fs::write(&out, lines.join("\n") + "\n").unwrap();
     }
     let dir = std::env::var("OPERANDI_MONKEY_WORKFLOWS").expect("OPERANDI_MONKEY_WORKFLOWS");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
@@ -82,20 +125,34 @@ fn workflows_run() {
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut problems = Vec::new();
     let mut steps_run = 0;
+    let mut report = Vec::new();
     for file in &files {
-        let steps = workflow_steps(&std::fs::read_to_string(file).unwrap());
+        let text = std::fs::read_to_string(file).unwrap();
+        let target = workflow_target(&text);
+        let steps = workflow_steps(&text);
         steps_run += steps.len();
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let mut reached = false;
         for s in [Strategy::Topology, Strategy::RoundTrip, Strategy::Graph] {
-            match check(s, &steps) {
-                Ok(None) => {}
-                Ok(Some((signature, small))) => found
-                    .entry(signature)
-                    .or_default()
-                    .push(format!("{name}:\n      {}", small.join("\n      "))),
+            match check(s, &steps, target) {
+                Ok((None, r)) => reached |= r && s == Strategy::RoundTrip,
+                Ok((Some((signature, small)), r)) => {
+                    reached |= r && s == Strategy::RoundTrip;
+                    found
+                        .entry(signature)
+                        .or_default()
+                        .push(format!("{name}:\n      {}", small.join("\n      ")));
+                }
                 Err(e) => problems.push(format!("{name}: {e}")),
             }
         }
+        report.push(format!(
+            "{{\"file\":{name:?},\"target\":{:?},\"reached\":{reached}}}",
+            target.unwrap_or("")
+        ));
+    }
+    if let Ok(path) = std::env::var("OPERANDI_MONKEY_WORKFLOW_REPORT") {
+        std::fs::write(path, report.join("\n") + "\n").unwrap();
     }
     println!(
         "MONKEY_WORKFLOWS {} files, {steps_run} steps, {} distinct failures, {} replay problems",
@@ -103,10 +160,10 @@ fn workflows_run() {
         found.len(),
         problems.len()
     );
-    let report: Vec<String> = found
+    let failures: Vec<String> = found
         .iter()
         .map(|(sig, hits)| format!("{sig} ({} workflows)\n  {}", hits.len(), hits.join("\n  ")))
         .chain(problems.iter().cloned())
         .collect();
-    assert!(report.is_empty(), "\n{}\n", report.join("\n\n"));
+    assert!(failures.is_empty(), "\n{}\n", failures.join("\n\n"));
 }

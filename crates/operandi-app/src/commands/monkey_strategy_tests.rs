@@ -415,6 +415,13 @@ pub(super) struct Trace {
     timings: Vec<(String, u64)>,
 }
 
+impl Trace {
+    /// Whether a command word ran and changed the scene at least once.
+    pub(super) fn changed(&self, word: &str) -> bool {
+        self.coverage.get(word).is_some_and(|c| c.1 > 0)
+    }
+}
+
 impl PartialEq for Trace {
     fn eq(&self, other: &Self) -> bool {
         self.coverage == other.coverage && self.states == other.states
