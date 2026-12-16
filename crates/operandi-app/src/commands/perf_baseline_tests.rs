@@ -26,19 +26,37 @@ const FRAMES: usize = 24;
 
 /// Whole-mesh geometry commands, by registry name; each runs on the grid
 /// with every polygon selected and is undone before the next run.
-const GEOMETRY: &[&str] = &["poly.bevel", "poly.extrude", "poly.subdivide", "poly.triple"];
+const GEOMETRY: &[&str] = &[
+    "poly.bevel",
+    "poly.extrude",
+    "poly.subdivide",
+    "poly.triple",
+];
 
-/// Times `run` [`REPEATS`] times (after `setup` each time, untimed) and
-/// prints its `PERF` line.
-fn measure<S>(name: &str, mut setup: impl FnMut() -> S, mut run: impl FnMut(S)) {
-    let mut ms: Vec<f64> = (0..REPEATS)
+/// Milliseconds of `run`, [`REPEATS`] times, after `setup` each time
+/// (untimed).
+fn time_runs<S>(mut setup: impl FnMut() -> S, mut run: impl FnMut(S)) -> Vec<f64> {
+    (0..REPEATS)
         .map(|_| {
             let state = setup();
             let t = Instant::now();
             run(state);
             t.elapsed().as_secs_f64() * 1000.
         })
-        .collect();
+        .collect()
+}
+
+/// Times `run` (see `time_runs`) and prints its `PERF` line.
+fn measure<S>(name: &str, setup: impl FnMut() -> S, run: impl FnMut(S)) {
+    print_perf(name, time_runs(setup, run));
+}
+
+/// Milliseconds of the command `line` on a fresh `app()` each time.
+fn time_command(app: impl Fn() -> Operandi, line: &str) -> std::result::Result<Vec<f64>, String> {
+    Ok(time_runs(app, |mut a| a.execute(line)))
+}
+
+fn print_perf(name: &str, mut ms: Vec<f64>) {
     ms.sort_by(f64::total_cmp);
     println!(
         "PERF {{\"name\":\"{name}\",\"median_ms\":{:.3},\"min_ms\":{:.3},\"max_ms\":{:.3},\"runs\":{REPEATS}}}",
@@ -75,13 +93,21 @@ fn grid_app() -> Operandi {
 /// Saving and opening the grid scene.
 fn persistence_costs() {
     let a = grid_app();
-    measure("save 40k-polygon scene", || (), |()| {
-        persistence::encode(&a.editor.scene).expect("saves");
-    });
+    measure(
+        "save 40k-polygon scene",
+        || (),
+        |()| {
+            persistence::encode(&a.editor.scene).expect("saves");
+        },
+    );
     let bytes = persistence::encode(&a.editor.scene).expect("saves");
-    measure("open 40k-polygon scene", || (), |()| {
-        persistence::decode(&bytes).expect("opens");
-    });
+    measure(
+        "open 40k-polygon scene",
+        || (),
+        |()| {
+            persistence::decode(&bytes).expect("opens");
+        },
+    );
 }
 
 /// Each geometry command on the whole grid, then its undo and redo.
@@ -91,9 +117,10 @@ fn geometry_costs() {
         .filter(|(name, _)| GEOMETRY.contains(name))
         .collect();
     for (name, line) in lines {
-        measure(&format!("{name} on 40k polygons"), grid_app, |mut a| {
-            a.execute(&line);
-        });
+        match time_command(grid_app, &line) {
+            Ok(ms) => print_perf(&format!("{name} on 40k polygons"), ms),
+            Err(e) => println!("PERF_SKIPPED {name}: {e}"),
+        }
         let ran = || {
             let mut a = grid_app();
             a.execute(&line);
@@ -130,10 +157,14 @@ fn evaluation_costs() {
             }
         },
     );
-    measure("evaluate rigged scene for display", || (), |()| {
-        let shown = a.editor.evaluated(operandi_core::evaluate::Purpose::Final);
-        std::hint::black_box(&shown);
-    });
+    measure(
+        "evaluate rigged scene for display",
+        || (),
+        |()| {
+            let shown = a.editor.evaluated(operandi_core::evaluate::Purpose::Final);
+            std::hint::black_box(&shown);
+        },
+    );
 }
 
 #[test]
@@ -142,4 +173,42 @@ fn perf_baseline() {
     persistence_costs();
     geometry_costs();
     evaluation_costs();
+}
+
+/// Correctness of the timing itself (independent review, 2026-12-16):
+/// each test failed before its fix.
+mod harness_checks {
+    use super::*;
+
+    /// Slow to drop, like a scene with a big mesh.
+    struct SlowDrop;
+    impl Drop for SlowDrop {
+        fn drop(&mut self) {
+            std::thread::sleep(std::time::Duration::from_millis(DROP_MS));
+        }
+    }
+    const DROP_MS: u64 = 30;
+
+    /// Issue 2: the timed run took its state by value, so freeing the
+    /// state (the whole app and scene) was counted in the time.
+    #[test]
+    fn freeing_the_state_is_not_timed() {
+        let ms = time_runs(|| SlowDrop, |_state| {});
+        let slowest = ms.iter().copied().fold(0., f64::max);
+        assert!(slowest < DROP_MS as f64 / 2., "drop was timed: {ms:?}");
+    }
+
+    /// Issue 3: a command the app refuses (bad arguments, wrong selection)
+    /// still produced a time, which looked like a very fast command.
+    #[test]
+    fn a_refused_command_has_no_time() {
+        let refused = time_command(|| Setup::Polygons.app(), "poly.bevel nonsense:1");
+        assert!(refused.is_err(), "a refused command was timed: {refused:?}");
+        let nothing = time_command(|| Setup::Nothing.app(), "poly.extrude");
+        assert!(
+            nothing.is_err(),
+            "a command with nothing to act on was timed: {nothing:?}"
+        );
+        assert!(time_command(|| Setup::Polygons.app(), "poly.triple").is_ok());
+    }
 }

@@ -27,10 +27,42 @@ const FIRST_SEED: u64 = 100_000;
 const THEMES: &[(&str, &[&str])] = &[
     (
         "modeling",
-        &["poly.", "edge.", "edges.", "vert.", "mesh.", "operandi.mesh.", "select.", "lock.", "hide."],
+        &[
+            "poly.",
+            "edge.",
+            "edges.",
+            "vert.",
+            "mesh.",
+            "operandi.mesh.",
+            "select.",
+            "lock.",
+            "hide.",
+        ],
     ),
-    ("rigging", &["operandi.acs.", "operandi.rig.", "operandi.skel.", "operandi.skin.", "operandi.ik.", "item.parent", "operandi.key."]),
-    ("scene", &["item.", "operandi.pass.", "operandi.channelSet.", "operandi.transform.", "poly.setMaterial", "reference.", "operandi.key."]),
+    (
+        "rigging",
+        &[
+            "operandi.acs.",
+            "operandi.rig.",
+            "operandi.skel.",
+            "operandi.skin.",
+            "operandi.ik.",
+            "item.parent",
+            "operandi.key.",
+        ],
+    ),
+    (
+        "scene",
+        &[
+            "item.",
+            "operandi.pass.",
+            "operandi.channelSet.",
+            "operandi.transform.",
+            "poly.setMaterial",
+            "reference.",
+            "operandi.key.",
+        ],
+    ),
     ("uv", &["operandi.uv.", "operandi.uvMap.", "uv.", "select."]),
 ];
 
@@ -39,17 +71,27 @@ fn theme_lines(theme: &str) -> Vec<String> {
     let prefixes = THEMES
         .iter()
         .find(|(name, _)| *name == theme)
-        .unwrap_or_else(|| panic!("theme is one of {:?}", THEMES.iter().map(|t| t.0).collect::<Vec<_>>()))
+        .unwrap_or_else(|| {
+            panic!(
+                "theme is one of {:?}",
+                THEMES.iter().map(|t| t.0).collect::<Vec<_>>()
+            )
+        })
         .1;
     let plain_word = |line: &str| line.split(' ').next().is_some_and(|w| !w.contains('.'));
     lines()
         .into_iter()
-        .filter(|l| prefixes.iter().any(|p| l.starts_with(p)) || (theme == "modeling" && plain_word(l)))
+        .filter(|l| {
+            prefixes.iter().any(|p| l.starts_with(p)) || (theme == "modeling" && plain_word(l))
+        })
         .collect()
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 #[test]
@@ -74,7 +116,11 @@ fn monkey_theme_long_run() {
         .filter_map(|seed| session_in(fixed, seed, STEPS, &lines).err())
         .map(|f| format!("theme {theme}, {f}"))
         .collect();
-    println!("MONKEY_THEME {theme}: {count} sessions, {} failed, {} commands", failures.len(), lines.len());
+    println!(
+        "MONKEY_THEME {theme}: {count} sessions, {} failed, {} commands",
+        failures.len(),
+        lines.len()
+    );
     assert!(
         failures.is_empty(),
         "\n{} of {count} {theme} sessions failed:\n\n{}\n",

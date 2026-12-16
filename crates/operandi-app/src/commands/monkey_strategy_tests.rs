@@ -128,14 +128,20 @@ fn select_for(a: &Operandi, mode: Mode, rng: &mut Rng) -> Option<String> {
                     (p.min(q), p.max(q))
                 })
                 .collect();
-            format!("select edges Edges({:?})", edges.into_iter().collect::<Vec<_>>())
+            format!(
+                "select edges Edges({:?})",
+                edges.into_iter().collect::<Vec<_>>()
+            )
         }
         Mode::Vertex => {
             let points: BTreeSet<u32> = faces
                 .iter()
                 .map(|&f| *rng.pick(&mesh.faces[f].vertices))
                 .collect();
-            format!("select points Points({:?})", points.into_iter().collect::<Vec<_>>())
+            format!(
+                "select points Points({:?})",
+                points.into_iter().collect::<Vec<_>>()
+            )
         }
         _ => format!(
             "select polygons Faces({:?})",
@@ -149,7 +155,13 @@ fn graph_line(a: &Operandi, rng: &mut Rng) -> String {
     let scene = &a.editor.scene;
     let items: Vec<u64> = scene.items.iter().map(|i| i.id).collect();
     let pieces: Vec<u64> = scene.animation.rig.pieces.iter().map(|p| p.id).collect();
-    let pages: Vec<u64> = scene.animation.rig.workspaces.iter().map(|w| w.id).collect();
+    let pages: Vec<u64> = scene
+        .animation
+        .rig
+        .workspaces
+        .iter()
+        .map(|w| w.id)
+        .collect();
     let (i, j) = (*rng.pick(&items), *rng.pick(&items));
     let mut choices = vec![
         format!("operandi.rig.constrain kind:position items:{i} targets:{j}"),
@@ -157,7 +169,9 @@ fn graph_line(a: &Operandi, rng: &mut Rng) -> String {
         format!("operandi.rig.unparent items:{i}"),
         format!("operandi.rig.linkAdd driven:{i}:scl.Z driver:{j}:pos.X"),
         format!("operandi.rig.linkRemove driven:{i}:scl.Z"),
-        format!("operandi.rig.modifierAdd kind:expression output:{i}:rot.Z inputs:d={j}:pos.X expr:{{d * 2}}"),
+        format!(
+            "operandi.rig.modifierAdd kind:expression output:{i}:rot.Z inputs:d={j}:pos.X expr:{{d * 2}}"
+        ),
         "operandi.rig.workspaceAdd name:Page".to_owned(),
         "item.create mesh".to_owned(),
         format!("item.delete item:{i}"),
@@ -167,12 +181,18 @@ fn graph_line(a: &Operandi, rng: &mut Rng) -> String {
     if let Some(&p) = pieces.get(rng.below(pieces.len().max(1))) {
         choices.push(format!("operandi.rig.remove piece:{p}"));
         if let Some(&w) = pages.first() {
-            choices.push(format!("operandi.rig.schematicPlace workspace:{w} nodes:item:{i},piece:{p}"));
+            choices.push(format!(
+                "operandi.rig.schematicPlace workspace:{w} nodes:item:{i},piece:{p}"
+            ));
         }
     }
     if let Some(&w) = pages.get(rng.below(pages.len().max(1))) {
-        choices.push(format!("operandi.rig.schematicPlace workspace:{w} nodes:item:{i}"));
-        choices.push(format!("operandi.rig.schematicRemove workspace:{w} nodes:item:{i}"));
+        choices.push(format!(
+            "operandi.rig.schematicPlace workspace:{w} nodes:item:{i}"
+        ));
+        choices.push(format!(
+            "operandi.rig.schematicRemove workspace:{w} nodes:item:{i}"
+        ));
         choices.push(format!("operandi.rig.workspaceRemove workspace:{w}"));
         choices.push(format!("operandi.rig.schematicArrange workspace:{w}"));
     }
@@ -201,7 +221,12 @@ fn next_steps(s: Strategy, a: &Operandi, rng: &mut Rng, pool: &[String]) -> Vec<
 }
 
 fn polygons(a: &Operandi) -> usize {
-    a.editor.scene.items.iter().map(|i| i.mesh.faces.len()).sum()
+    a.editor
+        .scene
+        .items
+        .iter()
+        .map(|i| i.mesh.faces.len())
+        .sum()
 }
 
 // ---------------------------------------------------------------- replaying
@@ -254,7 +279,9 @@ fn saved(a: &Operandi) -> std::result::Result<Vec<u8>, String> {
 /// Every strategy: valid meshes, saves, reopens to the same bytes.
 fn common(a: &Operandi) -> std::result::Result<Vec<u8>, String> {
     for item in &a.editor.scene.items {
-        item.mesh.validate().map_err(|e| format!("invalid mesh: {e}"))?;
+        item.mesh
+            .validate()
+            .map_err(|e| format!("invalid mesh: {e}"))?;
     }
     let bytes = saved(a)?;
     let again = persistence::decode(&bytes)
@@ -292,7 +319,13 @@ fn materials(a: &Operandi) -> BTreeSet<String> {
         .scene
         .items
         .iter()
-        .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.clone()).collect::<Vec<_>>())
+        .flat_map(|i| {
+            i.mesh
+                .faces
+                .iter()
+                .map(|f| f.material.clone())
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -325,7 +358,11 @@ fn graph(a: &Operandi) -> std::result::Result<(), String> {
 
 /// Round trip: undo gives back the bytes before the step, redo the bytes
 /// after it. Only for steps that recorded an undo step.
-fn round_trip(mut a: Operandi, before: &[u8], after: &[u8]) -> std::result::Result<Operandi, String> {
+fn round_trip(
+    mut a: Operandi,
+    before: &[u8],
+    after: &[u8],
+) -> std::result::Result<Operandi, String> {
     let scene_after = a.editor.scene.clone();
     a = run(a, "Undo").map_err(|_| "Undo panics".to_string())?;
     if saved(&a)? != before {
@@ -348,7 +385,16 @@ type Coverage = BTreeMap<String, (u32, u32)>;
 
 /// Replays `steps` under `s`; the first failure (step index, what broke).
 fn replay(s: Strategy, steps: &[String], cov: &mut Coverage) -> Option<(usize, String)> {
-    let mut a = s.start();
+    replay_from(s.start(), s, steps, cov)
+}
+
+/// `replay`, from the app `a` instead of the strategy's start.
+fn replay_from(
+    mut a: Operandi,
+    s: Strategy,
+    steps: &[String],
+    cov: &mut Coverage,
+) -> Option<(usize, String)> {
     for (n, step) in steps.iter().enumerate() {
         if apply_selection(&mut a, step) {
             continue;
@@ -413,7 +459,19 @@ fn session_steps(s: Strategy, seed: u64, pool: &[String]) -> Vec<String> {
 }
 
 /// Removes steps while the replay still fails with `kind`.
-fn minimize(s: Strategy, mut steps: Vec<String>, kind: &str) -> Vec<String> {
+fn minimize(s: Strategy, steps: Vec<String>, kind: &str) -> Vec<String> {
+    minimize_with(steps, kind, |fewer| replay(s, fewer, &mut Coverage::new()))
+}
+
+/// Removes single steps while `run` still fails the same way as the full
+/// run (which failed with `kind`). The result is single-deletion minimal:
+/// no one step can be removed, though removing two at once might still
+/// fail.
+fn minimize_with(
+    mut steps: Vec<String>,
+    kind: &str,
+    run: impl Fn(&[String]) -> Option<(usize, String)>,
+) -> Vec<String> {
     let first = |e: &str| e.split(" (").next().unwrap_or(e).to_owned();
     let want = first(kind);
     loop {
@@ -422,7 +480,7 @@ fn minimize(s: Strategy, mut steps: Vec<String>, kind: &str) -> Vec<String> {
         while i < steps.len() {
             let mut fewer = steps.clone();
             fewer.remove(i);
-            match replay(s, &fewer, &mut Coverage::new()) {
+            match run(&fewer) {
                 Some((at, k)) if first(&k) == want => {
                     fewer.truncate(at + 1);
                     steps = fewer;
@@ -437,7 +495,10 @@ fn minimize(s: Strategy, mut steps: Vec<String>, kind: &str) -> Vec<String> {
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 #[test]
@@ -456,14 +517,23 @@ fn a_session_replays_to_the_same_result() {
     let steps = session_steps(Strategy::Topology, FIRST_SEED, &pool);
     assert_eq!(steps, session_steps(Strategy::Topology, FIRST_SEED, &pool));
     let (mut c1, mut c2) = (Coverage::new(), Coverage::new());
-    assert_eq!(replay(Strategy::Topology, &steps, &mut c1), replay(Strategy::Topology, &steps, &mut c2));
+    assert_eq!(
+        replay(Strategy::Topology, &steps, &mut c1),
+        replay(Strategy::Topology, &steps, &mut c2)
+    );
 }
 
 #[test]
 #[ignore = "strategy run: OPERANDI_MONKEY_STRATEGY=topology OPERANDI_MONKEY_SEEDS=100 cargo test --locked -p operandi-app monkey_strategy -- --ignored --nocapture"]
 fn monkey_strategy_long_run() {
-    let s = Strategy::named(&std::env::var("OPERANDI_MONKEY_STRATEGY").unwrap_or_else(|_| "topology".into()));
-    let pool = if s == Strategy::Topology { modeling_lines() } else { lines() };
+    let s = Strategy::named(
+        &std::env::var("OPERANDI_MONKEY_STRATEGY").unwrap_or_else(|_| "topology".into()),
+    );
+    let pool = if s == Strategy::Topology {
+        modeling_lines()
+    } else {
+        lines()
+    };
     let first = env_u64("OPERANDI_MONKEY_FIRST", FIRST_SEED);
     let count = env_u64("OPERANDI_MONKEY_SEEDS", DEFAULT_SEEDS);
     let mut cov = Coverage::new();
@@ -487,7 +557,10 @@ fn monkey_strategy_long_run() {
     }
     let tried = cov.len();
     let changed = cov.values().filter(|c| c.1 > 0).count();
-    println!("MONKEY_STRATEGY {s:?}: {count} sessions, {} failure categories, {tried} commands tried, {changed} changed the scene", found.len());
+    println!(
+        "MONKEY_STRATEGY {s:?}: {count} sessions, {} failure categories, {tried} commands tried, {changed} changed the scene",
+        found.len()
+    );
     if let Ok(path) = std::env::var("OPERANDI_MONKEY_COVERAGE") {
         let json: BTreeMap<_, _> = cov
             .iter()
@@ -500,4 +573,66 @@ fn monkey_strategy_long_run() {
         .map(|(cat, seeds)| format!("{cat} ({} sessions)\n  {}", seeds.len(), seeds.join("\n  ")))
         .collect();
     assert!(found.is_empty(), "\n{}\n", report.join("\n\n"));
+}
+
+/// Correctness of the harness itself (independent review, 2026-12-16):
+/// each test failed before its fix.
+mod harness_checks {
+    use super::*;
+
+    /// Issue 1: a scene that can't be saved before a step was reported as
+    /// a clean replay, because the pre-step save's error ended the replay
+    /// as if nothing had failed.
+    #[test]
+    fn a_failed_save_before_a_step_is_a_failure_not_a_pass() {
+        let mut a = Strategy::RoundTrip.start();
+        let item = a
+            .editor
+            .scene
+            .items
+            .first_mut()
+            .expect("the start has an item");
+        // A lock on a point the mesh doesn't have: the scene can't save.
+        item.elements.locked.vertices = [u32::MAX].into_iter().collect();
+        assert!(saved(&a).is_err(), "the test scene must fail to save");
+        let found = replay_from(
+            a,
+            Strategy::RoundTrip,
+            &["Undo".to_owned()],
+            &mut Coverage::new(),
+        );
+        let (at, what) = found.expect("an unsaveable scene is a failure");
+        assert_eq!(at, 0);
+        assert!(what.starts_with("can't save"), "{what}");
+    }
+
+    /// Issue 4: the reducer accepted a shorter run that failed with the
+    /// same words before the brackets but a different defect: a different
+    /// detail, or at a different command.
+    #[test]
+    fn minimizing_keeps_the_same_defect() {
+        let steps: Vec<String> = ["select a", "poly.bevel", "poly.extrude", "Undo"]
+            .map(str::to_owned)
+            .to_vec();
+        let kind = "undo doesn't give back the scene before (points)";
+        // The full run fails at Undo after the bevel. Without the bevel,
+        // Undo fails with the same opening words but a different detail.
+        let run = |s: &[String]| -> Option<(usize, String)> {
+            let at = s.len().checked_sub(1)?;
+            if s[at] != "Undo" {
+                return None;
+            }
+            if s.iter().any(|x| x == "poly.bevel") {
+                Some((at, kind.to_owned()))
+            } else {
+                Some((
+                    at,
+                    "undo doesn't give back the scene before (materials)".to_owned(),
+                ))
+            }
+        };
+        let cut = minimize_with(steps, kind, &run);
+        assert!(cut.contains(&"poly.bevel".to_owned()), "{cut:?}");
+        assert_eq!(cut, ["poly.bevel", "Undo"].map(str::to_owned).to_vec());
+    }
 }
