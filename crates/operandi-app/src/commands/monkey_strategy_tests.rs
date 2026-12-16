@@ -789,6 +789,25 @@ mod harness_checks {
         assert_eq!(graph_line(&a, &mut Rng(1)), "item.create mesh");
     }
 
+    /// A command run while a tool is open drops the tool first: two undo
+    /// steps (the drop, then the command). Undoing only the last one left
+    /// the dropped shape behind, which the round trip reported as an undo
+    /// bug (the three "Ellipsoid Reset" candidates of 2026-12-16). Every
+    /// step the command recorded is undone and redone together.
+    #[test]
+    fn a_command_that_drops_an_open_tool_round_trips_both_steps() {
+        std::thread::Builder::new()
+            .stack_size(REPLAY_STACK)
+            .spawn(|| {
+                let steps = ["Ellipsoid Reset".to_owned(), "Cube New Unit".to_owned()];
+                let mut t = Trace::default();
+                assert_eq!(replay(Strategy::RoundTrip, &steps, &mut t), None);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// Only steps that passed every check are timed.
     #[test]
     fn a_failing_step_is_not_a_speed_sample() {
