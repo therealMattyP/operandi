@@ -65,7 +65,7 @@ impl Strategy {
     }
 
     /// The scene a session starts from.
-    fn start(self) -> Operandi {
+    pub(super) fn start(self) -> Operandi {
         match self {
             Strategy::Topology | Strategy::RoundTrip => Setup::Polygons.app(),
             Strategy::Graph => {

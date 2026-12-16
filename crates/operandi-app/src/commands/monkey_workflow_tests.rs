@@ -42,6 +42,28 @@ fn workflow_target(text: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// The start scene's elements as text, for the generator's prompt, so a
+/// generated selection names elements that exist.
+fn start_scene_text() -> String {
+    let a = Strategy::RoundTrip.start();
+    let Some(item) = a.editor.scene.active() else {
+        return "no active mesh".into();
+    };
+    let mesh = &item.mesh;
+    let polygons: Vec<String> = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(i, f)| format!("{i}={:?}", f.vertices))
+        .collect();
+    format!(
+        "points 0-{}\nedges (point pairs) {:?}\npolygons (their points) {}",
+        mesh.vertices.len().saturating_sub(1),
+        mesh.edges(),
+        polygons.join(" ")
+    )
+}
+
 /// A pool line with its registry help, tab-separated.
 fn with_help(line: &str) -> String {
     let help = operandi_core::command_registry::find_line(line)
@@ -116,6 +138,7 @@ fn workflows_run() {
     if let Ok(out) = std::env::var("OPERANDI_MONKEY_POOL_OUT") {
         let lines: Vec<String> = workflow_pool().iter().map(|l| with_help(l)).collect();
         std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+        std::fs::write(format!("{out}.scene.txt"), start_scene_text() + "\n").unwrap();
     }
     let dir = std::env::var("OPERANDI_MONKEY_WORKFLOWS").expect("OPERANDI_MONKEY_WORKFLOWS");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
