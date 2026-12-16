@@ -10,6 +10,8 @@ pub(crate) mod dots;
 #[cfg(test)]
 pub(crate) mod dots_tests;
 pub(crate) mod events;
+#[cfg(test)]
+pub(crate) mod feature_edge_tests;
 pub(crate) mod geometry;
 #[cfg(test)]
 pub(crate) mod geometry_tests;
