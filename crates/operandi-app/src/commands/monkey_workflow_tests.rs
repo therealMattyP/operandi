@@ -21,7 +21,7 @@
 //! test for a generated workflow: it reached a command the seeded runs
 //! never got to work.
 use super::monkey_strategy_tests::{
-    REPLAY_STACK, Strategy, Trace, minimize, replay, workflow_pool,
+    BAD_SELECTION, REPLAY_STACK, Strategy, Trace, minimize, replay, workflow_pool,
 };
 use std::collections::BTreeMap;
 
@@ -71,6 +71,9 @@ fn check(
     let Some((at, kind)) = found else {
         return Ok((None, reached));
     };
+    if kind == BAD_SELECTION {
+        return Err(format!("{s:?}: rejected, {kind} (step {})", at + 1));
+    }
     let small = minimize(s, steps[..=at].to_vec(), &kind);
     let command = small
         .last()
@@ -124,6 +127,7 @@ fn workflows_run() {
     assert!(!files.is_empty(), "no workflow files in {dir}");
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut problems = Vec::new();
+    let mut rejected = Vec::new();
     let mut steps_run = 0;
     let mut report = Vec::new();
     for file in &files {
@@ -143,6 +147,7 @@ fn workflows_run() {
                         .or_default()
                         .push(format!("{name}:\n      {}", small.join("\n      ")));
                 }
+                Err(e) if e.contains(BAD_SELECTION) => rejected.push(format!("{name}: {e}")),
                 Err(e) => problems.push(format!("{name}: {e}")),
             }
         }
@@ -155,11 +160,15 @@ fn workflows_run() {
         std::fs::write(path, report.join("\n") + "\n").unwrap();
     }
     println!(
-        "MONKEY_WORKFLOWS {} files, {steps_run} steps, {} distinct failures, {} replay problems",
+        "MONKEY_WORKFLOWS {} files, {steps_run} steps, {} distinct failures, {} replay problems, {} rejected steps",
         files.len(),
         found.len(),
-        problems.len()
+        problems.len(),
+        rejected.len()
     );
+    for r in &rejected {
+        println!("  rejected {r}");
+    }
     let failures: Vec<String> = found
         .iter()
         .map(|(sig, hits)| format!("{sig} ({} workflows)\n  {}", hits.len(), hits.join("\n  ")))

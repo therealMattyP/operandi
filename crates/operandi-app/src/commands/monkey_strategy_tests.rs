@@ -263,7 +263,15 @@ fn apply_selection(a: &mut Operandi, step: &str) -> bool {
     sel.vertices.clear();
     match mode {
         Mode::Vertex => sel.vertices = n.into(),
-        Mode::Edge => sel.edges = n.chunks(2).map(|p| (p[0], p[1])).collect::<Vec<_>>().into(),
+        Mode::Edge => {
+            sel.edges = n
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| (p[0], p[1]))
+                .collect::<Vec<_>>()
+                .into()
+        }
         _ => sel.faces = n.into(),
     }
     true
@@ -456,9 +464,14 @@ fn replay_from(
     for (n, step) in steps.iter().enumerate() {
         if apply_selection(&mut a, step) {
             // A selection must leave a scene that saves, even as the last
-            // step (independent review, 2026-12-16).
+            // step (independent review, 2026-12-16). The harness sets the
+            // selection itself, so one naming elements that don't exist is
+            // a bad workflow line (a generated file), never an app bug.
             match saved(&a) {
                 Ok(bytes) => trace.states.push(fingerprint(&a, &bytes)),
+                Err(e) if e.contains("Invalid component selection") => {
+                    return Some((n, BAD_SELECTION.to_owned()));
+                }
                 Err(e) => return Some((n, e)),
             }
             continue;
@@ -611,6 +624,10 @@ fn a_session_replays_to_the_same_result() {
 }
 
 /// Stack for replays on their own thread, as `wiring_sweep_tests` does.
+/// The failure a selection step gives when it names elements that don't
+/// exist: a fault in the steps, not in the app.
+pub(super) const BAD_SELECTION: &str = "the steps select elements that don't exist";
+
 pub(super) const REPLAY_STACK: usize = 64 << 20;
 
 /// Every strategy, a few seeds: the same steps, the same failure, the
@@ -831,6 +848,24 @@ mod harness_checks {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// A selection of elements that don't exist (a generated workflow's
+    /// mistake: the box has no edge from point 0 to point 2) is reported
+    /// as the steps' fault, and an odd number of edge ends doesn't panic.
+    #[test]
+    fn a_selection_of_missing_elements_is_the_steps_fault() {
+        let mut t = Trace::default();
+        let bad = ["select edges Edges([0, 2])".to_owned()];
+        assert_eq!(
+            replay(Strategy::RoundTrip, &bad, &mut t),
+            Some((0, BAD_SELECTION.to_owned()))
+        );
+        let odd = ["select edges Edges([0, 1, 3])".to_owned()];
+        assert_eq!(
+            replay(Strategy::RoundTrip, &odd, &mut Trace::default()),
+            None
+        );
     }
 
     /// Only steps that passed every check are timed.
