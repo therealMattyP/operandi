@@ -58,6 +58,10 @@ pub enum FieldKind {
     Item,
     /// Links to several mesh items, as a list of ids.
     Items,
+    /// Links to several plain Locator items, as a list of ids: their
+    /// places, read like an item link's (Geodesic Weight's start
+    /// locators, MFP-Q7). Moving one re-runs the op.
+    Locators,
     /// An item of any kind, by its id; 0 = none. Its place is read, not
     /// its mesh, so it is not an item link (muscle.rs).
     AnyItem,
@@ -210,6 +214,9 @@ pub struct OpContext<'a> {
     /// What [`OpDef::scene_reads`] measured in the scene; empty for most
     /// ops.
     pub reads: &'a [f64],
+    /// Where the step's effector item is, for the deformers it drives
+    /// (meshop_effector.rs); `None` for every other op.
+    pub effector: Option<crate::meshops::meshop_effector::EffectorFrame>,
 }
 impl OpContext<'_> {
     /// The Tool Chain's weight at each input point, for ops whose tool
@@ -372,14 +379,14 @@ pub trait OpDef: Send + Sync {
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh>;
 }
 
-/// The item ids held by a form's `Item` and `Items` fields.
+/// The item ids held by a form's `Item`, `Items` and `Locators` fields.
 pub fn field_links(fields: &[Field], values: &serde_json::Value) -> Vec<u64> {
     let mut out = Vec::new();
     for f in fields {
         let v = &values[f.key.as_ref()];
         match f.kind {
             FieldKind::Item => out.extend(v.as_u64().filter(|&id| id != 0)),
-            FieldKind::Items => out.extend(
+            FieldKind::Items | FieldKind::Locators => out.extend(
                 v.as_array()
                     .into_iter()
                     .flatten()
@@ -403,6 +410,11 @@ pub trait TypedOp: Serialize + DeserializeOwned + Default + Send + Sync + 'stati
     fn field_unavailable(_key: &str, _values: &serde_json::Value) -> Option<String> {
         None
     }
+    /// Bring values saved by an older `version` of this op up to date
+    /// before they are read (a choice whose order changed).
+    fn upgrade(version: u32, values: &mut serde_json::Value) {
+        let _ = (version, values);
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh>;
 }
 
@@ -416,6 +428,9 @@ pub struct Typed<T> {
     pub time: bool,
     /// Select by Previous Operation groups, (id, label).
     pub groups: Vec<(&'static str, &'static str)>,
+    /// Whether the op weighs its own result by its Tool Chain falloff
+    /// ([`OpDef::applies_falloff_weights`]).
+    pub weighs_falloffs: bool,
     pub _values: PhantomData<fn() -> T>,
 }
 impl<T: TypedOp> Typed<T> {
@@ -434,12 +449,18 @@ impl<T: TypedOp> Typed<T> {
             fields,
             time: false,
             groups: Vec::new(),
+            weighs_falloffs: false,
             _values: PhantomData,
         }
     }
     /// The same entry offering these (id, label) groups.
     pub fn with_groups(mut self, groups: &[(&'static str, &'static str)]) -> Self {
         self.groups = groups.to_vec();
+        self
+    }
+    /// The same entry weighing its own result by its falloffs.
+    pub fn with_falloff_weights(mut self) -> Self {
+        self.weighs_falloffs = true;
         self
     }
     fn parse(values: &serde_json::Value) -> Result<T> {
@@ -476,11 +497,16 @@ impl<T: TypedOp> OpDef for Typed<T> {
                 "Saved by a newer Operandi (version {version} of this operation)"
             ));
         }
-        let typed = Self::parse(values)?;
+        let mut values = values.clone();
+        T::upgrade(version, &mut values);
+        let typed = Self::parse(&values)?;
         serde_json::to_value(typed).map_err(|e| e.to_string())
     }
     fn uses_time(&self) -> bool {
         self.time
+    }
+    fn applies_falloff_weights(&self) -> bool {
+        self.weighs_falloffs
     }
     fn groups(&self) -> Vec<(String, String)> {
         self.groups

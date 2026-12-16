@@ -47,6 +47,26 @@ fn of(scale: f64, suffix: &'static str, rate: f64) -> Kind {
     }
 }
 
+/// A Mesh Stack op channel's kind, from its op's own field (Radius in
+/// metres, Angle in degrees), so it shows and hauls as its form row does.
+fn op_kind(unit: operandi_core::meshop_channels::OpUnit) -> Kind {
+    use operandi_core::meshop_channels::OpUnit;
+    match unit {
+        OpUnit::Distance => of(1., " m", 0.02),
+        OpUnit::Angle => of(DEG, "°", 1.),
+        OpUnit::Percent => of(100., " %", 1.),
+        OpUnit::Whole => Kind {
+            whole: true,
+            ..of(1., "", 0.2)
+        },
+        OpUnit::Switch => Kind {
+            boolean: true,
+            ..of(1., "", 0.)
+        },
+        OpUnit::Plain => of(1., "", 0.02),
+    }
+}
+
 /// The kind of `key`'s value.
 pub(crate) fn kind(scene: &operandi_core::Scene, key: &ChannelKey) -> Kind {
     if let Some(u) = scene.animation.rig.user_channel(key.item, &key.channel) {
@@ -75,6 +95,9 @@ pub(crate) fn kind(scene: &operandi_core::Scene, key: &ChannelKey) -> Kind {
             "rot" => of(DEG, "°", 1.),
             _ => of(100., " %", 1.),
         };
+    }
+    if let Some(unit) = operandi_core::meshop_channels::unit(scene, key.item, &key.channel) {
+        return op_kind(unit);
     }
     let base = key.channel.split('.').next().unwrap_or("");
     match operandi_core::channels::find(scene, Target::Item(key.item), base).map(|c| c.ty) {

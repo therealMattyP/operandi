@@ -10,14 +10,16 @@
 //! runs along the edges (shortest edge path). If the heat solve fails (no
 //! polygons, a degenerate surface) the op falls back to edge paths.
 //!
-//! Provisional (MOQ-60): Triangulate is kept, not shown (the heat method
-//! always fans polygons into triangles); the reference's runtime Input
-//! Array isn't saved, so the op's Selection gives the start points. With no
-//! Selection the op adds nothing.
+//! Start points (MFP-Q7, measured 2026-12-16): the op has no Selection
+//! input. Its **Start Locators** (plain Locator items) give the start
+//! points: the mesh point nearest each locator, whether the locator sits
+//! on a point, between points or off the surface; a locator's size plays
+//! no part. Each point takes its distance to the nearest start point.
+//! With no locator linked, or with Triangulate Mesh off, no map is
+//! written. (The reference reads the locators through an array input;
+//! Operandi links them directly.)
 use crate::mesh_stack_builtin::check;
-use crate::mesh_stack_tools::hidden;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
-use crate::meshop_vertex_map_common::chosen_points;
 use crate::{Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -32,6 +34,10 @@ pub struct GeodesicWeightOp {
     pub triangulate: bool,
     pub invert: bool,
     pub mapname: String,
+    /// Start Locators: plain Locator item ids (MFP-Q7). Older files have
+    /// none.
+    #[serde(default)]
+    pub locators: Vec<u64>,
 }
 impl Default for GeodesicWeightOp {
     fn default() -> Self {
@@ -41,6 +47,7 @@ impl Default for GeodesicWeightOp {
             triangulate: true,
             invert: false,
             mapname: "Geodesic".into(),
+            locators: Vec::new(),
         }
     }
 }
@@ -76,13 +83,38 @@ pub(crate) fn edge_distances(mesh: &Mesh, sources: &[u32]) -> Vec<Option<f64>> {
     best
 }
 
+/// The mesh point nearest each linked locator, in the mesh's own space
+/// (MFP-Q7): one start point per locator, repeats dropped.
+fn start_points(ctx: &OpContext) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for source in ctx.sources()? {
+        let at = source.to_local.transform_point3(glam::DVec3::ZERO);
+        let nearest = ctx
+            .input
+            .vertices
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                a.1.distance_squared(at)
+                    .total_cmp(&b.1.distance_squared(at))
+            })
+            .map(|(i, _)| i as u32);
+        out.extend(nearest.filter(|v| !out.contains(v)));
+    }
+    Ok(out)
+}
+
 impl TypedOp for GeodesicWeightOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let mut out = ctx.input.clone();
-        if ctx.selection.is_none() {
+        // MFP-Q7: Triangulate Mesh off writes no map.
+        if !self.triangulate {
             return Ok(out);
         }
-        let sources = chosen_points(ctx);
+        let sources = start_points(ctx)?;
+        if sources.is_empty() {
+            return Ok(out);
+        }
         let found = if self.advanced {
             crate::heat_geodesic::heat_distances(&out, &sources)
                 .unwrap_or_else(|_| edge_distances(&out, &sources))
@@ -120,13 +152,15 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
             "pmodel.geodesic.mOp",
             "Geodesic Weight",
             "Vertex Map",
-            true,
+            // MFP-Q7: no Selection; Start Locators give the start points.
+            false,
             vec![
                 Field::new("mapname", "Map Name", FieldKind::Text),
+                Field::new("locators", "Start Locator", FieldKind::Locators),
                 check("normalize", "Normalize"),
                 check("invert", "Invert"),
                 check("advanced", "Advanced Solver"),
-                hidden("triangulate"),
+                check("triangulate", "Triangulate Mesh"),
             ],
         ))],
         SelElement::Point,

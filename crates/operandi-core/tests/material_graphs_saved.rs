@@ -52,6 +52,7 @@ fn rich_scene() -> Editor {
         .into(),
         width: 64,
         height: 64,
+        colorspace: Default::default(),
     });
     e.scene.next_id = e.scene.next_id.max(9002);
     // Masked groups, each with a material and a texture.

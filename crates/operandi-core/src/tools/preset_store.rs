@@ -41,9 +41,12 @@ trait Entry: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn to_json(&self) -> Option<serde_json::Value>;
+    fn without_amounts(&self, paths: &[&str]) -> Option<Arc<dyn Entry>>;
 }
 
-impl<T: Clone + Default + PartialEq + Send + Sync + Serialize + 'static> Entry for T {
+impl<T: Clone + Default + PartialEq + Send + Sync + Serialize + DeserializeOwned + 'static> Entry
+    for T
+{
     fn clone_entry(&self) -> Arc<dyn Entry> {
         Arc::new(self.clone())
     }
@@ -62,9 +65,61 @@ impl<T: Clone + Default + PartialEq + Send + Sync + Serialize + 'static> Entry f
     fn to_json(&self) -> Option<serde_json::Value> {
         serde_json::to_value(self).ok()
     }
+    fn without_amounts(&self, paths: &[&str]) -> Option<Arc<dyn Entry>> {
+        let kept = serde_json::to_value(self).ok()?;
+        let factory = serde_json::to_value(T::default()).ok()?;
+        let value: T = serde_json::from_value(without_amounts(kept, &factory, paths)).ok()?;
+        (value != *self).then(|| Arc::new(value) as Arc<dyn Entry>)
+    }
 }
 
-/// The tools' last-used values, one per [`PresetKey`].
+/// TLM3-02..05 (spec tool-memory-2026-12-16; Jason 2026-12-16 "amounts
+/// reset, counts stay"): `kept` with the amounts at `paths` put back to
+/// their factory values from `factory`. Everything else (counts, switches,
+/// choice lists, profiles) stays as kept. A path is a dotted field path
+/// ("chamfer.offset"); "" is the whole value. Where the factory value has
+/// nothing at a path (an unset option), the amount goes to zero.
+pub fn without_amounts(
+    mut kept: serde_json::Value,
+    factory: &serde_json::Value,
+    paths: &[&str],
+) -> serde_json::Value {
+    for path in paths {
+        let keys: Vec<&str> = path.split('.').filter(|k| !k.is_empty()).collect();
+        let mut here = Some(&mut kept);
+        let mut there = Some(factory);
+        for key in &keys {
+            here = here.and_then(|v| v.get_mut(*key));
+            there = there.and_then(|f| f.get(*key));
+        }
+        // A path the value doesn't have (an unset option) has no amount.
+        let Some(here) = here.filter(|v| !v.is_null()) else {
+            continue;
+        };
+        *here = match there {
+            Some(f) if !f.is_null() => f.clone(),
+            _ => zero_like(here),
+        };
+    }
+    kept
+}
+
+/// The same shape as `value` with every number at zero.
+fn zero_like(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Number(_) => Value::from(0.0),
+        Value::Array(items) => Value::Array(items.iter().map(zero_like).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(k, v)| (k.clone(), zero_like(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct ToolPresets {
     values: BTreeMap<TypeId, Slot>,
@@ -125,6 +180,18 @@ impl ToolPresets {
     }
 
     /// Nothing was ever written (a new editor's store).
+    /// Puts the amounts of the named keys back to their factory values and
+    /// keeps everything else ([`without_amounts`]): `(key name, paths)`.
+    pub fn reset_amounts(&mut self, amounts: &[(&str, &[&str])]) {
+        for slot in self.values.values_mut() {
+            if let Some((_, paths)) = amounts.iter().find(|(name, _)| *name == slot.name)
+                && let Some(entry) = slot.entry.without_amounts(paths)
+            {
+                slot.entry = entry;
+            }
+        }
+    }
+
     pub fn is_untouched(&self) -> bool {
         self.values.is_empty()
     }
@@ -275,5 +342,30 @@ mod tests {
         let mut fresh = ToolPresets::default();
         fresh.read_saved::<Size>(&broken);
         assert_eq!(*fresh.get::<Size>(), 0.0);
+    }
+
+    #[test]
+    fn only_the_named_amounts_go_back_to_their_factory_values() {
+        use serde_json::json;
+        let factory = json!({"width": 0.0, "segments": [1, 1], "round": false,
+            "bend": null, "angle": 89.5});
+        let kept = json!({"width": 0.3, "segments": [3, 2], "round": true,
+            "bend": {"angle": 30.0, "axis": 2}, "angle": 45.0});
+        assert_eq!(
+            without_amounts(kept, &factory, &["width", "bend.angle", "missing.path"]),
+            json!({"width": 0.0, "segments": [3, 2], "round": true,
+                "bend": {"angle": 0.0, "axis": 2}, "angle": 45.0})
+        );
+        assert_eq!(without_amounts(json!(2.5), &json!(0.0), &[""]), json!(0.0));
+    }
+
+    #[test]
+    fn reset_amounts_touches_only_the_named_keys() {
+        let mut p = ToolPresets::default();
+        p.set::<Size>(2.5);
+        p.set::<OtherSize>(4.0);
+        p.reset_amounts(&[("Size", &[""])]);
+        assert_eq!(*p.get::<Size>(), 0.0);
+        assert_eq!(*p.get::<OtherSize>(), 4.0);
     }
 }

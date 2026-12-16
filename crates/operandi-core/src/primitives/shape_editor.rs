@@ -16,8 +16,19 @@ impl Editor {
         // A moved mesh takes the shape where it is drawn (mapped into its
         // local space); only a zero-scale transform is refused.
         self.scene.world_to_local(target)?;
-        if self.action_context != ActionContext::default() {
-            // Spec: NPR-Q11
+        let draws_round_primitive = matches!(kind, ShapeKind::Torus | ShapeKind::Capsule);
+        // These draws supply their own center and share the same axes in
+        // Automatic and (none).
+        let automatic = self.action_context.center == CenterMode::Automatic
+            && self.action_context.axis == AxisOrientation::World;
+        let supported =
+            self.action_context == ActionContext::default() || (draws_round_primitive && automatic);
+        if !supported {
+            if draws_round_primitive {
+                return Err(format!(
+                    "Set Action Center to (none) or Automatic for {name}"
+                ));
+            }
             return Err(format!(
                 "{name} supports only the None or World action center"
             ));
@@ -30,11 +41,8 @@ impl Editor {
     pub(crate) fn arm_shape(&mut self, kind: ShapeKind) -> Result<()> {
         let name = kind.label();
         self.numeric_arm_guard(name)?;
-        let target = self
-            .scene
-            .active()
-            .ok_or_else(|| format!("Select a mesh; use New Mesh before {name}"))?
-            .id;
+        // PNM-02..04, PNM-D1: find or make the mesh.
+        let target = self.primitive_target()?;
         self.shape_target(target, kind)?;
         let mut requested = self.presets.get::<crate::ShapePreset>().get(kind);
         // GitHub #92: each start draws a new Tube. Its settings (sides,

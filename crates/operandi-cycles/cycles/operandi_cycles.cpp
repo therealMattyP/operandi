@@ -66,10 +66,18 @@ void set_error(char *error, size_t error_len, const std::string &message)
  * pale. Data maps (roughness, metal, heights, normals) stay as numbers;
  * float pictures (EXR, HDR, PFM) are already linear; every other picture
  * (JPEG, PNG, 16-bit TIFF...) is sRGB-encoded and decoded to linear. */
-ustring picture_colorspace(const char *path, const bool data)
+ustring picture_colorspace(const char *path, const uint32_t space)
 {
-  if (data) {
-    return u_colorspace_data;
+  /* A Colorspace other than Default (RP-02) wins over the file type. */
+  switch (space) {
+    case OC_IMAGE_SPACE_DATA:
+      return u_colorspace_data;
+    case OC_IMAGE_SPACE_SRGB:
+      return u_colorspace_srgb;
+    case OC_IMAGE_SPACE_LINEAR:
+      return u_colorspace_scene_linear;
+    default:
+      break;
   }
   std::string ext = path != nullptr ? path : "";
   const size_t dot = ext.find_last_of('.');
@@ -1432,7 +1440,8 @@ Shader *build_surface(Scene *scene, const OcSurface &src, const OcSettings &s)
                                  filter == OC_FILTER_BICUBIC ? INTERPOLATION_CUBIC :
                                                                INTERPOLATION_LINEAR);
           tex->set_colorspace(picture_colorspace(
-              src.images[e.image], src.image_raw != nullptr && src.image_raw[e.image] != 0));
+              src.images[e.image],
+              src.image_raw != nullptr ? src.image_raw[e.image] : OC_IMAGE_SPACE_COLOUR));
           if (src.image_extensions != nullptr && src.image_extensions[e.image] <= OC_TILE_MIRROR) {
             tex->set_extension(ExtensionType(src.image_extensions[e.image]));
           }
@@ -2562,7 +2571,7 @@ ShaderOutput *environment_stack(ShaderGraph *graph, const OcEnvironment &env)
       }
       EnvironmentTextureNode *tex = graph->create_node<EnvironmentTextureNode>();
       tex->set_filename(ustring(l.image != nullptr ? l.image : ""));
-      tex->set_colorspace(picture_colorspace(l.image, false));
+      tex->set_colorspace(picture_colorspace(l.image, OC_IMAGE_SPACE_COLOUR));
       tex->set_projection(l.kind == 2 ? NODE_ENVIRONMENT_MIRROR_BALL :
                                         NODE_ENVIRONMENT_EQUIRECTANGULAR);
       graph->connect(xyz->output("Vector"), tex->input("Vector"));
@@ -3057,7 +3066,7 @@ void sync_lights(Kept &kept, Scene *scene, const OcSettings &s)
           for (uint32_t k = 0; k < l.layer_count; k++) {
             ImageTextureNode *tex = ies_graph->create_node<ImageTextureNode>();
             tex->set_filename(ustring(l.layer_images[k] ? l.layer_images[k] : ""));
-            tex->set_colorspace(picture_colorspace(l.layer_images[k], false));
+            tex->set_colorspace(picture_colorspace(l.layer_images[k], OC_IMAGE_SPACE_COLOUR));
             tex->set_extension(EXTENSION_CLIP);
             ies_graph->connect(uv->output("Vector"), tex->input("Vector"));
             MixColorNode *mix = ies_graph->create_node<MixColorNode>();

@@ -444,12 +444,19 @@ fn every_change_is_one_undo_step_and_undo_restores_it() {
 fn component_tools_refuse_a_backdrop_and_transform_tools_work_in_any_mode() {
     let (mut e, id) = backdrop_editor(512, 256);
     assert_eq!(e.scene.selection.mode, Mode::Polygon);
-    for tool in [Tool::Box, Tool::Bevel, Tool::Tweak] {
+    for tool in [Tool::Bevel, Tool::Tweak] {
         assert_eq!(
             e.dispatch(Command::Activate(tool)).unwrap_err(),
             editor::BACKDROP_NO_GEOMETRY
         );
     }
+    // A primitive builds in a new mesh instead (PNM-D1), which goes again
+    // when the tool closes with nothing drawn.
+    e.dispatch(Command::Activate(Tool::Box)).unwrap();
+    assert_eq!(e.scene.items.len(), 2);
+    e.dispatch(Command::Cancel).unwrap();
+    assert_eq!(e.scene.items.len(), 1);
+    e.dispatch(Command::SelectItem(Some(id))).unwrap();
     assert!(e.dispatch(Command::NewVertex(DVec3::ONE)).is_err());
     assert!(e.scene.items[0].mesh.vertices.is_empty());
     // Move from Polygon mode switches to Item mode and moves the item.
@@ -628,6 +635,7 @@ fn moving_a_backdrop_to_another_scene_keeps_its_picture() {
                 path: "/refs/new.png".into(),
                 width: 1,
                 height: 1,
+                colorspace: Default::default(),
             }],
         })
         .is_err()

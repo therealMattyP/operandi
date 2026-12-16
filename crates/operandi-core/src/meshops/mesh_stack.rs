@@ -690,8 +690,18 @@ fn run_op(
         notes: Default::default(),
         falloff: (!chain.is_empty()).then_some(chain),
         reads,
+        effector: None,
     };
     chain.validate()?;
+    // G5 (MFP-11): a file or script can leave a Selection link on an op
+    // that has no Selection input (some lost theirs); it isn't used.
+    if !def.takes_selection() && selection_len > 0 {
+        notes.push(crate::meshop_types::OpNote {
+            item: 0,
+            text: "Its Selection isn't used: this operation works on the whole mesh".into(),
+            problem: false,
+        });
+    }
     if def.takes_selection() && rows.len() < selection_len {
         notes.push(crate::meshop_types::OpNote {
             item: 0,
@@ -754,6 +764,7 @@ pub fn guarded_point_op(
             element: def.selection_element(),
             links,
             reads,
+            effector: None,
             time,
             notes: Default::default(),
             falloff: (!chain.is_empty()).then_some(chain),
@@ -1383,10 +1394,11 @@ impl Runtime {
         if id == reader || visiting.contains(&id) {
             return fail(LOOP_INPUT);
         }
-        // Joints link too, for the skin (skin.rs): their mesh is empty.
+        // Joints link too, for the skin (skin.rs), and plain Locators for
+        // a Locators field (MFP-Q7): their mesh is empty.
         let Some(source) = scene
             .item(id)
-            .filter(|i| (i.is_mesh() || i.is_joint()) && i.kit.is_none())
+            .filter(|i| (i.is_mesh() || i.is_joint() || i.is_plain_locator()) && i.kit.is_none())
         else {
             return fail(MISSING_INPUT);
         };

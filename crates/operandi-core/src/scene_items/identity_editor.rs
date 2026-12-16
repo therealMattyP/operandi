@@ -136,6 +136,9 @@ impl Editor {
         // also when it failed and in the undo steps that share the items.
         if self.session.dispatch_depth == 0 {
             self.shed_open_copies();
+            // PNM-D1: a mesh a closed primitive made and left empty goes.
+            let settled = self.settle_primitive_mesh();
+            return result.and(settled);
         }
         result
     }

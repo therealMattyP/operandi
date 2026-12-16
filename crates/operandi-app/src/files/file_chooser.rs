@@ -23,6 +23,8 @@ pub(crate) enum Choose {
     Image { folder: PathBuf },
     /// An IES photometry file for a photometric light (LP-PH-01).
     Photometry { folder: PathBuf },
+    /// An OCIO config file (RP-01, `.ocio` or `.ocioz`).
+    OcioConfig { folder: PathBuf },
     /// A latitude-longitude picture for an environment (HDR, EXR, PNG,
     /// JPEG or TIFF).
     EnvironmentImage { folder: PathBuf },
@@ -187,6 +189,8 @@ pub(crate) enum Purpose {
     ExportColorScheme,
     /// The photometry file for light item `0`.
     Photometry(u64),
+    /// Preferences > Rendering > Default OCIO Config > Custom File...
+    DefaultOcioConfig,
     /// A new light-material image layer for light item `0`.
     LightLayerImage(u64),
     /// The active view's Reflection matcap image (matcap.rs).
@@ -466,6 +470,13 @@ fn scene_panel(request: Choose, purpose: Purpose) -> Answer {
                 .add_filter("IES photometry", &["ies", "IES"]),
             None,
         ),
+        Choose::OcioConfig { folder } => save_or_pick(
+            D::new()
+                .set_title("Choose OCIO Config")
+                .set_directory(folder)
+                .add_filter("OCIO config", &["ocio", "ocioz"]),
+            None,
+        ),
         Choose::PieFile { folder, name } => {
             let types = [crate::pie_forms::EXTENSION, "json"];
             let title = if name.is_some() {
@@ -571,7 +582,7 @@ fn asset_panel(request: Choose) -> Answer {
             D::new()
                 .set_title("Import Color Scheme")
                 .set_directory(folder)
-                .add_filter("Color schemes", &["json", "JSON"]),
+                .add_filter("Color schemes", &["xml", "XML", "json", "JSON"]),
             None,
         ),
         Choose::SaveColorScheme { folder, name } => {
@@ -579,7 +590,7 @@ fn asset_panel(request: Choose) -> Answer {
                 .set_title("Export Color Scheme")
                 .set_directory(folder)
                 .set_file_name(name)
-                .add_filter("Color schemes", &["json"])
+                .add_filter("Color schemes", &["xml"])
                 .save_file();
             Box::pin(async move { path(f.await) })
         }
@@ -930,6 +941,7 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.photometry_chosen(item, path)
             }
+            Purpose::DefaultOcioConfig => self.default_ocio_config_chosen(&path),
             Purpose::LightLayerImage(item) => {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.light_layer_chosen(item, path)

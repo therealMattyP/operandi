@@ -52,20 +52,21 @@ fn timed(run: &Run, a: &mut Operandi, events: Vec<Event>, label: &str, n: usize)
     total
 }
 
-fn drag(run: &mut Run, a: &mut Operandi, id: u64, from: Pos2, name: &str) {
+/// `dir`: the drag's direction (one point long).
+fn drag(run: &mut Run, a: &mut Operandi, id: u64, from: Pos2, dir: Vec2, name: &str) {
     run.frame(a, vec![Event::PointerMoved(from)]);
     run.frame(a, vec![pointer(from, true, Modifiers::NONE)]);
     run.measure(a, name, |run, a| {
         let mut frames = Vec::new();
         for n in 0..STEPS {
             let old = colour(a, id);
-            let p = from + vec2(FIRST_MOVE + STEP * n as f32, 0.);
+            let p = from + dir * (FIRST_MOVE + STEP * n as f32);
             frames.push(timed(run, a, vec![Event::PointerMoved(p)], name, n));
             assert_ne!(old, colour(a, id), "{name} move {n} missed its widget");
         }
         (frames, 0)
     });
-    let to = from + vec2(FIRST_MOVE + STEP * (STEPS - 1) as f32, 0.);
+    let to = from + dir * (FIRST_MOVE + STEP * (STEPS - 1) as f32);
     run.measure(a, &format!("{name}_release"), |run, a| {
         let mut frames = vec![timed(
             run,
@@ -123,7 +124,7 @@ pub(super) fn run(run: &mut Run, a: &mut Operandi) {
             0,
         )
     });
-    drag(run, a, id, from, "swatch_drag");
+    drag(run, a, id, from, vec2(1., 0.), "swatch_drag");
     crate::colour_picker::saturation_strip_for_test();
     run.frame(
         a,
@@ -141,7 +142,8 @@ pub(super) fn run(run: &mut Run, a: &mut Operandi) {
         "swatch did not open its picker"
     );
     let strip = crate::colour_picker::strip_rect_for_test().expect("picker strip drawn");
-    let from = pos2(strip.left() + strip.width() * 0.2, strip.center().y);
+    let from = pos2(strip.center().x, strip.bottom() - strip.height() * 0.2);
     run.frame(a, vec![Event::PointerMoved(from)]);
-    drag(run, a, id, from, "saturation_drag");
+    // The strip stands beside the picker area: drag it upwards.
+    drag(run, a, id, from, vec2(0., -1.), "saturation_drag");
 }

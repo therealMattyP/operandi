@@ -11,6 +11,7 @@ pub mod plane_item;
 pub mod primitive;
 pub mod primitive_common;
 pub mod primitive_shapes;
+pub(crate) mod primitive_target;
 pub(crate) mod quad_ball;
 pub(crate) mod rounded_cube;
 pub(crate) mod shape_editor;

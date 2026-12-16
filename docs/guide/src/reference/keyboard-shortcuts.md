@@ -40,6 +40,8 @@ These are the keys Operandi starts with. You can change any of them in the **Inp
 | Polygons | **3** |
 | Materials | **4** |
 | Items | **5** |
+| Pivot | **6** |
+| Center | **7** |
 | Drop Cube | **Escape** |
 | Vertex Map Set Value | **Shift+W** |
 | Bevel | **B** |
@@ -220,6 +222,7 @@ These keys work only where the second column says, and there they win over the s
 
 | Action | Where | Key |
 |---|---|---|
+| Frame Selection | Over the Items list · any mode | **F** |
 | Add Locator | Over the Items list · any mode · no active tool | **L** |
 | Group Stack Rows | Over the Mesh Stack · any mode | **Control+G** |
 | Channel Haul | Over a view · any mode | **C** |

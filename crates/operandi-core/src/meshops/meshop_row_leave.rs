@@ -7,8 +7,9 @@ use crate::scene::Scene;
 impl Editor {
     /// Forget the picked op when the selection has left its mesh: no
     /// selected item is the mesh or a falloff (an op's falloff row selects
-    /// its falloff item and keeps the op picked, MSF-04). The Base Mesh
-    /// row (no op) stays: Base Mesh editing has its own way out.
+    /// its falloff item and keeps the op picked, MSF-04) or an effector
+    /// the mesh's stack links (MFP-16). The Base Mesh row (no op) stays:
+    /// Base Mesh editing has its own way out.
     pub(crate) fn leave_op_row_of_deselected_mesh(&mut self) {
         if self
             .sel_row
@@ -25,12 +26,16 @@ impl Editor {
     }
 }
 
-/// Whether the selection still holds `mesh` or a falloff item.
+/// Whether the selection still holds `mesh`, a falloff item or an
+/// effector that drives `mesh`.
 fn keeps_op_row(scene: &Scene, mesh: u64) -> bool {
-    scene
-        .selected_items()
-        .into_iter()
-        .any(|id| id == mesh || scene.item(id).is_some_and(|i| i.is_falloff()))
+    scene.selected_items().into_iter().any(|id| {
+        id == mesh
+            || scene.item(id).is_some_and(|i| {
+                i.is_falloff()
+                    || (i.is_effector() && scene.effector_users(id).iter().any(|&(m, _)| m == mesh))
+            })
+    })
 }
 
 #[cfg(test)]

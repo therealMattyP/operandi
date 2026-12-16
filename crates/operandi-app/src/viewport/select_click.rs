@@ -281,13 +281,17 @@ impl Operandi {
         mods: Modifiers,
     ) -> bool {
         let mut copy_hit = None;
-        let hit = self.pick_component(p, r).or_else(|| {
-            copy_hit = self.pick_replica_copy(p, r);
-            copy_hit
-                .map(|(rep, _)| rep)
-                .or_else(|| self.pick_reference_member(p, r))
-                .map(|rep| (rep, Component::Item))
-        });
+        let hit = self
+            .pick_component(p, r)
+            .or_else(|| {
+                copy_hit = self.pick_replica_copy(p, r);
+                copy_hit
+                    .map(|(rep, _)| rep)
+                    .or_else(|| self.pick_reference_member(p, r))
+                    .map(|rep| (rep, Component::Item))
+            })
+            // UIC-243: Backdrops go through the same click selection service.
+            .or_else(|| self.pick_backdrop(p, r).map(|id| (id, Component::Item)));
         if let Some(ctx) = ctx {
             let copy = copy_hit.and_then(|(rep, i)| i.map(|i| (rep, i)));
             crate::items::replicator_ui::remember_picked_copy(

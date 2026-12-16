@@ -1,4 +1,4 @@
-<!-- help-ids: toolbox.uv, operandi.uv.brush ; template: panel ; since: 0.1.2 -->
+<!-- help-ids: toolbox.uv, operandi.uv.brush, operandi.uv.moveSew ; template: panel ; since: 0.1.2 -->
 # UV Tools
 
 Use the **UV** tab to create and edit the UV coordinates that place textures on your mesh. Choose the map to work on in the **Map** field.
@@ -17,4 +17,10 @@ Use the **UV** tab to create and edit the UV coordinates that place textures on 
 
 Click a section heading to collapse or reopen it. To run a one-shot unwrap, use **Unwrap…** or **Atlas Unwrap…** on the **Edit** tab.
 
+When you move selected polygons with **UV Symmetry** on, the editor matches their mirrored outlines. Separate UV corners that happen to overlap those outlines stay in place.
+
 To stop brushing with **Split and Sew Tool**, press **Q** or press **Esc** with the pointer over a viewport. Starting another tool also turns off the brush.
+
+## Move and Sew
+
+Click a seam edge in the UV view to choose its side. **Move and Sew** brings both islands together halfway. Hold **Shift** while clicking **Move and Sew** to move the island on the side you picked, or hold **Alt** to bring the other island to it. In the options dialog, **Connect To** names the destination. Choose **Selected** to join the islands on the side you picked, or **Unselected** to join them on the opposite side.

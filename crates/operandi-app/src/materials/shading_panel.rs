@@ -432,6 +432,8 @@ mod events;
 mod file_drop;
 pub(crate) use file_drop::FileDrop;
 
+mod image_colorspace_row;
+
 #[path = "shading_panel/menus.rs"]
 mod menus;
 #[cfg(test)]

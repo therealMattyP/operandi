@@ -4,7 +4,7 @@
 //! not scene data: it is not saved with the scene and not undoable.
 use crate::{Mesh, Mode, Result, Scene};
 use glam::DVec3;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Symmetry {
@@ -271,27 +271,7 @@ impl Symmetry {
         if !negative && !positive {
             return Ok((mesh, Creation::Itself));
         }
-        {
-            let a = &mesh.attributes;
-            let simple = a.typed_maps.is_empty()
-                && a.vertex_sets.is_empty()
-                && a.polygon_sets.is_empty()
-                && a.edge_sets.is_empty()
-                && a.point_uvs.is_empty()
-                && a.corner_weights.is_empty()
-                && a.corner_colors.is_empty()
-                && a.extrude_edge_uses.is_empty()
-                && a.relative_morphs.is_empty()
-                && a.creases.is_empty()
-                && a.uv_records.is_empty()
-                && a.corner_normals.is_empty()
-                && a.point_weights.is_empty()
-                && a.point_colors.is_empty()
-                && a.smoothing_labels.is_empty();
-            if !simple {
-                return Err("Symmetry can't mirror this tool's extra mesh data yet".into());
-            }
-        }
+        check_mirrorable(&mesh)?;
         let n = mesh.vertices.len();
         // Seam points map to themselves; the others get a mirrored copy.
         let mut mirrored_of = vec![0u32; n];
@@ -307,6 +287,7 @@ impl Symmetry {
         mesh.vertices.extend(copies);
         let has_representations = mesh.attributes.representations.len() == mesh.faces.len();
         let mut faces = mesh.faces.to_vec();
+        let mut sources = Vec::new();
         let mut representations = mesh.attributes.representations.clone();
         let mut uv_maps = mesh.uv_maps.to_owned_value();
         fn flip<T: Clone>(corners: &mut [T]) {
@@ -334,6 +315,7 @@ impl Symmetry {
                 }
             }
             faces.push(copy);
+            sources.push(k);
             if has_representations {
                 representations.push(mesh.attributes.representations[k]);
             }
@@ -352,6 +334,7 @@ impl Symmetry {
         mesh.faces = faces.into();
         mesh.uv_maps = uv_maps.into();
         mesh.attributes.representations = representations;
+        carry_mirrored_face_data(&mut mesh, &sources, |v| mirrored_of[v as usize])?;
         mesh.validate()?;
         Ok((mesh, Creation::Mirrored))
     }
@@ -556,6 +539,85 @@ pub fn unpaired_points(mesh: &Mesh, symmetry: Symmetry, tolerance: f64) -> Vec<u
             }
         })
         .collect()
+}
+/// Refuses a mesh carrying extra data the mirror can't copy yet.
+pub(crate) fn check_mirrorable(mesh: &Mesh) -> Result<()> {
+    let a = &mesh.attributes;
+    let simple = a.typed_maps.is_empty()
+        && a.vertex_sets.is_empty()
+        && a.polygon_sets.is_empty()
+        && a.edge_sets.is_empty()
+        && a.point_uvs.is_empty()
+        && a.corner_weights.is_empty()
+        && a.corner_colors.is_empty()
+        && a.relative_morphs.is_empty()
+        && a.creases.is_empty()
+        && a.uv_records.is_empty()
+        && a.corner_normals.is_empty()
+        && a.point_weights.is_empty()
+        && a.point_colors.is_empty();
+    if !simple {
+        return Err("Symmetry can't mirror this tool's extra mesh data yet".into());
+    }
+    Ok(())
+}
+
+/// Face labels and admitted topology exceptions follow the polygons that
+/// were copied. Seam welding still refuses any newly exceptional edge use.
+pub(crate) fn carry_mirrored_face_data(
+    mesh: &mut Mesh,
+    sources: &[usize],
+    mirror_point: impl Fn(u32) -> u32,
+) -> Result<()> {
+    let first_copy = mesh.faces.len() - sources.len();
+    let attributes = &mut mesh.attributes;
+    for (i, &source) in sources.iter().enumerate() {
+        if !attributes.smoothing_labels.is_empty() {
+            let label = attributes.smoothing_labels[source].clone();
+            attributes.smoothing_labels.push(label);
+        }
+        if attributes.degenerate_faces.contains(&(source as u32)) {
+            let copy = first_copy + i;
+            let corners = &mesh.faces[copy].vertices;
+            // Zero-area tool walls can be copied as ordinary polygon cycles.
+            if corners.iter().collect::<BTreeSet<_>>().len() == corners.len() {
+                attributes.degenerate_faces.insert(copy as u32);
+            }
+        }
+    }
+    if attributes.extrude_edge_uses.is_empty() {
+        return Ok(());
+    }
+    let face_copies: BTreeMap<_, _> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, &source)| (source as u32, (first_copy + i) as u32))
+        .collect();
+    let admitted: BTreeSet<_> = attributes
+        .extrude_edge_uses
+        .values()
+        .flatten()
+        .flat_map(|&[f, a, b]| {
+            let mirrored = face_copies
+                .get(&f)
+                .map(|&copy| [copy, mirror_point(b), mirror_point(a)]);
+            std::iter::once([f, a, b]).chain(mirrored)
+        })
+        .collect();
+    let exceptions = mesh.exceptional_edge_uses();
+    if exceptions.values().flatten().any(|u| !admitted.contains(u)) {
+        return Err("Nonmanifold edge or inconsistent winding".into());
+    }
+    mesh.attributes.extrude_edge_uses = (*exceptions).clone();
+    Ok(())
+}
+
+/// Face removal already drops uses of deleted faces. Some surviving uses
+/// now describe ordinary edges, so drop those records before mirroring.
+pub(crate) fn prune_edge_exceptions(mesh: &mut Mesh) {
+    mesh.attributes
+        .extrude_edge_uses
+        .retain(|_, uses| uses.len() > 2 || (uses.len() == 2 && uses[0][1..] == uses[1][1..]));
 }
 
 /// SYM-SEL-05 / SYM-B2-02: matching tolerance. It changes when the mesh is
@@ -961,6 +1023,7 @@ impl Scene {
             .collect();
         let mut half = mesh.clone();
         half.remove_faces(&doomed)?;
+        prune_edge_exceptions(&mut half);
         // Target-side points the deleted polygons used go too; loose
         // points elsewhere stay.
         crate::smooth_shift::compact(&mesh, &mut half);
@@ -997,6 +1060,7 @@ impl Scene {
             }
         }
         let s = &mut self.selection;
+        let edges_before = s.uv_edge_picks.as_ref().map(|_| s.edges.clone());
         for &(_, c) in partners.iter().filter(|(i, _)| *i == active) {
             match c {
                 crate::Component::Vertex(v) => to_end(&mut s.vertices, v),
@@ -1013,6 +1077,9 @@ impl Scene {
                 crate::Component::Polygon(f) => to_end(&mut s.faces, f),
                 crate::Component::Item => {}
             }
+        }
+        if let Some(edges_before) = edges_before {
+            s.carry_uv_edge_pick_order(&edges_before);
         }
     }
 }

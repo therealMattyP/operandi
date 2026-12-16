@@ -359,7 +359,10 @@ Wired so far:
   while the kit is missing. Every-item channels still set.
 - **The scene** (`scene:true`): `fps`, `start`, `end`, `time` (seconds,
   provisional names). Every channel reads through how it is held
-  (`channels::Held`, AR-08): a constant today.
+  (`channels::Held`, AR-08): a constant today. `ocioConfig` (text:
+  `standard`, `aces-cg`, `aces-studio` or a config file path; RP-01,
+  `render/ocio_config.rs`) is the scene's OCIO config, one undo step,
+  saved at native v138 when not standard; `$OCIO` still wins for the view.
 - **Every item:** `rotOrder` (enum XYZ|ZXY; Item Transform > Rotation
   Order runs it).
 - **Lights (every Light Properties value):** also `falloff`, `spread`,
@@ -376,6 +379,9 @@ Wired so far:
   directly. Item Name rows run `item.name`.
 - **Every shader-tree layer (common block):** `enable`, `invert` (bool),
   `blend` (enum of the blend modes), `opacity` (percent 0–1).
+- **Image Map layers:** `colorspace` (enum default|srgb|linear|raw), the
+  Colorspace of the image the layer shows (RP-02, `image_colorspace.rs`):
+  it belongs to the image, so every layer showing it changes together.
 - **Environment items** (`environment_channels.rs`): `intensity` (float),
   `visCamera`, `visIndirect`, `visReflection`, `visRefraction` (bool),
   `lpeLabel` (text).

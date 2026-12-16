@@ -154,6 +154,11 @@ operandi.rig.linkAdd driven:12:op1.count driver:30:pos.X
 While the link is there, the driven value wins; the operation keeps its
 own value underneath. A whole-number channel rounds what drives it.
 
+In Properties, each number row of an operation (these channels and the
+operation's own numbers) has a key light and a haul cell at its left,
+so you can key it, or pick it for [Channel Haul](../animation/channel-haul.md)
+and drag it in a 3D view.
+
 ## Examples
 
 **Load Preset** has these: **Color Gradient**, **Curve Deform**,

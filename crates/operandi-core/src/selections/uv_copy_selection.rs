@@ -24,6 +24,84 @@
 use crate::selections::shared_list::SharedList;
 use crate::{Component, Mode, Result, Selection};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+type Edge = (u32, u32);
+
+/// The UV sides picked for selected mesh edges, on one map.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UvEdgePicks {
+    item: Option<u64>,
+    map: String,
+    edges: SharedList<Edge>,
+    faces: Arc<BTreeMap<Edge, u32>>,
+}
+
+impl UvEdgePicks {
+    pub fn face(&self, edge: Edge) -> Option<u32> {
+        self.faces.get(&edge).copied()
+    }
+}
+
+impl Selection {
+    pub fn uv_edge_picks(&self, map: &str) -> Option<&Arc<UvEdgePicks>> {
+        self.uv_edge_picks.as_ref().filter(|picks| {
+            self.mode == Mode::Edge
+                && self.item == picks.item
+                && map == picks.map
+                && SharedList::same(&self.edges, &picks.edges)
+        })
+    }
+
+    /// Selection gestures can reorder the same edges when symmetry is on.
+    pub(crate) fn carry_uv_edge_pick_order(&mut self, before: &SharedList<Edge>) {
+        if let Some(picks) = &self.uv_edge_picks
+            && SharedList::same(before, &picks.edges)
+            && !SharedList::same(before, &self.edges)
+        {
+            self.uv_edge_picks = Some(Arc::new(UvEdgePicks {
+                item: picks.item,
+                map: picks.map.clone(),
+                edges: self.edges.clone(),
+                faces: picks.faces.clone(),
+            }));
+        }
+    }
+}
+
+impl crate::Editor {
+    /// Record the picked UV faces as part of the edge selection gesture.
+    pub(crate) fn remember_uv_edge_picks(
+        &mut self,
+        map: String,
+        previous: Option<Arc<UvEdgePicks>>,
+        remove: bool,
+        hits: Vec<(Edge, u32)>,
+    ) -> Result<()> {
+        self.require_idle()?;
+        let sel = &mut self.scene.selection;
+        let mut faces = previous.map_or_else(Arc::default, |picks| picks.faces.clone());
+        sel.uv_edge_picks = None;
+        let picked_faces = Arc::make_mut(&mut faces);
+        for (edge, face) in hits {
+            if remove {
+                picked_faces.remove(&edge);
+            } else {
+                picked_faces.insert(edge, face);
+            }
+        }
+        sel.uv_edge_picks = (sel.mode == Mode::Edge && !sel.edges.is_empty() && !faces.is_empty())
+            .then(|| {
+                Arc::new(UvEdgePicks {
+                    item: sel.item,
+                    map,
+                    edges: sel.edges.clone(),
+                    faces,
+                })
+            });
+        Ok(())
+    }
+}
 
 /// One polygon corner: (polygon, corner index in the polygon).
 pub type Corner = (u32, u32);

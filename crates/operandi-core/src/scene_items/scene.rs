@@ -455,6 +455,9 @@ pub struct Selection {
     /// uv_copy_selection.rs). Not saved (provisional).
     #[serde(skip)]
     pub uv_copies: Option<Box<crate::selections::uv_copy_selection::UvCopyPick>>,
+    /// The picked polygon side of UV edges, for the current selection and map.
+    #[serde(skip)]
+    pub uv_edge_picks: Option<std::sync::Arc<crate::selections::uv_copy_selection::UvEdgePicks>>,
 }
 /// How many world units one unit of an item's own space is, for turning
 /// world distances into the item's units. Uniform scale is assumed (the X

@@ -21,6 +21,7 @@ fn sizes_refresh_multiple_presets_and_keep_unreadable_maps_unchanged() {
                 path: file,
                 width: 1024,
                 height: 512,
+                colorspace: Default::default(),
             });
         }
         save_preset(&path, &p).unwrap();

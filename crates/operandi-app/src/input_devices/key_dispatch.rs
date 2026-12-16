@@ -271,6 +271,12 @@ impl Operandi {
     /// Where this key press happens, for `binding`'s scope (whether a
     /// tool counts as live depends on the command, UIC-306).
     fn key_here<'a>(&'a self, scope: &KeyScope, command: &str) -> Here<'a> {
+        // Frame Selection follows the pointer even if a list has focus.
+        let items_list = if command.eq_ignore_ascii_case("Frame Selection") {
+            self.frame_panel == FramePanel::ItemsList
+        } else {
+            scope.items_list
+        };
         Here {
             panel: if scope.channels_list {
                 Panel::ChannelsList
@@ -282,7 +288,7 @@ impl Operandi {
                 Panel::View
             } else if scope.mesh_stack {
                 Panel::MeshStack
-            } else if scope.items_list {
+            } else if items_list {
                 Panel::ItemsList
             } else if scope.schematic_panel {
                 Panel::Schematic

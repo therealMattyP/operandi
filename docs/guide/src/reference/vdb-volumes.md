@@ -73,7 +73,7 @@ Pick any frame of the cache with **Browse...** and turn on **Sequence**. The not
 
 ## Deform
 
-VDB Volumes bend with the same deformers as meshes and Gaussian Splats. Select the item and add **Bend**, **Twist**, **Vortex**, **Lattice**, **Magnet**, a **Transform** or **Rotate Effector**, or any other deformer in the **Mesh Stack** panel; a deformer's **Falloffs** slot shapes it as on a mesh. The smoke and fire move with the deformer, and stretch or squeeze with it. Other mesh operations (bevel, extrude ...) can't be added: a volume has no polygons.
+VDB Volumes bend with the same deformers as meshes and Gaussian Splats. Select the item and add **Bend**, **Twist**, **Vortex**, **Lattice**, **Magnet**, a **Transform** or **Rotation Effector**, or any other deformer in the **Mesh Stack** panel; a deformer's **Falloffs** slot shapes it as on a mesh. The smoke and fire move with the deformer, and stretch or squeeze with it. Other mesh operations (bevel, extrude ...) can't be added: a volume has no polygons.
 
 The voxels in the file are never changed: turn a deformer off, or delete it, and the volume shows as read.
 

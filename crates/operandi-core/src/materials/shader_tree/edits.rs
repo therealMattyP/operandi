@@ -59,6 +59,12 @@ pub enum ShaderTreeEdit {
         node: NodeId,
         image: Option<(String, u32, u32)>,
     },
+    /// A scene image's Colorspace (RP-02, image_colorspace.rs): how
+    /// renders read it, for every layer showing it.
+    SetImageColorspace {
+        image: u64,
+        colorspace: crate::backdrop::ImageColorspace,
+    },
     /// The Texture Locator sub-tab: a locator item's settings and transform
     /// (Position, Rotation and order, Size = scale). `continuing` folds a
     /// drag into one step.
@@ -209,6 +215,9 @@ fn apply_edit(
             "Add Image Maps".into()
         }
         ShaderTreeEdit::SetImage { node, image } => set_image(candidate, node, image)?,
+        ShaderTreeEdit::SetImageColorspace { image, colorspace } => {
+            crate::render::image_colorspace::set(candidate, image, colorspace)?
+        }
         ShaderTreeEdit::SetLocator {
             locator,
             settings,
@@ -361,11 +370,30 @@ fn remove_layers(candidate: &mut crate::Scene, ids: Vec<NodeId>) -> crate::Resul
         // references (layer menu §3, §4).
         let ids = candidate.shader_tree.with_references(&ids);
         let ids = candidate.shader_tree.with_instances(&ids);
-        let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-        candidate.shader_tree.remove(&ids)?;
-        candidate.drop_unused_locators(&before);
+        remove_layer_subtrees(candidate, &ids)?;
         "Delete Shader Layers".into()
     })
+}
+
+fn remove_layer_subtrees(candidate: &mut crate::Scene, ids: &[NodeId]) -> crate::Result<()> {
+    let tree = &mut candidate.shader_tree;
+    let locators = tree.locators_in(ids);
+    let stored_layers: Vec<_> = candidate
+        .materials
+        .keys()
+        .filter_map(|tag| Some((tag.clone(), tree.material_for_tag(tag)?)))
+        .collect();
+    tree.remove(ids)?;
+    // Set Material also stores settings in the legacy table. If the tree
+    // returns to its defaults, that table would bring deleted colours back
+    // (UIC-244). Keep polygon tags and any surviving material definitions.
+    for (tag, layer) in stored_layers {
+        if tree.get(layer).is_none() && tree.material_for_tag(&tag).is_none() {
+            candidate.materials.remove(&tag);
+        }
+    }
+    candidate.drop_unused_locators(&locators);
+    Ok(())
 }
 
 /// Drag layers to `drop`.
@@ -581,9 +609,7 @@ fn dereference_and_remove(
             candidate.dereference(next, &refs)?;
         }
         let ids = candidate.shader_tree.with_instances(&ids);
-        let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-        candidate.shader_tree.remove(&ids)?;
-        candidate.drop_unused_locators(&before);
+        remove_layer_subtrees(candidate, &ids)?;
         "Delete Shader Layers".into()
     })
 }
@@ -700,9 +726,7 @@ fn node_edit(
                 .shader_tree
                 .with_references(&applied.remove_layers);
             let ids = candidate.shader_tree.with_instances(&ids);
-            let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-            candidate.shader_tree.remove(&ids)?;
-            candidate.drop_unused_locators(&before);
+            remove_layer_subtrees(candidate, &ids)?;
         }
         if applied.continuing {
             *fold = Some(group);

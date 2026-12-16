@@ -7,7 +7,10 @@
 
 ## How to use
 
-1. Make sure the mesh you want to add to is selected in the **Items list**.
+1. Select the mesh you want to add to in the **Items list**. With no
+   mesh selected, the shape goes into the mesh you selected last. If
+   there is none, a new **Mesh** item appears to hold it; drop the tool
+   without drawing and that empty mesh goes away again.
 2. Click **Text** in the **Primitives** section of the **Create** tool tab.
 3. Type your words in the **Text** field of **Tool Properties**.
 4. Drag in the **3D view** to move the text, or drag one of the arrows at its

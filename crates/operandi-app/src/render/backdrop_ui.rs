@@ -4,8 +4,6 @@
 //! in the core (operandi_core::backdrop); drawing in backdrop_gpu.rs.
 //!
 //! Provisional choices the spec leaves open, kept easy to change:
-//! - BD-Q01: a click in a viewport never picks a Backdrop; select it in the
-//!   Items list. Clicks pass through to meshes.
 //! - BD-Q08: Backdrop Size takes a width and height from two fields on the
 //!   panel; Backdrop Size Keep Aspect takes the width.
 //! - BD-Q12: every control change, image load and Auto Fit is one undo step.
@@ -278,6 +276,54 @@ fn placeholder_dots([tl, tr, _, bl]: [DVec3; 4]) -> Vec<DVec3> {
 }
 
 impl Operandi {
+    /// A Backdrop under an Item mode click that missed the other items.
+    pub(crate) fn pick_backdrop(&self, p: Pos2, r: Rect) -> Option<u64> {
+        use crate::camera::{TRIANGLE_HIT_LEAST, triangle_hit_over};
+
+        let scene = &self.editor.scene;
+        if scene.selection.mode != Mode::Item || !self.display.settings.drawing.backdrops {
+            return None;
+        }
+        let kind = view_kind(self.camera.view);
+        let camera_frame = self.camera_frame_corners(r, 1., 1.);
+        let (origin, direction) = self.camera.ray(p, r);
+        scene
+            .items
+            .iter()
+            .filter_map(|item| {
+                let backdrop = item.backdrop.as_ref()?;
+                if !scene.shows(item) || !item.is_viewport_selectable() {
+                    return None;
+                }
+                let [tl, tr, br, bl] = if backdrop.drawn_in(kind) {
+                    shown_corners(scene, item.id)?
+                } else if backdrop.projection == Projection::Camera {
+                    let corners = camera_frame?;
+                    let image = scene.image(backdrop.image?)?;
+                    if !matches!(
+                        self.backdrop_images.entries.get(&image.path),
+                        Some(Entry::Ready(_))
+                    ) {
+                        return None;
+                    }
+                    corners
+                } else {
+                    return None;
+                };
+                // Backdrop rectangles draw on both sides.
+                let hit = |a, b, c| {
+                    triangle_hit_over(origin, direction, a, b, c, TRIANGLE_HIT_LEAST)
+                        .or_else(|| {
+                            triangle_hit_over(origin, direction, a, c, b, TRIANGLE_HIT_LEAST)
+                        })
+                        .is_some_and(|t| self.camera.project(origin + direction * t, r).is_some())
+                };
+                (hit(tl, tr, br) || hit(tl, br, bl)).then_some(item.id)
+            })
+            // BD-11b: the earliest Backdrop draws on top.
+            .min()
+    }
+
     /// The Backdrops the current view draws, back to front: the first
     /// created is drawn last, on top where they overlap (BD-11b).
     /// Also returns the corners of Backdrops shown as placeholders: no
@@ -1321,6 +1367,42 @@ mod tests {
         a.run(Command::Visibility(id));
         assert!(a.backdrop_frame(r).0.items.is_empty());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn item_mode_click_selects_a_visible_backdrop() {
+        let mut a = Operandi::empty();
+        a.create_backdrop();
+        let id = a.editor.scene.selection.item.unwrap();
+        a.run(Command::Mode(Mode::Item));
+        a.run(Command::ClearSelection);
+        a.camera.view = View::Front;
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let p = a.camera.project(DVec3::ZERO, r).unwrap().0;
+        assert!(a.select_at(p, r, Modifiers::NONE));
+        assert_eq!(a.editor.scene.selected_items(), [id]);
+        assert!(!a.select_at(r.min, r, Modifiers::NONE));
+
+        let path = temp("pick-front.png");
+        write_png(&path, 128, 64);
+        a.backdrop_image_chosen(id, path.clone());
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(a.backdrop_frame(r).0.items.len(), 1);
+        assert!(a.select_at(p, r, Modifiers::NONE));
+        assert_eq!(a.editor.scene.selected_items(), [id]);
+
+        a.display.settings.drawing.backdrops = false;
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        assert!(a.editor.scene.selected_items().is_empty());
+        a.display.settings.drawing.backdrops = true;
+        a.camera.view = View::Top;
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        a.camera.view = View::Front;
+        a.run(Command::Mode(Mode::Polygon));
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        a.run(Command::Mode(Mode::Item));
+        a.run(Command::Visibility(id));
+        assert!(!a.select_at(p, r, Modifiers::NONE));
     }
 
     #[test]

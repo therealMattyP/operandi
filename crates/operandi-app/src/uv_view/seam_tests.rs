@@ -37,18 +37,52 @@ fn strip(joined: bool) -> Operandi {
 }
 
 fn marks(app: &Operandi, uv: &UvView) -> Vec<(UvMark, bool)> {
-    let data = uv_cache::uv_data(app.editor.scene.active().unwrap(), MAP);
+    let map = app.uv_view_map(uv).unwrap();
+    let data = uv_cache::uv_data(app.editor.scene.active().unwrap(), &map);
     let sel = &app.editor.scene.selection;
-    let picks = uv.edge_picks.borrow();
     let mut marks = Vec::new();
     uv_partners::selection_marks(
         &data.geometry,
         data.point_copies(),
         sel,
-        picks.active(MAP, sel),
+        sel.uv_edge_picks(&map).map(std::sync::Arc::as_ref),
         |mark, partner| marks.push((mark, partner)),
     );
     marks
+}
+
+#[test]
+fn move_and_sew_respects_the_picked_uv_edge_side() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    for (picked, target, connect) in [
+        (0.4, 0.4, "selected"),
+        (0.5, 0.5, "selected"),
+        (0.4, 0.5, "unselected"),
+        (0.5, 0.4, "unselected"),
+        (0.5, 0.45, "average"),
+    ] {
+        let mut app = strip(false);
+        app.run(Command::Mode(Mode::Edge));
+        let click = uv.to_screen(rect, DVec2::new(picked, 0.2));
+        app.uv_view_click(rect, &uv, click, egui::Modifiers::NONE);
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+
+        app.execute(&format!("operandi.uv.moveSew connect:{connect}"));
+        let rows = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        for (face, corner, expected_u) in [
+            (0, 1, target),
+            (1, 0, target),
+            (0, 0, target - 0.4),
+            (1, 1, target + 0.4),
+        ] {
+            let u = rows[face][corner].unwrap().x;
+            assert!(
+                (u - expected_u).abs() < 1e-9,
+                "picked {picked}, Connect To {connect}, face {face} corner {corner}: {u} != {expected_u}"
+            );
+        }
+    }
 }
 
 #[test]

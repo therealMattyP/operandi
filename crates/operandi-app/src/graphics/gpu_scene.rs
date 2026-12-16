@@ -1772,6 +1772,7 @@ impl MaterialLooks {
                     path: path.clone(),
                     width: 0,
                     height: 0,
+                    colorspace: Default::default(),
                 };
                 looks.images.insert(id, image(&picture));
                 looks.graph_images.insert(path, id);
@@ -9702,6 +9703,7 @@ mod tests {
             path: "green.png".into(),
             width: 1,
             height: 1,
+            colorspace: Default::default(),
         });
         let green_image = Arc::new(ImageData::new(1, 1, vec![0, 255, 0, 255]));
         let green = |_: &operandi_core::backdrop::SceneImage| Some(green_image.clone());
@@ -9756,6 +9758,7 @@ mod tests {
             path: path.into(),
             width: 2,
             height: 2,
+            colorspace: Default::default(),
         });
         scene
     }

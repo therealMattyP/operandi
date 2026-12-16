@@ -66,8 +66,9 @@ You can use either effect on its own or both together. Press **F9** to render.
 
 ## Common tasks
 
-- **Load a Backdrop image**. Select the **Backdrop** in **Items** and
-  click its **Image** field. Open **Add Clip** and choose **(load image)…**.
+- **Load a Backdrop image**. Select the **Backdrop** in **Items**, or press
+  **5** and click an exposed part of the backdrop in the 3D view. Click its
+  **Image** field, open **Add Clip** and choose **(load image)…**.
   The picker accepts PNG, JPEG, TIFF, OpenEXR, HDR, TGA and BMP.
 - **Trace a Backdrop in front of the model**. Press **O** over a 3D view
   to open its **Viewport Properties**, and on the **Visibility** tab turn

@@ -101,9 +101,7 @@ fn m16_replacement_history_attributes_cancel_and_committed_save_reopen() {
 #[test]
 fn m16_flat_base_is_kept_and_target_refusals_are_atomic() {
     for tool in [Tool::Sphere, Tool::Cylinder] {
-        let mut e = Editor::default();
-        assert!(e.dispatch(Command::Activate(tool)).is_err());
-        e = fixture();
+        let mut e = fixture();
         e.scene.active_mut().unwrap().visible = false;
         assert!(e.dispatch(Command::Activate(tool)).is_err());
         assert!(e.session.live.is_none());

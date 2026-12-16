@@ -5,7 +5,7 @@
 use crate::input_devices::frame_panel::FramePanel;
 use crate::items::items_tree::ItemKey;
 use crate::materials::shading_panel::ShaderKey;
-use crate::tests::{box_app, draw};
+use crate::tests::{box_app, draw, key};
 use crate::*;
 use operandi_core::shader_tree::NewLayer;
 
@@ -90,6 +90,40 @@ fn shift_a_over_the_items_list_scrolls_to_the_item_and_keeps_the_view() {
         row_rect(&a, item),
         a.status
     );
+}
+
+#[test]
+fn f_over_the_items_list_reveals_the_selected_item_in_every_mode() {
+    for mode in [Mode::Polygon, Mode::Vertex, Mode::Edge, Mode::Item] {
+        let (mut a, ctx) = drawn_app(80);
+        let item = a.editor.scene.selection.item.expect("the newest locator");
+        let parent = a.editor.scene.items[a.editor.scene.items.len() - 2].id;
+        a.editor.scene.items.last_mut().unwrap().parent = Some(parent);
+        a.collapsed_items.insert(parent);
+        a.run(Command::Mode(mode));
+        assert_eq!(a.editor.scene.selection.item, Some(item));
+        let _ = draw(&mut a, &ctx, SIZE, vec![]);
+        let list = items_list_rect(&ctx);
+        let camera = camera_state(&a);
+        let _ = draw(
+            &mut a,
+            &ctx,
+            SIZE,
+            vec![Event::PointerMoved(list.center()), key(Key::F)],
+        );
+        for _ in 0..3 {
+            let _ = draw(&mut a, &ctx, SIZE, vec![]);
+        }
+        assert_eq!(camera_state(&a), camera, "{mode:?}: the view did not move");
+        assert!(
+            !a.collapsed_items.contains(&parent),
+            "{mode:?}: F opens the parent"
+        );
+        assert!(
+            items_list_rect(&ctx).contains_rect(row_rect(&a, item)),
+            "{mode:?}: F scrolls the item into view"
+        );
+    }
 }
 
 #[test]

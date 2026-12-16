@@ -783,8 +783,10 @@ impl Operandi {
                 } else if pre {
                     palette::rollover()
                 } else {
-                    // Set Curves Color (CC-30) overrides the plain wire.
+                    // Set Curves Color (CC-30) wins, then the theme's
+                    // Curves colour once set, then the plain wire (CTC-03).
                     self.curve_override()
+                        .or_else(palette::curve)
                         .unwrap_or_else(|| self.plain_wire_as(active_now.contains(&item.id)))
                 };
                 // Smooth curves draw their sampled shape; the keys are

@@ -606,6 +606,7 @@ type SideCorners = (usize, usize, usize);
 /// One seam edge between two islands: both sides' corners.
 #[derive(Clone, Copy)]
 struct SeamEdge {
+    edge: (u32, u32),
     sides: [SideCorners; 2],
 }
 
@@ -643,16 +644,17 @@ fn seam_edges(u: &Uvs<'_>, s: &Selection) -> Vec<SeamEdge> {
     }
     let selected: BTreeSet<usize> = s.faces.iter().map(|&f| f as usize).collect();
     sides
-        .into_values()
-        .filter(|s2| s2.len() == 2)
-        .filter(|s2| {
+        .into_iter()
+        .filter(|(_, s2)| s2.len() == 2)
+        .filter(|(_, s2)| {
             s.mode != Mode::Polygon || selected.contains(&s2[0].0) != selected.contains(&s2[1].0)
         })
-        .filter(|s2| {
+        .filter(|(_, s2)| {
             let ((f0, a0, b0), (f1, a1, b1)) = (s2[0], s2[1]);
             key(u.uv(f0, a0)) != key(u.uv(f1, a1)) || key(u.uv(f0, b0)) != key(u.uv(f1, b1))
         })
-        .map(|s2| SeamEdge {
+        .map(|(edge, s2)| SeamEdge {
+            edge,
             sides: [s2[0], s2[1]],
         })
         .collect()
@@ -1350,19 +1352,28 @@ fn uv_move_sew(j: &UvJob, out: &mut Rows, connect: &ConnectTo, scale: &bool) -> 
         return Err("Move and Sew: select edges or points on a UV seam".into());
     }
     let sizes = island_sizes(u);
+    let picked = if *connect == ConnectTo::Average {
+        BTreeMap::new()
+    } else {
+        move_sew_picked_islands(j, &seams)
+    };
     // Per pair of islands: the seam points on each side.
     let mut pairs: BTreeMap<(usize, usize), (Vec<DVec2>, Vec<DVec2>)> = BTreeMap::new();
     for e in &seams {
-        let sel = selected_side(u, selection, e, &sizes);
-        let (fs, as_, bs) = e.sides[sel];
-        let (fo, ao, bo) = e.sides[1 - sel];
-        let (Some(is), Some(io)) = (u.island_of_face(fs), u.island_of_face(fo)) else {
+        let [Some(a), Some(b)] = e.sides.map(|(face, _, _)| u.island_of_face(face)) else {
             continue;
         };
-        if is == io {
+        if a == b {
             continue;
         }
-        let entry = pairs.entry((is, io)).or_default();
+        let sel = picked.get(&(a.min(b), a.max(b))).map_or_else(
+            || selected_side(u, selection, e, &sizes),
+            |&id| usize::from(b == id),
+        );
+        let (fs, as_, bs) = e.sides[sel];
+        let (fo, ao, bo) = e.sides[1 - sel];
+        let islands = [a, b];
+        let entry = pairs.entry((islands[sel], islands[1 - sel])).or_default();
         entry.0.extend([u.uv(fs, as_), u.uv(fs, bs)]);
         entry.1.extend([u.uv(fo, ao), u.uv(fo, bo)]);
     }
@@ -1407,6 +1418,34 @@ fn uv_move_sew(j: &UvJob, out: &mut Rows, connect: &ConnectTo, scale: &bool) -> 
     }
     *out = welded;
     Ok(())
+}
+
+/// Use the same picked island for every seam edge between a pair of islands.
+/// Tied picks leave the existing side heuristic in charge.
+fn move_sew_picked_islands(j: &UvJob, seams: &[SeamEdge]) -> BTreeMap<(usize, usize), usize> {
+    let Some(picks) = j.selection.uv_edge_picks(j.map) else {
+        return BTreeMap::new();
+    };
+    let mut counts: BTreeMap<_, [usize; 2]> = BTreeMap::new();
+    for seam in seams {
+        let Some(face) = picks.face(seam.edge) else {
+            continue;
+        };
+        let [Some(a), Some(b)] = seam.sides.map(|(f, _, _)| j.u.island_of_face(f)) else {
+            continue;
+        };
+        if a != b
+            && let Some(side) = seam.sides.iter().position(|&(f, _, _)| f == face as usize)
+        {
+            let picked_high_island = [a, b][side] == a.max(b);
+            counts.entry((a.min(b), a.max(b))).or_default()[usize::from(picked_high_island)] += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, [a, b])| a != b)
+        .map(|((a, b), [left, right])| ((a, b), if left > right { a } else { b }))
+        .collect()
 }
 
 /// Select UV Border: the edges on the rim of an island.

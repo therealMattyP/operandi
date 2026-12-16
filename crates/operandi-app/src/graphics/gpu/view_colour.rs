@@ -2,19 +2,21 @@
 //! shows its surfaces through OCIO (the default, VCM-01), sRGB (as drawn)
 //! or Linear (the raw linear values, no display encoding).
 //!
-//! OCIO uses the config in `$OCIO` with its default display and view. The
-//! pure-Rust `ocio` crate bakes that display transform once into a table
-//! the fill shader looks pixels up in (`view_colour.wgsl`). Without
-//! `$OCIO` the scene's config is the standard one whose default view is
-//! the plain piecewise sRGB curve, clipped at 1 (VCM-02): exactly the
-//! picture as drawn, so no table is made and OCIO views draw as sRGB. The
-//! table is optional shading: it is made only when a view chooses OCIO,
-//! `$OCIO` names a config and it fits the card-memory headroom, and goes
-//! again under memory pressure; without it OCIO views draw as sRGB.
+//! OCIO uses the scene's OCIO config (RP-01: Standard, ACES CG, ACES
+//! Studio or a file; `$OCIO` wins when set) with its default display and
+//! view. The pure-Rust `ocio` crate bakes that display transform once per
+//! config into a table the fill shader looks pixels up in
+//! (`view_colour.wgsl`). The Standard config's default view is the plain
+//! piecewise sRGB curve, clipped at 1 (VCM-02): exactly the picture as
+//! drawn, so no table is made and OCIO views draw as sRGB. The table is
+//! optional shading: it is made only when a view chooses OCIO, the scene
+//! has a config and it fits the card-memory headroom, and goes again under
+//! memory pressure or when the config changes; without it OCIO views draw
+//! as sRGB.
 //! Provisional: VCM-Q01 in docs/SPECIFICATION_QUESTIONS.md.
 use super::*;
 use crate::view::advanced_view::ColorSpace;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 /// Grid points along each axis of the baked table. 33 is the common
@@ -50,38 +52,48 @@ pub(crate) struct Table {
     pub label: String,
 }
 
-/// The config `$OCIO` names, if any. Read once: `$OCIO` doesn't change
-/// while the app runs. (Tests set theirs with `use_config_for_tests`.)
-fn config() -> Option<String> {
-    static CONFIG: OnceLock<Option<String>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| std::env::var("OCIO").ok().filter(|path| !path.is_empty()))
-        .clone()
+thread_local! {
+    /// The config OCIO views draw with now: `$OCIO`, else the scene's
+    /// (RP-01, `operandi_core::ocio_config`); `None` for Standard. Set by
+    /// the app every frame (`set_config`).
+    static CONFIG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Baked tables by config, so switching back and forth bakes once.
+    static TABLES: std::cell::RefCell<std::collections::HashMap<String, Result<Arc<Table>, String>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-#[cfg(test)]
-thread_local! {
-    static TEST_CONFIG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+/// The config OCIO views use from now on (`None`: Standard, drawn as
+/// sRGB). Cheap to call every frame.
+pub(crate) fn set_config(source: Option<String>) {
+    CONFIG.with(|c| {
+        if *c.borrow() != source {
+            *c.borrow_mut() = source;
+        }
+    });
+}
+
+/// The config OCIO views use now.
+pub(crate) fn config() -> Option<String> {
+    CONFIG.with(|c| c.borrow().clone())
 }
 
 /// Tests: OCIO views on this thread use the config at `path` (as if
-/// `$OCIO` named it), baked afresh.
+/// `$OCIO` named it).
 #[cfg(test)]
 pub(crate) fn use_config_for_tests(path: &str) {
-    TEST_CONFIG.with(|c| *c.borrow_mut() = Some(path.to_owned()));
+    set_config(Some(path.to_owned()));
 }
 
-/// The table of `$OCIO`'s config, baked on first use; `None` without
-/// `$OCIO` (VCM-02: the standard config's view is the picture as drawn).
+/// The table of the current config, baked on first use; `None` for
+/// Standard (VCM-02: its view is the picture as drawn).
 pub(crate) fn table() -> Option<Result<Arc<Table>, String>> {
-    #[cfg(test)]
-    if let Some(path) = TEST_CONFIG.with(|c| c.borrow().clone()) {
-        return Some(bake(&path).map(Arc::new));
-    }
-    static TABLE: OnceLock<Option<Result<Arc<Table>, String>>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| config().map(|path| bake(&path).map(Arc::new)))
-        .clone()
+    let source = config()?;
+    Some(TABLES.with(|t| {
+        t.borrow_mut()
+            .entry(source.clone())
+            .or_insert_with(|| bake(&source).map(Arc::new))
+            .clone()
+    }))
 }
 
 /// Bakes the default display and view of the config at `path` (a file,
@@ -134,6 +146,8 @@ pub(super) struct Lut {
     /// Card bytes counted against the optional headroom; 0 for the
     /// stand-in.
     bytes: u64,
+    /// The config it was baked from (`None` for the stand-in).
+    source: Option<String>,
 }
 
 impl Lut {
@@ -146,10 +160,11 @@ impl Lut {
                 mapped_at_creation: false,
             }),
             bytes: 0,
+            source: None,
         }
     }
 
-    fn new(device: &wgpu::Device, table: &Table) -> Self {
+    fn new(device: &wgpu::Device, table: &Table, source: String) -> Self {
         let contents: Vec<u8> = table.rgba.iter().flat_map(|v| v.to_le_bytes()).collect();
         Self {
             buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -158,6 +173,7 @@ impl Lut {
                 usage: wgpu::BufferUsages::STORAGE,
             }),
             bytes: lut_bytes(),
+            source: Some(source),
         }
     }
 
@@ -197,33 +213,54 @@ fn wants_ocio(world: &WorldDraw) -> bool {
 }
 
 impl ViewportGpu {
+    #[cfg(test)]
     pub(crate) fn colour_lut_bytes(&self) -> u64 {
         self.colour_lut.bytes
     }
 
+    /// The table on the card for a picture's key: whether there is one,
+    /// and which config it came from (two configs' tables are the same
+    /// size but draw differently).
+    pub(super) fn colour_lut_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = operandi_core::fxhash::FxHasher::default();
+        self.colour_lut.bytes.hash(&mut h);
+        self.colour_lut.source.hash(&mut h);
+        h.finish()
+    }
+
     /// Makes the OCIO table the first time a view needs it and the card
-    /// has room. Returns whether the scene group must be rebuilt.
+    /// has room, and again when the scene's config changes. Returns
+    /// whether the scene group must be rebuilt.
     pub(super) fn sync_colour_lut(&mut self, world: &WorldDraw) -> bool {
+        let wanted = config();
+        // A table for another config (or none now): give its room back.
+        let stale = self.colour_lut.bytes != 0 && self.colour_lut.source != wanted;
+        if stale {
+            self.optional_surface_headroom += self.colour_lut.bytes;
+            self.colour_lut = Lut::placeholder(&self.state.device);
+        }
         if self.colour_lut.bytes != 0
             || !wants_ocio(world)
             || lut_bytes() > self.optional_surface_headroom
         {
-            return false;
+            return stale;
         }
-        let table = match table() {
-            // No `$OCIO`: OCIO views draw as sRGB, which is what they show.
-            None => return false,
-            Some(Ok(table)) => table,
-            Some(Err(error)) => {
-                // Once per run: the table is never retried.
-                if !self.colour_lut_failed {
-                    self.colour_lut_failed = true;
+        let (Some(source), Some(table)) = (wanted, table()) else {
+            // Standard: OCIO views draw as sRGB, which is what they show.
+            return stale;
+        };
+        let table = match table {
+            Ok(table) => table,
+            Err(error) => {
+                // Once per config and run: a broken config isn't retried.
+                if self.colour_lut_failed.insert(source) {
                     crate::log_ring::log_line!("OCIO views draw as sRGB. {error}");
                 }
-                return false;
+                return stale;
             }
         };
-        self.colour_lut = Lut::new(&self.state.device, &table);
+        self.colour_lut = Lut::new(&self.state.device, &table, source);
         self.optional_surface_headroom -= self.colour_lut.bytes;
         crate::log_ring::log_line!("OCIO viewport colour: {}", table.label);
         true

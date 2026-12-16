@@ -393,6 +393,7 @@ impl Scene {
             path: String::new(),
             width: pixels.width,
             height: pixels.height,
+            colorspace: Default::default(),
         });
         self.paint.buffers.insert(id, Arc::new(pixels));
         Ok(id)

@@ -266,6 +266,7 @@ fn an_image_names_its_file() {
         path: "project:textures/wood.png".into(),
         width: 4,
         height: 4,
+        colorspace: Default::default(),
     });
     let p = Principled {
         inputs: vec![(Input::BaseColor, every_node().swap_remove(0))],

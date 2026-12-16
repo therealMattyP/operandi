@@ -311,6 +311,16 @@ fn zone_key(chord: &str, zone: crate::window_pie::Zone) -> Binding {
 
 pub fn default_extra_keys() -> Vec<Binding> {
     vec![
+        // #1449 / UIC-160: use the same command as Shift+A to reveal the
+        // selected item in the list, regardless of selection mode.
+        Binding {
+            chord: "F".into(),
+            command: "Frame Selection".into(),
+            scope: Scope {
+                panel: Panel::ItemsList,
+                ..Scope::default()
+            },
+        },
         // Over the Items list, L adds a locator in every selection mode,
         // wherever L does something else over the views (#504, Jason
         // 2026-12-04; IM-24). Not while a tool is active: the Add

@@ -458,6 +458,12 @@ pub enum Command {
         item: u64,
         shape: Box<crate::render::locator_shape::LocatorShape>,
     },
+    /// An effector item's rest pose or Deformation Mode
+    /// (meshop_effector.rs, MFP-05), one undo step.
+    EditEffector {
+        item: u64,
+        edit: crate::meshops::meshop_effector::EffectorEdit,
+    },
     /// A VDB Volume's settings (volume.rs), replaced whole, one undo step.
     EditVolume {
         item: u64,
@@ -708,6 +714,12 @@ pub enum Command {
     },
     /// A UV view pick of one UV copy of a point (#758, UVP-01).
     SelectUvCopy(crate::selections::uv_copy_selection::UvCopyClick),
+    RememberUvEdgePicks {
+        map: String,
+        previous: Option<std::sync::Arc<crate::selections::uv_copy_selection::UvEdgePicks>>,
+        remove: bool,
+        hits: Vec<((u32, u32), u32)>,
+    },
     BeginSelection,
     EndSelection {
         cancel: bool,
@@ -821,7 +833,7 @@ pub enum Command {
     SpinQuads,
     /// MP-C08 one-shot Align of an explicitly selected adjacent quad pair.
     AlignPolygons,
-    /// MP-C04 one-shot Triple on the explicit polygon selection.
+    /// MP-C04 one-shot Triple on the selected polygons, or the whole mesh.
     Triple,
     /// MP-C10 one-shot Remove of the explicit polygon selection.
     RemovePolygons,

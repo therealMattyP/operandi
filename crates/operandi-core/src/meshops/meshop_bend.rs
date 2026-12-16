@@ -1,6 +1,8 @@
 //! Bend as a Mesh Stack deformer (`deform.bend.item`, Operandi's own id),
 //! DI-10: curls the points into an arc with the Bend tool's kernel
-//! (bend.rs). Along the Axis from the Center the bend builds up over
+//! (bend.rs). Its effector item is the bend's base (DVM-02, MFP-05): its
+//! position is where the bend starts and its rotation turns the Axis; its
+//! scale changes nothing. Along the Axis from the effector the bend builds up over
 //! Length to the full Angle; points beyond carry on bent at the full
 //! amount, and points behind the Center don't move. With Use Length off,
 //! Radius sets the arc's radius instead, and the bend builds up over
@@ -8,38 +10,70 @@
 //!
 //! Provisional (DI-Q1): the arc is the Bend tool's; it leans the way the
 //! Bend tool starts for that spine (an Axis up Y curls toward +X, BH-Q10).
-//! While Use Length is on, Radius is greyed and unused. The Center rows
-//! stand in for the deformer's base until deformers become items.
+//! While Use Length is on, Radius is greyed and unused.
+//!
+//! Version 3: the effector item replaces the Center rows; older steps open
+//! with an effector item at their Center ([`from_v2`]).
 use crate::bend::BendOptions;
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::meshop_deformer_common::{FOLDER, axis_of, deform, strength};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
+use crate::meshops::meshop_effector::Placement;
 use crate::{Mesh, Result};
-use glam::{DMat3, DVec3};
+use glam::{DMat3, DMat4, DVec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const BEND_ID: &str = "deform.bend.item";
+/// Version 3: driven by an effector item (version 2 had Center rows).
+pub const BEND_VERSION: u32 = 3;
 
 /// Shorter lengths and radii than this count as none.
 const MIN_LENGTH: f64 = 1e-9;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", from = "BendSaved")]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct BendOp {
-    /// The direction the bend runs along: 0 X, 1 Y, 2 Z.
+    /// The direction the bend runs along, in the effector's space: 0 X,
+    /// 1 Y, 2 Z.
     pub axis: u32,
     /// Radians.
     pub angle: f64,
     pub use_length: bool,
     pub length: f64,
     pub radius: f64,
-    pub center_x: f64,
-    pub center_y: f64,
-    pub center_z: f64,
     pub strength: f64,
 }
 impl Default for BendOp {
+    fn default() -> Self {
+        Self {
+            axis: 1,
+            angle: 0.,
+            use_length: true,
+            length: 1.,
+            radius: 1.,
+            strength: 1.,
+        }
+    }
+}
+
+/// Version 1 and 2 values, before the effector item: with a Center.
+#[derive(Deserialize)]
+#[serde(from = "BendSaved")]
+struct BendV2 {
+    /// The direction the bend runs along: 0 X, 1 Y, 2 Z.
+    axis: u32,
+    /// Radians.
+    angle: f64,
+    use_length: bool,
+    length: f64,
+    radius: f64,
+    center_x: f64,
+    center_y: f64,
+    center_z: f64,
+    strength: f64,
+}
+impl Default for BendV2 {
     fn default() -> Self {
         Self {
             axis: 1,
@@ -92,7 +126,7 @@ struct BendV1 {
     both_sides: bool,
     strength: f64,
 }
-impl From<BendSaved> for BendOp {
+impl From<BendSaved> for BendV2 {
     fn from(saved: BendSaved) -> Self {
         match saved {
             BendSaved::Now(n) => Self {
@@ -139,24 +173,14 @@ impl From<BendSaved> for BendOp {
 }
 
 impl TypedOp for BendOp {
-    const VERSION: u32 = 2;
+    const VERSION: u32 = BEND_VERSION;
     fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
         (key == "radius" && values["useLength"].as_bool().unwrap_or(true))
             .then(|| "Radius follows Length while Use Length is on".into())
     }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let along = axis_of(self.axis, "Bend")?;
-        crate::mesh_stack_builtin::finite(
-            &[
-                self.angle,
-                self.length,
-                self.radius,
-                self.center_x,
-                self.center_y,
-                self.center_z,
-            ],
-            "Bend values",
-        )?;
+        crate::mesh_stack_builtin::finite(&[self.angle, self.length, self.radius], "Bend values")?;
         let range = if self.use_length {
             self.length
         } else {
@@ -171,18 +195,43 @@ impl TypedOp for BendOp {
         if self.angle.abs() < 1e-12 || range <= MIN_LENGTH {
             return Ok(ctx.input.clone());
         }
+        let frame = ctx.effector.ok_or("The Bend needs its effector")?;
+        let (turn, at) = frame.pose();
+        if !turn.is_finite() || !at.is_finite() {
+            return Err("The effector's placement can't be read".into());
+        }
         let spine = along * range;
         let o = BendOptions {
             angle: self.angle.to_degrees(),
-            base: DVec3::new(self.center_x, self.center_y, self.center_z),
+            base: DVec3::ZERO,
             spine,
             both_sides: false,
             axis: crate::bend::starting_axis(spine, DMat3::IDENTITY),
             deform_space: true,
         };
         let direction = o.direction(DMat3::IDENTITY);
-        deform(ctx, self.strength, |p| o.bend_point(p, direction))
+        let back = turn.inverse();
+        deform(ctx, self.strength, |p| {
+            at + turn * o.bend_point(back * (p - at), direction)
+        })
     }
+}
+
+/// A version 1 or 2 step: its own values without the Center, and an
+/// effector resting at the Center, unturned.
+pub(crate) fn from_v2(v: &serde_json::Value) -> Result<(Placement, serde_json::Value)> {
+    let old: BendV2 = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+    let at = DMat4::from_translation(DVec3::new(old.center_x, old.center_y, old.center_z));
+    let now = BendOp {
+        axis: old.axis,
+        angle: old.angle,
+        use_length: old.use_length,
+        length: old.length,
+        radius: old.radius,
+        strength: old.strength,
+    };
+    let values = serde_json::to_value(now).map_err(|e| e.to_string())?;
+    Ok((Placement::new(at, at), values))
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
@@ -197,9 +246,6 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
             check("useLength", "Use Length"),
             distance("length", "Length"),
             distance("radius", "Radius"),
-            distance("centerX", "Center X"),
-            distance("centerY", "Center Y"),
-            distance("centerZ", "Center Z"),
             strength(),
         ],
     ))])

@@ -682,6 +682,14 @@ impl Editor {
                 }
             }
             Command::SelectUvCopy(click) => self.select_uv_copy(click)?,
+            Command::RememberUvEdgePicks {
+                map,
+                previous,
+                remove,
+                hits,
+            } => {
+                self.remember_uv_edge_picks(map, previous, remove, hits)?;
+            }
             Command::ToggleSymmetry => self.toggle_symmetry()?,
             Command::Symmetry(symmetry) => self.set_symmetry(symmetry)?,
             Command::SelectSymmetrical => {

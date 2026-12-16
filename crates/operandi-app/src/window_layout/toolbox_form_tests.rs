@@ -1287,6 +1287,32 @@ fn create_tab_cells_light_and_merge_explains() {
     );
 }
 
+// UIC-160/223: the Create buttons use the ordinary command and show its active state.
+#[test]
+fn create_tab_primitives_start_with_automatic_action_center() {
+    let ctx = Context::default();
+    let mut a = box_app(&ctx, toolbox::Category::Create, Mode::Item);
+    a.execute("Action Center Automatic");
+    let action_context = a.editor.action_context;
+    assert_eq!(action_context.center, operandi_core::CenterMode::Automatic);
+    draw(&mut a, &ctx, SIZE, vec![]);
+
+    for line in ["Capsule", "Torus", "Ellipsoid"] {
+        click_line(&mut a, &ctx, line, Modifiers::NONE);
+        assert!(a.line_state(line).unwrap().on, "{line}: {}", a.status);
+        let faces = a.editor.scene.active().unwrap().mesh.faces.len();
+        a.execute("Apply");
+        assert!(
+            a.editor.scene.active().unwrap().mesh.faces.len() > faces,
+            "{line}: {}",
+            a.status
+        );
+        a.run(Command::Cancel);
+        assert_eq!(a.editor.action_context, action_context);
+        draw(&mut a, &ctx, SIZE, vec![]);
+    }
+}
+
 /// N24 (UIC-25): holding the left button on a pop-up cell opens its
 /// alternates, as the right-click does; the release runs nothing.
 #[test]

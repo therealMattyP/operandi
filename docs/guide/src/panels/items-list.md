@@ -108,9 +108,11 @@ whole items.
 the view, where it sits in the scene, children of a group included. A
 camera, light or locator is framed by its position.
 
-With the pointer over the **Items list** instead, **Shift+A** finds the
-selected item in the list: it opens the rows above it and scrolls to it,
-and the 3D view stays where it is.
+With the pointer over the **Items list**, press **F** or **Shift+A** to
+find the selected item in the list. Its parent rows open and the list
+scrolls to the item. The 3D view stays where it is. To change the list's
+**F** shortcut, edit the extra key under **Frame Selection** in the
+**Input Map**.
 
 ## Related
 

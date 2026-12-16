@@ -61,7 +61,6 @@
 246 crates/operandi-app/src/render/render_passes_ui.rs passes_toolbar
 157 crates/operandi-app/src/render/render_ui.rs poll_render
 337 crates/operandi-app/src/render/render_ui.rs prepare_render
-242 crates/operandi-app/src/settings/preferences.rs colors_page
 184 crates/operandi-app/src/settings/selection_preferences.rs selection_page
 269 crates/operandi-app/src/slicing/path_slice_panel.rs primitive_slice_form
 192 crates/operandi-app/src/tools/live_fields.rs bevel_form
@@ -168,7 +167,6 @@
 226 crates/operandi-core/src/rigging/ik_switch.rs run
 157 crates/operandi-core/src/rigging/pose_tool.rs run
 167 crates/operandi-core/src/rigging/schematic_layout.rs layout_group
-160 crates/operandi-core/src/rigging/schematic_pages.rs run
 156 crates/operandi-core/src/rigging/skeleton.rs run
 279 crates/operandi-core/src/rigging/skin_weights.rs run
 272 crates/operandi-core/src/scene_items/identity_editor.rs dispatch_selected

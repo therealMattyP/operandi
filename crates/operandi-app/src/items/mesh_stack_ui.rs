@@ -507,7 +507,10 @@ fn rule_kind_rows(
         | SelKind::VertexMapValue { .. }
         | SelKind::Falloff { .. }
         | SelKind::ConditionalLoop(..) => other_rule_rows(ui, kind, active_falloff),
-        SelKind::GrowShrink { .. } | SelKind::BoundaryEdges {} => reshape_rows(ui, kind),
+        SelKind::GrowShrink { .. }
+        | SelKind::BoundaryEdges {}
+        | SelKind::Loop {}
+        | SelKind::Ring {} => reshape_rows(ui, kind),
         _ => measure_rule_rows(ui, kind),
     }
 }
@@ -682,6 +685,20 @@ fn reshape_rows(ui: &mut Ui, kind: &mut SelKind) {
             rows::note(
                 ui,
                 "The outline of the polygons selected below: edges with one selected polygon.",
+            );
+        }
+        SelKind::Loop {} => {
+            rows::note(
+                ui,
+                "Adds the loops through the selection below: polygon loops, edge loops, \
+                 or the loops of edges whose two points are selected.",
+            );
+        }
+        SelKind::Ring {} => {
+            rows::note(
+                ui,
+                "Adds the rings through the selected edges below (or edges whose two points \
+                 are selected). Polygons pass through unchanged.",
             );
         }
         _ => {}
@@ -922,6 +939,7 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "pmodel.partTag.item" => "tag-part",
         "setvmap.subd.item" => "edge-crease",
         "hardedge.meshop.item" | "hardedgeconvert.meshop.item" => "harden-normals",
+        "freeze.meshop.item" => "freeze",
         "assignselectionset.meshop.item" => "tag-selection-set",
         "symmetry.tool.item" => "symmetry",
         "pmodel.workplane.item" => "workplane",
@@ -951,10 +969,17 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "setvmap.seam.item" => "uv-split",
         "setvmap.vnorm.item" => "harden-normals",
         "pmodel.geodesic.mOp" => "paint-target",
+        // Weight ops (meshops-full-pass 12-16), borrowed icons until their own.
+        "setvmap.grow" => "paint-fill",
+        "setvmap.jitter" => "jitter",
+        "setvmap.remap" => "vmap-set-value",
+        "setvmap.smooth" => "smooth",
         "cRebuild.mOp" | "curve.rebuildSpan" | "curvefill" | "curveWinding.meshop.item" => "curve",
         "pmodel.edgeToCurve.item" => "edges-to-curves",
         "curveBoolean.meshop.item" => "curve-boolean",
         "curveconvert.meshop.item" => "bezier-curve",
+        // Curve To Bezier (meshops-full-pass 12-16), borrowed icon.
+        "curveToBezier" => "bezier-curve",
         // Curve tools and batch 5 (provisional: borrowed icons until their own).
         "curve.circle.item"
         | "curve.ellipse.item"
@@ -1163,13 +1188,8 @@ impl Hooks {
 impl Operandi {
     /// The Mesh Stack panel body (registered in panel_registry.rs).
     pub(crate) fn mesh_stack_section(&mut self, ui: &mut Ui, _area: Rect) {
-        let Some(item) = self
-            .editor
-            .scene
-            .active()
-            .filter(|i| i.takes_mesh_stack())
-            .cloned()
-        else {
+        // MFP-16: a selected effector shows the stack of the mesh it drives.
+        let Some(item) = self.editor.stack_owner().cloned() else {
             ui.add_space(6.);
             crate::form::rows::note(ui, "Select a mesh item to see its Mesh Stack.");
             return;
@@ -1620,11 +1640,7 @@ impl Operandi {
 
     /// The active mesh and its selected op row, when an op is selected.
     pub(crate) fn selected_mesh_op(&self) -> Option<(operandi_core::scene::Item, u64)> {
-        let item = self
-            .editor
-            .scene
-            .active()
-            .filter(|i| i.takes_mesh_stack())?;
+        let item = self.editor.stack_owner()?;
         let row = self.editor.meshop_row.filter(|r| r.item == item.id)?;
         Some((item.clone(), row.op?))
     }
@@ -1808,6 +1824,12 @@ impl Operandi {
                             &[operandi_core::animation::ChannelKey::new(item.id, channel)],
                             value != default,
                         );
+                    } else if is_number_field(&f.kind)
+                        && let Some(light) = self.op_row_light(item.id, op_id, key)
+                    {
+                        // OH-01/OH-31, UIC-326: every number value of an
+                        // op is a channel, so its row keys and hauls.
+                        light.apply(value != default);
                     }
                     let row = FieldRow {
                         key,
@@ -1886,9 +1908,24 @@ impl Operandi {
         } else {
             Vec::new()
         };
+        // Plain Locators, for a Locators field (Geodesic Weight's start
+        // locators, MFP-Q7). Listed only when asked for.
+        let locators: Vec<(u64, String)> =
+            if def.fields().iter().any(|f| f.kind == FieldKind::Locators) {
+                self.editor
+                    .scene
+                    .items
+                    .iter()
+                    .filter(|i| i.is_plain_locator() && i.kit.is_none())
+                    .map(|i| (i.id, i.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         FieldLists {
             meshes,
             any_items,
+            locators,
             font_names,
         }
     }
@@ -1929,8 +1966,17 @@ impl Operandi {
             self.status = e;
         }
         if def_id == operandi_core::meshop_python::PYTHON_MESHOP {
-            dragged |=
-                crate::python_meshop_ui::sections(ui, item.id, op_id, values, status, changes);
+            let light = |name: &str| self.op_row_light(item.id, op_id, name);
+            dragged |= crate::python_meshop_ui::sections(
+                ui, item.id, op_id, values, status, changes, &light,
+            );
+        }
+        // MFP-16: Select Effector, to move the step's effector item.
+        if operandi_core::meshop_effector::takes_effector(def_id)
+            && let Some(id) =
+                crate::items::effector_ui::step_section(ui, &self.editor.scene, values)
+        {
+            self.run(Command::SelectItem(Some(id)));
         }
         // DI-02: a deformer's Influence picks the points it moves.
         if operandi_core::meshop_types::op_def(def_id).is_some_and(|d| d.has_influence()) {
@@ -2060,8 +2106,23 @@ struct FieldLists {
     meshes: Vec<(u64, String)>,
     /// Items of any kind (Muscle's Start and End, MU-10).
     any_items: Vec<(u64, String)>,
+    /// Plain Locators (a Locators field, MFP-Q7).
+    locators: Vec<(u64, String)>,
     /// The computer's fonts (#161).
     font_names: Vec<String>,
+}
+
+/// A field drawn as a number row (a count, a distance, an angle, a
+/// percentage or a plain number): the rows that take a haul cell.
+fn is_number_field(kind: &FieldKind) -> bool {
+    matches!(
+        kind,
+        FieldKind::Count { .. }
+            | FieldKind::Number
+            | FieldKind::Distance
+            | FieldKind::Angle
+            | FieldKind::Percent
+    )
 }
 
 /// One row of an op's form, drawn by its field kind.
@@ -2182,6 +2243,7 @@ fn linked_field_row(
     let FieldLists {
         meshes,
         any_items,
+        locators,
         font_names,
     } = lists;
     match kind {
@@ -2238,48 +2300,62 @@ fn linked_field_row(
             }
             r
         }
-        FieldKind::Items => {
-            // One row per linked item ("(none)" removes it)
-            // and an Add row.
-            let mut ids: Vec<u64> = value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64())
-                .collect();
-            let mut changed = None;
-            for (n, id) in ids.clone().iter().enumerate() {
-                let mut pick = *id;
-                let options = item_options(meshes, pick);
-                let row = format!("{label} {}", n + 1);
-                let r = rows::choice_d(ui, &row, &mut pick, id, &options, tip);
-                if r.changed() {
-                    ids[n] = pick;
-                }
-                changed = Some(changed.map_or(r.clone(), |c: egui::Response| c | r));
-            }
-            let mut pick = 0u64;
-            let options = item_options(meshes, 0);
-            let r = rows::choice_d(ui, &format!("Add {label}"), &mut pick, &0, &options, tip);
-            if pick != 0 {
-                ids.push(pick);
-            }
-            let r = changed.map_or(r.clone(), |c| c | r);
-            ids.retain(|&id| id != 0);
-            let before: Vec<u64> = value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64())
-                .collect();
-            if ids != before {
-                changes.insert(key.into(), ids.into());
-            }
-            r
-        }
+        FieldKind::Items => item_list_rows(ui, label, key, value, tip, meshes, changes),
+        FieldKind::Locators => item_list_rows(ui, label, key, value, tip, locators, changes),
         FieldKind::Hidden => ui.label(""),
         _ => ui.label(""),
     }
+}
+
+/// A list-of-items field (Items, Locators): one row per linked item
+/// ("(none)" removes it) and an Add row, picking from `options`.
+fn item_list_rows(
+    ui: &mut Ui,
+    label: &str,
+    key: &str,
+    value: &serde_json::Value,
+    tip: &str,
+    options_from: &[(u64, String)],
+    changes: &mut serde_json::Map<String, serde_json::Value>,
+) -> egui::Response {
+    use crate::form::rows;
+    // One row per linked item ("(none)" removes it)
+    // and an Add row.
+    let mut ids: Vec<u64> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    let mut changed = None;
+    for (n, id) in ids.clone().iter().enumerate() {
+        let mut pick = *id;
+        let options = item_options(options_from, pick);
+        let row = format!("{label} {}", n + 1);
+        let r = rows::choice_d(ui, &row, &mut pick, id, &options, tip);
+        if r.changed() {
+            ids[n] = pick;
+        }
+        changed = Some(changed.map_or(r.clone(), |c: egui::Response| c | r));
+    }
+    let mut pick = 0u64;
+    let options = item_options(options_from, 0);
+    let r = rows::choice_d(ui, &format!("Add {label}"), &mut pick, &0, &options, tip);
+    if pick != 0 {
+        ids.push(pick);
+    }
+    let r = changed.map_or(r.clone(), |c| c | r);
+    ids.retain(|&id| id != 0);
+    let before: Vec<u64> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    if ids != before {
+        changes.insert(key.into(), ids.into());
+    }
+    r
 }
 
 /// What the op's Properties changed this frame, run after drawing.

@@ -464,6 +464,9 @@ struct UntilQuit {
     /// The size Mini Properties' corner was dragged to (UIC-66); it opens
     /// that size next time.
     mini_properties_size: Option<Vec2>,
+    /// CC-41: where the Channel Haul panel was when it last closed; it
+    /// opens there next time (channel_haul_panel.rs).
+    haul_panel: Option<mini_properties::MiniProperties>,
     /// The last Vertex, Edge or Polygon mode (space_mode_keys.rs).
     last_component_mode: Option<operandi_core::Mode>,
     /// When the "Try Trackball Rotation?" note started to show
@@ -771,6 +774,8 @@ operandi_state! {
     /// suggests (`rename_scene`).
     scene_save_name: Option<String>,
     scene_root_rect: Option<Rect>,
+    /// Work Plane Settings is a floating palette (UIC-183), so the 3D view
+    /// and its shortcuts stay available while it is open.
     show_plane: bool,
     show_diagnostics: bool,
     /// Help > About Operandi (about.rs).
@@ -801,6 +806,10 @@ operandi_state! {
     mini_properties: Option<mini_properties::MiniProperties>,
     /// Where the next Mini Properties opens (the pointer at the Space tap).
     mini_properties_anchor: Option<Pos2>,
+    /// CC-42: each channel's value when the Channel Haul panel first
+    /// listed it, so an edited one shows its yellow dot and can be put
+    /// back (channel_haul_panel.rs).
+    haul_panel_starts: BTreeMap<operandi_core::animation::ChannelKey, f64>,
     /// N03: where the in-window pop-overs (Mini Properties, Smooth Shift's
     /// mini window) were last drawn. Presses there belong to them, not to
     /// the viewport under them.
@@ -902,6 +911,8 @@ operandi_state! {
     drill: Option<drill_dialog::DrillDialog>,
     /// Armed Edge panel click tool (Add Loop / Add Point), if any.
     edge_click: Option<edge_panel::EdgeClick>,
+    /// The Add Loop placement that subsequent presses can still slide.
+    active_add_loop: Option<edge_panel::ActiveAddLoop>,
     /// Percent shown beside the pointer while an Add Loop slides.
     edge_insert_label: Option<(Pos2, String)>,
     /// Add Loop and Add Point tool properties (tool audit Tier 1).
@@ -1300,6 +1311,12 @@ const JOURNAL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15)
 /// write; rewritten 15 s after each change, it kept the whole computer
 /// busy (a tester, 2026-12-05).
 const JOURNAL_REST: u32 = 9;
+/// The data folder exists, and the colour presets (#1513, CS-21) live in
+/// its Presets/Colors folder.
+fn prepare_data_folder(paths: &app_environment::AppPaths) {
+    let _ = std::fs::create_dir_all(paths.data_root());
+    crate::controls::colour_presets::set_folder(paths.presets().join("Colors"));
+}
 /// Input devices that start with the window: #1144's own orbit, pan and
 /// zoom pointers, and pen pressure under X11 (pen_x11.rs).
 fn install_input_devices() {
@@ -1487,7 +1504,7 @@ impl Operandi {
         if mcp::on_at_launch() {
             app.set_mcp(&cc.egui_ctx, true);
         }
-        let _ = std::fs::create_dir_all(app.environment.paths().data_root());
+        prepare_data_folder(app.environment.paths());
         app.first_run_tip();
         app.viewport_preferences = viewport_preferences::ViewportPreferences::load(
             &app.environment.paths().viewport_display(),
@@ -3205,8 +3222,7 @@ impl Operandi {
             ctx.request_repaint();
             return;
         }
-        if self.show_plane
-            || self.show_diagnostics
+        if self.show_diagnostics
             || self.show_about
             || self.layout_owned_input
             || self.menu_owned_input

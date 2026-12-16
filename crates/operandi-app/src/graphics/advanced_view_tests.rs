@@ -419,6 +419,7 @@ fn add_test_maps(app: &mut Operandi) {
         path: path.to_string_lossy().into_owned(),
         width: 64,
         height: 64,
+        colorspace: Default::default(),
     });
     let tree = &mut scene.shader_tree;
     let base = tree.material_for_tag("Default").unwrap();

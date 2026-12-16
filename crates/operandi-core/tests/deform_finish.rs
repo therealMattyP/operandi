@@ -882,6 +882,7 @@ fn the_deform_ops_run_the_tools_functions() {
         notes: Default::default(),
         falloff: None,
         reads: &[],
+        effector: None,
     };
     let def = op_def(JITTER_OP).expect("Jitter is in the op table");
     // TYPE-IDS: the op's Seed starts at 137.

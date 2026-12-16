@@ -59,6 +59,10 @@ pub struct ToolSession {
     /// last settings.
     pub shape: Option<crate::NumericShape>,
     pub cone: Option<crate::NumericCone>,
+    /// The Mesh item a primitive made because no mesh was there to build
+    /// in (primitive_target.rs); it goes again if the tool closes with
+    /// nothing drawn in it.
+    pub primitive_mesh: Option<u64>,
     pub pen_draft: Option<crate::PenDraft>,
     /// The open Solid Sketch session (solid_sketch_editor.rs).
     pub solid_sketch: Option<crate::SketchSession>,

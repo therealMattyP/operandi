@@ -331,6 +331,7 @@ impl Operandi {
         if load {
             self.choose_shader_image(node.id);
         }
+        self.image_colorspace_row(ui, node.id, image);
         self.psd_layer_row(ui, node.id);
     }
 
