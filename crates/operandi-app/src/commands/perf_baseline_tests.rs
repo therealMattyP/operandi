@@ -25,24 +25,34 @@ const GRID: u32 = 200;
 const FRAMES: usize = 24;
 
 /// Whole-mesh geometry commands, by registry name; each runs on the grid
-/// with every polygon selected and is undone before the next run.
-const GEOMETRY: &[&str] = &[
-    "poly.bevel",
-    "poly.extrude",
-    "poly.subdivide",
-    "poly.triple",
-];
+/// with every polygon selected and is undone before the next run. (Bevel
+/// and extrude were listed before, but they are tools, not registry
+/// commands, so they were silently never timed; timing a tool's drag is
+/// a separate job.)
+const GEOMETRY: &[&str] = &["poly.flip", "poly.subdivide", "poly.triple"];
 
 /// Milliseconds of `run`, [`REPEATS`] times, after `setup` each time.
 /// Neither making the state nor freeing it is timed: `run` borrows it,
 /// and it is dropped after the clock stops (harness issue 2).
-fn time_runs<S>(mut setup: impl FnMut() -> S, mut run: impl FnMut(&mut S)) -> Vec<f64> {
+fn time_runs<S>(setup: impl FnMut() -> S, run: impl FnMut(&mut S)) -> Vec<f64> {
+    time_checked(setup, run, |_| {})
+}
+
+/// `time_runs`, with `check` called on each state after its clock stops
+/// (untimed, before the state is freed), so a measurement can't quietly
+/// time work that didn't happen.
+fn time_checked<S>(
+    mut setup: impl FnMut() -> S,
+    mut run: impl FnMut(&mut S),
+    mut check: impl FnMut(&S),
+) -> Vec<f64> {
     (0..REPEATS)
         .map(|_| {
             let mut state = setup();
             let t = Instant::now();
             run(&mut state);
             let ms = t.elapsed().as_secs_f64() * 1000.;
+            check(&state);
             drop(state);
             ms
         })
@@ -59,12 +69,14 @@ fn measure<S>(name: &str, setup: impl FnMut() -> S, run: impl FnMut(&mut S)) {
 /// nothing to act on, and its time would read as a fast command
 /// (harness issue 3).
 fn time_command(app: impl Fn() -> Operandi, line: &str) -> std::result::Result<Vec<f64>, String> {
+    // Every fresh app starts at the same depth; read it once, untimed.
+    let depth = app().editor.history.undo.len();
     let mut ran = true;
-    let ms = time_runs(app, |a| {
-        let depth = a.editor.history.undo.len();
-        a.execute(line);
-        ran &= a.editor.history.undo.len() > depth;
-    });
+    let ms = time_checked(
+        app,
+        |a| a.execute(line),
+        |a| ran &= a.editor.history.undo.len() > depth,
+    );
     if ran {
         Ok(ms)
     } else {
@@ -130,28 +142,71 @@ fn persistence_costs() {
 
 /// Each geometry command on the whole grid, then its undo and redo.
 fn geometry_costs() {
-    let lines: Vec<(&str, String)> = commands()
-        .into_iter()
-        .filter(|(name, _)| GEOMETRY.contains(name))
-        .collect();
+    let lines = geometry_lines(GEOMETRY);
     for (name, line) in lines {
-        match time_command(grid_app, &line) {
-            Ok(ms) => print_perf(&format!("{name} on 40k polygons"), ms),
-            Err(e) => println!("PERF_SKIPPED {name}: {e}"),
+        if let Err(e) = time_command(grid_app, &line) {
+            println!("PERF_SKIPPED {name}: {e}");
+            continue;
         }
+        print_perf(
+            &format!("{name} on 40k polygons"),
+            time_command(grid_app, &line).expect("ran just now"),
+        );
         let ran = || {
             let mut a = grid_app();
             a.execute(&line);
             a
         };
-        measure(&format!("undo {name}"), ran, |a| a.execute("Undo"));
+        let done = ran().editor.history.undo.len();
+        let ms = time_checked(
+            ran,
+            |a| a.execute("Undo"),
+            |a| {
+                assert_eq!(
+                    a.editor.history.undo.len() + 1,
+                    done,
+                    "undo {name} undid one step"
+                );
+            },
+        );
+        print_perf(&format!("undo {name}"), ms);
         let undone = || {
             let mut a = ran();
             a.execute("Undo");
             a
         };
-        measure(&format!("redo {name}"), undone, |a| a.execute("Redo"));
+        let ms = time_checked(
+            undone,
+            |a| a.execute("Redo"),
+            |a| {
+                assert_eq!(
+                    a.editor.history.undo.len(),
+                    done,
+                    "redo {name} redid the step"
+                );
+            },
+        );
+        print_perf(&format!("redo {name}"), ms);
     }
+}
+
+/// The registry's example line for every name in `wanted`; a name the
+/// registry doesn't have stops the run, so coverage can't quietly shrink
+/// when a command is renamed (independent review, 2026-12-16).
+fn geometry_lines(wanted: &[&str]) -> Vec<(&'static str, String)> {
+    let lines: Vec<(&'static str, String)> = commands()
+        .into_iter()
+        .filter(|(name, _)| wanted.contains(name))
+        .collect();
+    let missing: Vec<&&str> = wanted
+        .iter()
+        .filter(|w| !lines.iter().any(|(n, _)| n == *w))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "not in the command registry: {missing:?}"
+    );
+    lines
 }
 
 /// A character rig and a keyed item, evaluated at every frame of a second.
@@ -214,6 +269,15 @@ mod harness_checks {
         let ms = time_runs(|| SlowDrop, |_state| {});
         let slowest = ms.iter().copied().fold(0., f64::max);
         assert!(slowest < DROP_MS as f64 / 2., "drop was timed: {ms:?}");
+    }
+
+    /// Every geometry command the baseline times is in the registry, and
+    /// a missing one stops the run instead of being skipped.
+    #[test]
+    fn the_baseline_times_every_listed_command() {
+        assert_eq!(geometry_lines(GEOMETRY).len(), GEOMETRY.len());
+        let missing = std::panic::catch_unwind(|| geometry_lines(&["poly.noSuchCommand"]));
+        assert!(missing.is_err(), "a missing command must stop the run");
     }
 
     /// Issue 3: a command the app refuses (bad arguments, wrong selection)

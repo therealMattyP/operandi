@@ -383,9 +383,31 @@ fn round_trip(
 /// the scene.
 type Coverage = BTreeMap<String, (u32, u32)>;
 
+/// What a replay saw: the coverage map, and a fingerprint of the state
+/// after every step (saved bytes, selection, undo and redo depth), so two
+/// replays can be compared step by step, not only by their failure.
+#[derive(Default, Debug, PartialEq)]
+struct Trace {
+    coverage: Coverage,
+    states: Vec<u64>,
+}
+
+/// A fingerprint of everything a replay should reproduce after a step.
+fn fingerprint(a: &Operandi, bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    // `DefaultHasher::new` has fixed keys: the same input hashes the same
+    // in every process, which the cross-process comparison relies on.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("{:?}", a.editor.scene.selection).hash(&mut h);
+    a.editor.history.undo.len().hash(&mut h);
+    a.editor.history.redo.len().hash(&mut h);
+    h.finish()
+}
+
 /// Replays `steps` under `s`; the first failure (step index, what broke).
-fn replay(s: Strategy, steps: &[String], cov: &mut Coverage) -> Option<(usize, String)> {
-    replay_from(s.start(), s, steps, cov)
+fn replay(s: Strategy, steps: &[String], trace: &mut Trace) -> Option<(usize, String)> {
+    replay_from(s.start(), s, steps, trace)
 }
 
 /// `replay`, from the app `a` instead of the strategy's start.
@@ -393,10 +415,16 @@ fn replay_from(
     mut a: Operandi,
     s: Strategy,
     steps: &[String],
-    cov: &mut Coverage,
+    trace: &mut Trace,
 ) -> Option<(usize, String)> {
     for (n, step) in steps.iter().enumerate() {
         if apply_selection(&mut a, step) {
+            // A selection must leave a scene that saves, even as the last
+            // step (independent review, 2026-12-16).
+            match saved(&a) {
+                Ok(bytes) => trace.states.push(fingerprint(&a, &bytes)),
+                Err(e) => return Some((n, e)),
+            }
             continue;
         }
         // A scene that can't save before the step is itself a failure;
@@ -415,8 +443,9 @@ fn replay_from(
             Ok(b) => b,
             Err(e) => return Some((n, e)),
         };
+        trace.states.push(fingerprint(&a, &after));
         let word = step.split(' ').next().unwrap_or("").to_owned();
-        let c = cov.entry(word).or_default();
+        let c = trace.coverage.entry(word).or_default();
         c.0 += 1;
         if after != before {
             c.1 += 1;
@@ -465,7 +494,7 @@ fn session_steps(s: Strategy, seed: u64, pool: &[String]) -> Vec<String> {
 
 /// Removes steps while the replay still fails with `kind`.
 fn minimize(s: Strategy, steps: Vec<String>, kind: &str) -> Vec<String> {
-    minimize_with(steps, kind, |fewer| replay(s, fewer, &mut Coverage::new()))
+    minimize_with(steps, kind, |fewer| replay(s, fewer, &mut Trace::default()))
 }
 
 /// Removes single steps while `run` still fails the same way as the full
@@ -503,11 +532,22 @@ fn minimize_with(
     }
 }
 
+/// A whole number from the environment, or `default` when unset. A value
+/// that isn't a number stops the run instead of quietly using the default
+/// (independent review, 2026-12-16).
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    whole_number(name, std::env::var(name).ok(), default)
+}
+
+/// `value` as a whole number, or `default` when there's none.
+fn whole_number(name: &str, value: Option<String>, default: u64) -> u64 {
+    match value {
+        None => default,
+        Some(v) => v
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} must be a whole number, not {v:?}")),
+    }
 }
 
 #[test]
@@ -522,14 +562,41 @@ fn every_strategy_starts_from_a_sound_scene() {
 
 #[test]
 fn a_session_replays_to_the_same_result() {
-    let pool = modeling_lines();
-    let steps = session_steps(Strategy::Topology, FIRST_SEED, &pool);
-    assert_eq!(steps, session_steps(Strategy::Topology, FIRST_SEED, &pool));
-    let (mut c1, mut c2) = (Coverage::new(), Coverage::new());
-    assert_eq!(
-        replay(Strategy::Topology, &steps, &mut c1),
-        replay(Strategy::Topology, &steps, &mut c2)
-    );
+    // Debug builds need a deep stack for some commands' saves.
+    std::thread::Builder::new()
+        .stack_size(REPLAY_STACK)
+        .spawn(replays_match)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Stack for replays on their own thread, as `wiring_sweep_tests` does.
+const REPLAY_STACK: usize = 64 << 20;
+
+/// Every strategy, a few seeds: the same steps, the same failure, the
+/// same state after every step and the same coverage. Comparing the
+/// failures alone let two different passing sessions look equal.
+fn replays_match() {
+    for s in [Strategy::Topology, Strategy::RoundTrip, Strategy::Graph] {
+        let pool = if s == Strategy::Topology {
+            modeling_lines()
+        } else {
+            lines()
+        };
+        for seed in FIRST_SEED..FIRST_SEED + 3 {
+            let steps = session_steps(s, seed, &pool);
+            assert_eq!(steps, session_steps(s, seed, &pool), "{s:?} seed {seed}");
+            let (mut t1, mut t2) = (Trace::default(), Trace::default());
+            let r1 = replay(s, &steps, &mut t1);
+            let r2 = replay(s, &steps, &mut t2);
+            assert_eq!(r1, r2, "{s:?} seed {seed}");
+            let first_diff = t1.states.iter().zip(&t2.states).position(|(x, y)| x != y);
+            assert_eq!(first_diff, None, "{s:?} seed {seed}: first different step");
+            assert_eq!(t1, t2, "{s:?} seed {seed}");
+            assert!(!t1.states.is_empty(), "{s:?} seed {seed}: no step ran");
+        }
+    }
 }
 
 #[test]
@@ -545,11 +612,16 @@ fn monkey_strategy_long_run() {
     };
     let first = env_u64("OPERANDI_MONKEY_FIRST", FIRST_SEED);
     let count = env_u64("OPERANDI_MONKEY_SEEDS", DEFAULT_SEEDS);
-    let mut cov = Coverage::new();
+    assert!(count > 0, "OPERANDI_MONKEY_SEEDS must be at least 1");
+    println!(
+        "MONKEY_STRATEGY_CONFIG {{\"strategy\":\"{s:?}\",\"first\":{first},\"seeds\":{count},\"pool\":{}}}",
+        pool.len()
+    );
+    let mut trace = Trace::default();
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for seed in first..first + count {
         let steps = session_steps(s, seed, &pool);
-        if let Some((at, kind)) = replay(s, &steps, &mut cov) {
+        if let Some((at, kind)) = replay(s, &steps, &mut trace) {
             let small = minimize(s, steps[..=at].to_vec(), &kind);
             let command = small
                 .iter()
@@ -564,6 +636,8 @@ fn monkey_strategy_long_run() {
             ));
         }
     }
+    let cov = &trace.coverage;
+    assert!(!cov.is_empty(), "no command ran in {count} sessions");
     let tried = cov.len();
     let changed = cov.values().filter(|c| c.1 > 0).count();
     println!(
@@ -608,11 +682,39 @@ mod harness_checks {
             a,
             Strategy::RoundTrip,
             &["Undo".to_owned()],
-            &mut Coverage::new(),
+            &mut Trace::default(),
         );
         let (at, what) = found.expect("an unsaveable scene is a failure");
         assert_eq!(at, 0);
         assert!(what.starts_with("can't save"), "{what}");
+    }
+
+    /// Issue 1, second half: a selection step that leaves a scene that
+    /// can't save is reported too, even as the only step.
+    #[test]
+    fn a_failed_save_after_a_selection_is_a_failure() {
+        let mut a = Strategy::RoundTrip.start();
+        let item = a
+            .editor
+            .scene
+            .items
+            .first_mut()
+            .expect("the start has an item");
+        item.elements.locked.vertices = [u32::MAX].into_iter().collect();
+        let steps = ["select points Points([0])".to_owned()];
+        let found = replay_from(a, Strategy::RoundTrip, &steps, &mut Trace::default());
+        let (at, what) = found.expect("an unsaveable scene after a selection is a failure");
+        assert_eq!(at, 0);
+        assert!(what.starts_with("can't save"), "{what}");
+    }
+
+    /// A count or seed that isn't a number stops the run.
+    #[test]
+    #[should_panic(expected = "must be a whole number")]
+    fn a_malformed_number_in_the_environment_stops_the_run() {
+        assert_eq!(whole_number("SEEDS", None, 7), 7);
+        assert_eq!(whole_number("SEEDS", Some(" 12 ".into()), 7), 12);
+        whole_number("SEEDS", Some("ten".into()), 7);
     }
 
     /// Issue 4: the reducer accepted a shorter run that failed with the
