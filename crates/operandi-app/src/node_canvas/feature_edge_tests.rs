@@ -53,8 +53,14 @@ fn ng79_in_a_vertical_flow_the_margin_keeps_the_flow_side_up_to_55_degrees() {
 #[test]
 fn ng79_a_box_on_top_of_its_neighbour_takes_the_flow_side() {
     let c = pos2(50., 50.);
-    assert_eq!(facing(Side::Output, c, c, Orientation::Horizontal), Edge::Right);
-    assert_eq!(facing(Side::Output, c, c, Orientation::Vertical), Edge::Bottom);
+    assert_eq!(
+        facing(Side::Output, c, c, Orientation::Horizontal),
+        Edge::Right
+    );
+    assert_eq!(
+        facing(Side::Output, c, c, Orientation::Vertical),
+        Edge::Bottom
+    );
 }
 
 /// A compact source with a target below it and one far to its right, each
@@ -62,9 +68,21 @@ fn ng79_a_box_on_top_of_its_neighbour_takes_the_flow_side() {
 fn compact_column() -> CanvasModel {
     let mut m = CanvasModel {
         boxes: vec![
-            node("src", [0., 0., 100., 30.], vec![port("out", Side::Output, 0.)]),
-            node("below", [0., 300., 100., 30.], vec![port("in", Side::Input, 0.)]),
-            node("side", [600., 20., 100., 30.], vec![port("in", Side::Input, 0.)]),
+            node(
+                "src",
+                [0., 0., 100., 30.],
+                vec![port("out", Side::Output, 0.)],
+            ),
+            node(
+                "below",
+                [0., 300., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
+            node(
+                "side",
+                [600., 20., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
         ],
         wires: vec![
             wire("down", ("src", "out"), ("below", "in")),
@@ -103,7 +121,8 @@ fn ng77_a_vertical_compact_output_has_a_dot_toward_each_box_it_feeds() {
     assert_eq!(edges_of(&geo, "side", "in"), [Edge::Left]);
     // The same graph flowing left to right: the box below is now across
     // the flow, the one to the side along it.
-    let flat = ScreenGeometry::new(&model, &CanvasStyle::default(), &at(1.));
+    let style = CanvasStyle::default();
+    let flat = ScreenGeometry::new(&model, &style, &at(1.));
     assert_eq!(edges_of(&flat, "src", "out"), [Edge::Right, Edge::Bottom]);
     assert_eq!(edges_of(&flat, "below", "in"), [Edge::Top]);
     assert_eq!(edges_of(&flat, "side", "in"), [Edge::Left]);
@@ -113,7 +132,8 @@ fn ng77_a_vertical_compact_output_has_a_dot_toward_each_box_it_feeds() {
 fn ng77_a_compact_box_with_no_wires_shows_no_dots_until_it_is_hovered() {
     let mut model = compact_column();
     model.wires.clear();
-    let geo = ScreenGeometry::new(&model, &CanvasStyle::default(), &at(1.));
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
     assert!(geo.dots().iter().all(|d| d.fan), "{:?}", geo.dots());
 }
 
@@ -202,13 +222,15 @@ fn ids(names: &[&str]) -> Vec<BoxId> {
 
 #[test]
 fn ng162_a_rectangle_dragged_up_and_left_selects_what_one_dragged_down_does() {
+    // Both corners in empty space (a press on a box would move it):
+    // around a (0,0)-(100,60) and b (300,100)-(400,160), not c.
     let down = Canvas::new(Some(CanvasTool::Box)).drag(
         PointerButton::Primary,
-        &[pos2(-20., -20.), pos2(200., 80.), pos2(350., 130.)],
+        &[pos2(-20., -20.), pos2(200., 80.), pos2(420., 180.)],
     );
     let up = Canvas::new(Some(CanvasTool::Box)).drag(
         PointerButton::Primary,
-        &[pos2(350., 130.), pos2(200., 80.), pos2(-20., -20.)],
+        &[pos2(420., 180.), pos2(200., 80.), pos2(-20., -20.)],
     );
     assert_eq!(marked(&down).unwrap().0, ids(&["a", "b"]));
     assert_eq!(marked(&down), marked(&up));
@@ -222,13 +244,24 @@ fn ng162_a_rectangle_over_empty_space_reports_an_empty_selection() {
     );
     let (boxes, wires, op) = marked(&events).expect("a finished drag reports");
     assert!(boxes.is_empty() && wires.is_empty());
-    assert_eq!(op, SelectOp::Replace, "Replace with nothing clears the selection");
+    assert_eq!(
+        op,
+        SelectOp::Replace,
+        "Replace with nothing clears the selection"
+    );
 }
 
 #[test]
 fn ng162_a_lasso_that_is_only_a_line_holds_no_box() {
-    // Straight through a's and b's centres, out and back along the same line.
-    let path = [pos2(0., 0.), pos2(150., 65.), pos2(350., 130.), pos2(150., 65.), pos2(0., 1.)];
+    // Through a's and b's centres, (50, 30) and (350, 130), out and back
+    // along the same line, starting and turning in empty space.
+    let path = [
+        pos2(-100., -20.),
+        pos2(200., 80.),
+        pos2(500., 180.),
+        pos2(200., 80.),
+        pos2(-100., -19.),
+    ];
     let events = Canvas::new(Some(CanvasTool::Lasso)).drag(PointerButton::Primary, &path);
     let (boxes, _, _) = marked(&events).expect("a finished lasso reports");
     assert!(boxes.is_empty(), "{boxes:?}");
@@ -246,26 +279,49 @@ fn ng162_the_lasso_follows_the_view_after_a_pan() {
         pos2(400., 420.),
         pos2(400., 342.),
     ];
-    assert_eq!(marked(&c.drag(PointerButton::Primary, &path)).unwrap().0, ids(&["c"]));
+    assert_eq!(
+        marked(&c.drag(PointerButton::Primary, &path)).unwrap().0,
+        ids(&["c"])
+    );
 }
 
 #[test]
 fn ng184a_a_cut_through_a_box_and_no_wire_cuts_nothing() {
     let mut c = Canvas::new(Some(CanvasTool::Cut));
     // Across box c only (no wire reaches c in this model).
-    let events = c.drag(PointerButton::Primary, &[pos2(290., 330.), pos2(350., 330.), pos2(410., 330.)]);
+    let events = c.drag(
+        PointerButton::Primary,
+        &[pos2(290., 330.), pos2(350., 330.), pos2(410., 330.)],
+    );
     assert_eq!(events, [CanvasEvent::Cut { wires: vec![] }]);
 }
 
+/// The cut is the straight line from where the drag starts to where it
+/// ends; the path between doesn't count (observed on main `6835d02eb`).
+/// So a straight cut across w names it once, and a drag that wanders
+/// across w but ends level with its start cuts nothing.
 #[test]
-fn ng184a_a_cut_line_crossing_the_same_wire_twice_names_it_once() {
-    let mut c = Canvas::new(Some(CanvasTool::Cut));
-    // Down across w at x = 180, then back up across it at x = 220.
-    let events = c.drag(
+fn ng184a_a_cut_is_the_straight_line_from_start_to_end() {
+    let across = Canvas::new(Some(CanvasTool::Cut)).drag(
         PointerButton::Primary,
-        &[pos2(180., -50.), pos2(180., 250.), pos2(220., 250.), pos2(220., -50.)],
+        &[pos2(200., -50.), pos2(200., 100.), pos2(200., 250.)],
     );
-    assert_eq!(events, [CanvasEvent::Cut { wires: vec!["w".into()] }]);
+    assert_eq!(
+        across,
+        [CanvasEvent::Cut {
+            wires: vec!["w".into()]
+        }]
+    );
+    let wander = Canvas::new(Some(CanvasTool::Cut)).drag(
+        PointerButton::Primary,
+        &[
+            pos2(180., -50.),
+            pos2(180., 250.),
+            pos2(220., 250.),
+            pos2(220., -50.),
+        ],
+    );
+    assert_eq!(wander, [CanvasEvent::Cut { wires: vec![] }]);
 }
 
 #[test]
@@ -275,7 +331,10 @@ fn ng184a_a_level_that_cannot_be_edited_does_not_cut() {
         b.movable = false;
     }
     c.model.interaction = super::model::Interaction::ReadOnly;
-    let events = c.drag(PointerButton::Middle, &[pos2(200., -50.), pos2(200., 50.), pos2(200., 250.)]);
+    let events = c.drag(
+        PointerButton::Middle,
+        &[pos2(200., -50.), pos2(200., 50.), pos2(200., 250.)],
+    );
     assert!(
         !events.iter().any(|e| matches!(e, CanvasEvent::Cut { .. })),
         "{events:?}"
@@ -326,6 +385,7 @@ impl Level {
                     nav: &SimpleNav,
                     accepts: &accepts,
                     tool: None,
+                    outside_wire: None,
                 };
                 let out = show(ui, &mut self.state, &mut self.view, &input);
                 self.events.extend(out.events);
@@ -334,7 +394,12 @@ impl Level {
     }
 
     fn removable_marks(&self) -> Vec<PortRef> {
-        self.state.marks.removes.iter().map(|(p, _)| p.clone()).collect()
+        self.state
+            .marks
+            .removes
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect()
     }
 }
 
@@ -344,7 +409,10 @@ fn ng128b_only_unwired_removable_ports_get_a_remove_mark() {
     let mut level = Level::new();
     level.frame(&ctx, vec![]);
     // b.in has w on it; c.in has no wire; a's ports aren't removable.
-    assert_eq!(level.removable_marks(), [PortRef::new("c", "in", Side::Input)]);
+    assert_eq!(
+        level.removable_marks(),
+        [PortRef::new("c", "in", Side::Input)]
+    );
 }
 
 #[test]
@@ -359,7 +427,11 @@ fn ng128b_clicking_the_mark_reports_remove_port_not_a_click() {
     level.frame(&ctx, vec![pointer(at, false, Modifiers::NONE)]);
     assert_eq!(
         level.events,
-        [CanvasEvent::RemovePort(PortRef::new("c", "in", Side::Input))]
+        [CanvasEvent::RemovePort(PortRef::new(
+            "c",
+            "in",
+            Side::Input
+        ))]
     );
 }
 
@@ -371,9 +443,19 @@ fn ng128b_no_remove_mark_while_a_wire_is_drawn() {
     level.frame(&ctx, vec![pointer(A_OUT, true, Modifiers::NONE)]);
     level.frame(&ctx, vec![Event::PointerMoved(A_OUT + vec2(60., 40.))]);
     level.frame(&ctx, vec![Event::PointerMoved(A_OUT + vec2(120., 80.))]);
-    assert!(level.removable_marks().is_empty(), "{:?}", level.removable_marks());
+    assert!(
+        level.removable_marks().is_empty(),
+        "{:?}",
+        level.removable_marks()
+    );
     // Once the wire is let go the mark comes back.
-    level.frame(&ctx, vec![pointer(A_OUT + vec2(120., 80.), false, Modifiers::NONE)]);
+    level.frame(
+        &ctx,
+        vec![pointer(A_OUT + vec2(120., 80.), false, Modifiers::NONE)],
+    );
     level.frame(&ctx, vec![]);
-    assert_eq!(level.removable_marks(), [PortRef::new("c", "in", Side::Input)]);
+    assert_eq!(
+        level.removable_marks(),
+        [PortRef::new("c", "in", Side::Input)]
+    );
 }
