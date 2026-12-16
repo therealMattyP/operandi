@@ -128,13 +128,51 @@ fn fitted(model: &CanvasModel, style: &CanvasStyle) -> CanvasView {
     view
 }
 
-/// Milliseconds per call of `f`, over `times` calls.
-fn per_call(times: usize, mut f: impl FnMut(usize)) -> f64 {
-    let started = Instant::now();
-    for k in 0..times {
-        f(k);
+/// Every call's milliseconds, timed one by one so a spike shows instead
+/// of vanishing into an average (independent review, 2026-12-16).
+struct Samples {
+    /// The first call, which may pay for warming caches.
+    cold: f64,
+    /// The rest, sorted.
+    warm: Vec<f64>,
+}
+
+impl Samples {
+    fn quantile(&self, q: f64) -> f64 {
+        // Nearest rank: with few samples p95 is the slowest.
+        let rank = ((self.warm.len() as f64 * q).ceil() as usize).clamp(1, self.warm.len());
+        self.warm[rank - 1]
     }
-    started.elapsed().as_secs_f64() * 1e3 / times as f64
+}
+
+impl std::fmt::Display for Samples {
+    /// `median / p95 / worst (first call)`, in milliseconds.
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let worst = self.warm.last().copied().unwrap_or(self.cold);
+        write!(
+            f,
+            "{:.3} / {:.3} / {:.3} ({:.3})",
+            self.quantile(0.5),
+            self.quantile(0.95),
+            worst,
+            self.cold
+        )
+    }
+}
+
+/// Times `times` calls of `f` one by one (at least two: one cold, the
+/// rest warm).
+fn per_call(times: usize, mut f: impl FnMut(usize)) -> Samples {
+    let mut ms: Vec<f64> = (0..times.max(2))
+        .map(|k| {
+            let started = Instant::now();
+            f(k);
+            started.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    let cold = ms.remove(0);
+    ms.sort_by(f64::total_cmp);
+    Samples { cold, warm: ms }
 }
 
 /// A point spread over the panel for call `k`.
@@ -164,6 +202,7 @@ fn frame(
                 nav: &SimpleNav,
                 accepts: &accepts,
                 tool: None,
+                outside_wire: None,
             };
             show(ui, state, view, &input);
         });
@@ -175,11 +214,13 @@ type MakeGraph = fn(usize) -> CanvasModel;
 
 /// The costs of one graph, in milliseconds.
 struct Costs {
-    geometry: f64,
-    hits: f64,
-    wire_at: f64,
-    drag_step: f64,
-    hover_frame: f64,
+    geometry: Samples,
+    hits: Samples,
+    wire_at: Samples,
+    drag_step: Samples,
+    hover_frame: Samples,
+    /// Wires the geometry resolved (checked against the model).
+    resolved: usize,
 }
 
 fn measure(model: &CanvasModel) -> Costs {
@@ -190,6 +231,9 @@ fn measure(model: &CanvasModel) -> Costs {
         black_box(ScreenGeometry::new(model, &style, &t));
     });
     let geo = ScreenGeometry::new(model, &style, &t);
+    // The timings mean something only if every wire was resolved.
+    let resolved = geo.wire_curves().count();
+    assert_eq!(resolved, model.wires.len(), "every wire resolves");
     let hits = per_call(HITS, |k| {
         black_box(geo.hits(spread(k)));
     });
@@ -230,6 +274,11 @@ fn measure(model: &CanvasModel) -> Costs {
     let drag_step = per_call(HITS, |k| {
         black_box(state.step(&mut drag_view, &cx, &held(grab + vec2(k as f32, 0.))));
     });
+    // Checked after the clock: the steps really were a held move.
+    assert!(
+        !state.is_idle(),
+        "the timed steps were a box move in progress"
+    );
     let ctx = Context::default();
     let mut frame_state = CanvasState::default();
     let mut frame_view = view;
@@ -258,6 +307,7 @@ fn measure(model: &CanvasModel) -> Costs {
         wire_at,
         drag_step,
         hover_frame,
+        resolved,
     }
 }
 
@@ -270,16 +320,16 @@ const STARTS: usize = 3;
 struct GroupCosts {
     selected: usize,
     /// The step that starts a drag on a selected box (gathers the group).
-    group_start: f64,
+    group_start: Samples,
     /// Placing the moved group in one frame's geometry (the move preview).
-    group_preview: f64,
+    group_preview: Samples,
     /// The step that starts a Shift+drag on the first box (gathers the
     /// boxes it feeds).
-    chain_start: f64,
+    chain_start: Samples,
 }
 
 /// The step that starts a drag at the centre of box `k` with `mods`.
-fn drag_start(model: &CanvasModel, style: &CanvasStyle, k: usize, mods: Modifiers) -> f64 {
+fn drag_start(model: &CanvasModel, style: &CanvasStyle, k: usize, mods: Modifiers) -> Samples {
     let view = fitted(model, style);
     let t = view.transform(panel(), style.anchor);
     let at = ScreenGeometry::new(model, style, &t)
@@ -353,8 +403,18 @@ const COMPACT_MAX: usize = 5_000;
 #[test]
 #[ignore = "timing probe; run by hand (see the module comment)"]
 fn large_graph_probe() {
-    println!("| graph | boxes | wires | geometry | hits | wire_at | drag step | egui frame |");
-    println!("|---|---|---|---|---|---|---|---|");
+    println!(
+        "build: {}; times in ms as median / p95 / worst (first call); {HITS} calls each, {FRAMES} frames",
+        if cfg!(debug_assertions) {
+            "debug (not comparable)"
+        } else {
+            "release"
+        }
+    );
+    println!(
+        "| graph | boxes | wires | resolved | geometry | hits | wire_at | drag step | egui frame |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
     let graphs: [(&str, MakeGraph); 6] = [
         ("chain", chain),
         ("fan-out", fan_out),
@@ -373,8 +433,9 @@ fn large_graph_probe() {
             let model = make(n);
             let c = measure(&model);
             println!(
-                "| {name} | {n} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.2} |",
+                "| {name} | {n} | {} | {} | {} | {} | {} | {} | {} |",
                 model.wires.len(),
+                c.resolved,
                 c.geometry,
                 c.hits,
                 c.wire_at,
@@ -395,9 +456,32 @@ fn large_graph_probe() {
             }
             let g = measure_groups(make(n));
             println!(
-                "| {n}{label} | {} | {:.3} | {:.3} | {:.3} |",
+                "| {n}{label} | {} | {} | {} | {} |",
                 g.selected, g.group_start, g.group_preview, g.chain_start
             );
         }
     }
+}
+
+/// The probe's own checks run in every test pass on small graphs of each
+/// kind: every wire resolves, and the timed drag steps are a held move.
+#[test]
+fn the_probe_measures_what_it_says() {
+    const SMALL: usize = 40;
+    let graphs: [MakeGraph; 6] = [
+        chain,
+        fan_out,
+        dense,
+        compact_chain,
+        compact_fan_out,
+        compact_dense,
+    ];
+    for make in graphs {
+        let model = make(SMALL);
+        let c = measure(&model);
+        assert_eq!(c.resolved, model.wires.len());
+        assert_eq!(c.hits.warm.len(), HITS - 1);
+    }
+    let g = measure_groups(chain(SMALL));
+    assert!(g.selected > 0);
 }
