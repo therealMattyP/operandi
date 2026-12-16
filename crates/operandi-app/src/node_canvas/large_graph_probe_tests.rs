@@ -182,6 +182,7 @@ fn measure(model: &CanvasModel) -> Costs {
     let mut state = CanvasState::default();
     let mut drag_view = view;
     let cx = StepInput {
+        fan: &super::gesture::NO_FAN,
         model,
         style: &style,
         nav: &SimpleNav,
@@ -264,6 +265,7 @@ fn drag_start(model: &CanvasModel, style: &CanvasStyle, k: usize, mods: Modifier
         .expect("a box")
         .center();
     let cx = StepInput {
+        fan: &super::gesture::NO_FAN,
         model,
         style,
         nav: &SimpleNav,
