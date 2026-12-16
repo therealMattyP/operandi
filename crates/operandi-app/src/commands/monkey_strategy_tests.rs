@@ -399,7 +399,12 @@ fn replay_from(
         if apply_selection(&mut a, step) {
             continue;
         }
-        let before = saved(&a).ok()?;
+        // A scene that can't save before the step is itself a failure;
+        // ending the replay here as a pass hid it (harness issue 1).
+        let before = match saved(&a) {
+            Ok(b) => b,
+            Err(e) => return Some((n, e)),
+        };
         let mats = materials(&a);
         let depth = a.editor.history.undo.len();
         a = match run(a, step) {
@@ -464,16 +469,20 @@ fn minimize(s: Strategy, steps: Vec<String>, kind: &str) -> Vec<String> {
 }
 
 /// Removes single steps while `run` still fails the same way as the full
-/// run (which failed with `kind`). The result is single-deletion minimal:
-/// no one step can be removed, though removing two at once might still
-/// fail.
+/// run, which failed with `kind`. "The same way" is the whole message,
+/// detail in brackets included, at the same command: matching only the
+/// words before the brackets let a different defect take the original's
+/// place (harness issue 4). The result is single-deletion minimal: no one
+/// step can be removed, though removing two at once might still fail.
 fn minimize_with(
     mut steps: Vec<String>,
     kind: &str,
     run: impl Fn(&[String]) -> Option<(usize, String)>,
 ) -> Vec<String> {
-    let first = |e: &str| e.split(" (").next().unwrap_or(e).to_owned();
-    let want = first(kind);
+    let Some(last) = steps.last().cloned() else {
+        return steps;
+    };
+    let same = |s: &[String], (at, k): &(usize, String)| k == kind && s[*at] == last;
     loop {
         let before = steps.len();
         let mut i = 0;
@@ -481,8 +490,8 @@ fn minimize_with(
             let mut fewer = steps.clone();
             fewer.remove(i);
             match run(&fewer) {
-                Some((at, k)) if first(&k) == want => {
-                    fewer.truncate(at + 1);
+                Some(found) if same(&fewer, &found) => {
+                    fewer.truncate(found.0 + 1);
                     steps = fewer;
                 }
                 _ => i += 1,
@@ -631,7 +640,7 @@ mod harness_checks {
                 ))
             }
         };
-        let cut = minimize_with(steps, kind, &run);
+        let cut = minimize_with(steps, kind, run);
         assert!(cut.contains(&"poly.bevel".to_owned()), "{cut:?}");
         assert_eq!(cut, ["poly.bevel", "Undo"].map(str::to_owned).to_vec());
     }

@@ -33,27 +33,45 @@ const GEOMETRY: &[&str] = &[
     "poly.triple",
 ];
 
-/// Milliseconds of `run`, [`REPEATS`] times, after `setup` each time
-/// (untimed).
-fn time_runs<S>(mut setup: impl FnMut() -> S, mut run: impl FnMut(S)) -> Vec<f64> {
+/// Milliseconds of `run`, [`REPEATS`] times, after `setup` each time.
+/// Neither making the state nor freeing it is timed: `run` borrows it,
+/// and it is dropped after the clock stops (harness issue 2).
+fn time_runs<S>(mut setup: impl FnMut() -> S, mut run: impl FnMut(&mut S)) -> Vec<f64> {
     (0..REPEATS)
         .map(|_| {
-            let state = setup();
+            let mut state = setup();
             let t = Instant::now();
-            run(state);
-            t.elapsed().as_secs_f64() * 1000.
+            run(&mut state);
+            let ms = t.elapsed().as_secs_f64() * 1000.;
+            drop(state);
+            ms
         })
         .collect()
 }
 
 /// Times `run` (see `time_runs`) and prints its `PERF` line.
-fn measure<S>(name: &str, setup: impl FnMut() -> S, run: impl FnMut(S)) {
+fn measure<S>(name: &str, setup: impl FnMut() -> S, run: impl FnMut(&mut S)) {
     print_perf(name, time_runs(setup, run));
 }
 
-/// Milliseconds of the command `line` on a fresh `app()` each time.
+/// Milliseconds of the command `line` on a fresh `app()` each time, or
+/// why it has none: a command that adds no undo step was refused or had
+/// nothing to act on, and its time would read as a fast command
+/// (harness issue 3).
 fn time_command(app: impl Fn() -> Operandi, line: &str) -> std::result::Result<Vec<f64>, String> {
-    Ok(time_runs(app, |mut a| a.execute(line)))
+    let mut ran = true;
+    let ms = time_runs(app, |a| {
+        let depth = a.editor.history.undo.len();
+        a.execute(line);
+        ran &= a.editor.history.undo.len() > depth;
+    });
+    if ran {
+        Ok(ms)
+    } else {
+        Err(format!(
+            "`{line}` changed nothing (refused, or nothing to act on)"
+        ))
+    }
 }
 
 fn print_perf(name: &str, mut ms: Vec<f64>) {
@@ -96,7 +114,7 @@ fn persistence_costs() {
     measure(
         "save 40k-polygon scene",
         || (),
-        |()| {
+        |_| {
             persistence::encode(&a.editor.scene).expect("saves");
         },
     );
@@ -104,7 +122,7 @@ fn persistence_costs() {
     measure(
         "open 40k-polygon scene",
         || (),
-        |()| {
+        |_| {
             persistence::decode(&bytes).expect("opens");
         },
     );
@@ -126,13 +144,13 @@ fn geometry_costs() {
             a.execute(&line);
             a
         };
-        measure(&format!("undo {name}"), ran, |mut a| a.execute("Undo"));
+        measure(&format!("undo {name}"), ran, |a| a.execute("Undo"));
         let undone = || {
             let mut a = ran();
             a.execute("Undo");
             a
         };
-        measure(&format!("redo {name}"), undone, |mut a| a.execute("Redo"));
+        measure(&format!("redo {name}"), undone, |a| a.execute("Redo"));
     }
 }
 
@@ -149,7 +167,7 @@ fn evaluation_costs() {
     measure(
         &format!("evaluate rigged scene, {FRAMES} frames"),
         || (),
-        |()| {
+        |_| {
             for f in 0..FRAMES {
                 let t = operandi_core::time_tick::Tick::from_seconds(f as f64 / FRAMES as f64);
                 let posed = operandi_core::animation::evaluate_at(&a.editor.scene, t);
@@ -160,7 +178,7 @@ fn evaluation_costs() {
     measure(
         "evaluate rigged scene for display",
         || (),
-        |()| {
+        |_| {
             let shown = a.editor.evaluated(operandi_core::evaluate::Purpose::Final);
             std::hint::black_box(&shown);
         },
