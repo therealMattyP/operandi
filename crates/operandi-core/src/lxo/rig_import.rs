@@ -98,7 +98,25 @@ fn input<'a>(extras: &'a Extras, to: u32, channel: &str) -> Option<&'a ChannelLi
 /// LXA-60/61/80: joints, skins and IK chains, from the links alone.
 pub fn plan(items: &BTreeMap<u32, RawItem>, extras: &Extras) -> Plan {
     let mut plan = Plan::default();
-    let mut by_mesh: BTreeMap<u32, Vec<(u32, u32, &RawItem)>> = BTreeMap::new();
+    for (mesh, list) in influences_by_mesh(items, &mut plan) {
+        let skin = skin_plan(items, &mut plan, mesh, list);
+        plan.skins.push(skin);
+    }
+    two_bone_ik(items, extras, &mut plan);
+    planar_ik(items, extras, &mut plan);
+    plan
+}
+
+/// A skin influence: (its order on the mesh, its joint, the influence).
+type Influence<'a> = (u32, u32, &'a RawItem);
+
+/// LXA-61: each mesh's weight-map influences with their joints; the ones
+/// that can't be used are counted in `plan.left_out`.
+fn influences_by_mesh<'a>(
+    items: &'a BTreeMap<u32, RawItem>,
+    plan: &mut Plan,
+) -> BTreeMap<u32, Vec<Influence<'a>>> {
+    let mut by_mesh: BTreeMap<u32, Vec<Influence<'a>>> = BTreeMap::new();
     for influence in items.values().filter(|i| i.kind == "genInfluence") {
         let Some((_, mesh, order)) = influence
             .links
@@ -135,61 +153,73 @@ pub fn plan(items: &BTreeMap<u32, RawItem>, extras: &Extras) -> Plan {
             .or_default()
             .push((*order, joint.id, influence));
     }
-    for (mesh, mut list) in by_mesh {
-        list.sort_by_key(|(order, _, _)| *order);
-        let mut skin = SkinPlan {
-            mesh,
-            interpolation: crate::skin::LINEAR,
-            world: true,
-            ..Default::default()
+    by_mesh
+}
+
+/// LXA-61/63: one mesh's skin, its joints in influence order; records the
+/// joints and the weight-map renames in `plan`.
+fn skin_plan(
+    items: &BTreeMap<u32, RawItem>,
+    plan: &mut Plan,
+    mesh: u32,
+    mut list: Vec<Influence<'_>>,
+) -> SkinPlan {
+    list.sort_by_key(|(order, _, _)| *order);
+    let mut skin = SkinPlan {
+        mesh,
+        interpolation: crate::skin::LINEAR,
+        world: true,
+        ..Default::default()
+    };
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    let renames = plan.map_names.entry(mesh).or_default();
+    for (_, joint, influence) in list {
+        plan.joints.insert(joint);
+        if skin.joints.iter().any(|(j, _)| *j == joint) {
+            continue;
+        }
+        // LXA-61: the map takes the joint's name, made unique.
+        let base = items[&joint].label();
+        let base = if base.is_empty() {
+            "Joint".to_owned()
+        } else {
+            base
         };
-        let mut used: BTreeSet<String> = BTreeSet::new();
-        let renames = plan.map_names.entry(mesh).or_default();
-        for (_, joint, influence) in list {
-            plan.joints.insert(joint);
-            if skin.joints.iter().any(|(j, _)| *j == joint) {
-                continue;
+        let mut name = base.clone();
+        let mut n = 2;
+        while used.contains(&name) {
+            name = format!("{base} ({n})");
+            n += 1;
+        }
+        used.insert(name.clone());
+        if let Some(old) = text(influence, "name") {
+            renames.insert(old.to_owned(), name.clone());
+        }
+        skin.joints.push((joint, name));
+        skin.enabled.push(number(influence, "enable") != Some(0.));
+        // LXA-63: the Normalizing Folder's interpolation (`local` is
+        // read as Linear, Q-LXA-06).
+        if let Some(folder) = influence
+            .link("deformTree")
+            .and_then(|f| items.get(&f))
+            .filter(|f| f.kind == "deformGroup")
+        {
+            if text(folder, "interpolation") == Some("dqs") {
+                skin.interpolation = crate::skin::DUAL_QUATERNION;
             }
-            // LXA-61: the map takes the joint's name, made unique.
-            let base = items[&joint].label();
-            let base = if base.is_empty() {
-                "Joint".to_owned()
-            } else {
-                base
-            };
-            let mut name = base.clone();
-            let mut n = 2;
-            while used.contains(&name) {
-                name = format!("{base} ({n})");
-                n += 1;
+            if number(folder, "world") == Some(0.) {
+                skin.world = false;
             }
-            used.insert(name.clone());
-            if let Some(old) = text(influence, "name") {
-                renames.insert(old.to_owned(), name.clone());
-            }
-            skin.joints.push((joint, name));
-            skin.enabled.push(number(influence, "enable") != Some(0.));
-            // LXA-63: the Normalizing Folder's interpolation (`local` is
-            // read as Linear, Q-LXA-06).
-            if let Some(folder) = influence
-                .link("deformTree")
-                .and_then(|f| items.get(&f))
-                .filter(|f| f.kind == "deformGroup")
-            {
-                if text(folder, "interpolation") == Some("dqs") {
-                    skin.interpolation = crate::skin::DUAL_QUATERNION;
-                }
-                if number(folder, "world") == Some(0.) {
-                    skin.world = false;
-                }
-                if number(folder, "enable") == Some(0.) {
-                    skin.folder_off = true;
-                }
+            if number(folder, "enable") == Some(0.) {
+                skin.folder_off = true;
             }
         }
-        plan.skins.push(skin);
     }
-    // LXA-80: two-bone IK.
+    skin
+}
+
+/// LXA-80: two-bone IK.
+fn two_bone_ik(items: &BTreeMap<u32, RawItem>, extras: &Extras, plan: &mut Plan) {
     for solver in items.values().filter(|i| i.kind == "cmIKDual2D") {
         let root = input(extras, solver.id, "jointA").map(|l| l.from);
         let mid = input(extras, solver.id, "jointB").map(|l| l.from);
@@ -226,8 +256,11 @@ pub fn plan(items: &BTreeMap<u32, RawItem>, extras: &Extras) -> Plan {
             goal,
         });
     }
-    // LXA-130/131: planar IK. Two bars are two-bone IK; three bars a
-    // chain IK on the four joints.
+}
+
+/// LXA-130/131: planar IK. Two bars are two-bone IK; three bars a chain
+/// IK on the four joints.
+fn planar_ik(items: &BTreeMap<u32, RawItem>, extras: &Extras, plan: &mut Plan) {
     for solver in items.values().filter(|i| i.kind == "cmIK2Bar3Bar") {
         let joint = |c: &str| input(extras, solver.id, c).map(|l| l.from);
         let three = number(solver, "joints").unwrap_or(0.) >= 0.5;
@@ -266,7 +299,6 @@ pub fn plan(items: &BTreeMap<u32, RawItem>, extras: &Extras) -> Plan {
             goal,
         });
     }
-    plan
 }
 
 /// Modo rig items made into pieces: piece id and Operandi kind, by the
@@ -360,6 +392,31 @@ fn kind_name(kind: &str) -> &'static str {
         .unwrap_or("position")
 }
 
+/// What `pieces` builds as it goes: the piece map, the counts for the
+/// report's summary line and what it leaves out, by reason.
+struct Built {
+    map: Pieces,
+    stats: BTreeMap<&'static str, usize>,
+    left: BTreeMap<String, usize>,
+}
+
+impl Built {
+    /// Counts one thing left out for `what`.
+    fn leave(&mut self, what: impl Into<String>) {
+        *self.left.entry(what.into()).or_default() += 1;
+    }
+
+    /// Counts one piece of `what` for the summary line.
+    fn count(&mut self, what: &'static str) {
+        *self.stats.entry(what).or_default() += 1;
+    }
+}
+
+/// Whether the Modo item `id` became an Operandi item.
+fn exists(scene: &Scene, id: u32) -> bool {
+    scene.item(oid(id)).is_some()
+}
+
 /// Makes the rig pieces (LXA-70..80) and the skins (LXA-61).
 pub fn pieces(
     scene: &mut Scene,
@@ -368,16 +425,27 @@ pub fn pieces(
     plan: &Plan,
     report: &mut Report,
 ) -> Result<Pieces> {
-    let mut map = Pieces::new();
-    let exists = |scene: &Scene, id: u32| scene.item(oid(id)).is_some();
-    let mut stats: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut left: BTreeMap<String, usize> = plan.left_out.clone();
-    let mut leave = |what: String| *left.entry(what).or_default() += 1;
+    let mut b = Built {
+        map: Pieces::new(),
+        stats: BTreeMap::new(),
+        left: plan.left_out.clone(),
+    };
+    skin_pieces(scene, plan, report, &mut b)?;
+    constraint_pieces(scene, items, extras, &mut b)?;
+    modifier_pieces(scene, items, extras, &mut b)?;
+    link_pieces(scene, items, extras, &mut b)?;
+    ik_pieces(scene, items, plan, &mut b)?;
+    relationship_pieces(scene, items, extras, &mut b)?;
+    path_pieces(scene, items, extras, &mut b)?;
+    leftovers(items, &mut b);
+    summarize(scene, b, report)
+}
 
-    // Skins (LXA-61): one skin piece per mesh.
+/// Skins (LXA-61): one skin piece per mesh.
+fn skin_pieces(scene: &mut Scene, plan: &Plan, report: &mut Report, b: &mut Built) -> Result<()> {
     for skin in &plan.skins {
         if !exists(scene, skin.mesh) || skin.joints.iter().any(|(j, _)| !exists(scene, *j)) {
-            leave("skins whose mesh or joints aren't imported".into());
+            b.leave("skins whose mesh or joints aren't imported");
             continue;
         }
         let mut values = crate::skin::SkinValues {
@@ -391,25 +459,119 @@ pub fn pieces(
         }
         crate::skin_bind::insert_skin(scene, oid(skin.mesh), &values)
             .map_err(|e| super::Error::new("invalid_candidate", 0, &e))?;
-        *stats.entry("skins").or_default() += 1;
+        b.count("skins");
         if skin.folder_off {
             report
                 .notes
                 .push("A disabled Normalizing Folder was imported on (Operandi always normalizes skin weights)".into());
         }
     }
+    Ok(())
+}
 
-    // Constraints and dynamic parents (LXA-72/73), per constrained item in
-    // the file's order.
+/// The Operandi kind of a Modo constraint or dynamic parent item, if it
+/// is one.
+fn constraint_kind(c: &RawItem) -> Option<&'static str> {
+    Some(match (c.kind.as_str(), text(c, "operation")) {
+        ("cmTransformConstraint", Some("rot")) => "rotation",
+        ("cmTransformConstraint", Some("scl")) => "scale",
+        ("cmTransformConstraint", _) => "position",
+        ("cmDirectionConstraint", _) => "direction",
+        ("cmDynamicParent", _) => "dynamicParent",
+        _ => return None,
+    })
+}
+
+/// A constraint's targets: for a dynamic parent (LXA-73) the item the
+/// matrix compose reads; otherwise every item wired into a `matrixInput`,
+/// in channel order.
+fn constraint_targets(
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    c: &RawItem,
+    kind: &str,
+    item: u32,
+) -> Vec<u32> {
+    if kind == "dynamicParent" {
+        return input(extras, c.id, "matrixInput")
+            .and_then(|l| items.get(&l.from))
+            .filter(|m| m.kind == "cmMatrixCompose")
+            .and_then(|m| m.link("chanMods"))
+            .into_iter()
+            .collect();
+    }
+    let mut t: Vec<&ChannelLink> = extras
+        .clinks
+        .iter()
+        .filter(|l| l.to == c.id && l.to_channel.starts_with("matrixInput") && l.from != item)
+        .collect();
+    t.sort_by(|a, b| a.to_channel.cmp(&b.to_channel));
+    let mut ids: Vec<u32> = t.iter().map(|l| l.from).collect();
+    ids.dedup();
+    ids
+}
+
+/// A constraint piece's settings: enable, per-target weights and the
+/// kind's offsets and axes.
+fn constraint_settings(p: &mut Piece, extras: &Extras, c: &RawItem, kind: &str, targets: &[u32]) {
+    let _ = p.set("enable", number(c, "enable").unwrap_or(1.));
+    // Per-target weights (`weight.<UNIQ>`, wired from each target).
+    for (i, t) in targets.iter().enumerate() {
+        if let Some(w) = extras
+            .clinks
+            .iter()
+            .find(|l| l.graph == "weightLinks" && l.from == *t && l.to == c.id)
+            .and_then(|l| number(c, &l.to_channel))
+        {
+            let _ = p.set(&format!("weight.{i}"), w);
+        }
+    }
+    let offset = xyz(c, "offset", 0.);
+    match kind {
+        "position" => set_group(p, "offset.pos.", offset),
+        "rotation" => set_group(p, "offset.rot.", offset),
+        // A scale constraint stores no offset as 0 (provisional: an
+        // offset adds to a scale of 1, LXO-AR-Q01).
+        "scale" => set_group(p, "offset.scl.", offset.map(|v| 1. + v)),
+        "direction" => {
+            set_group(p, "offset.rot.", offset);
+            let axis = match text(c, "axis") {
+                Some("x") => 0.,
+                Some("y") => 1.,
+                _ => 2.,
+            };
+            let _ = p.set("axis", axis);
+            let _ = p.set("negative", number(c, "axisNeg").unwrap_or(0.));
+            let _ = p.set("roll", number(c, "roll").unwrap_or(0.));
+            set_group(p, "up.", xyz(c, "up", 0.));
+            if xyz(c, "up", 0.) == [0.; 3] {
+                let _ = p.set("up.Y", 1.);
+            }
+        }
+        _ => {
+            let _ = p.set(
+                "parent",
+                number(c, "parent").unwrap_or(1.).round().clamp(0., 1.),
+            );
+            set_group(p, "offset.pos.", xyz(c, "offsetPos", 0.));
+            set_group(p, "offset.rot.", xyz(c, "offsetRot", 0.));
+            set_group(p, "offset.scl.", xyz(c, "offsetScl", 1.));
+        }
+    }
+}
+
+/// Constraints and dynamic parents (LXA-72/73), per constrained item in
+/// the file's order.
+fn constraint_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    b: &mut Built,
+) -> Result<()> {
     let mut per_item: BTreeMap<u32, Vec<(u32, Piece, u32)>> = BTreeMap::new();
     for c in items.values() {
-        let kind = match (c.kind.as_str(), text(c, "operation")) {
-            ("cmTransformConstraint", Some("rot")) => "rotation",
-            ("cmTransformConstraint", Some("scl")) => "scale",
-            ("cmTransformConstraint", _) => "position",
-            ("cmDirectionConstraint", _) => "direction",
-            ("cmDynamicParent", _) => "dynamicParent",
-            _ => continue,
+        let Some(kind) = constraint_kind(c) else {
+            continue;
         };
         let Some((_, item, order)) = c
             .links
@@ -417,36 +579,16 @@ pub fn pieces(
             .find(|(g, _, _)| g == "chanMods")
             .map(|(g, t, o)| (g, *t, *o))
         else {
-            leave(format!("{kind} constraints with nothing to constrain"));
+            b.leave(format!("{kind} constraints with nothing to constrain"));
             continue;
         };
         if !exists(scene, item) {
-            leave(format!("{kind} constraints on items not imported"));
+            b.leave(format!("{kind} constraints on items not imported"));
             continue;
         }
-        let targets: Vec<u32> = if kind == "dynamicParent" {
-            // LXA-73: the parent is the item the matrix compose reads.
-            input(extras, c.id, "matrixInput")
-                .and_then(|l| items.get(&l.from))
-                .filter(|m| m.kind == "cmMatrixCompose")
-                .and_then(|m| m.link("chanMods"))
-                .into_iter()
-                .collect()
-        } else {
-            let mut t: Vec<&ChannelLink> = extras
-                .clinks
-                .iter()
-                .filter(|l| {
-                    l.to == c.id && l.to_channel.starts_with("matrixInput") && l.from != item
-                })
-                .collect();
-            t.sort_by(|a, b| a.to_channel.cmp(&b.to_channel));
-            let mut ids: Vec<u32> = t.iter().map(|l| l.from).collect();
-            ids.dedup();
-            ids
-        };
+        let targets = constraint_targets(items, extras, c, kind, item);
         if targets.is_empty() || targets.iter().any(|t| !exists(scene, *t)) {
-            leave(format!("{kind} constraints whose targets aren't imported"));
+            b.leave(format!("{kind} constraints whose targets aren't imported"));
             continue;
         }
         let mut p = Piece::new(
@@ -455,111 +597,95 @@ pub fn pieces(
             oid(item),
             targets.iter().map(|t| oid(*t)).collect(),
         );
-        let _ = p.set("enable", number(c, "enable").unwrap_or(1.));
-        // Per-target weights (`weight.<UNIQ>`, wired from each target).
-        for (i, t) in targets.iter().enumerate() {
-            if let Some(w) = extras
-                .clinks
-                .iter()
-                .find(|l| l.graph == "weightLinks" && l.from == *t && l.to == c.id)
-                .and_then(|l| number(c, &l.to_channel))
-            {
-                let _ = p.set(&format!("weight.{i}"), w);
-            }
-        }
-        let offset = xyz(c, "offset", 0.);
-        match kind {
-            "position" => set_group(&mut p, "offset.pos.", offset),
-            "rotation" => set_group(&mut p, "offset.rot.", offset),
-            // A scale constraint stores no offset as 0 (provisional: an
-            // offset adds to a scale of 1, LXO-AR-Q01).
-            "scale" => set_group(&mut p, "offset.scl.", offset.map(|v| 1. + v)),
-            "direction" => {
-                set_group(&mut p, "offset.rot.", offset);
-                let axis = match text(c, "axis") {
-                    Some("x") => 0.,
-                    Some("y") => 1.,
-                    _ => 2.,
-                };
-                let _ = p.set("axis", axis);
-                let _ = p.set("negative", number(c, "axisNeg").unwrap_or(0.));
-                let _ = p.set("roll", number(c, "roll").unwrap_or(0.));
-                set_group(&mut p, "up.", xyz(c, "up", 0.));
-                if xyz(c, "up", 0.) == [0.; 3] {
-                    let _ = p.set("up.Y", 1.);
-                }
-            }
-            _ => {
-                let _ = p.set(
-                    "parent",
-                    number(c, "parent").unwrap_or(1.).round().clamp(0., 1.),
-                );
-                set_group(&mut p, "offset.pos.", xyz(c, "offsetPos", 0.));
-                set_group(&mut p, "offset.rot.", xyz(c, "offsetRot", 0.));
-                set_group(&mut p, "offset.scl.", xyz(c, "offsetScl", 1.));
-            }
-        }
+        constraint_settings(&mut p, extras, c, kind, &targets);
         per_item.entry(item).or_default().push((order, p, c.id));
     }
     for (_, mut list) in per_item {
         list.sort_by_key(|(order, _, _)| *order);
         for (_, mut p, modo) in list {
             p.id = new_id(scene)?;
-            let kind: &'static str = crate::rig::KINDS
-                .iter()
-                .find(|k| **k == p.kind)
-                .copied()
-                .unwrap_or("position");
-            map.insert(modo, (p.id, kind));
-            *stats
-                .entry(if kind == "dynamicParent" {
-                    "dynamic parents"
-                } else {
-                    "constraints"
-                })
-                .or_default() += 1;
+            let kind = kind_name(&p.kind);
+            b.map.insert(modo, (p.id, kind));
+            b.count(if kind == "dynamicParent" {
+                "dynamic parents"
+            } else {
+                "constraints"
+            });
             scene.animation.rig.pieces.push(p);
         }
     }
+    Ok(())
+}
 
-    // Modifiers (LXA-74).
+/// A modifier's first-guess kind, its expression and its (Operandi
+/// input, Modo channel) pairs.
+type ModifierShape = (&'static str, String, Vec<(&'static str, &'static str)>);
+
+/// What a modifier item becomes (LXA-74): its first-guess kind, its
+/// expression and its (Operandi input, Modo channel) pairs; `None` for an
+/// item that isn't a modifier, or one left out (counted in `b`).
+fn modifier_shape(m: &RawItem, b: &mut Built) -> Option<ModifierShape> {
+    match m.kind.as_str() {
+        "cmMathBasic" => {
+            let op = text(m, "operation").unwrap_or("add");
+            let symbol = match op {
+                "add" => "A + B",
+                "sub" => "A - B",
+                "mul" => "A * B",
+                "div" => "A / B",
+                "min" => "min(A, B)",
+                "max" => "max(A, B)",
+                other => {
+                    b.leave(format!("math modifiers with operation {other}"));
+                    return None;
+                }
+            };
+            Some((
+                "mod.math",
+                symbol.into(),
+                vec![("A", "input1"), ("B", "input2")],
+            ))
+        }
+        "Expression" => Some((
+            "mod.expression",
+            text(m, "expression").unwrap_or_default().to_owned(),
+            vec![
+                ("A", "inputA"),
+                ("B", "inputB"),
+                ("C", "inputC"),
+                ("D", "inputD"),
+            ],
+        )),
+        _ => None,
+    }
+}
+
+/// The Operandi Math operation for a Modo Math modifier.
+fn math_op(m: &RawItem) -> &'static str {
+    match text(m, "operation") {
+        Some("sub") => "subtract",
+        Some("mul") => "multiply",
+        Some("div") => "divide",
+        Some("min") => "min",
+        Some("max") => "max",
+        _ => "add",
+    }
+}
+
+/// Modifiers (LXA-74): one piece per channel a modifier drives.
+fn modifier_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    b: &mut Built,
+) -> Result<()> {
     for m in items.values() {
-        let (kind, expr, inputs): (&str, String, Vec<(&str, &str)>) = match m.kind.as_str() {
-            "cmMathBasic" => {
-                let op = text(m, "operation").unwrap_or("add");
-                let symbol = match op {
-                    "add" => "A + B",
-                    "sub" => "A - B",
-                    "mul" => "A * B",
-                    "div" => "A / B",
-                    "min" => "min(A, B)",
-                    "max" => "max(A, B)",
-                    other => {
-                        leave(format!("math modifiers with operation {other}"));
-                        continue;
-                    }
-                };
-                (
-                    "mod.math",
-                    symbol.into(),
-                    vec![("A", "input1"), ("B", "input2")],
-                )
-            }
-            "Expression" => (
-                "mod.expression",
-                text(m, "expression").unwrap_or_default().to_owned(),
-                vec![
-                    ("A", "inputA"),
-                    ("B", "inputB"),
-                    ("C", "inputC"),
-                    ("D", "inputD"),
-                ],
-            ),
-            _ => continue,
+        let Some((kind, expr, inputs)) = modifier_shape(m, b) else {
+            continue;
         };
         let outs = outputs(items, extras, m.id);
         if outs.is_empty() {
-            leave("modifiers that drive nothing".into());
+            b.leave("modifiers that drive nothing");
             continue;
         }
         let mut wired: Vec<(&str, ChannelKey)> = Vec::new();
@@ -582,12 +708,12 @@ pub fn pieces(
         if let Some(e) = &expr
             && crate::rig_expression::Expr::parse(e).is_err()
         {
-            leave("expressions Operandi can't read".into());
+            b.leave("expressions Operandi can't read");
             continue;
         }
         for out in outs {
             if scene.item(out.item).is_none() {
-                leave("modifiers driving items not imported".into());
+                b.leave("modifiers driving items not imported");
                 continue;
             }
             let mut p = Piece::new(new_id(scene)?, kind, out.item, Vec::new());
@@ -597,39 +723,25 @@ pub fn pieces(
                 p.names.insert(format!("in.{name}"), k.text());
             }
             match &expr {
-                Some(e) => {
-                    p.names.insert("expr".into(), e.clone());
-                }
-                None => {
-                    let op = match text(m, "operation") {
-                        Some("sub") => "subtract",
-                        Some("mul") => "multiply",
-                        Some("div") => "divide",
-                        Some("min") => "min",
-                        Some("max") => "max",
-                        _ => "add",
-                    };
-                    p.names.insert("op".into(), op.into());
-                }
-            }
-            map.insert(
-                m.id,
-                (
-                    p.id,
-                    if kind == "mod.math" {
-                        "mod.math"
-                    } else {
-                        "mod.expression"
-                    },
-                ),
-            );
+                Some(e) => p.names.insert("expr".into(), e.clone()),
+                None => p.names.insert("op".into(), math_op(m).into()),
+            };
+            b.map.insert(m.id, (p.id, kind));
             scene.animation.rig.pieces.push(p);
-            *stats.entry("modifiers").or_default() += 1;
+            b.count("modifiers");
         }
     }
+    Ok(())
+}
 
-    // Direct channel links (LXA-71): chanLinks between two ordinary
-    // channels.
+/// Direct channel links (LXA-71): chanLinks between two ordinary
+/// channels.
+fn link_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    b: &mut Built,
+) -> Result<()> {
     let rig_item = |id: u32| {
         items
             .get(&id)
@@ -646,50 +758,63 @@ pub fn pieces(
             target(items, None, l.from, &l.from_channel),
             target(items, None, l.to, &l.to_channel),
         ) else {
-            leave("channel links between channels Operandi doesn't have".into());
+            b.leave("channel links between channels Operandi doesn't have");
             continue;
         };
         if scene.item(from.item).is_none() || scene.item(to.item).is_none() {
-            leave("channel links on items not imported".into());
+            b.leave("channel links on items not imported");
             continue;
         }
-        // A link carries the value as Modo shows it: a distance of 1.5
-        // drives a rotation of 1.5° (observed in constraints.lxo,
-        // provisional LXO-AR-Q03), so a link between a rotation and
-        // another channel becomes an Expression that converts.
-        let angle = |c: &str| c.starts_with("rot.");
-        let factor = match (angle(&from.channel), angle(&to.channel)) {
-            (false, true) => Some(std::f64::consts::PI / 180.),
-            (true, false) => Some(180. / std::f64::consts::PI),
-            _ => None,
-        };
-        let mut p = match factor {
-            None => {
-                let mut p = Piece::new(new_id(scene)?, "link", to.item, vec![from.item]);
-                p.names.insert("driver".into(), from.channel);
-                p.names.insert("mode".into(), "direct".into());
-                p
-            }
-            Some(f) => {
-                let mut p = Piece::new(new_id(scene)?, "mod.expression", to.item, Vec::new());
-                p.names.insert("in.A".into(), from.text());
-                p.names.insert("expr".into(), format!("A * {f}"));
-                p
-            }
-        };
+        let mut p = link_piece(scene, from, &to)?;
         p.names.insert("driven".into(), to.channel);
         scene.animation.rig.pieces.push(p);
-        *stats.entry("channel links").or_default() += 1;
+        b.count("channel links");
     }
+    Ok(())
+}
 
-    // Two-bone IK (LXA-80); the bend hint needs the setup pose (`finish`).
+/// The piece for one direct channel link from `from` into `to`.
+fn link_piece(scene: &mut Scene, from: ChannelKey, to: &ChannelKey) -> Result<Piece> {
+    // A link carries the value as Modo shows it: a distance of 1.5
+    // drives a rotation of 1.5° (observed in constraints.lxo,
+    // provisional LXO-AR-Q03), so a link between a rotation and
+    // another channel becomes an Expression that converts.
+    let angle = |c: &str| c.starts_with("rot.");
+    let factor = match (angle(&from.channel), angle(&to.channel)) {
+        (false, true) => Some(std::f64::consts::PI / 180.),
+        (true, false) => Some(180. / std::f64::consts::PI),
+        _ => None,
+    };
+    Ok(match factor {
+        None => {
+            let mut p = Piece::new(new_id(scene)?, "link", to.item, vec![from.item]);
+            p.names.insert("driver".into(), from.channel);
+            p.names.insert("mode".into(), "direct".into());
+            p
+        }
+        Some(f) => {
+            let mut p = Piece::new(new_id(scene)?, "mod.expression", to.item, Vec::new());
+            p.names.insert("in.A".into(), from.text());
+            p.names.insert("expr".into(), format!("A * {f}"));
+            p
+        }
+    })
+}
+
+/// Two-bone IK (LXA-80); the bend hint needs the setup pose (`finish`).
+fn ik_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    plan: &Plan,
+    b: &mut Built,
+) -> Result<()> {
     for ik in &plan.ik {
         if [ik.root, ik.end, ik.goal]
             .iter()
             .chain(ik.mid.iter())
             .any(|j| !exists(scene, *j))
         {
-            leave("IK on items not imported".into());
+            b.leave("IK on items not imported");
             continue;
         }
         let kind = if ik.mid.is_some() {
@@ -702,23 +827,29 @@ pub fn pieces(
             p.names.insert("mid".into(), oid(mid).to_string());
         }
         p.names.insert("end".into(), oid(ik.end).to_string());
-        if let Some(b) = items.get(&ik.solver).and_then(|s| number(s, "blend")) {
-            let _ = p.set("blend", b);
+        if let Some(blend) = items.get(&ik.solver).and_then(|s| number(s, "blend")) {
+            let _ = p.set("blend", blend);
         }
-        map.insert(ik.solver, (p.id, kind));
+        b.map.insert(ik.solver, (p.id, kind));
         scene.animation.rig.pieces.push(p);
         if kind == crate::ik::CHAIN {
             // LXA-131: Operandi's chain solver isn't the planar three-bar
             // one, and the bend share (weightA) has no setting.
-            *stats
-                .entry("three-bar planar IK (as chain IK)")
-                .or_default() += 1;
+            b.count("three-bar planar IK (as chain IK)");
         } else {
-            *stats.entry("two-bone IK").or_default() += 1;
+            b.count("two-bone IK");
         }
     }
+    Ok(())
+}
 
-    // Channel Relationships (LXA-110..112): links in relationship mode.
+/// Channel Relationships (LXA-110..112): links in relationship mode.
+fn relationship_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    b: &mut Built,
+) -> Result<()> {
     for r in items.values().filter(|i| i.kind == "cmChannelRelation") {
         let driver =
             input(extras, r.id, "input").and_then(|l| target(items, None, l.from, &l.from_channel));
@@ -731,7 +862,7 @@ pub fn pieces(
             .or_else(|| r.grads.get("value"))
             .and_then(|e| extras.envelopes.get(e));
         let (Some(driver), Some(env)) = (driver, env) else {
-            leave("channel relationships with no driver or curve".into());
+            b.leave("channel relationships with no driver or curve");
             continue;
         };
         let (mut curve, _) = super::envelope::to_value_curve(env);
@@ -741,7 +872,7 @@ pub fn pieces(
         }
         let outs = outputs(items, extras, r.id);
         if outs.is_empty() || scene.item(driver.item).is_none() {
-            leave("channel relationships that drive nothing".into());
+            b.leave("channel relationships that drive nothing");
             continue;
         }
         for out in outs {
@@ -754,13 +885,49 @@ pub fn pieces(
             p.names.insert("driver".into(), driver.channel.clone());
             p.names.insert("mode".into(), "relationship".into());
             p.curve = Some(curve.clone());
-            map.insert(r.id, (p.id, "link"));
+            b.map.insert(r.id, (p.id, "link"));
             scene.animation.rig.pieces.push(p);
-            *stats.entry("channel relationships").or_default() += 1;
+            b.count("channel relationships");
         }
     }
+    Ok(())
+}
 
-    // Path constraints (LXA-140).
+/// A path constraint's settings beyond its item and curve (LXA-140).
+fn path_settings(p: &mut Piece, c: &RawItem, kind: &str) {
+    let _ = p.set("enable", number(c, "enable").unwrap_or(1.));
+    for (from, to) in [
+        ("percent", "percent"),
+        ("offset", "pathOffset"),
+        ("wrap", "wrap"),
+    ] {
+        if let Some(v) = number(c, from) {
+            let _ = p.set(to, v);
+        }
+    }
+    if kind != "pathPosition" {
+        let axis = match text(c, "axis") {
+            Some("x") => 0.,
+            Some("y") => 1.,
+            _ => 2.,
+        };
+        let _ = p.set("axis", axis);
+        let _ = p.set("negative", number(c, "axisNeg").unwrap_or(0.));
+        let _ = p.set("roll", number(c, "roll").unwrap_or(0.));
+        let _ = p.set("localUp", number(c, "local").unwrap_or(0.));
+        set_group(p, "up.", xyz(c, "up", 0.));
+        set_group(p, "offset.rot.", xyz(c, "offsetRot", 0.));
+    }
+    set_group(p, "offset.pos.", xyz(c, "offsetPos", 0.));
+}
+
+/// Path constraints (LXA-140).
+fn path_pieces(
+    scene: &mut Scene,
+    items: &BTreeMap<u32, RawItem>,
+    extras: &Extras,
+    b: &mut Built,
+) -> Result<()> {
     for c in items.values().filter(|i| i.kind == "cmPathConstraint") {
         let kind = match text(c, "operation") {
             Some("curveNormal") => "pathNormal",
@@ -770,72 +937,56 @@ pub fn pieces(
         let item = c.link("chanMods");
         let curve = input(extras, c.id, "mesh").map(|l| l.from);
         let (Some(item), Some(curve)) = (item, curve) else {
-            leave("path constraints with no item or curve".into());
+            b.leave("path constraints with no item or curve");
             continue;
         };
         if !exists(scene, item) || !exists(scene, curve) {
-            leave("path constraints on items not imported".into());
+            b.leave("path constraints on items not imported");
             continue;
         }
         let mut p = Piece::new(new_id(scene)?, kind, oid(item), vec![oid(curve)]);
-        let _ = p.set("enable", number(c, "enable").unwrap_or(1.));
-        for (from, to) in [
-            ("percent", "percent"),
-            ("offset", "pathOffset"),
-            ("wrap", "wrap"),
-        ] {
-            if let Some(v) = number(c, from) {
-                let _ = p.set(to, v);
-            }
-        }
-        if kind != "pathPosition" {
-            let axis = match text(c, "axis") {
-                Some("x") => 0.,
-                Some("y") => 1.,
-                _ => 2.,
-            };
-            let _ = p.set("axis", axis);
-            let _ = p.set("negative", number(c, "axisNeg").unwrap_or(0.));
-            let _ = p.set("roll", number(c, "roll").unwrap_or(0.));
-            let _ = p.set("localUp", number(c, "local").unwrap_or(0.));
-            set_group(&mut p, "up.", xyz(c, "up", 0.));
-            set_group(&mut p, "offset.rot.", xyz(c, "offsetRot", 0.));
-        }
-        set_group(&mut p, "offset.pos.", xyz(c, "offsetPos", 0.));
-        map.insert(c.id, (p.id, kind_name(kind)));
+        path_settings(&mut p, c, kind);
+        b.map.insert(c.id, (p.id, kind_name(kind)));
         scene.animation.rig.pieces.push(p);
-        *stats.entry("constraints").or_default() += 1;
+        b.count("constraints");
     }
+    Ok(())
+}
 
-    // Everything else of Modo's rig library (GAPS 2, 3, 8).
+/// Everything else of Modo's rig library (GAPS 2, 3, 8).
+fn leftovers(items: &BTreeMap<u32, RawItem>, b: &mut Built) {
     for i in items.values() {
         if i.kind == "morphDeform" {
-            leave("morph influences (animated morph amounts)".into());
+            b.leave("morph influences (animated morph amounts)");
         } else if i.kind == "cmMatrixBlend" {
-            leave("matrix blends".into());
+            b.leave("matrix blends");
         } else if i.kind.starts_with("cm") && !handled(&i.kind) {
-            leave(format!("{} rig items", i.kind));
+            b.leave(format!("{} rig items", i.kind));
         }
     }
+}
+
+/// The report's loop note, summary line and omissions; hands back the map.
+fn summarize(scene: &Scene, b: Built, report: &mut Report) -> Result<Pieces> {
     if crate::rig_eval::would_loop(scene).is_some() {
         report.notes.push(
             "Some imported rig pieces form a loop; they evaluate as off until it is broken".into(),
         );
     }
-    if !stats.is_empty() {
+    if !b.stats.is_empty() {
         report.notes.push(format!(
             "Rig imported: {}",
-            stats
+            b.stats
                 .iter()
                 .map(|(k, v)| format!("{v} {k}"))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
     }
-    for (what, n) in left {
+    for (what, n) in b.left {
         report.omissions.insert(format!("{what} not imported"), n);
     }
-    Ok(map)
+    Ok(b.map)
 }
 
 /// What needs the imported setup pose: each joint keeps its setup values

@@ -93,8 +93,6 @@
 179 crates/operandi-core/src/lxo/lxe.rs geometry
 192 crates/operandi-core/src/lxo/phase1.rs geometry
 205 crates/operandi-core/src/lxo/q001.rs validate
-446 crates/operandi-core/src/lxo/rig_import.rs pieces
-165 crates/operandi-core/src/lxo/rig_import.rs plan
 172 crates/operandi-core/src/materials/shader_eval/eval.rs eval_inner
 284 crates/operandi-core/src/materials/shader_eval/fold.rs fold
 203 crates/operandi-core/src/materials/shader_eval/fold.rs texture_value
