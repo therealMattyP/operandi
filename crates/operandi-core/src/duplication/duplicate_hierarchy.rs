@@ -101,6 +101,7 @@ impl Editor {
                 if let Some(env) = copy.environment.as_mut() {
                     scene.renumber_environment(env)?;
                 }
+                scene.copy_hauls(*id, new_id[id]);
                 copies.push(copy);
             }
             made_roots.push(new_id[&root]);

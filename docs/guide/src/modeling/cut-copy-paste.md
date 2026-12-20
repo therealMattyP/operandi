@@ -13,8 +13,14 @@
 
 With nothing selected, **Cut** and **Copy** take the whole mesh, just like
 other tools treat "nothing selected" as "everything". This works in
-**Vertex**, **Edge** and **Polygon** mode. To copy whole items in **Item**
-mode, use **Duplicate**.
+**Vertex**, **Edge** and **Polygon** mode.
+
+In **Item** mode, **Copy** takes the selected items, each with its child
+items, the materials it uses and its animation. **Paste** adds them in the
+same place in the world and selects them, in this scene or in another open
+scene: switch scenes, then paste. **Cut** doesn't work on items: copy them,
+then delete them. The **Paste Tool** places points, edges and polygons
+only.
 
 The same commands are the **Cut**, **Copy** and **Paste** buttons in the
 **Edit** section of the **Create** tool tab.

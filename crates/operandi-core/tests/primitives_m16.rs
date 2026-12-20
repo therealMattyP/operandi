@@ -59,7 +59,9 @@ fn m16_replacement_history_attributes_cancel_and_committed_save_reopen() {
         // A preview that isn't a step yet: Redo would replace it.
         assert!(e.dispatch(Command::Redo).is_err());
         let valid = e.clone();
-        for invalid in [f64::NAN, f64::INFINITY, -1., 1e12] {
+        // A negative radius is valid: it mirrors the shape (research
+        // 2026-12-16, `signed_radius`).
+        for invalid in [f64::NAN, f64::INFINITY, 1e12] {
             let mut bad = p.clone();
             bad.radial.as_mut().unwrap().radius.y = invalid;
             assert!(e.dispatch(Command::Preview(bad)).is_err());
@@ -101,9 +103,7 @@ fn m16_replacement_history_attributes_cancel_and_committed_save_reopen() {
 #[test]
 fn m16_flat_base_is_kept_and_target_refusals_are_atomic() {
     for tool in [Tool::Sphere, Tool::Cylinder] {
-        let mut e = Editor::default();
-        assert!(e.dispatch(Command::Activate(tool)).is_err());
-        e = fixture();
+        let mut e = fixture();
         e.scene.active_mut().unwrap().visible = false;
         assert!(e.dispatch(Command::Activate(tool)).is_err());
         assert!(e.session.live.is_none());

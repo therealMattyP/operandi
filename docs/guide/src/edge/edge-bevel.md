@@ -23,7 +23,7 @@
 ## Handles
 
 - **Inset** (Edge Bevel): the arrow along the selection's average normal. Drag it to widen the bevel.
-- **Mitering Offset** (Edge Bevel): the second arrow, across the strip. Drag it to add an edge beside the bevel on each side.
+- **Mitering Offset** (Edge Bevel): the second arrow, across the strip. Drag it to add an edge around the bevel: along each side and across each end.
 - A left drag away from the handles changes **Inset** sideways and (Edge Bevel) **Mitering Offset** up or down, at about a quarter of the pointer's distance; a slanted drag changes both. **Control**+drag is ten times finer.
 - A right-drag anywhere in the view changes **Segments** by one every 20 pixels, sideways only: right for more, left for fewer. A middle drag changes **Depth** of the current bevel, 32 % per 100 pixels. With **Edge Shape** Round it does so at any **Segments**, even 1, where **Depth** stays greyed and takes effect once **Segments** goes up.
 
@@ -33,7 +33,7 @@
 |---|---|---|
 | **Mode** | **Inset** measures along the sides; **Width** measures across the corner, so the sides move further on sharp corners. | Inset |
 | **Inset** (or **Width**) | How far the bevel reaches from the edge. | 0 m |
-| **Mitering Offset** | Edge Bevel: adds an edge this far beyond the bevel on each side, to hold its shape when smoothed. 0 adds none. | 0 m |
+| **Mitering Offset** | Edge Bevel: adds an edge this far beyond the bevel, one ring around it (along both sides and across the end polygons), to hold its shape when smoothed. 0 adds none. | 0 m |
 | **Segments** | How many rows of polygons run across the bevel; 1 is a flat strip. Edge Bevel and Edge Chamfer count the same way. | 1 |
 | **Edge Shape** | **Round**, or **Square** and **Sharp** (two flat strips meeting at the original edge). Greyed while a **Profile** is picked. | Round |
 | **Profile** | Shapes the strip with one of the [profiles](../modeling/profiles.md) instead of **Edge Shape**. With **Segments** 1 the strip follows the profile's own points. | None |

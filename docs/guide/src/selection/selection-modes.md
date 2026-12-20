@@ -14,10 +14,15 @@ Most tools work on what is selected. The selection mode says what a click picks:
 | **Polygons** | **3** | a polygon |
 | **Materials** | **4** | every polygon with the same tag (material, part, smoothing group or selection set; pick which in the **Select** tab) |
 | **Items** | **5** | a whole item |
-| **Center** | | an item center |
-| **Pivot** | | an item pivot |
+| **Center** | **7** | an item center |
+| **Pivot** | **6** | an item pivot |
 
 The buttons are at the left of the **Mode bar**. **Alt+Shift+Space** (**Select Next Mode**) steps through **Vertices**, **Edges** and **Polygons**. **Shift+Space** (**Toggle Item Mode**) switches to **Items**, and from **Items** (or **Center** or **Pivot**) back to the last of **Vertices**, **Edges** or **Polygons** you used (**Polygons** if you haven't used any yet).
+
+**Vertices**, **Edges** and **Polygons** each remember their selection. The
+view highlights the current mode's selection. For example, select two vertices
+and switch to **Edges** to work on edges. Switch back to **Vertices** to see
+the two selected vertices again.
 
 ### Space for the selection modes
 
@@ -52,9 +57,9 @@ Locators** in the view's options (**O**) to see them.
 | Middle-drag | Draw a lasso that also selects what is hidden behind |
 | Right- or middle-drag with **Select > Lasso Style > Within Selection** on | Keep only the selected elements inside the lasso, in front and behind (see below) |
 | Right-click without dragging | Open a menu: with points, edges or polygons selected it starts with **Modeling Operations**, the operations for that mode (greyed where they don't apply to the selection, the reason in the tip), then the lasso options |
-| Double-click an edge | Select its whole loop (**Shift**: add the loop) |
-| Double-click a polygon | Select the whole piece it belongs to |
-| Double-click a point, edge or polygon in a UV view | Select its whole UV island (**Shift**: add the island) |
+| Double-click an edge | Select its whole loop (**Shift** expands every selected edge, including the one you click) |
+| Double-click a polygon | Select its whole piece. With polygons selected on several pieces, double-click one of those polygons to select all their pieces. |
+| Double-click a point, edge or polygon in a UV view | Select its whole UV island (**Shift** adds to the selection). With polygons selected on several islands, double-click one of those polygons to select all their islands. |
 | **Shift+Ctrl**-click a second polygon (**Shift+Cmd** on a Mac) | Select the rectangle of polygons between the two |
 | Click empty space | Clear the selection |
 
@@ -76,7 +81,8 @@ Turn on **Select > Lasso Style > Within Selection** (or **Within Selection** in 
 
 ## Tips
 
-- With nothing selected, most tools work on the whole mesh.
+- With nothing selected, most tools work on the whole mesh. **Delete** with nothing selected in **Vertices**, **Edges** or **Polygons** mode deletes the whole active mesh, including hidden parts; **Undo** brings it back.
+- Hidden points, edges and polygons don't light up under the pointer or get picked, so you can reach what's shown in the same place.
 - **Alt+1**, **Alt+2** and **Alt+3** turn the current selection into points,
   edges or polygons and switch to that mode.
 

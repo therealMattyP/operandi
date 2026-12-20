@@ -113,18 +113,7 @@ struct GroupShape {
 
 /// Newell's vector of a polygon: along its normal, twice its area long.
 fn newell(mesh: &crate::Mesh, vertices: &[u32]) -> glam::DVec3 {
-    let k = vertices.len();
-    (0..k)
-        .map(|c| {
-            let a = mesh.vertices[vertices[c] as usize];
-            let b = mesh.vertices[vertices[(c + 1) % k] as usize];
-            glam::DVec3::new(
-                (a.y - b.y) * (a.z + b.z),
-                (a.z - b.z) * (a.x + b.x),
-                (a.x - b.x) * (a.y + b.y),
-            )
-        })
-        .sum()
+    crate::geometry::polygon_maths::newell_indexed(&mesh.vertices, vertices)
 }
 
 fn group_shape(mesh: &crate::Mesh, groups: &[u32]) -> GroupShape {

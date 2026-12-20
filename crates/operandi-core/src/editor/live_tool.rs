@@ -101,8 +101,7 @@ impl Editor {
     /// Record the live transform tool's change since its last step as one
     /// undo step, then keep the tool live from the result with zero offset.
     /// The center follows a move so the handle stays on the moved
-    /// selection. Provisional (Jason, 2026-11-03; HND-Q03): the tool's
-    /// fields restart from zero after each drag.
+    /// selection. The 3D tool fields can still refine the saved step.
     pub(crate) fn commit_transform_step(&mut self) -> Result<()> {
         // Relax reuses the UV Box handles, but keeps one undo step per
         // Relax session (UVS-1 §3).
@@ -114,7 +113,7 @@ impl Editor {
         {
             return Ok(());
         }
-        self.finish_transform_step(false)?;
+        self.finish_transform_step(false, false)?;
         // A drag that returned to its start may have no step to record,
         // but its modifier override still ends with the drag (UVT-312).
         if let Some(live) = self.session.live.as_mut()
@@ -125,7 +124,11 @@ impl Editor {
         Ok(())
     }
 
-    pub(crate) fn finish_transform_step(&mut self, keep_zero_weight_step: bool) -> Result<()> {
+    pub(crate) fn finish_transform_step(
+        &mut self,
+        keep_zero_weight_step: bool,
+        editable_in_fields: bool,
+    ) -> Result<()> {
         let live = self
             .session
             .live
@@ -139,7 +142,7 @@ impl Editor {
             return Ok(());
         }
         self.scene.validate()?;
-        self.session.last_transform_step = Some(Arc::new(crate::transform_repeat::TransformStep {
+        let mut step = crate::transform_repeat::TransformStep {
             tool: live.tool,
             base: live.base.clone(),
             params: live.params.clone(),
@@ -149,8 +152,9 @@ impl Editor {
             identity_base: live.identity_base.clone(),
             applied: live.applied,
             point_copy_drag: live.point_copy_drag,
+            editable_in_fields,
             after: self.scene.clone(),
-        }));
+        };
         let mut next = live.clone();
         if matches!(live.tool, Tool::Move | Tool::Transform)
             && let Some(frame) = next.action_frame.as_mut()
@@ -158,9 +162,8 @@ impl Editor {
             frame.center += frame.basis * live.params.delta;
         }
         // Item mode: the frame is the Action Center's own answer for the
-        // items where they now are (section 4), so Origin stays the
-        // origin and a placed centre stays where it was put; an item's
-        // own pivot has moved with it.
+        // items where they now are (section 4); an item's own pivot has
+        // moved with it.
         if self.scene.selection.mode.is_item_selection()
             && live.tool.transforms_items()
             && live.action_frame.is_some()
@@ -172,6 +175,7 @@ impl Editor {
         {
             next.action_frame = Some(frame);
         }
+        self.carry_item_centre(live, &mut next);
         next.params.delta = if live.tool == Tool::Scale {
             DVec3::ONE
         } else {
@@ -198,6 +202,8 @@ impl Editor {
         // TK-30: the drag's edit keys when it ends, not only on Drop.
         let base = std::mem::take(&mut next.base);
         self.auto_key_from(&base);
+        step.after = self.scene.clone();
+        self.session.last_transform_step = Some(Arc::new(step));
         next.base = self.scene.clone();
         next.applied = false;
         next.point_copy_drag = false;
@@ -208,6 +214,35 @@ impl Editor {
         next.identity_preview = None;
         self.session.live = Some(next);
         Ok(())
+    }
+
+    /// #697: the Action Center is placed when the tool starts. In Item
+    /// mode a Move or Transform drag about one shared centre (Origin,
+    /// Element, Screen or a placed centre) carries that centre along with
+    /// the items, as component modes do (ACR-Q23), so the next drag starts
+    /// where this one ended instead of jumping back. It becomes the placed
+    /// centre, so the handle and the items' edits agree. Centres of each
+    /// item's own (Pivot, Local, Selection, Parent) already follow it.
+    fn carry_item_centre(&self, live: &Live, next: &mut Live) {
+        let shared = live.placed_centre.is_some()
+            || matches!(
+                self.action_context.center,
+                crate::CenterMode::Origin
+                    | crate::CenterMode::Element(_)
+                    | crate::CenterMode::Screen(_)
+            );
+        if !self.scene.selection.mode.is_item_selection()
+            || !matches!(live.tool, Tool::Move | Tool::Transform)
+            || !shared
+        {
+            return;
+        }
+        let (Some(start), Some(frame)) = (live.action_frame, next.action_frame.as_mut()) else {
+            return;
+        };
+        let carried = start.center + start.basis * live.params.delta;
+        frame.center = carried;
+        next.placed_centre = Some(carried);
     }
 
     /// After Undo/Redo with a transform tool live: start it again on the
@@ -293,6 +328,8 @@ impl Editor {
             }
             return Err(error);
         }
+        // AAX-18: another axis rule resets Automatic's Action Axis.
+        self.follow_action_axis();
         Ok(())
     }
 
@@ -496,9 +533,9 @@ impl Editor {
         if self.session.live.as_ref().is_some_and(|l| {
             l.params
                 .radial
-                .is_some_and(|p| p.radius.min_element() == 0.)
+                .is_some_and(|p| p.radius.abs().min_element() == 0.)
         }) {
-            return Err("Flat Sphere/Cylinder draft has no committed topology; enter positive Radius values or Cancel before Save".into());
+            return Err("Flat Sphere/Cylinder draft has no committed topology; enter Radius values other than 0 or Cancel before Save".into());
         }
         let mut staged = self.clone();
         staged.dispatch(Command::Drop)?;

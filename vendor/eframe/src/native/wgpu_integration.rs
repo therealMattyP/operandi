@@ -390,6 +390,10 @@ impl WinitApp for WgpuWinitApp<'_> {
         window_id: WindowId,
     ) -> Result<EventResult> {
         self.initialized_all_windows(event_loop);
+        // OPERANDI PATCH (custom pointers, #1144): winit makes custom
+        // pointers only from the event loop; egui-winit makes the app's
+        // once, here.
+        egui_winit::operandi_cursor::prepare(event_loop);
 
         if let Some(running) = &mut self.running {
             running.run_ui_and_paint(window_id)

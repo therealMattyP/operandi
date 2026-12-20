@@ -18,7 +18,7 @@ fn armed_oblique_p0() -> Editor {
     let mut scene: Scene = serde_json::from_slice(
         &std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../docs/i2/expectations/graphs/P0.json"),
+                .join("../../fixtures/i2/expectations/graphs/P0.json"),
         )
         .unwrap(),
     )

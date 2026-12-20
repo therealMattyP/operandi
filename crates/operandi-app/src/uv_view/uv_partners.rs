@@ -2,76 +2,11 @@
 //! colour and its other UV positions in the seam partner colour.
 use super::{UvGeometry, uv_positions_match};
 use glam::DVec2;
-use operandi_core::click_select::ClickHow;
-use operandi_core::uv_copy_selection::Corner;
-use operandi_core::{Component, Mode, Selection, SharedList};
-use std::collections::BTreeMap;
-use std::rc::Rc;
+use operandi_core::uv_copy_selection::{Corner, UvEdgePicks};
+use operandi_core::{Mode, Selection};
 
 type Edge = (u32, u32);
 type Segment = (DVec2, DVec2);
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct PickRevision(Rc<()>);
-
-impl PartialEq for PickRevision {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// Edge selection stores mesh edge IDs. Remember the picked faces so an
-/// edge's picked side survives a UV transform. Point copies live in Selection.
-#[derive(Debug, Default)]
-pub(super) struct PickSides {
-    map: String,
-    selection: Selection,
-    faces: BTreeMap<Edge, u32>,
-    revision: PickRevision,
-}
-
-impl PickSides {
-    fn matches(&self, map: &str, sel: &Selection) -> bool {
-        self.map == map
-            && self.selection.item == sel.item
-            && sel.mode == Mode::Edge
-            && SharedList::same(&self.selection.edges, &sel.edges)
-    }
-
-    pub(super) fn active(&self, map: &str, sel: &Selection) -> Option<&Self> {
-        (self.matches(map, sel) && !self.faces.is_empty()).then_some(self)
-    }
-
-    pub(super) fn revision(&self) -> PickRevision {
-        self.revision.clone()
-    }
-
-    pub(super) fn record(
-        &mut self,
-        map: String,
-        before: &Selection,
-        after: &Selection,
-        how: ClickHow,
-        hits: impl IntoIterator<Item = (Component, u32)>,
-    ) {
-        if how == ClickHow::Replace || !self.matches(&map, before) {
-            self.faces.clear();
-        }
-        for (hit, face) in hits {
-            if let Component::Edge(a, b) = hit {
-                let key = (a.min(b), a.max(b));
-                if how == ClickHow::Remove {
-                    self.faces.remove(&key);
-                } else {
-                    self.faces.insert(key, face);
-                }
-            }
-        }
-        self.map = map;
-        self.selection = after.clone();
-        self.revision = PickRevision::default();
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum UvMark {
@@ -142,7 +77,7 @@ pub(super) fn selection_marks(
     geometry: &UvGeometry,
     points: &[(u32, DVec2)],
     sel: &Selection,
-    picks: Option<&PickSides>,
+    picks: Option<&UvEdgePicks>,
     mut draw: impl FnMut(UvMark, bool),
 ) {
     match sel.mode {
@@ -168,8 +103,8 @@ pub(super) fn selection_marks(
             for &(a, b) in &sel.edges {
                 let edge = (a.min(b), a.max(b));
                 let picked = picks
-                    .and_then(|picks| picks.faces.get(&edge))
-                    .and_then(|&face| geometry.edge_position(edge, face));
+                    .and_then(|picks| picks.face(edge))
+                    .and_then(|face| geometry.edge_position(edge, face));
                 for &(a, b) in geometry.edge_copies(edge) {
                     let partner = picked.is_some_and(|(c, d)| {
                         !uv_positions_match(a, c) || !uv_positions_match(b, d)

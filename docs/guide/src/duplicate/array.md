@@ -14,6 +14,14 @@
 4. Press **Q**, or click **Drop Tool**, to keep the copies. **Cancel** takes
    them back.
 
+## Handles
+
+| Handle | Drag it to |
+|---|---|
+| **Crosses** (red, green, blue) at the first neighbours | Change the **Offset** on that axis only. |
+| Anywhere else | Change the spacing on the two axes across the view. |
+| Right-drag | Add or remove copies on those two axes. |
+
 ## Properties
 
 | Name | What it does | Default |

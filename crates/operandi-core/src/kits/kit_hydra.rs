@@ -166,6 +166,24 @@ impl HydraLibraryDecl {
         self.file_here().is_some_and(|f| folder.join(f).is_file())
     }
 
+    /// The install folder for a folder the user chose: `chosen` itself
+    /// when it holds the library, else the nearest folder above it that
+    /// does, up to as many levels as the library file sits deep (`bin`
+    /// for `bin/3Delight.dll`). A folder panel shows folders only, so
+    /// people often pick the folder the library sits in; that one works
+    /// too. `chosen` unchanged when nothing above it fits either.
+    pub fn install_folder(&self, chosen: &Path) -> PathBuf {
+        let depth = self
+            .file_here()
+            .map_or(0, |f| Path::new(f).components().count().saturating_sub(1));
+        chosen
+            .ancestors()
+            .take(depth + 1)
+            .find(|f| self.valid_folder(f))
+            .unwrap_or(chosen)
+            .to_path_buf()
+    }
+
     /// The first valid folder of the `search` list: one whose version
     /// matches `built_for` if any does, else the newest by name.
     pub fn find_folder(&self, home: Option<&Path>) -> Option<PathBuf> {
@@ -411,7 +429,7 @@ impl LibraryCheck {
     ) -> Self {
         let automatic = chosen.is_none();
         let folder = match chosen {
-            Some(f) => Some(f.to_path_buf()),
+            Some(f) => Some(decl.install_folder(f)),
             None => decl.find_folder(home_folder().as_deref()),
         };
         let name = &decl.name;
@@ -588,6 +606,40 @@ mod tests {
         );
         assert_eq!(version_after(b"core-7", b"core-", false), None);
         assert_eq!(version_after(b"nothing", b"core-", true), None);
+    }
+
+    /// A library declared for every system at `bin/<name>`, so the
+    /// test reads the same on each.
+    fn bin_library() -> HydraLibraryDecl {
+        let file = LIBRARY_OSES
+            .iter()
+            .map(|os| (os.to_string(), "bin/renderer.lib".to_string()))
+            .collect();
+        HydraLibraryDecl {
+            name: "Renderer".into(),
+            pref: "renderer_folder".into(),
+            file,
+            search: BTreeMap::new(),
+            version_marker: None,
+            built_for: None,
+        }
+    }
+
+    /// Picking the folder the library sits in (`bin`), which is what a
+    /// folder panel that hides files invites, finds the install above.
+    #[test]
+    fn the_library_folder_itself_leads_to_the_install_folder() {
+        let dir = std::env::temp_dir().join(format!("oc-hydra-install-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(bin.join("deeper")).unwrap();
+        std::fs::write(bin.join("renderer.lib"), b"lib").unwrap();
+        let decl = bin_library();
+        assert_eq!(decl.install_folder(&dir), dir);
+        assert_eq!(decl.install_folder(&bin), dir);
+        // Only as far up as the file sits deep: two levels is too far.
+        let deeper = bin.join("deeper");
+        assert_eq!(decl.install_folder(&deeper), deeper);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! relative morph maps (offsets) are read; points the map doesn't list
 //! don't move.
 use crate::meshop_deformer_common::{FOLDER, deform_points};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{Mesh, Result};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -44,9 +44,48 @@ impl TypedOp for MorphInfluenceOp {
     }
 }
 
+impl crate::mesh_stack::MeshStack {
+    /// Create a strength channel on a new row, before or after existing deformers.
+    pub(crate) fn insert_morph_influence(
+        &mut self,
+        map_name: &str,
+        strength: f64,
+        label: String,
+        before: bool,
+    ) -> Result<u64> {
+        let mut values = serde_json::Map::new();
+        values.insert("mapName".into(), map_name.into());
+        values.insert("strength".into(), strength.into());
+        let kind = crate::mesh_stack::OpKind::new(MORPH_INFLUENCE_ID)?.with_values(&values)?;
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or("Mesh Stack ID limit reached")?;
+        let row = if before { 0 } else { self.ops.len() };
+        self.ops.insert(
+            row,
+            crate::mesh_stack::MeshOp {
+                name: Some(label),
+                id,
+                enabled: true,
+                kind,
+                selection: vec![],
+                falloffs: vec![],
+                stash: None,
+                unplugged: false,
+            },
+        );
+        Ok(id)
+    }
+}
+
+impl crate::mesh_stack::OpKind {
+    pub(crate) fn is_morph_influence(&self) -> bool {
+        self.type_id() == MORPH_INFLUENCE_ID
+    }
+}
+
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<MorphInfluenceOp>::new(
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(
+        Typed::<MorphInfluenceOp>::new(
             MORPH_INFLUENCE_ID,
             "Morph Influence",
             FOLDER,
@@ -55,7 +94,6 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 Field::new("mapName", "Map Name", FieldKind::Text),
                 crate::meshop_deformer_common::strength(),
             ],
-        ))],
-        SelElement::Point,
-    )
+        ),
+    )])
 }

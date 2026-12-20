@@ -14,9 +14,6 @@ use crate::boolean::{BooleanOp, Gathered, Input, boolean_gathered};
 use crate::{Mesh, Result};
 use glam::{DMat4, DQuat, DVec3};
 
-/// Most pieces a cut may make (an allocation guard).
-pub const MAX_PIECES: usize = 512;
-
 /// Dicer's options (EDIT.md starting values; Randomness not built).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DicerOptions {
@@ -133,7 +130,7 @@ fn join(pieces: Vec<Mesh>) -> Result<Mesh> {
 }
 
 /// Dicer: random planes through the mesh, each splitting every piece it
-/// crosses (at most [`MAX_PIECES`] pieces).
+/// crosses (stops at the mesh size limit, counting every piece).
 pub fn dicer(mesh: &Mesh, o: &DicerOptions) -> Result<Mesh> {
     if o.planes == 0 || o.planes > 16 {
         return Err("Dicer: Max. Cutting Planes must be 1 to 16".into());
@@ -167,10 +164,9 @@ pub fn dicer(mesh: &Mesh, o: &DicerOptions) -> Result<Mesh> {
             )?;
             next.extend(below);
             next.extend(above);
-            if next.len() > MAX_PIECES {
-                return Err(format!(
-                    "Dicer: more than {MAX_PIECES} pieces; use fewer planes"
-                ));
+            let faces: usize = next.iter().map(|m| m.faces.len()).sum();
+            if faces > crate::MAX_MESH_ELEMENTS {
+                return Err("Dicer: the pieces would make the mesh too large".into());
             }
         }
         if !next.is_empty() {

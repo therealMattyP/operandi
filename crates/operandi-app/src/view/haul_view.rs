@@ -10,10 +10,17 @@
 //! taken before this; a button the tool's row doesn't list falls through to
 //! the tool's own drag (DL-09). The whole press-to-release is one undo
 //! tweak of the session (the press holds the pointer).
-use crate::form::{Kind, Unit};
-use crate::tool_form::{Bind, ToolFields};
+//!
+//! FreeHaul stage 2 (UIC-76, UIC-326): what each button and direction
+//! drives is the factory row with the user's own choices on top
+//! (`haul::overrides`, set on the fields' haul icons). One direction may
+//! drive several values; each frame writes them all and publishes once.
+//! A button the user gave a value beats the tool's built-in drag for it
+//! (`begin_user_haul`), never its handles or navigation, and a click
+//! without a drag still does the old click's job.
+use crate::form::Unit;
 use crate::*;
-use operandi_core::haul::{self, Button, Rate, Tracker, feel};
+use operandi_core::haul::{self, Axis, Button, Rate, Slot, Tracker, feel};
 
 /// DT-22 (measured): Ctrl slows a right drag to a tenth, the same
 /// factor as Ctrl on a left drag off the handles (DT-09, the viewport's
@@ -32,6 +39,12 @@ pub(crate) enum HaulClick {
     /// Edge Bevel and Edge Chamfer: a middle click repeats the step
     /// (MR-01); a middle drag changes Depth on this step (DT-05).
     Repeat,
+    /// A transform tool whose left or right button the user gave a value
+    /// (UIC-318, 320 amendments): the click still places the Action Center.
+    PlaceCenter(Tool),
+    /// A transform tool whose middle button the user gave a value: the
+    /// click still repeats the last drag's amounts (HM-04).
+    RepeatTransform,
 }
 
 /// The value a haul has locked onto.
@@ -43,6 +56,38 @@ pub(crate) struct Locked {
     rate: Rate,
     /// The last value the tool took (the field may clamp).
     shown: f64,
+    /// A percentage: Ctrl and Shift snap it instead of slowing it (PF-12).
+    percent: bool,
+}
+
+impl Locked {
+    /// The value after `distance` pixels of pointer travel, `speed` of
+    /// which count; a percentage with a snap `step` lands on it (PF-12)
+    /// and takes the whole travel, as Ctrl snaps it instead of slowing it.
+    fn target(&self, distance: f32, speed: f32, step: Option<f64>) -> f64 {
+        if self.percent
+            && let Some(step) = step
+        {
+            let value = self.start + haul::change(distance, self.rate);
+            return crate::controls::percent_snap::snap(value, step);
+        }
+        self.start + haul::change(distance * speed, self.rate)
+    }
+}
+
+/// One pointer move of a haul: the distance along the locked axis, the
+/// share of it that counts (Ctrl's slow-down) and the percent snap step.
+#[derive(Clone, Copy)]
+struct Travel {
+    distance: f32,
+    speed: f32,
+    percent_step: Option<f64>,
+}
+
+impl Travel {
+    fn value(self, locked: &Locked) -> f64 {
+        locked.target(self.distance, self.speed, self.percent_step)
+    }
 }
 
 /// Whose values a haul drives: the live editor tool, or a create tool
@@ -59,13 +104,30 @@ pub(crate) enum Owner {
         row: &'static haul::Row,
         gesture: u64,
     },
+    /// A tool whose Tool Properties have their own panel and no editor
+    /// [`Tool`] (Bridge, Spike, the brushes ...), or a section shown
+    /// under any tool's rows (the falloff, Constrain to Background).
+    /// Jason 2026-12-14: any number on a tool can take a haul.
+    Panel(Panel),
 }
 impl Owner {
-    fn row(self) -> Option<&'static haul::Row> {
+    /// The factory row, if the table has one.
+    pub(crate) fn row(self) -> Option<&'static haul::Row> {
         match self {
             Owner::Tool(t) => haul::row(t),
             Owner::Session(s) => haul::session_row(s),
             Owner::Op { row, .. } => Some(row),
+            Owner::Panel(_) => None,
+        }
+    }
+    /// The owner's stable id for the user's hauls (`haul::overrides`):
+    /// `Tool:Bevel`, `Session:Cone`, `Op:prim.cylinder.item`.
+    pub(crate) fn id(self) -> String {
+        match self {
+            Owner::Tool(t) => format!("Tool:{t:?}"),
+            Owner::Session(s) => format!("Session:{s:?}"),
+            Owner::Op { row, .. } => format!("Op:{}", row.tool),
+            Owner::Panel(p) => format!("Panel:{p:?}"),
         }
     }
 }
@@ -77,7 +139,9 @@ pub(crate) struct HaulDrag {
     pub(crate) button: Button,
     pub(crate) tracker: Tracker,
     pub(crate) click: HaulClick,
-    locked: Option<Locked>,
+    /// The values the drag drives, once its direction is clear; empty when
+    /// it drives none (each refused or greyed).
+    locked: Option<Vec<Locked>>,
     /// Metres per screen pixel at the press, for distance values: the same
     /// view scale as the drag anywhere (`update_off_handle`).
     metres_per_pixel: f64,
@@ -87,14 +151,17 @@ pub(crate) struct HaulDrag {
     /// How much of the pointer's travel counts: Ctrl (held at the press)
     /// makes a right drag ten times finer (DT-22).
     speed: f32,
+    /// The step percentages snap to: Ctrl (1 %) or Shift (10 %) held at the
+    /// press (PF-12, `percent_snap.rs`).
+    percent_step: Option<f64>,
 }
 
 /// A field's number, unit and greying, as the haul needs them.
-struct FieldInfo {
-    value: f64,
-    unit: Unit,
-    label: String,
-    greyed: Option<String>,
+pub(crate) struct FieldInfo {
+    pub(crate) value: f64,
+    pub(crate) unit: Unit,
+    pub(crate) label: String,
+    pub(crate) greyed: Option<String>,
 }
 
 /// Mac stand-ins for the buttons a trackpad lacks (DL-Q04, provisional):
@@ -123,18 +190,38 @@ pub(crate) fn button_of(button: PointerButton) -> Option<Button> {
     }
 }
 
-/// Which panel serves the owner's fields.
-#[derive(Clone, Copy)]
-enum Panel {
+/// Which panel serves the owner's fields (`ToolFields::HAUL_PANEL`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Panel {
     Live,
     Primitive,
     Surface,
     Cone,
     Ellipsoid,
     Shape,
+    Bridge,
+    Spike,
+    Reduction,
+    EdgeInsert,
+    Draw,
+    Pen,
+    SolidSketch,
+    Sculpt,
+    Utility,
+    /// Sections under any tool's rows.
+    Falloff,
+    Background,
 }
-fn panel(owner: Owner) -> Panel {
+impl Panel {
+    /// A section under the tool's own rows rather than a tool's panel.
+    pub(crate) fn is_section(self) -> bool {
+        matches!(self, Panel::Falloff | Panel::Background)
+    }
+}
+
+pub(crate) fn panel(owner: Owner) -> Panel {
     let tool = match owner {
+        Owner::Panel(p) => return p,
         Owner::Tool(tool) => tool,
         Owner::Session(haul::Session::Cone) => return Panel::Cone,
         Owner::Session(haul::Session::Ellipsoid) => return Panel::Ellipsoid,
@@ -151,75 +238,47 @@ fn panel(owner: Owner) -> Panel {
     }
 }
 
-fn field_info<T: ToolFields>(app: &Operandi, key: &str) -> Option<FieldInfo> {
-    let p = T::params(app)?;
-    let form = T::form(app, &p);
-    let field = form.fields().into_iter().find(|f| f.row.key == key)?;
-    let (Bind::Number { get, .. }, Kind::Number { unit, .. }) = (&field.bind, &field.row.kind)
-    else {
-        return None;
-    };
-    Some(FieldInfo {
-        value: get(&p),
-        unit: *unit,
-        label: field.row.label.clone(),
-        greyed: field.disabled_tip.clone(),
-    })
-}
-
-/// Write `value` through field `key`'s own setter and publish it. Returns
-/// the value the tool then shows.
-fn field_set<T: ToolFields>(app: &mut Operandi, key: &str, value: f64) -> Result<f64> {
-    let p = T::params(app).ok_or("The tool isn't active")?;
-    let form = T::form(app, &p);
-    let field = form
-        .fields()
-        .into_iter()
-        .find(|f| f.row.key == key)
-        .ok_or_else(|| format!("{key} isn't on this tool's panel"))?;
-    let Bind::Number { get, set } = &field.bind else {
-        return Err(format!("{key} isn't a number"));
-    };
-    let mut q = p.clone();
-    set(&mut q, value)?;
-    T::publish(app, q)?;
-    T::published(app);
-    let p = T::params(app).ok_or("The tool isn't active")?;
-    Ok(get(&p))
-}
-
 impl Operandi {
     fn haul_field(&self, owner: Owner, key: &str) -> Option<FieldInfo> {
         if let Owner::Op { op, .. } = owner {
             return self.op_haul_field(op, key);
         }
-        match panel(owner) {
-            Panel::Live => field_info::<crate::live_fields::LiveFields>(self, key),
-            Panel::Primitive => field_info::<crate::primitive_panel::PrimitiveFields>(self, key),
-            Panel::Surface => field_info::<crate::smooth_shift_panel::SurfaceFields>(self, key),
-            Panel::Cone => field_info::<crate::cone_panel::ConeFields>(self, key),
-            Panel::Ellipsoid => field_info::<crate::ellipsoid_panel::EllipsoidFields>(self, key),
-            Panel::Shape => field_info::<crate::shape_panel::ShapeFields>(self, key),
-        }
+        self.panel_haul_field(panel(owner), key)
     }
     fn haul_set(&mut self, owner: Owner, key: &str, value: f64) -> Result<f64> {
         if let Owner::Op { op, gesture, .. } = owner {
             return self.op_haul_set(op, gesture, key, value);
         }
-        match panel(owner) {
-            Panel::Cone => field_set::<crate::cone_panel::ConeFields>(self, key, value),
-            Panel::Ellipsoid => {
-                field_set::<crate::ellipsoid_panel::EllipsoidFields>(self, key, value)
-            }
-            Panel::Shape => field_set::<crate::shape_panel::ShapeFields>(self, key, value),
-            Panel::Live => field_set::<crate::live_fields::LiveFields>(self, key, value),
-            Panel::Primitive => {
-                field_set::<crate::primitive_panel::PrimitiveFields>(self, key, value)
-            }
-            Panel::Surface => {
-                field_set::<crate::smooth_shift_panel::SurfaceFields>(self, key, value)
-            }
+        self.panel_haul_set(panel(owner), key, value)
+    }
+
+    /// Several values at once, one publish (`fields_set`); a Mesh Stack op
+    /// takes them one by one inside the drag's one undo step.
+    fn haul_set_many(&mut self, owner: Owner, values: &[(String, f64)]) -> Result<Vec<f64>> {
+        if let Owner::Op { op, gesture, .. } = owner {
+            return Ok(values
+                .iter()
+                .map(|(key, v)| self.op_haul_set(op, gesture, key, *v).unwrap_or(*v))
+                .collect());
         }
+        self.panel_haul_set_many(panel(owner), values)
+    }
+
+    /// What `slot` drives for `owner`: the factory row with the user's
+    /// own choices on top (UIC-326).
+    pub(crate) fn haul_targets(&self, owner: Owner, slot: Slot) -> Vec<String> {
+        self.haul_overrides.targets(&owner.id(), owner.row(), slot)
+    }
+
+    /// Field `key`'s label on `owner`'s panel, else the key itself.
+    pub(crate) fn haul_label(&self, owner: Owner, key: &str) -> String {
+        self.haul_field(owner, key)
+            .map_or_else(|| key.to_owned(), |f| f.label)
+    }
+
+    /// Whether a drag with `button` drives anything for `owner`.
+    fn haul_claims(&self, owner: Owner, button: Button) -> bool {
+        self.haul_overrides.claims(&owner.id(), owner.row(), button)
     }
 
     #[cfg(test)]
@@ -237,12 +296,40 @@ impl Operandi {
     /// The live tool, when the layer claims `button` for it.
     pub(crate) fn haul_tool(&self, button: Button) -> Option<Tool> {
         let tool = self.editor.session.live.as_ref()?.tool;
-        haul::claims(tool, button).then_some(tool)
+        self.haul_claims(Owner::Tool(tool), button).then_some(tool)
     }
 
     /// The create session whose row claims `button`, when no editor tool
     /// is live (GitHub #13).
     fn haul_session(&self, button: Button) -> Option<haul::Session> {
+        self.haul_session_any()
+            .filter(|s| self.haul_claims(Owner::Session(*s), button))
+    }
+
+    /// The tool whose Tool Properties a haul icon belongs to (UIC-326):
+    /// the live tool, else the armed create session, whatever its hauls.
+    pub(crate) fn haul_panel_owner(&self) -> Option<Owner> {
+        use crate::window_layout::panels::ToolPanel as T;
+        let own = |p| Some(Owner::Panel(p));
+        match self.tool_panel_kind() {
+            T::Bridge => own(Panel::Bridge),
+            T::Spike => own(Panel::Spike),
+            T::Reduction => own(Panel::Reduction),
+            T::EdgeInsert => own(Panel::EdgeInsert),
+            T::Draw => own(Panel::Draw),
+            T::Pen => own(Panel::Pen),
+            T::SolidSketch => own(Panel::SolidSketch),
+            T::Sculpt => own(Panel::Sculpt),
+            T::Utility => own(Panel::Utility),
+            _ => match self.editor.session.live.as_ref() {
+                Some(live) => Some(Owner::Tool(live.tool)),
+                None => self.haul_session_any().map(Owner::Session),
+            },
+        }
+    }
+
+    /// The armed create session, when no editor tool is live.
+    fn haul_session_any(&self) -> Option<haul::Session> {
         use haul::Session;
         if self.editor.session.live.is_some() {
             return None;
@@ -260,9 +347,7 @@ impl Operandi {
                 ShapeKind::Text | ShapeKind::Teapot => return None,
             }
         };
-        haul::session_row(session)
-            .is_some_and(|r| r.claims(button))
-            .then_some(session)
+        Some(session)
     }
 
     /// The selected primitive op, when its row claims `button` (GitHub
@@ -273,11 +358,12 @@ impl Operandi {
         let stack = item.mesh_stack.as_ref()?;
         let kind = &stack.ops.iter().find(|o| o.id == op.op)?.kind;
         let row = haul::meshop_row(kind.type_id())?;
-        row.claims(button).then(|| Owner::Op {
+        let owner = Owner::Op {
             op,
             row,
             gesture: crate::colour_field::next_gesture(),
-        })
+        };
+        self.haul_claims(owner, button).then_some(owner)
     }
 
     /// Whose values a drag with `button` drives, if the layer claims it.
@@ -286,6 +372,75 @@ impl Operandi {
             .map(Owner::Tool)
             .or_else(|| self.haul_session(button).map(Owner::Session))
             .or_else(|| self.haul_op(button))
+            .or_else(|| self.haul_panel(button))
+    }
+
+    /// A tool panel or section the user's hauls claim `button` for (Jason
+    /// 2026-12-14: any number on a tool): the tool's own panel when no
+    /// editor tool or create session owns Tool Properties, then the
+    /// falloff and Constrain to Background sections. These have no
+    /// factory hauls, so only the user's choices claim.
+    fn haul_panel(&self, button: Button) -> Option<Owner> {
+        let own = match self.haul_panel_owner() {
+            Some(Owner::Panel(p)) => Some(p),
+            _ => None,
+        };
+        let sections = [
+            self.editor
+                .spatial_falloff
+                .is_some()
+                .then_some(Panel::Falloff),
+            self.editor
+                .background_constraint
+                .is_some()
+                .then_some(Panel::Background),
+        ];
+        std::iter::once(own)
+            .chain(sections)
+            .flatten()
+            .map(Owner::Panel)
+            .find(|o| self.haul_claims(*o, button))
+    }
+
+    /// The owner, when the user (not the factory table) gave `button` a
+    /// value: then the drag beats the tool's built-in drag for that button
+    /// (UIC-76, 318, 320, 326).
+    pub(crate) fn haul_user_owner(&self, button: Button) -> Option<Owner> {
+        self.haul_owner(button)
+            .filter(|o| self.haul_overrides.user_claims(&o.id(), button))
+    }
+
+    /// A press with `button` that the user's own hauls take ahead of the
+    /// tool's built-in drag; a click still does the old job
+    /// (`user_haul_click`). `None` leaves the press to the usual order.
+    pub(crate) fn begin_user_haul(
+        &mut self,
+        button: Button,
+        pos: Pos2,
+        r: Rect,
+        mods: Modifiers,
+    ) -> Option<input::GestureKind> {
+        self.haul_user_owner(button)?;
+        let click = self.user_haul_click(button, mods);
+        self.begin_haul(button, pos, r, click)
+    }
+
+    /// What a still click does when the user's hauls took the press: the
+    /// job the press had before (UIC-76).
+    fn user_haul_click(&self, button: Button, mods: Modifiers) -> HaulClick {
+        let tool = self.editor.session.live.as_ref().map(|l| l.tool);
+        let transform = tool.filter(|t| t.transforms_items());
+        match (button, transform) {
+            // UIC-318, 320: the click places the Action Center.
+            (Button::Left | Button::Right, Some(t)) => HaulClick::PlaceCenter(t),
+            // HM-04: the click repeats the last drag's amounts.
+            (Button::Middle, Some(_)) if mods.is_none() => HaulClick::RepeatTransform,
+            // MR-01: the click keeps the step and repeats it.
+            (Button::Middle, _) if self.creation_repeat_applies(PointerButton::Middle, mods) => {
+                HaulClick::Repeat
+            }
+            _ => self.haul_click(button, mods),
+        }
     }
 
     /// Op value `key` as a haul reads it: a whole number, labelled from
@@ -355,10 +510,25 @@ impl Operandi {
         click: HaulClick,
     ) -> Option<input::GestureKind> {
         let owner = self.haul_owner(button)?;
-        let pair = owner.row()?.pair(button);
+        let first = |axis| {
+            self.haul_targets(owner, Slot { button, axis })
+                .into_iter()
+                .next()
+        };
+        let pair = haul::Pair {
+            sideways: first(Axis::Sideways),
+            up: first(Axis::Up),
+        };
         // DT-22 (measured): Ctrl slows a right drag to a tenth, as it does
         // the left drag off the handles (DT-09); a middle drag ignores it.
-        let speed = if button == Button::Right && self.handle_constrain {
+        let fine = match button {
+            Button::Right => true,
+            // DT-09's Ctrl on a left drag off the handles, when the user's
+            // left haul took that drag (UIC-318 amendment).
+            Button::Left => self.haul_overrides.user_claims(&owner.id(), button),
+            Button::Middle => false,
+        };
+        let speed = if fine && self.handle_constrain {
             CTRL_RIGHT_HAUL_SPEED
         } else {
             1.
@@ -366,12 +536,16 @@ impl Operandi {
         Some(input::GestureKind::Haul(Box::new(HaulDrag {
             owner,
             button,
-            tracker: Tracker::new([pos.x, pos.y], pair),
+            tracker: Tracker::new([pos.x, pos.y], &pair),
             click,
             locked: None,
             metres_per_pixel: self.camera.distance / (r.height() as f64 * 0.9),
             started: false,
             speed,
+            percent_step: crate::controls::percent_snap::step(
+                self.handle_constrain,
+                self.handle_coarse,
+            ),
         })))
     }
 
@@ -438,42 +612,31 @@ impl Operandi {
                 || p.edge_bevel.shape == operandi_core::EdgeBevelShape::Round)
     }
 
-    /// The pointer moved to `pos` during a haul.
-    pub(crate) fn haul_move(&mut self, drag: &mut HaulDrag, pos: Pos2) {
-        let Some((axis, distance)) = drag.tracker.update([pos.x, pos.y]) else {
-            return;
-        };
-        drag.started = true;
-        if drag.locked.is_none() {
-            let Some(key) = drag
-                .owner
-                .row()
-                .and_then(|r| r.pair(drag.button).get(axis))
-                .map(str::to_owned)
-            else {
-                return;
+    /// The values a drag with `drag.button` along `axis` drives, each with
+    /// its start; values that are missing or greyed are left out, and when
+    /// none is left the status line says why.
+    fn haul_lock(&mut self, drag: &HaulDrag, axis: Axis) -> Vec<Locked> {
+        let owner = drag.owner;
+        let keys = self.haul_targets(
+            owner,
+            Slot {
+                button: drag.button,
+                axis,
+            },
+        );
+        let mut locked = Vec::new();
+        let mut refusal = None;
+        for key in keys {
+            let Some(info) = self.haul_field(owner, &key) else {
+                refusal.get_or_insert(format!("Drag control {key} isn't on this tool's panel"));
+                continue;
             };
-            let Some(info) = self.haul_field(drag.owner, &key) else {
-                self.status = format!("Drag control {key} isn't on this tool's panel");
-                return;
-            };
-            if let Some(why) = info
-                .greyed
-                .filter(|_| !self.haul_past_greying(drag.owner, &key))
-            {
-                self.status = format!("{}: {why}", info.label);
-                // Lock onto nothing: the rest of this drag changes nothing.
-                drag.tracker.axis = Some(axis);
-                drag.locked = Some(Locked {
-                    key: String::new(),
-                    label: info.label,
-                    start: info.value,
-                    rate: Rate::Whole,
-                    shown: info.value,
-                });
-                return;
+            if let Some(why) = info.greyed.filter(|_| !self.haul_past_greying(owner, &key)) {
+                refusal.get_or_insert(format!("{}: {why}", info.label));
+                continue;
             }
-            drag.locked = Some(Locked {
+            locked.push(Locked {
+                percent: info.unit == Unit::Percent || key == "loop_slice_position",
                 rate: self.haul_rate(&key, info.unit, drag.metres_per_pixel),
                 key,
                 label: info.label,
@@ -481,17 +644,50 @@ impl Operandi {
                 shown: info.value,
             });
         }
+        if locked.is_empty()
+            && let Some(why) = refusal
+        {
+            self.status = why;
+        }
+        locked
+    }
+
+    /// The pointer moved to `pos` during a haul.
+    pub(crate) fn haul_move(&mut self, drag: &mut HaulDrag, pos: Pos2) {
+        // DF-01: up/down hauls get the user's boost.
+        let feel = self.drag_feel();
+        let Some((axis, distance)) = drag.tracker.update([pos.x, pos.y], &feel) else {
+            return;
+        };
+        drag.started = true;
+        if drag.locked.is_none() {
+            // Lock once: the rest of the drag drives these (or nothing).
+            drag.locked = Some(self.haul_lock(drag, axis));
+        }
+        let owner = drag.owner;
+        let travel = Travel {
+            distance,
+            speed: drag.speed,
+            percent_step: drag.percent_step,
+        };
         let Some(locked) = drag.locked.as_mut() else {
             return;
         };
-        if locked.key.is_empty() {
-            return;
+        match locked.as_mut_slice() {
+            [] => {}
+            [one] => self.haul_one(owner, one, travel),
+            many => self.haul_many(owner, many, travel),
         }
-        let value = locked.start + haul::change(distance * drag.speed, locked.rate);
+    }
+
+    /// One value: written alone, so a value past the field's limit can
+    /// step back to the limit.
+    fn haul_one(&mut self, owner: Owner, locked: &mut Locked, travel: Travel) {
+        let value = travel.value(locked);
         if (value - locked.shown).abs() < 1e-12 {
             return;
         }
-        let (owner, key, label) = (drag.owner, locked.key.clone(), locked.label.clone());
+        let (key, label) = (locked.key.clone(), locked.label.clone());
         let mut result = self.haul_set(owner, &key, value);
         // A whole number dragged fast past its limit (say below Segments 0
         // in one mouse move) steps back toward the last value taken until
@@ -519,6 +715,37 @@ impl Operandi {
         }
     }
 
+    /// Several values (UIC-326): all written on one copy of the tool's
+    /// values and published once. A field that clamps or refuses keeps
+    /// its last value; a combined result the tool refuses drops the frame.
+    fn haul_many(&mut self, owner: Owner, locked: &mut [Locked], travel: Travel) {
+        let values: Vec<(String, f64)> = locked
+            .iter()
+            .map(|l| (l.key.clone(), travel.value(l)))
+            .collect();
+        if values
+            .iter()
+            .zip(locked.iter())
+            .all(|((_, v), l)| (v - l.shown).abs() < 1e-12)
+        {
+            return;
+        }
+        match self.haul_set_many(owner, &values) {
+            Ok(shown) => {
+                for (l, v) in locked.iter_mut().zip(shown) {
+                    l.shown = v;
+                }
+                self.clear_fields();
+                self.status = locked
+                    .iter()
+                    .map(|l| format!("{}: {}", l.label, haul_text(l.shown)))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
     /// The button came up at `pos`. A press that never moved does its
     /// click instead.
     pub(crate) fn haul_release(&mut self, drag: &HaulDrag, pos: Pos2, r: Rect) {
@@ -540,7 +767,30 @@ impl Operandi {
                 self.creation_repeat_click();
                 self.clear_fields();
             }
+            HaulClick::PlaceCenter(tool) => {
+                self.right_place_center(tool, drag.tracker.start_pos(), r);
+                self.clear_fields();
+            }
+            HaulClick::RepeatTransform => self.repeat_transform_click(),
         }
+    }
+}
+
+impl Operandi {
+    /// HM-04's middle click, when the user's middle haul took the press:
+    /// a typed amount still showing is kept as its own step, then the last
+    /// drag's amounts are applied again.
+    fn repeat_transform_click(&mut self) {
+        if self.editor.transform_change_pending() {
+            self.run(Command::CommitTransformStep);
+        }
+        match self.editor.repeat_transform_params() {
+            Ok(params) => {
+                self.run(Command::Preview(params));
+            }
+            Err(e) => self.status = e,
+        }
+        self.clear_fields();
     }
 }
 
@@ -559,5 +809,32 @@ trait StartPos {
 impl StartPos for Tracker {
     fn start_pos(&self) -> Pos2 {
         pos2(self.start[0], self.start[1])
+    }
+}
+
+#[cfg(test)]
+mod percent_snap_tests {
+    use super::*;
+
+    fn locked(percent: bool) -> Locked {
+        Locked {
+            key: "k".into(),
+            label: "K".into(),
+            start: 37.4,
+            rate: Rate::PerPixel(0.5),
+            shown: 37.4,
+            percent,
+        }
+    }
+
+    /// PF-12 (Jason 2026-12-14): Ctrl snaps a percentage to whole percents
+    /// and Shift to tens, at full speed; a distance keeps Ctrl's slow-down.
+    #[test]
+    fn percent_hauls_snap_and_distances_slow() {
+        let fine = Some(1.);
+        assert_eq!(locked(true).target(10., 0.1, fine), 42.);
+        assert_eq!(locked(true).target(10., 1., Some(10.)), 40.);
+        assert!((locked(true).target(10., 1., None) - 42.4).abs() < 1e-9);
+        assert!((locked(false).target(10., 0.1, fine) - 37.9).abs() < 1e-9);
     }
 }

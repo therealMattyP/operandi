@@ -14,15 +14,20 @@
 //! - `parts`: [per polygon: name or null]
 //! - `kinds`: [per polygon: "face", "subdiv", "catmull_clark", "patch",
 //!   "line", "curve", "bspline", "bezier", the line kinds with "closed_"]
+//! - `rotations`, `scales`: {point: [x, y, z]}, the replica maps a
+//!   Replicator reads from a point cloud (rotation as XYZ angles in
+//!   radians, as item rotations); {} when the mesh has none
 //! - in only: `selected` (polygon indices, or null for the whole mesh),
 //!   `falloff` (a weight per point, or null), `inputs` ([{item, name,
-//!   points, polygons, materials, kinds}] in this item's space).
+//!   points, polygons, materials} plus the maps above] in this item's
+//!   space).
 //!
 //! On the way back a map the script left as it was keeps the input's own
 //! data untouched (identities, records); one it changed replaces the
 //! input's map of that kind and name; one it dropped is removed.
+use crate::duplication::replicator::{ROTATION_MAP, SCALE_MAP};
 use crate::meshop_types::OpContext;
-use crate::{CurveKind, Mesh, MeshCrease, PolygonRepresentation, Result};
+use crate::{CurveKind, Mesh, MeshCrease, PolygonRepresentation, Result, TypedMap};
 use glam::{DVec2, DVec3, DVec4};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -144,19 +149,61 @@ fn maps_json(m: &Mesh) -> Map<String, Value> {
         json!(m.faces.iter().map(|f| f.part.clone()).collect::<Vec<_>>()),
     );
     out.insert("kinds".into(), kinds_json(m));
+    out.insert("rotations".into(), replica_json(m, ROTATION_MAP));
+    out.insert("scales".into(), replica_json(m, SCALE_MAP));
     out
 }
 
-/// A mesh as an input item's entry.
+/// A replica map (three numbers per point) as {point: [x, y, z]}; {} when
+/// the mesh has no such map.
+fn replica_json(m: &Mesh, map: &str) -> Value {
+    let Some(t) = m.attributes.typed_maps.get(map) else {
+        return json!({});
+    };
+    Value::Object(
+        t.points
+            .iter()
+            .filter(|(_, v)| v.len() == 3)
+            .map(|(p, v)| (p.to_string(), json!(v)))
+            .collect(),
+    )
+}
+
+/// A mesh as an input item's entry: its points, polygons and materials,
+/// and the same maps the op's own mesh carries (parts, kinds, UVs, point
+/// maps, creases), so a script can copy a whole input.
 fn input_json(item: u64, name: &str, m: &Mesh) -> Value {
-    json!({
-        "item": item,
-        "name": name,
-        "points": m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
-        "polygons": m.faces.iter().map(|f| f.vertices.clone()).collect::<Vec<_>>(),
-        "materials": m.faces.iter().map(|f| f.material.clone()).collect::<Vec<_>>(),
-        "kinds": kinds_json(m),
-    })
+    let mut out = maps_json(m);
+    out.insert("item".into(), json!(item));
+    out.insert("name".into(), json!(name));
+    out.insert(
+        "points".into(),
+        json!(
+            m.vertices
+                .iter()
+                .map(|p| [p.x, p.y, p.z])
+                .collect::<Vec<_>>()
+        ),
+    );
+    out.insert(
+        "polygons".into(),
+        json!(
+            m.faces
+                .iter()
+                .map(|f| f.vertices.clone())
+                .collect::<Vec<_>>()
+        ),
+    );
+    out.insert(
+        "materials".into(),
+        json!(
+            m.faces
+                .iter()
+                .map(|f| f.material.clone())
+                .collect::<Vec<_>>()
+        ),
+    );
+    Value::Object(out)
 }
 
 /// Everything besides points and polygons the script gets. Input items
@@ -357,6 +404,11 @@ pub fn apply_extra(input: &Mesh, out: &mut Mesh, extra: &Value, same: bool) -> R
         }
         out.uv_maps = crate::Shared::new(uv_maps);
     }
+    for (key, map) in [("rotations", ROTATION_MAP), ("scales", SCALE_MAP)] {
+        if let Some(v) = changed(key) {
+            replica_back(&mut a.typed_maps, v, points, map)?;
+        }
+    }
     if let Some(v) = changed("parts") {
         let list = v.as_array().ok_or("parts is a list, one per polygon")?;
         for (f, face) in out.faces.iter_mut().enumerate() {
@@ -368,5 +420,45 @@ pub fn apply_extra(input: &Mesh, out: &mut Mesh, extra: &Value, same: bool) -> R
         }
     }
     out.attributes = crate::Shared::new(a);
+    Ok(())
+}
+
+/// Writes a script's {point: [x, y, z]} replica map back as the typed
+/// map the Replicator reads; an empty dict removes the map.
+fn replica_back(
+    maps: &mut BTreeMap<String, TypedMap>,
+    v: &Value,
+    count: usize,
+    map: &str,
+) -> Result<()> {
+    let what = if map == ROTATION_MAP {
+        "rotation"
+    } else {
+        "scale"
+    };
+    let points = v
+        .as_object()
+        .ok_or_else(|| format!("{what}s are a dict of point: (x, y, z)"))?;
+    if points.is_empty() {
+        maps.remove(map);
+        return Ok(());
+    }
+    let mut values = BTreeMap::new();
+    for (p, x) in points {
+        values.insert(
+            index(p, count, what, map)?,
+            numbers::<3>(x, what, map)?.to_vec(),
+        );
+    }
+    maps.insert(
+        map.into(),
+        TypedMap {
+            kind: "vector3".into(),
+            dimension: 3,
+            zero_default: false,
+            points: values,
+            corners: Vec::new(),
+        },
+    );
     Ok(())
 }

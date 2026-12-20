@@ -2,7 +2,7 @@
 //! the table lookup, fall-through (DL-09), the axis lock (DL-04), whole
 //! steps (DL-05) and the sign (DL-06). Original test data.
 use operandi_core::Tool;
-use operandi_core::haul::{self, Axis, Button, Pair, Rate, Tracker, feel};
+use operandi_core::haul::{self, Axis, Button, Feel, Pair, Rate, Tracker, feel};
 
 fn pair(sideways: Option<&str>, up: Option<&str>) -> Pair {
     Pair {
@@ -19,6 +19,16 @@ fn factory_table_parses_and_has_loop_slice() {
     assert_eq!(row.middle.get(Axis::Sideways), Some("loop_slice_current"));
     assert_eq!(row.middle.get(Axis::Up), Some("loop_slice_inset"));
     assert_eq!(row.right.get(Axis::Up), None);
+}
+
+/// PF-04: Radial Align's middle drag drives Weight and its right drag the
+/// smoothing Iterations; its left drag stays its own (Radius, Start Angle).
+#[test]
+fn radial_align_hauls_weight_and_iterations() {
+    let row = haul::row(Tool::RadialAlign).expect("Radial Align row");
+    assert_eq!(row.middle.get(Axis::Sideways), Some("radial_weight"));
+    assert_eq!(row.right.get(Axis::Sideways), Some("radial_smoothing"));
+    assert!(!haul::claims(Tool::RadialAlign, Button::Left));
 }
 
 #[test]
@@ -46,18 +56,27 @@ fn first_clear_direction_locks_the_axis() {
     let p = pair(Some("a"), Some("b"));
     let mut t = Tracker::new([100., 100.], &p);
     // Inside the dead zone: nothing yet.
-    assert_eq!(t.update([102., 99.]), None);
+    assert_eq!(t.update([102., 99.], &Feel::EVEN), None);
     assert!(!t.moved([102., 99.]));
     // Mostly sideways past the lock distance: sideways, for good.
-    assert_eq!(t.update([106., 98.]), Some((Axis::Sideways, 6.)));
+    assert_eq!(
+        t.update([106., 98.], &Feel::EVEN),
+        Some((Axis::Sideways, 6.))
+    );
     // Going up a long way afterwards still reads sideways only.
-    assert_eq!(t.update([110., 40.]), Some((Axis::Sideways, 10.)));
+    assert_eq!(
+        t.update([110., 40.], &Feel::EVEN),
+        Some((Axis::Sideways, 10.))
+    );
     assert_eq!(t.axis, Some(Axis::Sideways));
 
     let mut t = Tracker::new([0., 0.], &p);
     // Screen y grows down: moving up is positive.
-    assert_eq!(t.update([1., -feel::AXIS_LOCK_PX]), Some((Axis::Up, 4.)));
-    assert_eq!(t.update([50., -6.]), Some((Axis::Up, 6.)));
+    assert_eq!(
+        t.update([1., -feel::AXIS_LOCK_PX], &Feel::EVEN),
+        Some((Axis::Up, 4.))
+    );
+    assert_eq!(t.update([50., -6.], &Feel::EVEN), Some((Axis::Up, 6.)));
 }
 
 #[test]
@@ -67,10 +86,13 @@ fn a_single_value_button_takes_any_motion() {
     let mut t = Tracker::new([0., 0.], &pair(Some("count"), None));
     assert_eq!(t.axis, Some(Axis::Sideways));
     // Still a click inside the dead zone: nothing changes.
-    assert_eq!(t.update([2., 1.]), None);
-    assert_eq!(t.update([3., -20.]), Some((Axis::Sideways, 3.)));
+    assert_eq!(t.update([2., 1.], &Feel::EVEN), None);
+    assert_eq!(
+        t.update([3., -20.], &Feel::EVEN),
+        Some((Axis::Sideways, 3.))
+    );
     // Once dragging, coming back near the start still counts.
-    assert_eq!(t.update([1., 0.]), Some((Axis::Sideways, 1.)));
+    assert_eq!(t.update([1., 0.], &Feel::EVEN), Some((Axis::Sideways, 1.)));
 }
 
 #[test]
@@ -78,7 +100,7 @@ fn the_axis_with_no_value_does_nothing() {
     // Two-value lock with only an up value missing can't happen in the
     // tracker (it locks at once); a pair with neither drives nothing.
     let mut t = Tracker::new([0., 0.], &pair(None, None));
-    assert_eq!(t.update([40., 0.]), None);
+    assert_eq!(t.update([40., 0.], &Feel::EVEN), None);
 }
 
 #[test]
@@ -182,4 +204,74 @@ fn every_meshop_row_names_a_primitive_op_and_its_whole_number_values() {
     }
     let twice = "[[meshop]]\ntool = \"a\"\n[[meshop]]\ntool = \"a\"\n";
     assert!(haul::parse_meshops(twice).is_err());
+}
+
+/// DF-02: a sideways start ignores a small vertical wobble, and a long
+/// sweep's drift stays inside the cone.
+#[test]
+fn feel_slip_ignores_wobble_and_long_drift() {
+    let f = Feel {
+        vertical_gain: 1.5,
+        slip_px: 12.,
+        slip_deg: 20.,
+    };
+    let mut main = None;
+    assert_eq!(f.travel([40., -8.], true, &mut main), Some([40., 0.]));
+    assert_eq!(main, Some(Axis::Sideways));
+    assert_eq!(f.travel([400., -100.], true, &mut main), Some([400., 0.]));
+}
+
+/// DF-02: past the cone the other value counts from the cone's edge.
+#[test]
+fn feel_diagonal_counts_from_the_cone_edge() {
+    let f = Feel {
+        vertical_gain: 1.,
+        slip_px: 12.,
+        slip_deg: 20.,
+    };
+    let mut main = Some(Axis::Sideways);
+    let [_, y] = f.travel([100., -100.], true, &mut main).unwrap();
+    let edge = 100. * 20f32.to_radians().tan();
+    assert!((y + (100. - edge)).abs() < 1e-3, "{y}");
+}
+
+/// DF-01: up/down is boosted; an up/down start eases sideways.
+#[test]
+fn feel_boosts_up_down() {
+    let f = Feel {
+        vertical_gain: 1.5,
+        slip_px: 12.,
+        slip_deg: 0.,
+    };
+    let mut main = None;
+    assert_eq!(f.travel([5., -30.], true, &mut main), Some([0., -45.]));
+    assert_eq!(main, Some(Axis::Up));
+    let mut one = None;
+    assert_eq!(f.travel([6., -10.], false, &mut one), Some([6., -15.]));
+}
+
+/// DF-03: inside the click zone nothing moves, even with an even feel,
+/// so the first pixels can't nudge the other value.
+#[test]
+fn feel_holds_still_until_a_direction_is_picked() {
+    let mut main = None;
+    assert_eq!(Feel::EVEN.travel([2., -3.], true, &mut main), None);
+    assert_eq!(main, None);
+}
+
+/// DF-01 reaches hauls: an up haul's distance is boosted, sideways isn't.
+#[test]
+fn feel_boosts_an_up_haul() {
+    let f = Feel {
+        vertical_gain: 1.5,
+        ..Feel::EVEN
+    };
+    let p = Pair {
+        sideways: Some("a".into()),
+        up: Some("b".into()),
+    };
+    let mut t = Tracker::new([0., 0.], &p);
+    assert_eq!(t.update([0., -20.], &f), Some((Axis::Up, 30.)));
+    let mut t = Tracker::new([0., 0.], &p);
+    assert_eq!(t.update([20., 0.], &f), Some((Axis::Sideways, 20.)));
 }

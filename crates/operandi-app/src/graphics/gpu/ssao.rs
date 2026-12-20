@@ -281,7 +281,8 @@ impl ViewportGpu {
             return false;
         }
         let reflections = self.drop_screen_reflections();
-        let dropped = self.screen_effect_bytes() != 0 || reflections;
+        let colour = self.drop_colour_lut();
+        let dropped = self.screen_effect_bytes() != 0 || reflections || colour;
         for target in self.targets.values_mut() {
             if target.ssao.take().is_some() {
                 target.drawn = None;

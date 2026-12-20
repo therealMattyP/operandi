@@ -230,6 +230,15 @@ fn optional_id(a: &Args) -> Result<Option<u64>> {
     Ok((v != 0.0).then_some(v as u64))
 }
 
+/// A whole number `value:` for `name`.
+fn whole(a: &Args, name: &str) -> Result<u32> {
+    let v = number(a)?;
+    if v.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&v) {
+        return Err(format!("{name} is a whole number"));
+    }
+    Ok(v as u32)
+}
+
 /// `operandi.physics.cloth.set attr:<name> value:<v>`'s edit.
 fn cloth_edit(a: &Args) -> Result<ClothEdit> {
     Ok(match attr(a)? {
@@ -251,12 +260,14 @@ fn cloth_edit(a: &Args) -> Result<ClothEdit> {
         "selfCollide" => ClothEdit::SelfCollide(boolean(a)?),
         "shape" => ClothEdit::Shape(number(a)?),
         "massPerLength" => ClothEdit::MassPerLength(number(a)?),
-        "substeps" => {
-            let v = number(a)?;
-            if v.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&v) {
-                return Err("substeps is a whole number".into());
-            }
-            ClothEdit::Substeps(v as u32)
+        "substeps" => ClothEdit::Substeps(whole(a, "substeps")?),
+        "passes" => ClothEdit::Passes(whole(a, "passes")?),
+        "method" => {
+            let name = a.get("value").and_then(|v| v.as_str()).unwrap_or_default();
+            ClothEdit::Method(
+                crate::physics_cloth::ClothMethod::from_name(name)
+                    .ok_or("method is xpbd or vbd")?,
+            )
         }
         other => return Err(format!("Unknown cloth setting {other}")),
     })
@@ -368,6 +379,8 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "substeps": c.substeps,
                 "shape": c.shape,
                 "massPerLength": c.mass_per_length,
+                "method": c.method.name(),
+                "passes": c.passes,
                 "pinned": pinned_points(&item.mesh),
                 "simulated": e.scene.cloth_points.get(item.id).is_some(),
             })

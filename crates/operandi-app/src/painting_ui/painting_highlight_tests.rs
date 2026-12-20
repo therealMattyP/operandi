@@ -69,7 +69,10 @@ fn a_paint_tool_hides_the_selection_highlight_until_another_tool() {
         "the selection stays"
     );
 
-    // Another tool (Shear): the highlight is back.
+    // Another tool (Shear): the highlight is back. Shear's built-in
+    // falloff would shade the surface (FS-01), so its weights are hidden
+    // here to compare the selection tint alone.
+    a.show_falloffs = false;
     a.execute("tool.set xfrm.shear on");
     assert!(a.editor.session.has_active_task(), "{}", a.status);
     let back = picture(&mut a, &ctx);

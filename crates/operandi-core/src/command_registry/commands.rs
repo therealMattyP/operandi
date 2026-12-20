@@ -5,6 +5,7 @@ use super::*;
 mod animation;
 mod app_history;
 mod center_pivot;
+mod cloud_set;
 mod curves;
 mod edges_vertices;
 mod falloff_curve;
@@ -17,6 +18,7 @@ mod items;
 mod kit_drivers;
 mod kits;
 mod libraries;
+mod lw_files;
 mod material_rename;
 mod nodes;
 mod phrases;
@@ -28,12 +30,15 @@ mod remesh_bake;
 mod render_app;
 mod render_passes;
 mod rigs;
+mod scene_import;
+mod schematic_graph;
 mod sculpt;
 mod selection;
 mod selection_sets;
 mod statistics;
 mod tool_starters;
 mod tool_tab_order;
+mod transform_stack;
 mod view;
 mod viewport_advanced;
 mod viewport_options;
@@ -44,7 +49,7 @@ mod workplane_match;
 /// format strings).
 pub const EXPORT_FORMATS: ArgType = ArgType::Choice(&[
     "obj", "stl", "stlAscii", "gltf", "glb", "geo", "svg", "lxo", "ply", "plyAscii", "abc", "usd",
-    "usda", "usdc", "usdz", "fbx", "3mf", "step", "iges", "lwo", "lws",
+    "usda", "usdc", "usdz", "fbx", "3mf", "step", "iges", "lwo", "lws", "lwo3",
 ]);
 const ON_OFF_QUERY: ArgType = ArgType::Choice(&["on", "off", "?"]);
 const AXES: ArgType = ArgType::Choice(&["x", "y", "z", "xy", "yz", "zx", "all"]);
@@ -117,9 +122,11 @@ const SECTIONS: &[&[Entry]] = &[
     animation::COMMANDS,
     physics::COMMANDS,
     rigs::COMMANDS,
+    schematic_graph::COMMANDS,
     graph_editor::COMMANDS,
     item_transforms::COMMANDS,
     center_pivot::COMMANDS,
+    transform_stack::COMMANDS,
     workplane_match::COMMANDS,
     nodes::COMMANDS,
     presets_layouts::COMMANDS,

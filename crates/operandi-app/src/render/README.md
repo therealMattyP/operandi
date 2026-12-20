@@ -19,6 +19,7 @@ renderer: [`operandi-cycles`](../../../operandi-cycles/README.md).
   `post_effects_ui.rs`, `exr_multilayer.rs`, `lpe_rows.rs`.
 - `camera_light_ui.rs` (+ `camera_light_handles.rs`, `camera_props_ui.rs`,
   `light_tier2_ui.rs`, `light_tier3_ui.rs`): cameras and lights.
+- `item_icons.rs`: shared type icons for scene rows and the Add Item browser.
 - `environment_ui.rs`, `environment_preset_ui.rs`, `backdrop_ui.rs`,
   `background_ui.rs`.
 - `bake_dialogs.rs`: Atlas Unwrap, Bake Curvature, Bake Thickness, Pad

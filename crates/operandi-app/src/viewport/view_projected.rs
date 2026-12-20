@@ -10,11 +10,12 @@ pub(super) use crate::items::meshblend_strip_pick::StripMarks;
 pub(super) struct ProjectedItems<'a> {
     /// The scene as drawn (a tool's preview or a Mesh Stack's result).
     pub display_scene: &'a operandi_core::Scene,
+    pub orbit_items: &'a super::orbit_items::OrbitItems,
     pub r: Rect,
     /// The picking surface, built on first use.
     pub surface_cell: &'a std::cell::OnceCell<std::sync::Arc<picking::Surface>>,
     /// Items the graphics card draws; they are left out here.
-    pub resident: &'a std::collections::BTreeSet<u64>,
+    pub resident: &'a operandi_core::fxhash::FxHashSet<u64>,
     /// Items whose Display Visible hides them (CP-D01).
     pub display_hidden: &'a std::collections::BTreeSet<u64>,
     /// Items that draw with the active look.
@@ -56,6 +57,9 @@ pub(super) struct ProjectedFace<'a> {
     style: view_display::Style,
     center: DVec3,
     plain: bool,
+    /// Its unselected colour: its material's, as the graphics card
+    /// draws it (#1125).
+    base: Color32,
 }
 
 /// How one frame shades a projected face: the display styles' colours
@@ -125,20 +129,19 @@ fn picked_polygons(selection: &operandi_core::Selection, item: &operandi_core::I
 
 /// MSS-103: the Mesh Stack ghost draws at most this many edges.
 const GHOST_EDGE_BUDGET: usize = 200_000;
-/// The sides of a flat Ellipsoid's or Cylinder's preview disc.
-const FLAT_RADIAL_SIDES: usize = 64;
 /// Sampled curves' outline keys start here, so they never merge with real
 /// edges (point numbers).
 const FIRST_SYNTHETIC_KEY: u32 = 0x8000_0000;
 
 impl Operandi {
     /// The polygon under the pointer, when this frame pre-highlights one:
-    /// item, polygon, depth.
+    /// item, polygon, depth. And the Instancer whose copy is under it
+    /// instead.
     pub(super) fn view_hover(
         &self,
         hover_pos: Option<Pos2>,
         items: &ProjectedItems,
-    ) -> Option<(u64, u32, f64)> {
+    ) -> (Option<(u64, u32, f64)>, Option<u64>) {
         let ProjectedItems {
             display_scene,
             r,
@@ -153,7 +156,8 @@ impl Operandi {
                 .get_or_init(|| surface_cache.get(display_scene, subdivision_cache))
                 .clone()
         };
-        hover_pos
+        let mut instancer = None;
+        let hit = hover_pos
             .filter(|_| {
                 self.navigation.is_none()
                     && self.preset_browser.drag.is_none()
@@ -189,6 +193,10 @@ impl Operandi {
                             _ => false,
                         },
                     );
+                // A copy nearer than the mesh takes the click
+                // (`click_at`), so the mesh behind it doesn't light up.
+                instancer = self.pick_replica_copy(p, r).map(|(rep, _)| rep);
+                let hit = hit.filter(|_| instancer.is_none());
                 // Closest rollovers: the polygon pre-highlights only
                 // when no point or edge is nearer.
                 if self.closest_rollovers() {
@@ -203,7 +211,23 @@ impl Operandi {
             })
             // DA-6: a drop drag pre-highlights the target, never the
             // source.
-            .filter(|(id, _, _)| self.drop_drag.is_none_or(|d| d.source != *id))
+            .filter(|(id, _, _)| self.drop_drag.is_none_or(|d| d.source != *id));
+        (hit, instancer)
+    }
+
+    /// The shown items the graphics card doesn't draw (orbit_items.rs
+    /// `projected`), but for those unloaded to save its memory.
+    fn projected_items<'a>(
+        &self,
+        items: &ProjectedItems<'a>,
+    ) -> impl Iterator<Item = &'a operandi_core::Item> {
+        let all = &items.display_scene.items;
+        items
+            .orbit_items
+            .projected
+            .iter()
+            .map(move |&i| &all[i])
+            .filter(|i| !self.gpu_memory.unloaded(i.id))
     }
 
     /// The front-facing polygons of the items the graphics card doesn't
@@ -213,27 +237,19 @@ impl Operandi {
             display_scene,
             r,
             surface_cell,
-            resident,
-            display_hidden,
-            active_now,
             live_item,
+            ..
         } = *items;
         let surface_cache = &self.surface_cache;
         let subdivision_cache = &self.subdivision_cache;
-        let shown = |i: &operandi_core::Item| {
-            i.visible && !display_hidden.contains(&i.id) && !self.show_meshes_hides(i)
-        };
         let (eye, _, _, forward) = self.camera.basis();
         let mut faces = Vec::new();
-        for item in display_scene
-            .items
-            .iter()
-            .filter(|i| shown(i) && !resident.contains(&i.id) && !self.gpu_memory.unloaded(i.id))
-        {
+        let mut looks = self.resident_cache.face_looks();
+        for item in self.projected_items(items) {
             // This view's look for the item (view_display.rs); the
             // projected path colours each face the way the shader would
             // (display_shading.rs).
-            let Some(look) = self.item_look_as(item.id, active_now.contains(&item.id)) else {
+            let Some(look) = items.orbit_items.look(item.id) else {
                 continue;
             };
             let wireframe = look.style == view_display::Style::Wireframe;
@@ -242,7 +258,7 @@ impl Operandi {
             let plain = look.draws_wire();
             // Scene and transforms are immutable during this preparation pass.
             // Preserve world_point's NaN fallback for invalid hierarchies.
-            let world_matrix = display_scene.world_matrix(item.id).ok();
+            let world_matrix = items.orbit_items.matrix(display_scene, item.id);
             // Each point is transformed and projected once per frame, not
             // once per polygon corner.
             let projector = self.camera.projector(r);
@@ -322,6 +338,7 @@ impl Operandi {
                         style: look.style,
                         center,
                         plain,
+                        base: looks.base(item, fi),
                     });
                 }
             }
@@ -345,7 +362,6 @@ impl Operandi {
         self.smooth_faces(items, marks, &mut triangles, &mut outlines);
         self.line_elements(items, marks, &mut outlines);
         self.projected_memory_boxes(items, &mut outlines);
-        self.flat_radial_preview(items.r, &mut triangles);
         self.base_mesh_ghost(items.display_scene, items.r, &mut outlines);
         if crate::view::advanced_view::display_override(&self.display.settings)
             != crate::view::advanced_view::DisplayOverride::None
@@ -377,9 +393,10 @@ impl Operandi {
             {
                 continue;
             }
-            let (Some(bounds), Ok(matrix)) =
-                (item.mesh.bounds(), items.display_scene.world_matrix(id))
-            else {
+            let (Some(bounds), Some(matrix)) = (
+                item.mesh.bounds(),
+                items.orbit_items.matrix(items.display_scene, id),
+            ) else {
                 continue;
             };
             let color = box_colour(self.plain_wire_as(items.active_now.contains(&id)));
@@ -466,6 +483,7 @@ impl Operandi {
             style,
             center,
             plain,
+            base: unselected,
         } in faces
         {
             // Every active mesh shows its own selected polygons
@@ -497,13 +515,13 @@ impl Operandi {
             // `Source::filled`).
             let fill_on = palette::selection_fill_strength() > 0.;
             let base = if mirror && fill_on {
-                palette::selection_fill_over(palette::mirror_selection(), palette::solid())
+                palette::selection_fill_over(palette::mirror_selection(), *unselected)
             } else if selected && fill_on {
-                palette::selection_fill_over(palette::selection_fill(), palette::solid())
+                palette::selection_fill_over(palette::selection_fill(), *unselected)
             } else if pre {
                 pre_color
             } else {
-                palette::solid()
+                *unselected
             };
             let strip_mark = strips.of(*id, *fi);
             let base = strip_mark.unwrap_or(base);
@@ -588,8 +606,6 @@ impl Operandi {
             display_scene,
             r,
             surface_cell,
-            resident,
-            display_hidden,
             active_now,
             ..
         } = *items;
@@ -603,19 +619,15 @@ impl Operandi {
         } = *marks;
         let surface_cache = &self.surface_cache;
         let subdivision_cache = &self.subdivision_cache;
-        let shown = |i: &operandi_core::Item| {
-            i.visible && !display_hidden.contains(&i.id) && !self.show_meshes_hides(i)
-        };
         let shading = self.face_shading();
+        let mut looks = self.resident_cache.face_looks();
         // N09: every selected item shows selected in Item mode, not
         // only the primary (a set: one lookup per face).
-        for item in display_scene.items.iter().filter(|i| {
-            shown(i)
-                && !resident.contains(&i.id)
-                && !self.gpu_memory.unloaded(i.id)
-                && operandi_core::subdivision::slot_has_smooth(&i.mesh)
-        }) {
-            let Some(look) = self.item_look_as(item.id, active_now.contains(&item.id)) else {
+        for item in self
+            .projected_items(items)
+            .filter(|i| operandi_core::subdivision::slot_has_smooth(&i.mesh))
+        {
+            let Some(look) = items.orbit_items.look(item.id) else {
                 continue;
             };
             let wireframe = look.style == view_display::Style::Wireframe;
@@ -623,7 +635,7 @@ impl Operandi {
             let Some(surface) = self.subdivision_cache.get(item) else {
                 continue;
             };
-            let Ok(matrix) = display_scene.world_matrix(item.id) else {
+            let Some(matrix) = items.orbit_items.matrix(display_scene, item.id) else {
                 continue;
             };
             let (mesh, sources) = (&surface.mesh, &surface.sources);
@@ -674,13 +686,9 @@ impl Operandi {
                     || (item_style && whole_rollover == Some(item.id));
                 if !wireframe {
                     let fill_on = palette::selection_fill_strength() > 0.;
-                    let base = if selected && fill_on {
-                        palette::selection_fill_over(palette::selection_fill(), palette::solid())
-                    } else if pre {
-                        palette::polygon_rollover(&item.mesh, source)
-                    } else {
-                        palette::solid()
-                    };
+                    let base = marks.strips.of(item.id, source).unwrap_or_else(|| {
+                        smooth_base(&mut looks, item, source, selected && fill_on, pre)
+                    });
                     let fill = crate::display_shading::face_color(
                         look.style,
                         base,
@@ -755,31 +763,20 @@ impl Operandi {
         };
         // Straight line elements never enter the filled-face tessellator.
         let mut synthetic: u32 = FIRST_SYNTHETIC_KEY;
-        for item in display_scene.items.iter().filter(|i| {
-            shown(i)
-                && !self.gpu_memory.unloaded(i.id)
-                && self
-                    .item_look_as(i.id, active_now.contains(&i.id))
-                    .is_some()
-        }) {
-            // Only polygons with a representation can be lines. (Read
-            // without opening a Static Mesh's packed form.)
-            let view = item.mesh.read();
-            let attributes = view.as_read().attributes();
-            let maybe_lines = attributes
-                .representations
-                .len()
-                .min(item.mesh.polygon_count());
-            // The lines' numbers, from one pass over the list (a
-            // subdivided mesh lists every polygon; reading each through
-            // the mesh slot cost tens of milliseconds a frame).
-            let lines: Vec<usize> = attributes.representations[..maybe_lines]
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| matches!(r, operandi_core::PolygonRepresentation::Polyline { .. }))
-                .map(|(fi, _)| fi)
-                .collect();
-            for fi in lines {
+        let projector = self.camera.projector(r);
+        for (index, lines) in &items.orbit_items.lines {
+            let item = &display_scene.items[*index];
+            if !shown(item)
+                || self.gpu_memory.unloaded(item.id)
+                || items.orbit_items.look(item.id).is_none()
+            {
+                continue;
+            }
+            let Some(matrix) = items.orbit_items.matrix(display_scene, item.id) else {
+                continue;
+            };
+            let point = |v: u32| matrix.transform_point3(item.mesh.vertices[v as usize]);
+            for &fi in lines {
                 let s = &display_scene.selection;
                 let selected = (s.item == Some(item.id) && s.mode == Mode::Item)
                     || (s.mode == Mode::Polygon && s.faces_of(item.id).contains(&(fi as u32)));
@@ -789,8 +786,10 @@ impl Operandi {
                 } else if pre {
                     palette::rollover()
                 } else {
-                    // Set Curves Color (CC-30) overrides the plain wire.
+                    // Set Curves Color (CC-30) wins, then the theme's
+                    // Curves colour once set, then the plain wire (CTC-03).
                     self.curve_override()
+                        .or_else(palette::curve)
                         .unwrap_or_else(|| self.plain_wire_as(active_now.contains(&item.id)))
                 };
                 // Smooth curves draw their sampled shape; the keys are
@@ -802,9 +801,7 @@ impl Operandi {
                     let control: Vec<DVec3> = item.mesh.faces[fi]
                         .vertices
                         .iter()
-                        .map(|&v| {
-                            display_scene.world_point(item.id, item.mesh.vertices[v as usize])
-                        })
+                        .map(|&v| point(v))
                         .collect();
                     let mut samples = operandi_core::curves::sample(
                         &control,
@@ -815,8 +812,7 @@ impl Operandi {
                     if closed && let Some(&first) = samples.first() {
                         samples.push(first);
                     }
-                    let projected: Vec<_> =
-                        samples.iter().map(|p| self.camera.project(*p, r)).collect();
+                    let projected: Vec<_> = samples.iter().map(|p| projector.project(*p)).collect();
                     for pair in projected.windows(2) {
                         if let [Some(qa), Some(qb)] = pair {
                             synthetic = synthetic.wrapping_add(2);
@@ -836,16 +832,9 @@ impl Operandi {
                     continue;
                 }
                 for (a, b) in item.mesh.element_spans(fi) {
-                    if let (Some(qa), Some(qb)) = (
-                        self.camera.project(
-                            display_scene.world_point(item.id, item.mesh.vertices[a as usize]),
-                            r,
-                        ),
-                        self.camera.project(
-                            display_scene.world_point(item.id, item.mesh.vertices[b as usize]),
-                            r,
-                        ),
-                    ) {
+                    if let (Some(qa), Some(qb)) =
+                        (projector.project(point(a)), projector.project(point(b)))
+                    {
                         outlines.insert(
                             item.id,
                             a,
@@ -857,41 +846,6 @@ impl Operandi {
                                 priority: outline_priority(selected, pre),
                             },
                         );
-                    }
-                }
-            }
-        }
-    }
-
-    /// A flat Ellipsoid or Cylinder being drawn shows as a filled disc.
-    fn flat_radial_preview(&self, r: Rect, triangles: &mut Vec<crate::gpu::Vertex>) {
-        // Approved temporary flat drawing display, separate from scene
-        // topology/history/persistence. Exact reference flat mesh is open.
-        if let Some(live) = &self.editor.session.live
-            && let Some(radial) = live.params.radial
-            && let Some(normal) = (0..3).find(|&axis| radial.radius[axis] == 0.)
-        {
-            let u = (normal + 1) % 3;
-            let v = (normal + 2) % 3;
-            let ring: Option<Vec<_>> = (0..FLAT_RADIAL_SIDES)
-                .map(|i| {
-                    let angle = std::f64::consts::TAU * i as f64 / FLAT_RADIAL_SIDES as f64;
-                    let mut point = live.params.position;
-                    point[u] += radial.radius[u] * angle.cos();
-                    point[v] += radial.radius[v] * angle.sin();
-                    self.camera.project(point, r)
-                })
-                .collect();
-            if let (Some(ring), Some(center)) = (ring, self.camera.project(live.params.position, r))
-            {
-                for i in 0..ring.len() {
-                    for point in [center, ring[i], ring[(i + 1) % ring.len()]] {
-                        triangles.push(outline::vertex(
-                            &self.camera,
-                            r,
-                            point,
-                            palette::selection(),
-                        ));
                     }
                 }
             }
@@ -952,6 +906,24 @@ impl Operandi {
 /// and thin polygons) gives a huge, wrong gradient that pushed strokes in
 /// front of other surfaces as stray segments. Below one square pixel there
 /// is no usable plane; use none.
+/// A smooth polygon's fill before shading: the selection fill over its
+/// material colour, the rollover colour, or its material colour (#1125).
+fn smooth_base<'a>(
+    looks: &mut crate::gpu_scene::FaceLooks<'_, 'a>,
+    item: &'a operandi_core::Item,
+    source: usize,
+    selected_fill: bool,
+    pre: bool,
+) -> Color32 {
+    if selected_fill {
+        palette::selection_fill_over(palette::selection_fill(), looks.base(item, source))
+    } else if pre {
+        palette::polygon_rollover(&item.mesh, source)
+    } else {
+        looks.base(item, source)
+    }
+}
+
 fn depth_gradient(camera: &crate::Camera, r: Rect, points: &[(Pos2, f64)]) -> Vec2 {
     let (mut best, mut j, mut k) = (0f32, 1, 2);
     for i in 1..points.len().saturating_sub(1) {

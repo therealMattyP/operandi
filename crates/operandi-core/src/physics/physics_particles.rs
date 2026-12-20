@@ -625,9 +625,20 @@ pub struct ShownPoints {
     pub world: DMat4,
     bare: OnceLock<MeshSlot>,
     mapped: OnceLock<MeshSlot>,
+    bounds: OnceLock<Option<[DVec3; 2]>>,
 }
 
 impl ShownPoints {
+    /// The box around the points, in world space; `None` without any.
+    pub fn bounds(&self) -> Option<[DVec3; 2]> {
+        *self.bounds.get_or_init(|| {
+            let (first, rest) = self.data.positions.split_first()?;
+            Some(
+                rest.iter()
+                    .fold([*first; 2], |[lo, hi], p| [lo.min(*p), hi.max(*p)]),
+            )
+        })
+    }
     /// The points as a mesh, with the Replicator's maps when `maps`.
     pub fn mesh(&self, maps: bool) -> &MeshSlot {
         if maps {
@@ -656,6 +667,7 @@ impl ParticlePoints {
                         world,
                         bare: OnceLock::new(),
                         mapped: OnceLock::new(),
+                        bounds: OnceLock::new(),
                     };
                     (id, shown)
                 })

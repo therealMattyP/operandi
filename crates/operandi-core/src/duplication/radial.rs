@@ -4,7 +4,7 @@
 use crate::{Face, Mesh, Result};
 use glam::DVec3;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RadialParameters {
     pub radius: DVec3,
     pub sides: u32,
@@ -145,7 +145,7 @@ pub fn cylinder_geometry(position: DVec3, p: RadialParameters) -> Result<Mesh> {
 }
 
 /// How a Cylinder end is closed (PRIM-Y-01).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CylinderCap {
     None,
     #[default]

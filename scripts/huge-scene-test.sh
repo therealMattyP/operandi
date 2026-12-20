@@ -57,7 +57,7 @@ LIMITS=crates/operandi-app/src/tools/huge_scene_limits.txt
 # pinned Python yet (scripts/build-release.sh); elsewhere the defaults,
 # linking the pinned CPython as CI and the nightly do.
 case "$(uname -s)" in
-    MINGW* | MSYS* | CYGWIN*) set -- --no-default-features --features painting ;;
+    MINGW* | MSYS* | CYGWIN*) set -- --no-default-features ;;
     *)
         [ -f development/python/pyo3-config.txt ] || scripts/fetch-python.sh || exit 1
         PYO3_CONFIG_FILE="$(cd development/python && pwd -P)/pyo3-config.txt"

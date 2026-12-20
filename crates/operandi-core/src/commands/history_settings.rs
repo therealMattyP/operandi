@@ -68,8 +68,17 @@ impl Editor {
             .is_some_and(|l| l.tool.is_transform() && !self.transform_change_pending())
             // Drags kept as tweaks aren't recorded until Drop.
             && !self.session.tweaks.can_undo();
+        // Channel Haul with no drag held has nothing unrecorded.
+        let idle_haul = self
+            .session
+            .channel_haul
+            .as_ref()
+            .is_some_and(|h| h.is_settled())
+            && self.anim.channel_haul_drag.is_none();
         self.selection_start.is_none()
-            && (!self.session.has_active_task() || (armed_transform && self.active_task_is_live()))
+            && (!self.session.has_active_task()
+                || idle_haul
+                || (armed_transform && self.active_task_is_live()))
     }
     fn active_task_is_live(&self) -> bool {
         self.session.cone.is_none()
@@ -78,6 +87,7 @@ impl Editor {
             && self.session.spike.is_none()
             && self.session.bridge.is_none()
             && self.session.reduction.is_none()
+            && self.session.channel_haul.is_none()
             && self.session.pen_draft.is_none()
             && self.session.solid_sketch.is_none()
     }

@@ -63,6 +63,10 @@ impl Editor {
             scene.next_id = next;
             scene.new_mesh()?;
             scene.active_mut().ok_or("Missing new mesh")?.name = name.into();
+        } else {
+            // PNM-02..04, PNM-D1: the last selected mesh, else a new one,
+            // in this same step.
+            self.unit_target(&mut scene)?;
         }
         let item = scene.active().ok_or_else(|| {
             format!("Select a mesh for Unit {name}; Shift-click makes a new mesh")

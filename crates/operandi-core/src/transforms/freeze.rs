@@ -66,7 +66,8 @@ pub const MIN_REFINEMENT_DEGREES: f64 = 0.01;
 pub const MAX_REFINEMENT_DEGREES: f64 = 180.;
 
 /// The Freeze options that act in v1 (the other SUB-50 fields are greyed).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FreezeOptions {
     pub curves_as: FreezeCurves,
     pub tessellation: bool,
@@ -375,5 +376,6 @@ impl crate::Editor {
 /// starts from (the app's dialog keeps its own copy too).
 pub enum FreezePreset {}
 impl crate::PresetKey for FreezePreset {
+    const NAME: &str = "FreezePreset";
     type Value = FreezeOptions;
 }

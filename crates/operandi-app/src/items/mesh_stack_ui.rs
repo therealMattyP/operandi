@@ -25,8 +25,14 @@ pub(crate) const MESH_OP_TAB: &str = "Mesh Op";
 /// A row of the Mesh Operations list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OpKey {
+    /// The mesh item's own row, at the top (MOL-01, UIC-151).
+    Mesh(u64),
     Op(u64, u64),
     Base(u64),
+    /// An effector op's "Effector" group row (MOL-04), as (item, op).
+    EffectorSlot(u64, u64),
+    /// The effector item's row inside it, as (item, op, effector).
+    Effector(u64, u64, u64),
     /// An op's Tool Chain input row (MSF-02), as (item, op).
     Chain(u64, u64),
     /// A falloff in an op's Tool Chain, as (item, op, falloff item).
@@ -71,6 +77,27 @@ fn ghost_buttons(ui: &mut Ui, ghosted: bool, hidden: bool) -> (Option<bool>, Opt
         ghost.clicked().then_some(!ghosted),
         hide.clicked().then_some(!hidden),
     )
+}
+
+/// A Mesh Ops row's shown name and dimmed suffix (MOL-03): an effector
+/// op is named after its operator ("Transform", not "Transform
+/// Effector", which is its effector item's name), and a deformer acting
+/// on the whole mesh reads "(Full Mesh)". A name the user gave shows as
+/// it is. Other influence types get no suffix until measured (MOL-Q3).
+fn op_row_name(op: &operandi_core::mesh_stack::MeshOp, label: &str) -> (String, Option<String>) {
+    use operandi_core::meshop_deformer_influence::TYPE_KEY;
+    let values = op.kind.values();
+    let whole = values.get(TYPE_KEY).and_then(|v| v.as_u64()).unwrap_or(0) == 0;
+    let suffix = (op.kind.has_influence() && whole).then(|| "(Full Mesh)".to_owned());
+    let name = match (&op.name, label.strip_suffix(" Effector")) {
+        (None, Some(short))
+            if operandi_core::meshop_effector::takes_effector(op.kind.type_id()) =>
+        {
+            short.to_owned()
+        }
+        _ => label.to_owned(),
+    };
+    (name, suffix)
 }
 
 fn spec() -> TreeSpec {
@@ -507,7 +534,10 @@ fn rule_kind_rows(
         | SelKind::VertexMapValue { .. }
         | SelKind::Falloff { .. }
         | SelKind::ConditionalLoop(..) => other_rule_rows(ui, kind, active_falloff),
-        SelKind::GrowShrink { .. } | SelKind::BoundaryEdges {} => reshape_rows(ui, kind),
+        SelKind::GrowShrink { .. }
+        | SelKind::BoundaryEdges {}
+        | SelKind::Loop {}
+        | SelKind::Ring {} => reshape_rows(ui, kind),
         _ => measure_rule_rows(ui, kind),
     }
 }
@@ -682,6 +712,20 @@ fn reshape_rows(ui: &mut Ui, kind: &mut SelKind) {
             rows::note(
                 ui,
                 "The outline of the polygons selected below: edges with one selected polygon.",
+            );
+        }
+        SelKind::Loop {} => {
+            rows::note(
+                ui,
+                "Adds the loops through the selection below: polygon loops, edge loops, \
+                 or the loops of edges whose two points are selected.",
+            );
+        }
+        SelKind::Ring {} => {
+            rows::note(
+                ui,
+                "Adds the rings through the selected edges below (or edges whose two points \
+                 are selected). Polygons pass through unchanged.",
             );
         }
         _ => {}
@@ -922,6 +966,7 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "pmodel.partTag.item" => "tag-part",
         "setvmap.subd.item" => "edge-crease",
         "hardedge.meshop.item" | "hardedgeconvert.meshop.item" => "harden-normals",
+        "freeze.meshop.item" => "freeze",
         "assignselectionset.meshop.item" => "tag-selection-set",
         "symmetry.tool.item" => "symmetry",
         "pmodel.workplane.item" => "workplane",
@@ -931,10 +976,9 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "deform.transform.item" => "transform",
         "deform.rotate.item" => "rotate",
         "deform.magnet.item" => "soft-move",
-        "deform.weightInfluence.item" => "vmap-paint",
         "deform.pushInfluence.item" => "push",
         "deform.morphInfluence.item" => "vmap-set-value",
-        "deform.vortex.item" => "vortex",
+        "deform.mddPlayback.item" => "play",
         "deform.wrap.item" => "uv-unwrap",
         "deform.lattice.item" => "cube",
         // The studio Cage Deformer icon (#251).
@@ -953,10 +997,17 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "setvmap.seam.item" => "uv-split",
         "setvmap.vnorm.item" => "harden-normals",
         "pmodel.geodesic.mOp" => "paint-target",
+        // Weight ops (meshops-full-pass 12-16), borrowed icons until their own.
+        "setvmap.grow" => "paint-fill",
+        "setvmap.jitter" => "jitter",
+        "setvmap.remap" => "vmap-set-value",
+        "setvmap.smooth" => "smooth",
         "cRebuild.mOp" | "curve.rebuildSpan" | "curvefill" | "curveWinding.meshop.item" => "curve",
         "pmodel.edgeToCurve.item" => "edges-to-curves",
         "curveBoolean.meshop.item" => "curve-boolean",
         "curveconvert.meshop.item" => "bezier-curve",
+        // Curve To Bezier (meshops-full-pass 12-16), borrowed icon.
+        "curveToBezier" => "bezier-curve",
         // Curve tools and batch 5 (provisional: borrowed icons until their own).
         "curve.circle.item"
         | "curve.ellipse.item"
@@ -1050,6 +1101,9 @@ impl TreeHooks<OpKey> for Hooks {
                 | OpKey::AddSel(..)
                 | OpKey::AddGroupSel(..)
                 | OpKey::AddGroupFalloff(..)
+                | OpKey::Mesh(..)
+                | OpKey::EffectorSlot(..)
+                | OpKey::Effector(..)
         )
     }
     fn row_menu(&mut self, ui: &mut Ui, key: OpKey, rename: &mut dyn FnMut()) {
@@ -1124,6 +1178,8 @@ impl Hooks {
             OpKey::SelSlot(..) | OpKey::AddSel(..) | OpKey::AddGroupSel(..) => {
                 ui.weak("Pick (Add Selection) to add a selection");
             }
+            // No menus of their own (has_row_menu).
+            OpKey::Mesh(..) | OpKey::EffectorSlot(..) | OpKey::Effector(..) => {}
             OpKey::Op(item, op) => {
                 let r = OpRef { item, op };
                 if ui
@@ -1165,13 +1221,8 @@ impl Hooks {
 impl Operandi {
     /// The Mesh Stack panel body (registered in panel_registry.rs).
     pub(crate) fn mesh_stack_section(&mut self, ui: &mut Ui, _area: Rect) {
-        let Some(item) = self
-            .editor
-            .scene
-            .active()
-            .filter(|i| i.takes_mesh_stack())
-            .cloned()
-        else {
+        // MFP-16: a selected effector shows the stack of the mesh it drives.
+        let Some(item) = self.editor.stack_owner().cloned() else {
             ui.add_space(6.);
             crate::form::rows::note(ui, "Select a mesh item to see its Mesh Stack.");
             return;
@@ -1182,6 +1233,7 @@ impl Operandi {
         let mut add_open: Option<egui::Rect> = None;
         let editing_base = self.editor.base_edit == Some(item.id);
         let mut base_toggle = None;
+        let mut open_graph = false;
         let ghosted = self.editor.ghosted_view(item.id);
         let hidden =
             self.viewport_preferences.ghost_style == crate::viewport_preferences::GhostStyle::Hide;
@@ -1215,9 +1267,24 @@ impl Operandi {
                         base_toggle = Some(!editing_base);
                     }
                     ghost_toggles = ghost_buttons(ui, ghosted, hidden);
+                    // Plan 4.1: the stack as a graph, on the Schematic
+                    // (UIC-04: the tooltip names its command).
+                    if ui
+                        .button("Graph")
+                        .on_hover_text(format!(
+                            "Show this Mesh Stack as a graph on the Schematic\noperandi.graph.openLevel level:stack:{}",
+                            item.id
+                        ))
+                        .clicked()
+                    {
+                        open_graph = true;
+                    }
                 }
             }
         });
+        if open_graph {
+            self.stack_open_graph(item.id);
+        }
         let evaluated = self.editor.stack_result(item.id);
         let ops = item.mesh_stack.as_ref().map_or(&[][..], |s| &s.ops[..]);
         let mut rows = self.mesh_stack_rows(&item, evaluated.as_ref(), editing_base);
@@ -1265,7 +1332,7 @@ impl Operandi {
     }
 
     /// The Mesh Stack list rows, top = last evaluated, Base Mesh last.
-    fn mesh_stack_rows(
+    pub(crate) fn mesh_stack_rows(
         &self,
         item: &operandi_core::scene::Item,
         evaluated: Option<&operandi_core::mesh_stack::Evaluated>,
@@ -1275,60 +1342,20 @@ impl Operandi {
         let row_sel = self.editor.meshop_row.filter(|r| r.item == item.id);
         let mut rows = Vec::new();
         let labels = operandi_core::mesh_stack::op_labels(ops);
-        for (i, op) in ops.iter().enumerate().rev() {
-            let mut row = TreeRow::new(OpKey::Op(item.id, op.id), 0, labels[i].clone(), 2);
-            row.icon = RowIcon::Icon(crate::icons::Icon::TreeMesh);
-            row.draggable = true;
-            row.renamable = true;
-            row.double_click_renames = true;
-            row.selected = if row_sel
-                == Some(OpRow {
-                    item: item.id,
-                    op: Some(op.id),
-                }) {
-                Selected::Primary
-            } else {
-                Selected::No
-            };
-            row.style.dimmed = !op.enabled;
-            let status = evaluated.and_then(|e| e.statuses.get(i));
-            if let Some(OpStatus::Failed(reason)) = status {
-                row.tint = Some(theme::error());
-                row.tip = Some(format!("Failed, passed through: {reason}"));
-            } else if let Some(OpStatus::Noted(notes)) = status {
-                if notes.iter().any(|n| n.problem) {
-                    row.tint = Some(theme::error());
-                }
-                row.tip = Some(
-                    notes
-                        .iter()
-                        .map(|n| n.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
-            } else if op.kind.takes_selection() && !op.selection.is_empty() {
-                row.tip = Some("Works on its Select by Index".into());
-            }
-            row.cells[0] = Cell::Toggle {
-                on: op.enabled,
-                tip: "On or off".into(),
-                dimmed: false,
-            };
-            // MSS-02, MSF-02: its Selection and Falloffs inputs nested
-            // under it.
-            row.disclosure = self.op_inputs_open(item.id, op);
-            rows.push(row);
-            if row_open(&rows) {
-                if op.kind.takes_selection() {
-                    self.selection_slot_rows(item.id, op, &mut rows);
-                }
-                if operandi_core::meshop_tool_chain::takes_falloff(op.kind.type_id()) {
-                    self.tool_chain_rows(item.id, op, &mut rows);
-                }
-            }
+        // NG-462: unplugged steps sit at the end of the op list; they're
+        // listed below Base Mesh, not on top of the stack.
+        for (i, op) in ops.iter().enumerate().rev().filter(|(_, o)| !o.unplugged) {
+            self.op_rows(
+                item,
+                op,
+                &labels[i],
+                evaluated.and_then(|e| e.statuses.get(i)),
+                row_sel,
+                &mut rows,
+            );
         }
         let mut base = TreeRow::new(OpKey::Base(item.id), 0, "Base Mesh", 2);
-        base.icon = RowIcon::Icon(icons::Icon::Cube);
+        base.icon = RowIcon::Icon(icons::Icon::ListMesh);
         base.fixed = true;
         base.style.italic = editing_base;
         base.selected = if row_sel
@@ -1346,7 +1373,165 @@ impl Operandi {
             if editing_base { " · being edited" } else { "" }
         ));
         rows.push(base);
-        rows
+        for (i, op) in ops.iter().enumerate().filter(|(_, o)| o.unplugged) {
+            self.op_rows(item, op, &labels[i], None, row_sel, &mut rows);
+        }
+        // MOL-01, UIC-151: the mesh item's own row on top, its operators
+        // and Base Mesh one level in.
+        let open = !self.mesh_stack_toggled.closed_meshes.contains(&item.id);
+        let mut out = vec![self.mesh_row(item, row_sel.is_none(), open)];
+        if open {
+            out.extend(rows.into_iter().map(|mut r| {
+                r.depth += 1;
+                r
+            }));
+        }
+        out
+    }
+
+    /// One op's row, and its input rows when it's open.
+    fn op_rows(
+        &self,
+        item: &operandi_core::scene::Item,
+        op: &operandi_core::mesh_stack::MeshOp,
+        label: &str,
+        status: Option<&OpStatus>,
+        row_sel: Option<OpRow>,
+        rows: &mut Vec<TreeRow<OpKey>>,
+    ) {
+        let (name, suffix) = op_row_name(op, label);
+        // NG-462: off the chain, kept but not evaluated.
+        let name = if op.unplugged {
+            format!("Unplugged · {name}")
+        } else {
+            name
+        };
+        let mut row = TreeRow::new(OpKey::Op(item.id, op.id), 0, name, 2);
+        row.suffix = suffix;
+        // Renaming edits the op's own label, not the shown short name.
+        row.rename_text = Some(label.to_owned());
+        row.icon = RowIcon::Icon(crate::icons::Icon::TreeMesh);
+        row.draggable = true;
+        row.renamable = true;
+        row.double_click_renames = true;
+        row.selected = if row_sel
+            == Some(OpRow {
+                item: item.id,
+                op: Some(op.id),
+            }) {
+            Selected::Primary
+        } else {
+            Selected::No
+        };
+        row.style.dimmed = !op.enabled || op.unplugged;
+        if let Some(OpStatus::Failed(reason)) = status {
+            row.tint = Some(theme::error());
+            row.tip = Some(format!("Failed, passed through: {reason}"));
+        } else if let Some(OpStatus::Noted(notes)) = status {
+            if notes.iter().any(|n| n.problem) {
+                row.tint = Some(theme::error());
+            }
+            row.tip = Some(
+                notes
+                    .iter()
+                    .map(|n| n.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        } else if op.unplugged {
+            row.tip = Some(
+                "Unplugged: kept, not evaluated. Wire it into the chain on the Mesh Stack graph"
+                    .into(),
+            );
+        } else if op.kind.takes_selection() && !op.selection.is_empty() {
+            row.tip = Some("Works on its Select by Index".into());
+        }
+        row.cells[0] = Cell::Toggle {
+            on: op.enabled,
+            tip: "On or off".into(),
+            dimmed: false,
+        };
+        // MSS-02, MSF-02: its Selection and Falloffs inputs nested
+        // under it.
+        row.disclosure = self.op_inputs_open(item.id, op);
+        rows.push(row);
+        if row_open(rows) {
+            if op.kind.takes_selection() {
+                self.selection_slot_rows(item.id, op, rows);
+            }
+            self.effector_slot_rows(item.id, op, rows);
+            if operandi_core::meshop_tool_chain::takes_falloff(op.kind.type_id()) {
+                self.tool_chain_rows(item.id, op, rows);
+            }
+        }
+    }
+
+    /// The mesh item's row at the top of its stack (MOL-01, MOL-05): its
+    /// eye is the item's visibility; selected while the mesh is and no
+    /// row under it is picked.
+    fn mesh_row(
+        &self,
+        item: &operandi_core::scene::Item,
+        no_row_picked: bool,
+        open: bool,
+    ) -> TreeRow<OpKey> {
+        let mut row = TreeRow::new(OpKey::Mesh(item.id), 0, item.name.clone(), 2);
+        row.icon = crate::render::item_icons::row_icon(item);
+        row.disclosure = Some(open);
+        row.fixed = true;
+        row.style.dimmed = !item.visible;
+        row.cells[0] = Cell::Toggle {
+            on: item.visible,
+            tip: "Show or hide the mesh".into(),
+            dimmed: false,
+        };
+        row.selected = if no_row_picked && self.editor.scene.selection.item == Some(item.id) {
+            Selected::Primary
+        } else {
+            Selected::No
+        };
+        row
+    }
+
+    /// An effector op's "Effector" group row and its effector item's row
+    /// (MOL-04, MOL-05): the group is a plain label; the effector row has
+    /// the item's eye and is selected while the effector is (MOL-06).
+    fn effector_slot_rows(
+        &self,
+        item: u64,
+        op: &operandi_core::mesh_stack::MeshOp,
+        rows: &mut Vec<TreeRow<OpKey>>,
+    ) {
+        if !operandi_core::meshop_effector::takes_effector(op.kind.type_id()) {
+            return;
+        }
+        let mut slot = TreeRow::new(OpKey::EffectorSlot(item, op.id), 1, "Effector", 2);
+        slot.fixed = true;
+        slot.tip = Some("The item this operation follows: move, rotate or scale it".into());
+        let effector = operandi_core::meshop_effector::effector_of(&op.kind)
+            .and_then(|id| self.editor.scene.item(id));
+        slot.disclosure = effector.map(|_| true);
+        rows.push(slot);
+        let Some(fx) = effector else {
+            return;
+        };
+        let mut row = TreeRow::new(OpKey::Effector(item, op.id, fx.id), 2, fx.name.clone(), 2);
+        row.icon = crate::render::item_icons::row_icon(fx);
+        row.fixed = true;
+        row.style.dimmed = !fx.visible;
+        row.cells[0] = Cell::Toggle {
+            on: fx.visible,
+            tip: "Show or hide the effector".into(),
+            dimmed: false,
+        };
+        row.selected = if self.editor.scene.selection.item == Some(fx.id) {
+            Selected::Primary
+        } else {
+            Selected::No
+        };
+        row.tip =
+            Some("Click to select the effector; W, E and R then move, rotate, scale it".into());
+        rows.push(row);
     }
 
     /// Runs what was picked in a Mesh Stack row's right-click menu.
@@ -1380,7 +1565,7 @@ impl Operandi {
     }
 
     /// One event of the Mesh Stack list.
-    fn mesh_stack_event(
+    pub(crate) fn mesh_stack_event(
         &mut self,
         ui: &Ui,
         event: TreeEvent<OpKey>,
@@ -1412,6 +1597,27 @@ impl Operandi {
             TreeEvent::Rename { key, name } => self.rename_stack_row(key, &name),
             TreeEvent::Click { key, how: _ } | TreeEvent::DoubleClick(key) => {
                 self.mesh_stack_click(ui, key);
+            }
+            TreeEvent::Disclosure {
+                key: OpKey::Mesh(item),
+                ..
+            } => {
+                let closed = &mut self.mesh_stack_toggled.closed_meshes;
+                if !closed.remove(&item) {
+                    closed.insert(item);
+                }
+            }
+            // MOL-05: the mesh's and the effector's eyes are the items'.
+            TreeEvent::Toggle {
+                key: OpKey::Mesh(id) | OpKey::Effector(_, _, id),
+                ..
+            } => {
+                let visible = self.editor.scene.item(id).is_some_and(|i| i.visible);
+                self.run(Command::SetItemsVisible {
+                    items: vec![id],
+                    visible: !visible,
+                    hides_children: self.mesh_items_preferences.auto_hide_children,
+                });
             }
             TreeEvent::Disclosure {
                 key: OpKey::Op(item, op),
@@ -1471,8 +1677,20 @@ impl Operandi {
     /// A click on a Mesh Stack row: selects it, or opens Add Falloff.
     fn mesh_stack_click(&mut self, ui: &Ui, key: OpKey) {
         let row = match key {
-            OpKey::Op(item, op) | OpKey::Chain(item, op) | OpKey::SelSlot(item, op) => {
-                OpRow { item, op: Some(op) }
+            OpKey::Op(item, op)
+            | OpKey::Chain(item, op)
+            | OpKey::SelSlot(item, op)
+            | OpKey::EffectorSlot(item, op) => OpRow { item, op: Some(op) },
+            // MOL-01: the mesh row selects the mesh itself.
+            OpKey::Mesh(item) => {
+                self.run(Command::MeshOpSelect(None));
+                self.run(Command::SelectItem(Some(item)));
+                return;
+            }
+            // MOL-06: the effector row selects the effector item.
+            OpKey::Effector(_, _, fx) => {
+                self.select_effector(fx);
+                return;
             }
             OpKey::Sel(item, op, n) => {
                 self.pick_op_selection(OpRef { item, op }, n);
@@ -1622,25 +1840,9 @@ impl Operandi {
 
     /// The active mesh and its selected op row, when an op is selected.
     pub(crate) fn selected_mesh_op(&self) -> Option<(operandi_core::scene::Item, u64)> {
-        let item = self
-            .editor
-            .scene
-            .active()
-            .filter(|i| i.takes_mesh_stack())?;
+        let item = self.editor.stack_owner()?;
         let row = self.editor.meshop_row.filter(|r| r.item == item.id)?;
         Some((item.clone(), row.op?))
-    }
-
-    /// The mesh operation picked in the Items list, when it is also the
-    /// op selected in the mesh stack (#162: Delete then removes that
-    /// operation, not its mesh).
-    pub(crate) fn picked_mesh_op_row(&self) -> Option<OpRef> {
-        let Some(crate::items_tree::ItemKey::MeshOp(_, item, op)) = self.rig_row else {
-            return None;
-        };
-        self.selected_mesh_op()
-            .is_some_and(|(i, o)| i.id == item && o == op)
-            .then_some(OpRef { item, op })
     }
 
     /// The Properties panel body for the selected op: its own tab, or
@@ -1810,6 +2012,12 @@ impl Operandi {
                             &[operandi_core::animation::ChannelKey::new(item.id, channel)],
                             value != default,
                         );
+                    } else if is_number_field(&f.kind)
+                        && let Some(light) = self.op_row_light(item.id, op_id, key)
+                    {
+                        // OH-01/OH-31, UIC-326: every number value of an
+                        // op is a channel, so its row keys and hauls.
+                        light.apply(value != default);
                     }
                     let row = FieldRow {
                         key,
@@ -1888,15 +2096,30 @@ impl Operandi {
         } else {
             Vec::new()
         };
+        // Plain Locators, for a Locators field (Geodesic Weight's start
+        // locators, MFP-Q7). Listed only when asked for.
+        let locators: Vec<(u64, String)> =
+            if def.fields().iter().any(|f| f.kind == FieldKind::Locators) {
+                self.editor
+                    .scene
+                    .items
+                    .iter()
+                    .filter(|i| i.is_plain_locator() && i.kit.is_none())
+                    .map(|i| (i.id, i.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         FieldLists {
             meshes,
             any_items,
+            locators,
             font_names,
         }
     }
 
     /// The sections only some op types have (Wrap, Muscle, Python, Cage,
-    /// Cable, MeshBlend). Returns MeshBlend's commands, whether they were
+    /// Cable, MeshBlend, Stash). Returns MeshBlend's commands, whether they were
     /// a drag, and whether a Python row was dragged.
     #[allow(clippy::too_many_arguments)]
     fn op_type_sections(
@@ -1931,8 +2154,17 @@ impl Operandi {
             self.status = e;
         }
         if def_id == operandi_core::meshop_python::PYTHON_MESHOP {
-            dragged |=
-                crate::python_meshop_ui::sections(ui, item.id, op_id, values, status, changes);
+            let light = |name: &str| self.op_row_light(item.id, op_id, name);
+            dragged |= crate::python_meshop_ui::sections(
+                ui, item.id, op_id, values, status, changes, &light,
+            );
+        }
+        // DI-02: a deformer's Influence picks the points it moves.
+        if operandi_core::meshop_types::op_def(def_id).is_some_and(|d| d.has_influence()) {
+            let result = self.editor.stack_result(item.id);
+            let mut meshes: Vec<&operandi_core::Mesh> = vec![&item.mesh];
+            meshes.extend(result.as_ref().map(|e| &*e.mesh));
+            crate::items::deformer_influence_ui::section(ui, &meshes, values, changes);
         }
         if def_id == operandi_core::meshop_cage::CAGE_ID
             && let Some(e) =
@@ -1958,6 +2190,24 @@ impl Operandi {
         if def_id == operandi_core::meshblend::MESHBLEND_OP {
             (blend_commands, blend_dragged) =
                 blend_sections(ui, &self.editor.scene, item, status, &mut self.strip_pick);
+        }
+        if def_id == operandi_core::meshop_stash::STASH_ID {
+            let stored = item
+                .mesh_stack
+                .as_ref()
+                .and_then(|s| s.ops.iter().find(|o| o.id == op_id))
+                .and_then(|o| o.stash.as_ref())
+                .map(|m| m.faces.len());
+            let r = OpRef {
+                item: item.id,
+                op: op_id,
+            };
+            if let Some(clear) = crate::items::meshop_stash_ui::section(ui, stored) {
+                match operandi_core::meshop_stash::stash_command(&self.editor, r, clear) {
+                    Ok(c) => blend_commands.push(c),
+                    Err(e) => self.status = e,
+                }
+            }
         }
         (blend_commands, blend_dragged, dragged)
     }
@@ -2041,12 +2291,12 @@ impl Operandi {
 }
 
 /// One form row's identity and values (the op's field, as read).
-struct FieldRow<'a> {
-    key: &'a str,
-    label: &'a str,
-    value: &'a serde_json::Value,
-    default: &'a serde_json::Value,
-    tip: &'a str,
+pub(crate) struct FieldRow<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) label: &'a str,
+    pub(crate) value: &'a serde_json::Value,
+    pub(crate) default: &'a serde_json::Value,
+    pub(crate) tip: &'a str,
 }
 
 /// The scene lists a form's link and font rows choose from.
@@ -2055,8 +2305,23 @@ struct FieldLists {
     meshes: Vec<(u64, String)>,
     /// Items of any kind (Muscle's Start and End, MU-10).
     any_items: Vec<(u64, String)>,
+    /// Plain Locators (a Locators field, MFP-Q7).
+    locators: Vec<(u64, String)>,
     /// The computer's fonts (#161).
     font_names: Vec<String>,
+}
+
+/// A field drawn as a number row (a count, a distance, an angle, a
+/// percentage or a plain number): the rows that take a haul cell.
+pub(crate) fn is_number_field(kind: &FieldKind) -> bool {
+    matches!(
+        kind,
+        FieldKind::Count { .. }
+            | FieldKind::Number
+            | FieldKind::Distance
+            | FieldKind::Angle
+            | FieldKind::Percent
+    )
 }
 
 /// One row of an op's form, drawn by its field kind.
@@ -2082,7 +2347,7 @@ fn op_field_row(
 }
 
 /// Check, choice, count, text and number rows.
-fn plain_field_row(
+pub(crate) fn plain_field_row(
     ui: &mut Ui,
     kind: &FieldKind,
     row: &FieldRow,
@@ -2177,6 +2442,7 @@ fn linked_field_row(
     let FieldLists {
         meshes,
         any_items,
+        locators,
         font_names,
     } = lists;
     match kind {
@@ -2233,48 +2499,62 @@ fn linked_field_row(
             }
             r
         }
-        FieldKind::Items => {
-            // One row per linked item ("(none)" removes it)
-            // and an Add row.
-            let mut ids: Vec<u64> = value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64())
-                .collect();
-            let mut changed = None;
-            for (n, id) in ids.clone().iter().enumerate() {
-                let mut pick = *id;
-                let options = item_options(meshes, pick);
-                let row = format!("{label} {}", n + 1);
-                let r = rows::choice_d(ui, &row, &mut pick, id, &options, tip);
-                if r.changed() {
-                    ids[n] = pick;
-                }
-                changed = Some(changed.map_or(r.clone(), |c: egui::Response| c | r));
-            }
-            let mut pick = 0u64;
-            let options = item_options(meshes, 0);
-            let r = rows::choice_d(ui, &format!("Add {label}"), &mut pick, &0, &options, tip);
-            if pick != 0 {
-                ids.push(pick);
-            }
-            let r = changed.map_or(r.clone(), |c| c | r);
-            ids.retain(|&id| id != 0);
-            let before: Vec<u64> = value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_u64())
-                .collect();
-            if ids != before {
-                changes.insert(key.into(), ids.into());
-            }
-            r
-        }
+        FieldKind::Items => item_list_rows(ui, label, key, value, tip, meshes, changes),
+        FieldKind::Locators => item_list_rows(ui, label, key, value, tip, locators, changes),
         FieldKind::Hidden => ui.label(""),
         _ => ui.label(""),
     }
+}
+
+/// A list-of-items field (Items, Locators): one row per linked item
+/// ("(none)" removes it) and an Add row, picking from `options`.
+fn item_list_rows(
+    ui: &mut Ui,
+    label: &str,
+    key: &str,
+    value: &serde_json::Value,
+    tip: &str,
+    options_from: &[(u64, String)],
+    changes: &mut serde_json::Map<String, serde_json::Value>,
+) -> egui::Response {
+    use crate::form::rows;
+    // One row per linked item ("(none)" removes it)
+    // and an Add row.
+    let mut ids: Vec<u64> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    let mut changed = None;
+    for (n, id) in ids.clone().iter().enumerate() {
+        let mut pick = *id;
+        let options = item_options(options_from, pick);
+        let row = format!("{label} {}", n + 1);
+        let r = rows::choice_d(ui, &row, &mut pick, id, &options, tip);
+        if r.changed() {
+            ids[n] = pick;
+        }
+        changed = Some(changed.map_or(r.clone(), |c: egui::Response| c | r));
+    }
+    let mut pick = 0u64;
+    let options = item_options(options_from, 0);
+    let r = rows::choice_d(ui, &format!("Add {label}"), &mut pick, &0, &options, tip);
+    if pick != 0 {
+        ids.push(pick);
+    }
+    let r = changed.map_or(r.clone(), |c| c | r);
+    ids.retain(|&id| id != 0);
+    let before: Vec<u64> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    if ids != before {
+        changes.insert(key.into(), ids.into());
+    }
+    r
 }
 
 /// What the op's Properties changed this frame, run after drawing.

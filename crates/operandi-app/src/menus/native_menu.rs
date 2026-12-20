@@ -8,16 +8,17 @@ mod mac {
     use super::titles;
     use crate::app_menu::{Action, Entry, Item, Menu};
     use objc2::rc::Retained;
-    use objc2::runtime::ProtocolObject;
+    use objc2::runtime::{AnyObject, Bool, ProtocolObject};
     use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
     use objc2_app_kit::{
-        NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuDelegate,
-        NSMenuItem,
+        NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
+        NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem,
     };
     use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
+    use std::ffi::c_void;
     use std::{
-        cell::RefCell,
-        collections::HashMap,
+        cell::{Cell, RefCell},
+        collections::{HashMap, HashSet},
         sync::{
             Mutex, OnceLock,
             atomic::{AtomicUsize, Ordering},
@@ -26,6 +27,17 @@ mod mac {
     static CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
     static ACTIONS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
     static TRACKING: AtomicUsize = AtomicUsize::new(0);
+    /// What a panicking menu callback left for the status line (`guarded`).
+    static MENU_ERROR: Mutex<Option<String>> = Mutex::new(None);
+    thread_local! {
+        /// #1128: tags of entries whose key equivalent only shows the
+        /// input map's shortcut. AppKit must never run it: the key goes to
+        /// egui's focus-aware input map, as before (`has_key_equivalent`).
+        static DISPLAY_ONLY: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+        /// The tag of the entry `native_key_equivalent` last matched, for
+        /// the action AppKit sends next with the menu as its sender.
+        static KEY_MATCH: Cell<Option<isize>> = const { Cell::new(None) };
+    }
     fn repaint() {
         if let Some(ctx) = CONTEXT.get() {
             ctx.request_repaint();
@@ -45,34 +57,223 @@ mod mac {
         }
         unsafe impl NSObjectProtocol for MenuTarget {}
         unsafe impl MenuTarget {
+            /// Every NSMenuItem we make, and AppKit's key-equivalent path,
+            /// send this. `sender` is an NSMenuItem for a click, but when
+            /// our delegate answered a key press (#1128) AppKit sends the
+            /// menu itself, which has no `tag`: asking it for one raised an
+            /// Objective-C exception that aborted the app (Cmd-S crash,
+            /// 12-13). So the sender is never messaged unless it is a menu
+            /// item; a key press uses the entry `native_key_equivalent`
+            /// matched.
             #[method(operandiMenuAction:)]
-            fn action(&self, sender: &NSMenuItem) {
-                // SAFETY: our NSMenuItems invoke this selector with themselves;
-                // tag is a checked, nonnegative index, never a Rust pointer.
-                if let Ok(id) = usize::try_from(unsafe { sender.tag() })
-                    && let Ok(mut actions) = ACTIONS.lock()
-                    && actions.len() < 64
-                {
-                    actions.push(id);
-                }
+            fn action(&self, sender: Option<&AnyObject>) {
+                guarded("menu action", (), || queue_action(sender));
                 repaint();
+            }
+            /// NSMenuDelegate's optional menuHasKeyEquivalent (declared
+            /// here: objc2-app-kit 0.2 doesn't list it). #1128: AppKit
+            /// asks each of our menus which entry a key press runs. Only
+            /// real key equivalents (File's ⌘S and the like) answer;
+            /// display-only ones never do, so their keys reach the window
+            /// and the input map.
+            #[method(menuHasKeyEquivalent:forEvent:target:action:)]
+            unsafe fn has_key_equivalent(
+                &self,
+                menu: &NSMenu,
+                event: &NSEvent,
+                target: *mut *mut AnyObject,
+                // A `SEL *`; objc2 0.5 can't encode `*mut Sel` itself.
+                action: *mut *const c_void,
+            ) -> Bool {
+                // SAFETY: AppKit calls this on the main thread with live
+                // menu and event objects and writable out-pointers.
+                let matched = guarded("menu key", false, || unsafe {
+                    native_key_equivalent(menu, event, target, action)
+                });
+                Bool::new(matched)
             }
         }
         unsafe impl NSMenuDelegate for MenuTarget {
             #[method(menuWillOpen:)]
             unsafe fn menu_will_open(&self, _menu: &NSMenu) {
-                TRACKING.fetch_add(1, Ordering::AcqRel);
+                guarded("menu open", (), || {
+                    TRACKING.fetch_add(1, Ordering::AcqRel);
+                });
                 repaint();
             }
             #[method(menuDidClose:)]
             unsafe fn menu_did_close(&self, _menu: &NSMenu) {
-                let _ = TRACKING.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                    Some(n.saturating_sub(1))
+                guarded("menu close", (), || {
+                    let _ = TRACKING.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                        Some(n.saturating_sub(1))
+                    });
                 });
                 repaint();
             }
         }
     );
+    /// Runs one AppKit callback body. Our callbacks are `extern "C"`: a
+    /// Rust panic escaping one can't unwind into AppKit and aborts the
+    /// app, losing unsaved work. A panic here is caught instead, the
+    /// callback answers `fallback`, and the next frame shows a status
+    /// message (`take_error`); the panic hook still writes a crash file.
+    fn guarded<T>(what: &str, fallback: T, body: impl FnOnce() -> T) -> T {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+            Ok(value) => value,
+            Err(_) => {
+                if let Ok(mut error) = MENU_ERROR.lock() {
+                    *error = Some(format!(
+                        "A {what} failed inside Operandi and was skipped. Please save your work and report it (Help > Report Bug)."
+                    ));
+                }
+                repaint();
+                fallback
+            }
+        }
+    }
+    /// True when `object`'s class is NSMenuItem or a subclass of it.
+    /// Reads the class from the runtime; `object` is never messaged.
+    fn is_menu_item(object: &AnyObject) -> bool {
+        let wanted = NSMenuItem::class();
+        let mut class = Some(object.class());
+        while let Some(current) = class {
+            if std::ptr::eq(current, wanted) {
+                return true;
+            }
+            class = current.superclass();
+        }
+        false
+    }
+    /// Queues the entry `sender` (or the last key match) stands for.
+    fn queue_action(sender: Option<&AnyObject>) {
+        let key_match = KEY_MATCH.with(Cell::take);
+        let tag = match sender {
+            Some(sender) if is_menu_item(sender) => {
+                // SAFETY: `sender`'s class is NSMenuItem or a subclass,
+                // checked above, so this is a live NSMenuItem on the main
+                // thread; `tag` is a documented NSInteger getter.
+                let item = unsafe { &*(sender as *const AnyObject).cast::<NSMenuItem>() };
+                unsafe { item.tag() }
+            }
+            _ => match key_match {
+                Some(tag) => tag,
+                None => return,
+            },
+        };
+        // The tag is a checked, nonnegative index, never a Rust pointer.
+        if let Ok(id) = usize::try_from(tag)
+            && let Ok(mut actions) = ACTIONS.lock()
+            && actions.len() < 64
+        {
+            actions.push(id);
+        }
+    }
+    /// The status message for a menu callback that panicked, once.
+    pub fn take_error() -> Option<String> {
+        MENU_ERROR.lock().ok().and_then(|mut error| error.take())
+    }
+    /// The modifier keys AppKit compares for key equivalents.
+    fn chord_flags(flags: NSEventModifierFlags) -> NSEventModifierFlags {
+        flags
+            & (NSEventModifierFlags::NSEventModifierFlagShift
+                | NSEventModifierFlags::NSEventModifierFlagControl
+                | NSEventModifierFlags::NSEventModifierFlagOption
+                | NSEventModifierFlags::NSEventModifierFlagCommand)
+    }
+    /// The enabled real key equivalent in `menu` that `event` presses:
+    /// writes its target and action and returns true. Display-only
+    /// entries (#1128) and submenus are skipped (AppKit asks submenus
+    /// itself).
+    ///
+    /// # Safety
+    /// Main thread; `target` and `action` are AppKit's writable
+    /// out-pointers for this call.
+    unsafe fn native_key_equivalent(
+        menu: &NSMenu,
+        event: &NSEvent,
+        target: *mut *mut AnyObject,
+        action: *mut *const c_void,
+    ) -> bool {
+        // SAFETY: main-thread reads of retained AppKit objects.
+        let (pressed, flags) = unsafe {
+            let Some(pressed) = event.charactersIgnoringModifiers() else {
+                return false;
+            };
+            (
+                pressed.to_string().to_lowercase(),
+                chord_flags(event.modifierFlags()),
+            )
+        };
+        let display_only = DISPLAY_ONLY.with(|d| d.borrow().clone());
+        // SAFETY: as above; the out-pointers are written only on a match.
+        unsafe {
+            for item in menu.itemArray().iter() {
+                let key = item.keyEquivalent().to_string();
+                if key.is_empty()
+                    || !item.isEnabled()
+                    || item.hasSubmenu()
+                    || display_only.contains(&item.tag())
+                {
+                    continue;
+                }
+                let mut wanted = chord_flags(item.keyEquivalentModifierMask());
+                // An upper-case key equivalent ("S") means Shift too.
+                if key.chars().any(char::is_uppercase) {
+                    wanted |= NSEventModifierFlags::NSEventModifierFlagShift;
+                }
+                if key.to_lowercase() != pressed || wanted != flags {
+                    continue;
+                }
+                let Some(selector) = item.action() else {
+                    continue;
+                };
+                if !target.is_null() {
+                    *target = item
+                        .target()
+                        .map_or(std::ptr::null_mut(), |t| Retained::as_ptr(&t).cast_mut());
+                }
+                if !action.is_null() {
+                    *action = selector.as_ptr().cast();
+                }
+                // AppKit sends the action with the menu as sender, not
+                // this item: remember which entry it is (`queue_action`).
+                KEY_MATCH.with(|m| m.set(Some(item.tag())));
+                return true;
+            }
+        }
+        false
+    }
+    /// The AppKit modifier mask for `mods`.
+    fn modifier_mask(mods: crate::menu_shortcut_text::MacModifiers) -> NSEventModifierFlags {
+        let mut mask = NSEventModifierFlags::empty();
+        for (on, flag) in [
+            (
+                mods.control,
+                NSEventModifierFlags::NSEventModifierFlagControl,
+            ),
+            (mods.option, NSEventModifierFlags::NSEventModifierFlagOption),
+            (mods.shift, NSEventModifierFlags::NSEventModifierFlagShift),
+            (
+                mods.command,
+                NSEventModifierFlags::NSEventModifierFlagCommand,
+            ),
+        ] {
+            if on {
+                mask |= flag;
+            }
+        }
+        mask
+    }
+    /// #1128: the input-map shortcut AppKit can draw in its own column for
+    /// `item`; `None` for entries with a real key equivalent, or a
+    /// shortcut only the title can show.
+    fn display_key(item: &Item) -> Option<(String, crate::menu_shortcut_text::MacModifiers)> {
+        let (_, shortcut) = crate::menu_shortcut_text::split(&item.title);
+        if !item.command_key.is_empty() || shortcut.is_empty() {
+            return None;
+        }
+        crate::menu_shortcut_text::mac_display_equivalent(shortcut)
+    }
     struct State {
         // NSMenuItem targets / NSMenu delegates are unretained: keep the target
         // alive at least as long as NSApplication's retained menu tree.
@@ -98,6 +299,10 @@ mod mac {
     /// Where `menu`'s shortcut column ends (#88; titles.rs).
     fn tab_stop(menu: &Menu) -> f64 {
         titles::tab_stop(menu.entries.iter().filter_map(|e| match e {
+            // Shortcuts AppKit draws itself (#1128) take no room here.
+            Entry::Item(item) if display_key(item).is_some() => {
+                Some((crate::menu_shortcut_text::split(&item.title).0, ""))
+            }
             Entry::Item(item) => Some(crate::menu_shortcut_text::split(&item.title)),
             Entry::Submenu(sub) => Some((sub.title.as_str(), "")),
             Entry::Separator => None,
@@ -119,8 +324,12 @@ mod mac {
         // SAFETY: main-thread retained NSMenuItem, bounded owned NSString and
         // documented BOOL/NSInteger AppKit setters; no borrowed data escapes.
         unsafe {
-            // #88: the shortcut right-aligned and dimmed, no brackets.
+            // #88: the shortcut right-aligned, no brackets. #1128: where
+            // AppKit can draw it, it is a display-only key equivalent, so
+            // every menu's shortcuts share File's column and style.
             let (label, shortcut) = crate::menu_shortcut_text::split(&item.title);
+            let display = display_key(item);
+            let shortcut = if display.is_some() { "" } else { shortcut };
             titles::set_title(native, label, shortcut, tab, item.enabled);
             native.setEnabled(item.enabled);
             // A greyed entry says why on hover (unavailable.rs).
@@ -130,7 +339,27 @@ mod mac {
             } else {
                 NSControlStateValueOff
             });
-            native.setKeyEquivalent(&NSString::from_str(&item.command_key));
+            let tag = native.tag();
+            DISPLAY_ONLY.with(|d| {
+                let mut d = d.borrow_mut();
+                if display.is_some() {
+                    d.insert(tag);
+                } else {
+                    d.remove(&tag);
+                }
+            });
+            match display {
+                Some((key, mods)) => {
+                    native.setKeyEquivalent(&NSString::from_str(&key));
+                    native.setKeyEquivalentModifierMask(modifier_mask(mods));
+                }
+                None => {
+                    native.setKeyEquivalent(&NSString::from_str(&item.command_key));
+                    native.setKeyEquivalentModifierMask(
+                        NSEventModifierFlags::NSEventModifierFlagCommand,
+                    );
+                }
+            }
         }
     }
     fn build(
@@ -257,7 +486,7 @@ mod mac {
                     menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), at);
                     let preferences = NSMenuItem::initWithTitle_action_keyEquivalent(
                         mtm.alloc(),
-                        &NSString::from_str("Preferences…"),
+                        &NSString::from_str(PREFERENCES_TITLE),
                         Some(sel!(operandiMenuAction:)),
                         &NSString::from_str(""),
                     );
@@ -302,6 +531,21 @@ mod mac {
             });
         }
     }
+    /// The app menu's Preferences… entry: what the window it opens is
+    /// called (#1234).
+    const PREFERENCES_TITLE: &str = "Preferences…";
+
+    /// macOS 13 and later rename an app menu entry titled "Preferences…"
+    /// to "Settings…" by themselves, though the window it opens is called
+    /// Preferences (#1234). Put the title back whenever that happened.
+    fn keep_preferences_title(item: &NSMenuItem) {
+        // SAFETY: main-thread retained NSMenuItem and an owned NSString.
+        unsafe {
+            if item.title().to_string() != PREFERENCES_TITLE {
+                item.setTitle(&NSString::from_str(PREFERENCES_TITLE));
+            }
+        }
+    }
     /// Brings the app menu's command entries (Preferences…) up to date:
     /// greyed when the same line is greyed in the model's menus, with
     /// `preferences_key` as its key equivalent.
@@ -310,6 +554,7 @@ mod mac {
             if !matches!(action, Action::Line(_)) {
                 continue;
             }
+            keep_preferences_title(native);
             let item = model
                 .iter()
                 .flat_map(Menu::leaves)
@@ -392,9 +637,36 @@ mod mac {
                 .collect()
         })
     }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        /// Cmd-S crash (12-13): a key press answered by our delegate
+        /// arrives with a sender that isn't a menu item. It must queue the
+        /// matched entry without messaging the sender.
+        #[test]
+        fn a_key_press_with_a_non_item_sender_queues_the_matched_entry() {
+            let sender = NSObject::new();
+            assert!(!is_menu_item(&sender));
+            ACTIONS.lock().unwrap().clear();
+            KEY_MATCH.with(|m| m.set(Some(7)));
+            queue_action(Some(&sender));
+            assert_eq!(*ACTIONS.lock().unwrap(), vec![7]);
+            // The match is used once; a stray later send queues nothing.
+            queue_action(Some(&sender));
+            queue_action(None);
+            assert_eq!(std::mem::take(&mut *ACTIONS.lock().unwrap()), vec![7]);
+        }
+        #[test]
+        fn a_panicking_callback_answers_its_fallback_and_leaves_a_message() {
+            let answer = guarded("menu test", false, || panic!("test panic"));
+            assert!(!answer);
+            assert!(take_error().is_some_and(|m| m.contains("menu test")));
+            assert!(take_error().is_none());
+        }
+    }
 }
 #[cfg(target_os = "macos")]
-pub use mac::{install, installed, sync, take_actions, tracking};
+pub use mac::{install, installed, sync, take_actions, take_error, tracking};
 #[cfg(not(target_os = "macos"))]
 pub fn installed() -> bool {
     false
@@ -410,4 +682,8 @@ pub fn sync(_: Vec<crate::app_menu::Menu>, _: &str) {}
 #[cfg(not(target_os = "macos"))]
 pub fn take_actions() -> Vec<crate::app_menu::Action> {
     vec![]
+}
+#[cfg(not(target_os = "macos"))]
+pub fn take_error() -> Option<String> {
+    None
 }

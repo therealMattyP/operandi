@@ -1,7 +1,6 @@
 //! Painting stage 7: the shared painting parts on sculpt brushes and the
 //! sculpt mask (PNT-243, 246, 260), acceptance A1–A3 at the core level.
 //! Painting builds only.
-#![cfg(feature = "painting")]
 use glam::{DVec2, DVec3};
 use operandi_core::paint_inks::{Ink, InkRun, Inks, Parameter, ParametricInk};
 use operandi_core::paint_sculpt::SculptPaint;

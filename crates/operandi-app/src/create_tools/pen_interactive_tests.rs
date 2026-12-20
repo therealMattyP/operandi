@@ -83,13 +83,13 @@ fn panel_route_remap_and_text_focus_do_not_capture() {
     );
     assert!(app.editor.session.pen_draft.is_some());
     app.run(Command::Cancel);
-    app.bindings.insert("Polygon Pen".into(), "C".into());
+    app.bindings.insert("Polygon Pen".into(), "F12".into());
     ctx.memory_mut(|m| m.request_focus(Id::new("command-entry")));
     draw(
         &mut app,
         &ctx,
         size,
-        vec![key(Key::C), Event::Text("c".into())],
+        vec![key(Key::F12), Event::Text("c".into())],
     );
     assert!(app.editor.session.pen_draft.is_none());
     assert_eq!(app.command, "c");
@@ -99,7 +99,7 @@ fn panel_route_remap_and_text_focus_do_not_capture() {
         &ctx,
         size,
         vec![Event::Key {
-            key: Key::C,
+            key: Key::F12,
             physical_key: None,
             pressed: false,
             repeat: false,
@@ -111,7 +111,7 @@ fn panel_route_remap_and_text_focus_do_not_capture() {
         &mut app,
         &ctx,
         size,
-        vec![Event::PointerMoved(viewport), key(Key::C)],
+        vec![Event::PointerMoved(viewport), key(Key::F12)],
     );
     assert!(app.editor.session.pen_draft.is_some());
 }

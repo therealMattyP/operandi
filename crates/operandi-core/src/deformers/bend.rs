@@ -22,7 +22,8 @@ use std::collections::BTreeSet;
 /// `base` is not a setting of Bend's own (BN-02): it is the action centre,
 /// which the editor keeps here so previews, undo and symmetry see one
 /// value. The panel shows it as Auto Action Center X/Y/Z.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BendOptions {
     /// Degrees at the spine's end (`angle`, radians in scripts).
     pub angle: f64,
@@ -259,6 +260,7 @@ pub fn bend_geometry(
 /// Sides, Deform Space); `None` until it has been dropped once.
 pub enum BendPreset {}
 impl crate::PresetKey for BendPreset {
+    const NAME: &str = "BendPreset";
     type Value = Option<BendOptions>;
 }
 

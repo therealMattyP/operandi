@@ -27,20 +27,16 @@ use theme::workspace as palette;
 
 /// An item picker: "(none)" plus `list` (id, name); a missing id shows
 /// "(missing)".
+/// "(mixed)" while several selected layers disagree (MLE-04).
 fn item_combo(ui: &mut Ui, salt: &str, slot: &mut Option<u64>, list: &[(u64, String)]) {
     let shown = slot.map_or("(none)".to_owned(), |id| {
         list.iter()
             .find(|(i, _)| *i == id)
             .map_or("(missing)".to_owned(), |(_, n)| n.clone())
     });
-    ComboBox::from_id_salt(salt)
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(slot, None, "(none)");
-            for (id, name) in list {
-                ui.selectable_value(slot, Some(*id), name);
-            }
-        });
+    let choices = std::iter::once((None, "(none)"))
+        .chain(list.iter().map(|(id, name)| (Some(*id), name.as_str())));
+    properties::mixed_pick(ui, salt, shown, slot, choices);
 }
 
 const BLEND: f32 = 34.;
@@ -159,16 +155,36 @@ pub(crate) fn shading_spec() -> TreeSpec {
             Column::value("Effect", EFFECT, "What the layer drives"),
         ],
         own_search: false,
-        last_fills: false,
+        // #1121: Name's divider drags left too (UIC-41), with Effect taking
+        // what Name gives up; until then Name takes the spare width
+        // (UIC-135). Without this, B couldn't move left of where the
+        // panel's width put it.
+        last_fills: true,
     }
 }
 
 /// The custom value cells and right-click menus.
 struct ShadingHooks<'a> {
     app: &'a mut Operandi,
+    file_pointer: Option<Pos2>,
+    file_drop: &'a mut Option<FileDrop>,
 }
 
 impl TreeHooks<ShaderKey> for ShadingHooks<'_> {
+    fn file_drag_pointer(&self) -> Option<Pos2> {
+        self.file_pointer
+    }
+
+    fn file_drop_target(
+        &mut self,
+        at: DropAt<ShaderKey>,
+        center: Option<ShaderKey>,
+    ) -> Option<DropAt<ShaderKey>> {
+        let (at, target) = self.app.shader_file_drop_target(at, center)?;
+        *self.file_drop = Some(FileDrop::Insert(target));
+        Some(at)
+    }
+
     fn cell(&mut self, ui: &mut Ui, column: usize, key: ShaderKey, rect: Rect) {
         let ShaderKey::Layer(id) = key else {
             return;
@@ -231,6 +247,8 @@ impl TreeHooks<ShaderKey> for ShadingHooks<'_> {
 /// Panel state that isn't part of the document (not undone, not saved).
 #[derive(Default)]
 pub(crate) struct ShadingPanel {
+    /// Insertion point under the OS file drag in this frame.
+    pub(crate) file_drop: Option<FileDrop>,
     /// Texture rows whose locator row is shown (the small expander).
     pub(crate) locator_open: BTreeSet<NodeId>,
     /// The open Rename Material… dialog (#299).
@@ -292,6 +310,30 @@ impl ShadingPanel {
     pub(crate) fn environments_closed_contains(&self, id: u64) -> bool {
         self.environments_closed.contains(&id)
     }
+    /// Open every folder and group above the layers `ids`, so the rows show
+    /// (#1230: a material picked in the viewport was hidden in a collapsed
+    /// parent).
+    pub(crate) fn reveal_layers(
+        &mut self,
+        tree: &operandi_core::shader_tree::ShaderTree,
+        ids: &[NodeId],
+    ) {
+        for &id in ids {
+            let mut at = tree.get(id).and_then(|n| n.parent);
+            while let Some(parent) = at {
+                self.collapsed.remove(&parent);
+                at = tree.get(parent).and_then(|n| n.parent);
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn collapsed_for_test(&mut self, id: NodeId) {
+        self.collapsed.insert(id);
+    }
+    #[cfg(test)]
+    pub(crate) fn is_collapsed(&self, id: NodeId) -> bool {
+        self.collapsed.contains(&id)
+    }
     /// Show environment `id`'s rows (section open, row expanded).
     pub(crate) fn environments_open(&mut self, id: u64) {
         self.open_sections.insert("Environments");
@@ -303,7 +345,8 @@ impl Operandi {
     /// The Shader Tree panel (UIC-152) on the shared tree list: two tool
     /// rows, then the Render trunk with the layers, then the fixed
     /// top-level sections (§2.1).
-    pub(crate) fn shading_section(&mut self, ui: &mut Ui, _area: Rect) {
+    pub(crate) fn shading_section(&mut self, ui: &mut Ui, area: Rect) {
+        crate::input_devices::key_dispatch::note_shader_tree_rect(ui.ctx(), area);
         self.shading_prune();
         self.shading_header(ui);
         let spec = shading_spec();
@@ -315,14 +358,22 @@ impl Operandi {
                 _ => None,
             })
             .collect();
+        let focused = self.scene_list_focused(ui, crate::panel_registry::PanelKind::ShaderTree);
+        self.shading.tree.enter_renames(ui, &rows, focused);
         let mut state = std::mem::take(&mut self.shading.tree);
         let mut editors = std::mem::take(&mut self.text_editors);
+        let file_pointer = self.shader_file_drag_pointer(ui, area);
+        let mut file_drop = file_pointer.map(|_| FileDrop::NoInsertion);
         let events = tree_list::show(
             ui,
             &spec,
             &mut state,
             &rows,
-            &mut ShadingHooks { app: self },
+            &mut ShadingHooks {
+                app: self,
+                file_pointer,
+                file_drop: &mut file_drop,
+            },
             &mut editors,
         );
         self.text_editors = editors;
@@ -361,17 +412,39 @@ impl Operandi {
         for event in events {
             self.shading_event(ui, event, &order);
         }
+        if let Some(target) = file_drop {
+            if ui.ctx().viewport_id() == ViewportId::ROOT {
+                self.shading.file_drop = Some(target);
+            } else {
+                self.route_os_file_drop(ui.ctx(), Some(target));
+            }
+        }
     }
 }
 
 #[path = "shading_panel/events.rs"]
 mod events;
 
+mod file_drop;
+pub(crate) use file_drop::FileDrop;
+
+mod image_colorspace_row;
+
 #[path = "shading_panel/menus.rs"]
 mod menus;
+#[cfg(test)]
+pub(crate) use menus::effect_cell_text;
+
+mod channel_rows;
+mod gang;
+mod locator_rows;
+mod multi_layer;
 
 #[path = "shading_panel/layer_rows.rs"]
 mod layer_rows;
+
+#[path = "shading_panel/output_rows.rs"]
+mod output_rows;
 
 #[path = "shading_panel/properties.rs"]
 mod properties;

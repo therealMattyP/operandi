@@ -4,7 +4,7 @@
 //! the splats for Skin and Wrap; Bake writes the deformed splats; undo,
 //! redo and save/reopen keep the steps and the proxy.
 use crate::gaussian_splats::{ply, rec};
-use crate::mesh_stack_tools::{add, add_falloff};
+use crate::mesh_stack_tools::{add, add_effector, add_falloff};
 use glam::{DMat3, DVec3, Mat3, Quat, Vec3};
 use operandi_core::item_list::AddItemKind;
 use operandi_core::mesh_stack::OpStatus;
@@ -97,12 +97,12 @@ fn no_steps_or_only_disabled_ones_move_nothing() {
 #[test]
 fn twist_moves_centres_and_turns_axes_with_the_surface() {
     let (mut e, id) = splats_item();
-    // 90° about Y at Length 1, from the origin.
+    // 90° about Y per metre, from the origin.
     add(
         &mut e,
         id,
         TWIST,
-        json!({ "angle": std::f64::consts::FRAC_PI_2 }),
+        json!({ "twistPerUnit": std::f64::consts::FRAC_PI_2 }),
     );
     let s = [
         splat(Vec3::new(0.5, 1.0, 0.0), Vec3::X * 0.02, Vec3::Z * 0.01),
@@ -132,7 +132,7 @@ fn twist_moves_centres_and_turns_axes_with_the_surface() {
 #[test]
 fn a_stretch_makes_splats_longer_not_only_turned() {
     let (mut e, id) = splats_item();
-    add(&mut e, id, TRANSFORM, json!({ "sclX": 3.0 }));
+    add_effector(&mut e, id, TRANSFORM, json!({ "sclX": 3.0 }));
     let s = [splat(
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::X * 0.02,
@@ -216,7 +216,7 @@ fn bake_writes_the_deformed_splats() {
     let path = capture("bake");
     let (mut e, id) = splats_item();
     with_file(&mut e, id, &path);
-    add(&mut e, id, TRANSFORM, json!({ "posY": 2.0, "sclX": 2.0 }));
+    add_effector(&mut e, id, TRANSFORM, json!({ "posY": 2.0, "sclX": 2.0 }));
     let item = e.scene.item(id).unwrap().splats.as_deref().unwrap().clone();
     let (bytes, kept) = splat_item::bake(&item, &drive(&e, id)).unwrap();
     assert_eq!(kept, 5);
@@ -265,7 +265,7 @@ fn a_proxy_drives_the_splats_and_survives_undo_and_save() {
         assert!(a.position.distance(b.position) < 1e-5);
     }
     // A step on the proxy (a skin or Wrap in real use) moves them along.
-    add(&mut e, proxy, TRANSFORM, json!({ "posZ": 1.0 }));
+    add_effector(&mut e, proxy, TRANSFORM, json!({ "posZ": 1.0 }));
     let (def, _) = run(&drive(&e, id), &cloud.splats);
     for (a, b) in def.apply(&cloud.splats).iter().zip(&cloud.splats) {
         assert!(
@@ -318,7 +318,7 @@ fn a_missing_proxy_is_an_error_not_a_crash() {
 #[test]
 fn a_deformers_falloff_weights_the_splats_it_moves() {
     let (mut e, id) = splats_item();
-    let op = add(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
+    let op = add_effector(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
     // Full at y = 0.5, nothing at y = -0.5.
     add_falloff(
         &mut e,
@@ -356,7 +356,7 @@ fn bake_sequence_writes_one_posed_file_per_frame() {
     let path = capture("sequence");
     let (mut e, id) = splats_item();
     with_file(&mut e, id, &path);
-    let op = add(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
+    let op = add_effector(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
     // Half weight at y = 0 (the capture's height) at frame 0 ...
     let f = add_falloff(
         &mut e,

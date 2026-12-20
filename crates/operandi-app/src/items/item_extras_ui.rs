@@ -70,14 +70,14 @@ impl Operandi {
         let r = crate::option_row::row(ui, label, |ui| {
             if multiline {
                 ui.add(
-                    TextEdit::multiline(&mut text)
+                    crate::controls::field_edit::multiline(&mut text)
                         .desired_rows(3)
                         .hint_text(hint)
                         .desired_width(ui.available_width()),
                 )
             } else {
                 ui.add(
-                    TextEdit::singleline(&mut text)
+                    crate::controls::field_edit::singleline(&mut text)
                         .hint_text(hint)
                         .desired_width(ui.available_width()),
                 )
@@ -412,210 +412,24 @@ impl Operandi {
         });
     }
 
-    /// CP-U01..04: the User Channels tab.
+    /// CP-U01..04: the User Channels tab. One store with the Channels
+    /// panel (CHL-70): the rows are the item's rig user channels and Add
+    /// User Channel... opens the panel's Create User Channel dialog.
     pub(crate) fn user_channels_tab(&mut self, ui: &mut Ui) {
-        let Some((_, x)) = self.primary_extras() else {
+        let Some((item, _)) = self.primary_extras() else {
             ui.weak("Select an item");
             return;
         };
-        // RG-53 rig user channels (imported rig controls) first.
         if self.rig_user_channel_rows(ui) {
-            ui.separator();
-        }
-        ui.gated_ui(None, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
-            for ch in &x.channels {
-                let name = ch.name.clone();
-                if ch.kind == ChannelType::Divider {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.strong(ch.label());
-                        if ui.small_button("Remove").clicked() {
-                            self.run_extra(ExtraEdit::RemoveChannel(name.clone()));
-                        }
-                    });
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    crate::option_row::label(ui, ch.label()).on_hover_text(format!(
-                        "{} ({})",
-                        ch.name,
-                        ch.kind.label()
-                    ));
-                    match (&ch.value, ch.kind) {
-                        (ChannelValue::Bool(b), _) => {
-                            let mut on = *b;
-                            if ui.checkbox(&mut on, "").changed() {
-                                self.run_extra(ExtraEdit::ChannelValue(
-                                    name.clone(),
-                                    ChannelValue::Bool(on),
-                                ));
-                            }
-                        }
-                        (ChannelValue::Text(t), _) => {
-                            let key = egui::Id::new(("channel-text", &name, self.common_targets()));
-                            let mut text: String =
-                                ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| t.clone()));
-                            let r = ui.add(TextEdit::singleline(&mut text).desired_width(120.));
-                            self.text_editors.insert(r.id);
-                            crate::numeric_tab::register(ui, &r, Some(&text));
-                            if r.changed() {
-                                ui.data_mut(|d| d.insert_temp(key, text.clone()));
-                            }
-                            if r.lost_focus() {
-                                ui.data_mut(|d| d.remove::<String>(key));
-                                if crate::numeric_tab::accepted(&r) && &text != t {
-                                    self.run_extra(ExtraEdit::ChannelValue(
-                                        name.clone(),
-                                        ChannelValue::Text(text),
-                                    ));
-                                }
-                            }
-                        }
-                        (ChannelValue::Number(n), kind) => {
-                            let (scale, suffix) = match kind {
-                                ChannelType::Distance => (1.0, " m"),
-                                ChannelType::Angle => (180.0 / std::f64::consts::PI, "°"),
-                                ChannelType::Percent => (100.0, " %"),
-                                _ => (1.0, ""),
-                            };
-                            let key = egui::Id::new(("channel-num", &name, self.common_targets()));
-                            let mut shown: f64 =
-                                ui.data_mut(|d| d.get_temp(key).unwrap_or(n * scale));
-                            let mut drag = crate::numeric_tab::DragValue::new(&mut shown)
-                                .speed(0.1)
-                                .suffix(suffix);
-                            if kind == ChannelType::Integer {
-                                drag = drag.fixed_decimals(0);
-                            }
-                            let r = ui.add(drag);
-                            if r.changed() {
-                                ui.data_mut(|d| d.insert_temp(key, shown));
-                            }
-                            if r.drag_stopped()
-                                || r.lost_focus()
-                                || (r.changed() && !r.dragged() && !r.has_focus())
-                            {
-                                ui.data_mut(|d| d.remove::<f64>(key));
-                                if (shown / scale - n).abs() > 1e-12 {
-                                    self.run_extra(ExtraEdit::ChannelValue(
-                                        name.clone(),
-                                        ChannelValue::Number(shown / scale),
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    if ui
-                        .small_button("✕")
-                        .on_hover_text("Remove this channel")
-                        .clicked()
-                    {
-                        self.run_extra(ExtraEdit::RemoveChannel(name.clone()));
-                    }
-                });
-            }
             ui.add_space(4.);
-            self.add_user_channel_button(ui);
-            ui.weak("User channels are stored with the item; nothing links them yet");
-        });
-    }
-
-    /// CP-U02: Add User Channel... with Username, Channel Name, Type,
-    /// Default Value and optional limits.
-    fn add_user_channel_button(&mut self, ui: &mut Ui) {
-        #[derive(Clone, Default)]
-        struct Draft {
-            name: String,
-            username: String,
-            kind: ChannelType,
-            number: f64,
-            text: String,
-            boolean: bool,
-            use_min: bool,
-            min: f64,
-            use_max: bool,
-            max: f64,
         }
-        let key = egui::Id::new("add-user-channel-draft");
-        ui.menu_button("Add User Channel...", |ui| {
-            let mut d: Draft = ui.data_mut(|m| m.get_temp(key).unwrap_or_default());
-            let r = ui.add(TextEdit::singleline(&mut d.username).hint_text("Username (optional)"));
-            self.text_editors.insert(r.id);
-            crate::numeric_tab::register(ui, &r, Some(&d.username));
-            let r = ui.add(TextEdit::singleline(&mut d.name).hint_text("Channel Name"));
-            self.text_editors.insert(r.id);
-            crate::numeric_tab::register(ui, &r, Some(&d.name));
-            egui::ComboBox::from_id_salt("add-channel-type")
-                .selected_text(d.kind.label())
-                .show_ui(ui, |ui| {
-                    for k in ChannelType::ALL {
-                        ui.selectable_value(&mut d.kind, k, k.label());
-                    }
-                });
-            match d.kind {
-                ChannelType::Boolean => {
-                    ui.checkbox(&mut d.boolean, "Default Value");
-                }
-                ChannelType::String => {
-                    let r = ui.add(TextEdit::singleline(&mut d.text).hint_text("Default Value"));
-                    self.text_editors.insert(r.id);
-                    crate::numeric_tab::register(ui, &r, Some(&d.text));
-                }
-                ChannelType::Divider => {}
-                _ => {
-                    ui.horizontal(|ui| {
-                        ui.label("Default Value");
-                        ui.add(crate::numeric_tab::DragValue::new(&mut d.number).speed(0.1));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut d.use_min, "Use Minimum Value");
-                        ui.gated(
-                            crate::unavailable::unless(d.use_min, "Tick Use Minimum Value first"),
-                            crate::numeric_tab::DragValue::new(&mut d.min).speed(0.1),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut d.use_max, "Use Maximum Value");
-                        ui.gated(
-                            crate::unavailable::unless(d.use_max, "Tick Use Maximum Value first"),
-                            crate::numeric_tab::DragValue::new(&mut d.max).speed(0.1),
-                        );
-                    });
-                }
-            }
-            let value = match d.kind {
-                ChannelType::Boolean => ChannelValue::Bool(d.boolean),
-                ChannelType::String => ChannelValue::Text(d.text.clone()),
-                ChannelType::Divider => ChannelValue::None,
-                // Shown units: percent and degrees typed as shown.
-                ChannelType::Percent => ChannelValue::Number(d.number / 100.0),
-                ChannelType::Angle => ChannelValue::Number(d.number.to_radians()),
-                _ => ChannelValue::Number(d.number),
-            };
-            let channel = UserChannel::new(
-                &d.name,
-                &d.username,
-                d.kind,
-                value,
-                d.use_min.then_some(d.min),
-                d.use_max.then_some(d.max),
-            );
-            ui.data_mut(|m| m.insert_temp(key, d.clone()));
-            match channel {
-                Ok(ch) => {
-                    if ui.button("Add").clicked() {
-                        self.run_extra(ExtraEdit::AddChannel(ch));
-                        ui.data_mut(|m| m.remove::<Draft>(key));
-                        ui.close();
-                    }
-                }
-                Err(e) => {
-                    ui.gated(Some(&*e), Button::new("Add"));
-                }
-            }
-        });
+        if ui
+            .button("Add User Channel...")
+            .on_hover_text("Make a channel of your own on this item; it can be keyed and linked")
+            .clicked()
+        {
+            self.channels_list.open_create(item.id);
+        }
     }
 
     /// CP-T01..03: the Tags tab.
@@ -649,7 +463,10 @@ impl Operandi {
                     }
                     ui.separator();
                     let mut name: String = ui.data_mut(|d| d.get_temp(custom).unwrap_or_default());
-                    let r = ui.add(TextEdit::singleline(&mut name).hint_text("Custom tag type"));
+                    let r = ui.add(
+                        crate::controls::field_edit::singleline(&mut name)
+                            .hint_text("Custom tag type"),
+                    );
                     self.text_editors.insert(r.id);
                     crate::numeric_tab::register(ui, &r, Some(&name));
                     ui.data_mut(|d| d.insert_temp(custom, name.clone()));
@@ -821,6 +638,11 @@ impl Operandi {
         if self.editor.scene.selection.mode != Mode::Item
             || self.editor.session.live.is_some()
             || ctx.input(|i| crate::anim_keys::owns_arrow(i.modifiers))
+            // #1473: over a list the arrows walk its rows instead.
+            || (crate::controls::tree_list_keys::pointer_over_tree_list(ctx)
+                && !ctx
+                    .pointer_hover_pos()
+                    .is_some_and(|p| self.viewport_rect.contains(p)))
         {
             return false;
         }

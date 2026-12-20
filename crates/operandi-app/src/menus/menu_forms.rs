@@ -160,7 +160,7 @@ fn palettes(a: &Operandi) -> Vec<ListEntry> {
                 label: format!("{}{shortcut}", p.name),
                 line: format!("layout.window hash:{}", p.hash),
                 why: None,
-                on: a.palette_open(&p.hash),
+                on: a.palette_shown(&p.hash),
             }
         })
         .collect()

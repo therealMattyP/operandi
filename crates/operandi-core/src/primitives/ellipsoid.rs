@@ -4,7 +4,8 @@ use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EllipsoidParameters {
     pub position: DVec3,
     pub radius: DVec3,
@@ -345,5 +346,6 @@ pub fn ellipsoid_geometry(parameters: &EllipsoidParameters) -> Result<Mesh> {
 /// Ellipsoid's last-used values (preset_store.rs).
 pub enum EllipsoidPreset {}
 impl crate::PresetKey for EllipsoidPreset {
+    const NAME: &str = "EllipsoidPreset";
     type Value = EllipsoidParameters;
 }

@@ -23,17 +23,28 @@ pub(crate) mod default_key_commands;
 #[cfg(test)]
 pub(crate) mod doors_tests;
 #[cfg(test)]
+pub(crate) mod field_sweep_tests;
+#[cfg(test)]
+pub(crate) mod guide_commands_tests;
+#[cfg(test)]
 pub(crate) mod guide_menus_tests;
 #[cfg(test)]
 pub(crate) mod guide_python_tests;
 #[cfg(test)]
 pub(crate) mod guide_shortcuts_tests;
+#[cfg(test)]
+pub(crate) mod hidden_opens_probe_tests;
 pub(crate) mod i2_route;
 pub(crate) mod identity_audit;
 pub(crate) mod mcp;
 pub(crate) mod mcp_pointer;
 #[cfg(test)]
 pub(crate) mod mcp_pointer_tests;
+pub(crate) mod mcp_setup;
+#[cfg(test)]
+pub(crate) mod monkey_found_bugs_tests;
+#[cfg(test)]
+pub(crate) mod monkey_replay_tests;
 #[cfg(test)]
 pub(crate) mod monkey_tests;
 pub(crate) mod python_ui;
@@ -51,3 +62,4 @@ pub(crate) mod view_camera;
 #[cfg(test)]
 pub(crate) mod wiring_sweep_tests;
 pub(crate) mod work_plane_commands;
+pub(crate) mod wormandi;

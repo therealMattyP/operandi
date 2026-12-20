@@ -24,6 +24,19 @@ module at the end of `src/lib.rs`):
   some text happened to be on the clipboard (2026-11-10). Text fields
   ignore an empty paste.
 
+- Custom pointer images (#1144, 2026-12-11, `operandi_cursor`): the app
+  hands over its navigation pointers once (`set_images`) and asks for one
+  each frame (`request`); eframe makes them from the event loop
+  (`prepare`), and `set_cursor_icon` shows the one asked for instead of
+  egui's icon. egui's `CursorIcon` has no custom images.
+
+- Option-typed symbols (2026-12-12): on layouts where `[` `]` `{` `}` `\` `|`
+  need Option (Swiss-German Option+5/6), the key event drops Option when
+  the typed symbol isn't on its own physical key (`typed_with_option`), so
+  Invert `[` and Connected `]` fire. The layout's own keys at the US `[` `]`
+  spots (oe/ae) already worked through the physical-key fallback.
+  Not in `operandi.patch` yet; re-apply by hand on upgrade.
+
 **Upgrading eframe/egui:** copy the new egui-winit release here, re-apply
 `operandi.patch` (`patch -p0 src/lib.rs < operandi.patch` from this
 folder, or by hand), and check `cargo test -p egui-winit`. Drop this copy

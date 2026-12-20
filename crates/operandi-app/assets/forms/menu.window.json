@@ -16,7 +16,7 @@
     { "divider": "" },
     {
       "command": "operandi.window.diagnostics",
-      "label": "Diagnostics…"
+      "label": "Diagnostics"
     },
     {
       "command": "operandi.window.frameTime",
@@ -25,6 +25,10 @@
     {
       "command": "operandi.mcp.bridge",
       "label": "MCP Bridge"
+    },
+    {
+      "command": "operandi.mcp.copySetup",
+      "label": "Copy MCP Setup"
     },
     {
       "divider": ""

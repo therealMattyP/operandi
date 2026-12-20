@@ -29,7 +29,9 @@ pub fn guide_url_for(version: &str, channel: Channel) -> String {
 pub(crate) fn with_build_features(url: &str) -> String {
     let features = [
         ("cycles", cfg!(feature = "cycles")),
-        ("painting", cfg!(feature = "painting")),
+        // Painting is always built in (2026-12-11); the Guide still keys its
+        // painting pages on this name.
+        ("painting", true),
         ("physics", cfg!(feature = "physics")),
         ("python", cfg!(feature = "python")),
         ("usd", cfg!(feature = "usd")),

@@ -8,10 +8,16 @@
 //!
 //! * a liquid voxel deep inside the liquid (every neighbour liquid, solid
 //!   or a closed wall) holding fewer than half its share of particles is
-//!   topped up to its share;
+//!   topped up to it;
 //! * an empty voxel with liquid on both sides along two or more axes (a
 //!   pinhole in a sheet or a bubble one voxel wide) gets half a share;
 //! * a voxel holding more than twice its share loses the extra ones.
+//!
+//! Topping up moves liquid, it doesn't make any: each new particle takes
+//! one from the most crowded voxels (more than a full share), and when
+//! none is crowded nothing is added. Without that a puddle spreading one
+//! voxel thin kept gaining particles, and so volume, for as long as it
+//! ran.
 //!
 //! New particles sit at random spots in their voxel (outside every body)
 //! and take the grid's velocity there. Every random number is a hash of
@@ -167,30 +173,38 @@ pub(crate) fn reseed(
         time.frame as u64,
         u64::from(time.step),
     ];
-    drop_extra(d, &keys, &change, particles);
-    let cap = desc.max_particles as usize;
+    let spare = spare(desc, d, &keys, &count, particles);
+    // The voxels in hash order, so a short supply doesn't favour a corner.
+    let mut thin: Vec<(f32, usize)> = (change.iter().enumerate())
+        .filter(|(_, n)| **n > 0)
+        .map(|(c, _)| (unit(&[keys[0], keys[1], keys[3], keys[4], c as u64]), c))
+        .collect();
+    thin.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let spots: Vec<[f32; 3]> = thin
+        .iter()
+        .flat_map(|&(_, c)| (0..change[c] as u64).map(move |s| (c, s)))
+        .filter_map(|(c, s)| spot(d, &keys, c, s, bodies))
+        .take(spare.len())
+        .collect();
+    // Past twice a share a particle goes whether or not one is added.
+    let over: usize = change.iter().map(|&n| (-n).max(0) as usize).sum();
+    let mut keep = vec![true; particles.len()];
+    for &i in &spare[..spots.len().max(over).min(spare.len())] {
+        keep[i] = false;
+    }
+    if keep.iter().any(|k| !k) {
+        particles.retain(&keep);
+    }
     let apic = desc.transfer == FlipTransfer::Apic;
     if apic {
         particles.affine.resize(particles.len(), [0.0; 9]);
     }
-    for (c, &n) in change.iter().enumerate() {
-        for s in 0..n.max(0) as u64 {
-            if particles.len() >= cap {
-                return;
-            }
-            let Some(p) = spot(d, &keys, c, s, bodies) else {
-                continue;
-            };
-            let g = grid_point(d, p);
-            if apic {
-                let (v, a) = (velocity_at(d, vel, g), affine_at(d, vel, g));
-                particles.push(p, v, desc.rest.as_ref());
-                if let Some(last) = particles.affine.last_mut() {
-                    *last = a;
-                }
-            } else {
-                particles.push(p, velocity_at(d, vel, g), desc.rest.as_ref());
-            }
+    let room = (desc.max_particles as usize).saturating_sub(particles.len());
+    for p in spots.into_iter().take(room) {
+        let g = grid_point(d, p);
+        particles.push(p, velocity_at(d, vel, g), desc.rest.as_ref());
+        if apic && let Some(last) = particles.affine.last_mut() {
+            *last = affine_at(d, vel, g);
         }
     }
 }
@@ -215,44 +229,40 @@ fn spot(
     })
 }
 
-/// Drops the particles of crowded voxels whose hash is highest.
-fn drop_extra(d: &Dims, keys: &[u64; 5], change: &[i32], particles: &mut FlipFrame) {
-    if change.iter().all(|&n| n >= 0) {
-        return;
-    }
+/// The particles past their voxel's full share, the most crowded voxels'
+/// first: a voxel's highest hash is its last one over, and so on down.
+fn spare(
+    desc: &FlipDesc,
+    d: &Dims,
+    keys: &[u64; 5],
+    count: &[u32],
+    particles: &FlipFrame,
+) -> Vec<usize> {
+    let share = desc.particles_per_cell;
     let mut crowded: Vec<(usize, f32, usize)> = particles
         .positions
         .iter()
         .enumerate()
         .filter_map(|(i, p)| {
             let c = cell_of(d, *p);
-            (change[c] < 0).then(|| {
-                let rank = unit(&[
-                    keys[0],
-                    keys[1],
-                    keys[2],
-                    keys[3],
-                    keys[4],
-                    particles.ids[i],
-                ]);
-                (c, rank, i)
+            (count[c] > share).then(|| {
+                let [a, b, c1, e, f] = *keys;
+                (c, unit(&[a, b, c1, e, f, particles.ids[i]]), i)
             })
         })
         .collect();
     crowded.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
-    let mut keep = vec![true; particles.len()];
-    let mut at = 0;
-    while at < crowded.len() {
-        let c = crowded[at].0;
-        let extra = (-change[c]) as usize;
-        let mut n = 0;
-        while at < crowded.len() && crowded[at].0 == c {
-            if n < extra {
-                keep[crowded[at].2] = false;
-            }
-            n += 1;
-            at += 1;
-        }
+    // How full its voxel is when each one's turn to go comes.
+    let mut out: Vec<(u32, f32, usize)> = Vec::new();
+    for voxel in crowded.chunk_by(|a, b| a.0 == b.0) {
+        let n = voxel.len() as u32;
+        let over = (n - share) as usize;
+        out.extend((voxel.iter().take(over).zip(0..)).map(|(&(_, rank, i), k)| (n - k, rank, i)));
     }
-    particles.retain(&keep);
+    out.sort_by(|a, b| {
+        (b.0.cmp(&a.0))
+            .then(b.1.total_cmp(&a.1))
+            .then(a.2.cmp(&b.2))
+    });
+    out.into_iter().map(|(_, _, i)| i).collect()
 }

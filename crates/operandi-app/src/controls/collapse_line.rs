@@ -19,6 +19,9 @@ pub(crate) enum Bar {
     Top,
     Left,
     Right,
+    /// The bottom panel row under the views (#1063, BP-04/BP-05): the same
+    /// collapse as the side columns.
+    Bottom,
 }
 
 impl Bar {
@@ -27,6 +30,7 @@ impl Bar {
             Bar::Top => "top",
             Bar::Left => "left",
             Bar::Right => "right",
+            Bar::Bottom => "bottom",
         }
     }
     pub(crate) fn parse(text: &str) -> Option<Self> {
@@ -34,6 +38,7 @@ impl Bar {
             "top" => Some(Bar::Top),
             "left" => Some(Bar::Left),
             "right" => Some(Bar::Right),
+            "bottom" => Some(Bar::Bottom),
             _ => None,
         }
     }
@@ -73,6 +78,7 @@ pub(crate) enum Reopen {
 pub(crate) fn show(ui: &mut Ui, bar: Bar) -> (Response, Option<Reopen>) {
     let size = match bar {
         Bar::Top => vec2(ui.available_width(), TOP_AREA),
+        Bar::Bottom => vec2(ui.available_width(), SIDE_AREA),
         Bar::Left | Bar::Right => vec2(SIDE_AREA, ui.available_height()),
     };
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -80,6 +86,7 @@ pub(crate) fn show(ui: &mut Ui, bar: Bar) -> (Response, Option<Reopen>) {
         Bar::Top => Rect::from_center_size(rect.center(), vec2(rect.width(), TOP_LINE)),
         Bar::Left => Rect::from_min_size(rect.min, vec2(SIDE_LINE, rect.height())),
         Bar::Right => Rect::from_min_max(pos2(rect.max.x - SIDE_LINE, rect.min.y), rect.max),
+        Bar::Bottom => Rect::from_min_max(pos2(rect.min.x, rect.max.y - SIDE_LINE), rect.max),
     };
     let hot = response.hovered() || response.dragged();
     let colour = if hot {
@@ -90,12 +97,12 @@ pub(crate) fn show(ui: &mut Ui, bar: Bar) -> (Response, Option<Reopen>) {
     ui.painter().rect_filled(line, 2., colour);
     let response = response
         .on_hover_cursor(match bar {
-            Bar::Top => CursorIcon::ResizeVertical,
+            Bar::Top | Bar::Bottom => CursorIcon::ResizeVertical,
             Bar::Left | Bar::Right => CursorIcon::ResizeHorizontal,
         })
         .on_hover_text(match bar {
             Bar::Top => "Double-click to show bar",
-            Bar::Left | Bar::Right => "Double-click to show panel",
+            Bar::Left | Bar::Right | Bar::Bottom => "Double-click to show panel",
         });
     // A line that just appeared ignores clicks for a moment, so the
     // second click of a double-click on the logo (or the resize line)
@@ -111,7 +118,7 @@ pub(crate) fn show(ui: &mut Ui, bar: Bar) -> (Response, Option<Reopen>) {
     let settled = now - since > FRESH;
     let tab_clicked = match bar {
         Bar::Left | Bar::Right => reopen_tab(ui, bar, rect, hot),
-        Bar::Top => false,
+        Bar::Top | Bar::Bottom => false,
     };
     let reopen = if !settled {
         None
@@ -209,6 +216,9 @@ fn reopen_tab(ui: &Ui, bar: Bar, area: Rect, line_hot: bool) -> bool {
 pub(crate) fn dragged_out(bar: Bar, line: Rect, window: Rect, at: Pos2) -> Option<Reopen> {
     match bar {
         Bar::Top => (at.y > line.bottom() + DRAG_OUT).then_some(Reopen::OldSize),
+        // The row's height stays in its split's shares, so it comes back
+        // as tall as it was (Q-BP-03, provisional).
+        Bar::Bottom => (at.y < line.top() - DRAG_OUT).then_some(Reopen::OldSize),
         Bar::Left => {
             (at.x > line.right() + DRAG_OUT).then_some(Reopen::Width(at.x - window.left()))
         }

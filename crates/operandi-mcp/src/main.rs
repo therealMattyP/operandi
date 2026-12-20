@@ -11,99 +11,27 @@
 //! `operandi-mcp --recipe FILE`   run a JSON recipe (array of
 //!                                `{"tool": name, "arguments": {...}}`) and
 //!                                print one result line per step
-use operandi_mcp::{Bridge, protocol};
+use operandi_mcp::{Bridge, client, protocol};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
+
+/// The name errors start with.
+const PROGRAM: &str = "operandi-mcp";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.as_slice() {
         [] => serve(),
         [flag, path] if flag == "--recipe" => recipe(path),
-        [flag] if flag == "--attach" => attach(None),
-        [flag, path] if flag == "--attach" => attach(Some(path)),
-        [flag] if flag == "--list" => list(),
+        [flag] if flag == "--attach" => client::attach_command(None, PROGRAM),
+        [flag, path] if flag == "--attach" => client::attach_command(Some(path), PROGRAM),
+        [flag] if flag == "--list" => client::list_command(),
         _ => {
             eprintln!("usage: operandi-mcp [--recipe FILE | --attach [SOCKET | N] | --list]");
             2
         }
     };
     std::process::exit(code);
-}
-
-#[cfg(unix)]
-fn attach(choice: Option<&String>) -> i32 {
-    let path = match attach_path(choice) {
-        Ok(path) => path,
-        Err(e) => {
-            eprintln!("operandi-mcp: {e}");
-            return 1;
-        }
-    };
-    match operandi_mcp::server::attach(&path) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("operandi-mcp: {e}");
-            1
-        }
-    }
-}
-
-/// Where `--attach` connects: a path as given; a number as that copy's
-/// address; nothing as `OPERANDI_MCP_SOCKET`, else the lowest-numbered
-/// copy running (saying so when there are several), else the default.
-#[cfg(unix)]
-fn attach_path(choice: Option<&String>) -> Result<std::path::PathBuf, String> {
-    use operandi_mcp::server::{default_base, numbered_socket_path, running, socket_override};
-    if let Some(choice) = choice {
-        return Ok(match choice.parse::<u32>() {
-            Ok(number) if number >= 1 => numbered_socket_path(&default_base(), number),
-            Ok(_) => return Err("copy numbers start at 1".into()),
-            Err(_) => std::path::PathBuf::from(choice),
-        });
-    }
-    if let Some(path) = socket_override() {
-        return Ok(path);
-    }
-    let copies = running(&default_base());
-    if copies.len() > 1 {
-        let others: Vec<String> = copies[1..].iter().map(|c| c.number.to_string()).collect();
-        eprintln!(
-            "operandi-mcp: {} copies of Operandi are serving; attaching to copy {} \
-             (--attach {} for another, --list to see them)",
-            copies.len(),
-            copies[0].number,
-            others.join(" or ")
-        );
-    }
-    Ok(copies
-        .first()
-        .map(|c| c.path.clone())
-        .unwrap_or_else(default_base))
-}
-#[cfg(not(unix))]
-fn attach(_: Option<&String>) -> i32 {
-    eprintln!("operandi-mcp: --attach needs a Unix socket (macOS or Linux)");
-    2
-}
-
-/// `--list`: one line per running copy (number, address, process id).
-#[cfg(unix)]
-fn list() -> i32 {
-    let copies = operandi_mcp::server::running(&operandi_mcp::server::default_base());
-    if copies.is_empty() {
-        println!("No Operandi is serving MCP (Window > MCP Bridge).");
-    }
-    for copy in copies {
-        let pid = copy.pid.map(|p| format!("  pid {p}")).unwrap_or_default();
-        println!("{}  {}{pid}", copy.number, copy.path.display());
-    }
-    0
-}
-#[cfg(not(unix))]
-fn list() -> i32 {
-    eprintln!("operandi-mcp: --list needs a Unix socket (macOS or Linux)");
-    2
 }
 
 fn serve() -> i32 {

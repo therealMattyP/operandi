@@ -7,7 +7,7 @@ use operandi_core::haul::{self, Button, feel};
 
 /// A strip of three unit quads in XZ (x 0..3, z 0..1) seen from the top.
 /// Points 0..3 run along z = 0, points 4..7 along z = 1.
-fn strip_app(ctx: &Context) -> Operandi {
+pub(crate) fn strip_app(ctx: &Context) -> Operandi {
     theme::install(ctx);
     let mut a = Operandi::empty();
     a.run(Command::NewMesh);
@@ -27,7 +27,7 @@ fn strip_app(ctx: &Context) -> Operandi {
     a
 }
 
-const SIZE: Vec2 = vec2(1440., 900.);
+pub(crate) const SIZE: Vec2 = vec2(1440., 900.);
 
 fn press(button: PointerButton, at: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
     Event::PointerButton {
@@ -39,7 +39,7 @@ fn press(button: PointerButton, at: Pos2, pressed: bool, modifiers: Modifiers) -
 }
 
 /// A drag in small steps, as a mouse reports it.
-fn haul(
+pub(crate) fn haul(
     a: &mut Operandi,
     ctx: &Context,
     button: PointerButton,
@@ -87,7 +87,7 @@ fn loop_slice_app(ctx: &Context) -> Operandi {
 }
 
 /// A point in the view well away from the bar and the mesh.
-fn open_space(a: &Operandi) -> Pos2 {
+pub(crate) fn open_space(a: &Operandi) -> Pos2 {
     a.viewport_rect.center() + vec2(0., 250.)
 }
 

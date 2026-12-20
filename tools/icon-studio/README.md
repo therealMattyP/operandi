@@ -20,6 +20,125 @@ rendered through it) and `src/main.rs` (the `operandi-icon-studio` command:
 the Cycles renders, outline and contact sheet). The app ships only the
 finished PNGs.
 
+## Satin silver
+
+Use `satin-silver.opscene` as the starting scene for matching artwork.
+It preserves the approved camera, key, sky and satin material for the Create
+primitives and the shared Transform, Move, Rotate and Scale row. Transform
+uses the medium-weight ring with a square center. Keep the subject
+tagged Clay. The individual scenes in `icons/` store the framing.
+
+Create → Primitives ships without wires (Jason, 2026-12-18). A sparse
+wire-grid version, 0.5 px wide at 32 px, is kept for later: its finished
+renders are in `wire-variants/<slug>-wire-<px>.png` (one set; both themes
+use the same art) and are not used by the app. The projected edges are
+grayscale coverage masks in `wires/<slug>/<physical size>.png`. Black
+leaves the render alone and white applies charcoal at 82% opacity.
+`--wires` makes the studio apply these masks to the outline-free satin
+renders before saving the PNGs and contact sheet; without it the masks
+are ignored. If the framing or geometry changes, update the masks to
+match. The 32 px mask serves both 32 px and 16 px at 2×.
+
+Create → Draw uses the same satin studio. Tag new faces `Mesh Ice`, curve
+strokes `Curve Ice`, and control points `Ivory`. Both ice materials share a
+color but can be edited independently. Use the same artwork on normal and
+active buttons. The theme supplies the active background (UIC-23).
+
+Create → Edit, Merge, Align and Measure also use the satin studio.
+The two clipboard icons share a silhouette. Paste uses a down arrow and
+Paste Tool uses a pointer beside the new mesh. Merge and Unmerge reverse
+the arrows and change the gap between the cubes to stay distinct in grayscale.
+For these eleven scenes, the studio draws the visible contours and sharp
+folds in charcoal at 60% opacity, 0.5 logical px wide. Keep the pieces in
+separate depth layers so a foreground object hides the edges behind it.
+The sidebar uses the same artwork wherever these commands share an icon.
+
+`scripts/render-icons.sh` selects this rig for the filenames listed in
+`satin-studios.txt`. Add matching new icons there. It skips the automatic outer outline and
+installs the same PNGs in both theme folders. A mixed run produces
+`contact-sheet-satin.png` alongside the standard sheet. For a new study,
+pass `--studio tools/icon-studio/satin-silver.opscene --no-outline` to
+the studio binary. Check the result at 32 px on both toolbar backgrounds.
+
+### Brush → Sculpt Tools
+
+[Approved Sculpt contact sheet](sculpt-contact-sheet.png) · UIC-22, UIC-23
+
+The 15 sculpt brushes use the satin studio and a 0.85 px inset charcoal
+border at 32 px. Clay, Smooth, Emboss and Attenuate keep their surfaces
+clear. Both Pinch choices have their own artwork. The internal mesh lines
+are in the scenes. Border masks in `wires/<slug>/` follow each silhouette
+and use the studio wire compositor automatically. The smaller scenes have
+their own masks under `16/` and, for Tangent Pinch, `20/` to keep a clear margin after scaling.
+Update the matching masks if the shape or framing changes.
+
+```sh
+scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/sculpt-*.opscene
+```
+
+### Edge toolbox
+
+[Edge icons](edge-contact-sheet.png) use the satin studio. The renderer
+reads the 24 names from `edge-studios.txt`. Edge Bridge and Set Position
+have their own artwork (`edge-bridge` and `edge-position`) so Polygon can
+keep its versions. The form keeps compact icons on compact rows (UIC-22).
+
+At 32 px each adjoining face contributes a 0.425 px strip of Ink for a
+0.85 px shared edge. The strips are part of the scene. Keep exposed edges
+between points silver and omit hidden edges and rendering triangulation.
+Render at 512 samples without an exterior outline. Both themes use the
+same PNGs and the theme supplies the active button color (UIC-23).
+
+### Edit toolbox
+
+[Approved Edit contact sheet](edit-contact-sheet.png) · UIC-22, UIC-23
+
+The 33 Edit icons use the satin studio without automatic outlines. Both
+themes use the same renders. The flat Slice grid keeps the knife, pen and
+edge crossings easy to compare. Charcoal mesh lines are part of the scenes,
+normally 0.85 px at 32 px and 0.5 px on Remesh. Faceted and Smooth each show four
+faces with flush ice blue cuts on a flat or curved surface.
+
+Edit uses `edit-topology-pen` to keep Element Move in UV and Topology Tweak
+unchanged. The other tabs keep their existing `topology-pen` artwork.
+Other controls using the same icon as Edit share its new artwork.
+
+### Select, Topology and Curve toolboxes
+
+[Select, Topology and Curve sheet](select-topology-curve-contact-sheet.png) · UIC-22, UIC-23
+
+The 46 new scenes use satin silver at 512 samples with no automatic outline.
+Their charcoal borders are inside the shapes, 0.85 px at 32 px. Adjacent
+grid faces share one border. The compact Select grids have size-specific
+scenes to keep transparent corners when the app scales them down.
+Lazy Selection is shared with Topology. Curve uses Edit’s Freeze artwork
+and keeps its command to apply the last settings.
+
+### Item list icons
+
+The `item-list-*` scenes use the satin rig without outlines. Leaf marks
+effectors, Violet marks procedural items, Coral marks muscles and Warm
+marks light details. Blue and Grey / Mid support the folder and falloff.
+The render script also installs native 14 and 28 px renders for compact
+rows (UIC-139). To regenerate this set alone, run
+`scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/item-list-*.opscene`.
+See [the approved list preview](item-list-preview.png).
+
+### Draw edge widths
+
+Arc, Curve, Bézier, B-Spline and Sketch have a charcoal edge inside the
+blue stroke. It scales from 0.5 px at 32 px to 0.25 px at 16 px.
+Draw Patch uses the same scaled edge only on the outer perimeter, leaving
+the inner grid blue.
+Tube uses a 0.85 px wireframe, Pen has a 0.85 px inside edge connecting
+the points, and Solid Sketch has a 0.5 px inside edge with no interior wires.
+
+For fixed widths, the studio looks for `icons/<size>/<slug>.opscene` at
+each logical size before using `icons/<slug>.opscene`. Edit the 16, 20 and
+24 px variants alongside the 32 px base. Render the base file as usual.
+The app shares one PNG per physical size, so 16 px at 2× uses the same
+32 px artwork as 32 px at 1×. Both theme sets use the same files (UIC-23).
+
 ## The studio
 
 - **Camera:** orthographic, looking down the (1, 1, 1) diagonal at the
@@ -88,10 +207,12 @@ generator's edge stroke scaled to the picture (0.96 px at 32 px, never under
 light-outline set. Each size is rendered once and outlined twice.
 `--no-outline` writes one `no-outline/` set instead.
 
-The app chooses the set with **Preferences ▸ Display ▸ Colors ▸ Rendered
-Icon Outline** (`rendered_icons.rs`): Automatic (the default) takes the dark
-outline when the scheme's Panel colour is lighter than mid grey and the
-light outline otherwise; Dark Outline and Light Outline force one.
+The app chooses the set by the colour scheme's Panel colour
+(`rendered_icons.rs`): the dark outline when Panel is lighter than mid grey,
+the light outline otherwise. There is no preference to force one (the
+Rendered Icon Outline setting was removed 2026-12-19). Charcoal-outlined
+(`--charcoal-outline`) and outline-free icons install the same image in
+both sets, so they look the same either way.
 
 Options: `scripts/render-icons.sh icons/prim-cube.opscene` renders just that
 one; `--samples <n>` overrides the studio's samples; `--out <folder>` writes
@@ -109,6 +230,144 @@ operandi-icon-studio render <icon.opscene | folder>... --out <folder>
 `studio.opscene` and the samples (`prim-cube`, `select-polygon`,
 `prim-sphere`, `prim-cylinder`, `edge-bevel`, `light-point`) were written by
 `template` and `sample`; rerun them only to start the studio over.
+
+## Deform toolbox
+
+[Deform contact sheet](deform-contact-sheet.png) · UIC-22, UIC-23
+
+The 27 Deform icons use the satin silver studio and the same transparent
+renders in both themes. Charcoal mesh lines follow the deformation. Bend
+and Flex share a tube silhouette. Flex has twice as many sections, with
+the selected upper half in gold and lengthwise edges marking the quads.
+Quick Align and Ground Align also appear in Create.
+
+To rebuild one icon, run
+`scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/flex.opscene`.
+
+## Polygon toolbox
+
+[Approved Polygon contact sheet](polygon-contact-sheet.png) · UIC-22, UIC-23
+
+The Polygon icons use the same transparent renders in both theme folders.
+The button fill shows activation. Gold marks the selected source, ice blue
+marks generated geometry and ivory picks out points and direction arrows.
+The medium wireframe is geometry in the icon scenes. At 32 px, each of
+two adjoining faces contributes a 0.425 px strip of Ink for a 0.85 px edge.
+Use silver for exposed edges between points on a dark panel. Keep arrows
+and point markers clear. Leave out hidden edges and triangulation used
+only to render curved surfaces.
+
+Polygon Pen and Smart Inset have dedicated art. The other shared icons also
+appear on controls using the same icon elsewhere.
+
+Run `scripts/render-icons.sh --install tools/icon-studio/icons/poly-bevel.opscene`
+to rebuild one. The script groups inputs using `polygon-studios.txt`.
+All three studios share the satin camera and lighting. The material settings
+compensate for the different angles of the surfaces facing the light in
+solid models (`polygon`), diagrams (`polygon-flat`) and the tilted gold face
+of Sketch Extrude (`polygon-sweep`). These groups use no exterior outline.
+Each gets its own `contact-sheet-<studio>.png` in the output folder.
+Create, transform and Deform icons are listed in `satin-studios.txt`. Icons absent
+from all three lists use the default studio.
+
+## Vertex toolbox
+
+[Approved Vertex contact sheet](vertex-contact-sheet.png) · UIC-22, UIC-23
+
+The 24 scenes in `vertex-studios.txt` use the Polygon flat studio. Their
+0.85 px charcoal lines at 32 px are part of the geometry. Keep the outline
+behind the subject, clear of its shadow, and leave the renderer’s extra
+outline off. Both themes use the same PNGs.
+
+Create and New Vertex have separate icons, as do Merge Tool and Merge.
+Make Polygon and Split Polygon use `vertex-make-face` and
+`vertex-split-polygon` here so the Polygon tab keeps its own artwork.
+
+To render just the Vertex set, run the following from the repository root.
+
+```sh
+scripts/render-icons.sh --install --samples 512 $(awk '{print "tools/icon-studio/icons/" $1 ".opscene"}' tools/icon-studio/vertex-studios.txt)
+```
+
+## Duplicate toolbox
+
+[Approved Duplicate contact sheet](duplicate-contact-sheet.png) · UIC-22, UIC-23
+
+The Duplicate tab uses the satin studio. Gold marks the source, ice blue
+marks copies, open frames show linked instances and violet faces with points
+show procedural copies. The seven Transform variants use silver and an
+ivory arrow because they move existing items. Keep `duplicate-transform`
+available for saved forms. Bridge, Patch Curves and Paste reuse their
+existing artwork. Keep existing mesh lines when present. On adjoining
+cube faces, two 0.425 px Ink strips make a 0.85 px edge at 32 px.
+
+## Brush → Paint Tools
+
+[Approved Paint Tools contact sheet](paint-contact-sheet.png) · UIC-22, UIC-23
+
+The 13 Paint Tools entries in `satin-studios.txt` use `paint-charcoal.opscene`.
+It adds a neutral gradient ramp and an unlit charcoal material to the satin
+studio. The exterior contour is part of the scene, 0.85 px at 32 px.
+Keep automatic outlines off and use the same renders on both themes.
+The 16 px variants leave extra space at the edge of the button. The tips,
+Save Brush Preset, Nozzle and inks share Sculpt artwork and stay separate.
+
+## Animate toolbox
+
+[Approved Animate sheet](animate-contact-sheet.png) · UIC-22, UIC-23
+
+The rightmost icon in each tile shows the approved 32 px version. Animate
+has 46 dedicated scenes, including 11 based on Items artwork. Duplicate,
+Instance and Snaps and Precision keep their shared icons. Other forms and
+the timeline keep their existing art.
+
+Controls reusing Animate artwork under another name use `satin-wires` in
+`satin-studios.txt`. Keep a copy of the masks under the new name in `wires/`
+so the render script can apply them with `--no-outline --wires`.
+
+The satin studio applies the masks in `wires/animate-*/` automatically.
+They add charcoal inside the silhouette and along visible seams. At 32 px
+the seams are 0.85 px wide and inside borders are 0.5 px. The cube and
+bones also have Ink edges in their scenes. Keep masks aligned when editing
+a scene. To rebuild the set, run
+`scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/animate-*.opscene`.
+
+## Setup toolbox
+
+[Approved Setup contact sheet](setup-contact-sheet.png) · UIC-22, UIC-23
+
+The 21 Setup icons listed in `satin-studios.txt` use dedicated scenes so
+the other toolboxes and the Items list keep their own artwork. Ink geometry
+behind each subject gives a 0.85 px charcoal border at 32 px. The compact
+scenes in `icons/16/` leave extra room at the edges. Both themes use the
+same renders. The contact sheet compares the first proposal on the left
+with the approved bordered version on the right.
+
+To render just these icons, run
+
+```sh
+scripts/render-icons.sh --install --samples 512 $(awk '/^setup-/ {print "tools/icon-studio/icons/" $1 ".opscene"}' tools/icon-studio/satin-studios.txt)
+```
+
+## UV toolbox
+
+[UV contact sheet](uv-contact-sheet.png) · UIC-22, UIC-23
+
+The 66 scenes in `uv-studios.txt` use the satin studio. The other 12
+icons come from Create and Deform. Keep Box Transform separate from
+the shared transform row. Merge UV Maps shares `tree-uv-map` with the
+UV and vertex map lists. Its 16 and 20 px scenes leave extra room so
+the square frame keeps transparent corners when scaled down.
+
+Use silver for existing islands, gold for selected components and seams,
+ice for new UVs and ivory for control marks. The studio draws charcoal
+contours and sharp folds in `#222B35` at 0.85 px for a 32 px image.
+The stroke scales with the image, from 0.425 px at 16 px to 1.7 px at
+64 px. Both themes use the same artwork without a second outline.
+
+```sh
+scripts/render-icons.sh --install --samples 512 $(awk '{print "tools/icon-studio/icons/" $1 ".opscene"}' tools/icon-studio/uv-studios.txt)
+```
 
 ## Not done yet
 
@@ -130,3 +389,55 @@ operandi-icon-studio render <icon.opscene | folder>... --out <folder>
 - The light is the "more dramatic" rig Jason chose (2026-11-20): a strong
   key with crisp shadows and about half the sky fill of the first rig. Faces
   come out more neutral and contrasty than the generator's greys.
+
+## Brush → Vertex Map Tools
+
+These six controls use their own `brush-*` artwork (UIC-22, UIC-23).
+Live Deformers appears only in Compact. Keep the shared Sculpt, Game and
+Setup icons separate. The `satin-charcoal` entries in `satin-studios.txt`
+use the satin silver rig with `--charcoal-outline` in both themes.
+The charcoal silhouette (#222B35) scales from 0.85 px at 32 px.
+Keep the smaller scenes under `icons/16/` for the 16 px margin.
+
+Run `scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/brush-*.opscene`
+to rebuild this set.
+
+### Mode bar
+
+Use the satin-charcoal group for mode bar artwork (UIC-22, UIC-23).
+At 32 px, allow about 28 px for the subject and 0.85 px on each side for
+the studio outline. Check the buttons at 20 px and the
+dropdown entries at 16 px on normal and active buttons. The four component
+modes share a silver cube. Ivory marks a point, an edge or a face. Items
+shows the whole cube. Keep mode-material and mode-part separate from the
+Polygon toolbox tags, and render-preview and mesh-constraint separate
+from the Create primitives.
+
+### Selection toggles
+
+The four mode bar switches use the satin silver studio. Clay forms the
+main silhouette and Selected marks the point, partial face, path endpoints
+or Auto Select sparkle. Use the satin-charcoal group for a thin outline
+on bright active buttons. Keep the holes open and check the 16 px renders.
+The same artwork sits on both themes and the button fill shows the
+active state (UIC-22, UIC-23).
+
+```sh
+scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/{select-through,lasso-partial,shortest-path-mode,auto-select}.opscene
+```
+
+## Preset browser
+
+The Folder Tiles layout uses `preset-browser-folder` and
+`preset-browser-parent-folder`. Both share a blue tab, silver paper
+and an ice blue pocket. The parent tile adds an Ink up arrow. Keep
+the tree icon and the footer toggle (`preset-browser-folder-tiles`)
+separate. All three browser scenes come from `studio/preset_browser.rs`
+and use the satin studio without automatic outlines (UIC-22, UIC-23).
+
+```sh
+for slug in preset-browser-folder preset-browser-parent-folder; do
+    target/qa/operandi-icon-studio sample "$slug" "tools/icon-studio/icons/$slug.opscene"
+done
+scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/{preset-browser-folder,preset-browser-parent-folder}.opscene
+```

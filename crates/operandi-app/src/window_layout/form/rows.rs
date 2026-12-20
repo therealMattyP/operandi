@@ -119,6 +119,9 @@ pub(crate) struct AnimRow {
     pub channels: Vec<String>,
     /// Its label is selected for `S` (UIC-119).
     pub selected: bool,
+    /// Its haul cell at the row's left edge (UIC-326), when its channels
+    /// are numbers.
+    pub haul: Option<crate::anim::properties_haul::RowHaul>,
 }
 
 /// Channels dragged from a row's label (#54): let go over the Schematic,
@@ -234,10 +237,90 @@ fn paint_selected(ui: &Ui, label: Rect, circle: Pos2) {
     ui.painter()
         .rect_filled(bar, CornerRadius::ZERO, theme::orange());
     ui.painter().rect_filled(
-        label.expand2(vec2(2., 0.)),
+        highlight_box(label),
         CornerRadius::same(2),
         theme::orange().gamma_multiply(0.25),
     );
+}
+
+/// How far a selected channel's highlight reaches past its label cell on
+/// each side, points.
+const HIGHLIGHT_SPILL: f32 = 2.;
+
+/// The box a selected channel row's label highlight fills. The label
+/// takes clicks over all of it, selected or not (Jason, 2026-12-17).
+fn highlight_box(label: Rect) -> Rect {
+    label.expand2(vec2(HIGHLIGHT_SPILL, 0.))
+}
+
+/// Tests find a channel row's whole label cell as "label box <channel>".
+#[cfg_attr(not(test), allow(unused_variables))]
+fn note_label_box(row: &AnimRow, cell: Rect) {
+    #[cfg(test)]
+    if let Some(first) = row.channels.first() {
+        crate::ui_inventory::row_rect(&format!("label box {first}"), cell);
+    }
+}
+
+/// The haul cell's width at a channel row's left edge (UIC-326), points:
+/// the Haul mark's mouse and arrow (`channels_list_icons::haul_rects`).
+const HAUL_CELL: f32 = 34.;
+/// How much wider a channel row's label counts for the label column: the
+/// cell, less the panel's left margin it sits in.
+const HAUL_ROOM: f32 = HAUL_CELL - LEFT_MARGIN;
+
+/// Whether the next row is a channel row with a haul cell.
+fn next_row_hauls() -> bool {
+    STATE.with(|s| s.borrow().anim.as_ref().is_some_and(|a| a.haul.is_some()))
+}
+
+/// Keeps the haul cell's room at the left of a channel row's label column
+/// (UIC-326): a label that would run into it starts after it instead
+/// (and is cut with "…" if it then doesn't fit, UIC-111).
+fn haul_room(mut rects: RowRects) -> RowRects {
+    let short = rects.row.left() + HAUL_CELL - rects.label.min.x;
+    if !next_row_hauls() || short <= 0. {
+        return rects;
+    }
+    if rects.label.height() < ROW_HEIGHT {
+        // A label on its own line above its field (UIC-319) moves over.
+        rects.label = rects.label.translate(vec2(short, 0.));
+    } else {
+        rects.label.min.x += short;
+        rects.label.max.x = rects.label.max.x.max(rects.label.min.x);
+    }
+    rects
+}
+
+/// UIC-326: the haul cell of a channel row, at the row's left edge.
+fn haul_controls(ui: &mut Ui, row_rect: Rect, row: &AnimRow) {
+    let Some(haul) = &row.haul else {
+        return;
+    };
+    // CC-30 (provisional, pending Jason's UIC-326 OK): only a selected
+    // channel's row (or one with its own assignment) shows the haul
+    // button; the column stays reserved so rows don't shift.
+    if !row.selected && !haul.own {
+        return;
+    }
+    let rect = Rect::from_min_size(row_rect.min, vec2(HAUL_CELL, ROW_HEIGHT));
+    let id = ui.id().with(("row-haul", &row.channels));
+    // Where tests find the cell.
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new(("row-haul", haul.channels.as_str())), rect));
+    let ask =
+        crate::anim::channels_list_haul::cell_with(ui, id, rect, haul.mark, haul.own, haul.any);
+    for line in crate::anim::properties_haul::haul_lines(ask, haul) {
+        request(line);
+    }
+}
+
+/// CC-22 (Jason 2026-12-16): Ctrl-click toggles a channel on every system,
+/// and so does Cmd-click on a Mac (egui's `command`), so a Mac user's Ctrl
+/// habit from other apps also works.
+fn toggles(m: &egui::Modifiers) -> bool {
+    m.command || m.ctrl
 }
 
 /// TK-20/24, UIC-119: a keyable row's light, label and right-click menu.
@@ -264,7 +347,7 @@ fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
         // #133: a drag over the labels selects the rows from here to the
         // one under the pointer, down or up; Cmd adds them to the
         // selection there was.
-        let add = ui.input(|i| i.modifiers.command);
+        let add = ui.input(|i| toggles(&i.modifiers));
         let current = if row.selected {
             // #54: a selected label carries the selection into the
             // Schematic, until the pointer reaches another row and makes
@@ -300,7 +383,7 @@ fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
     if label.clicked() {
         // #133: Cmd/Ctrl-click toggles one row, Shift-click selects the
         // rows from the last one clicked (Cmd+Shift adds them).
-        let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        let (shift, command) = ui.input(|i| (i.modifiers.shift, toggles(&i.modifiers)));
         match range_to(first).filter(|_| shift) {
             Some(range) => request(format!(
                 "operandi.channel.select channels:{} add:{command}",
@@ -729,8 +812,19 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
             widgets::label(ui, name_rect, name, tooltip);
             (rects, Some(axis))
         }
-        None => (allocate(ui, width, status.is_some()).0, label),
+        None => {
+            // UIC-326: a channel row's label column also holds its haul
+            // cell, so the column grows by the cell for the whole panel.
+            let room = if next_row_hauls() { HAUL_ROOM } else { 0. };
+            (
+                haul_room(allocate(ui, width + room, status.is_some()).0),
+                label,
+            )
+        }
     };
+    let anim = take_anim();
+    // UIC-119: a channel row's whole label box selects it, not just the text.
+    let area = anim.as_ref().map(|_| highlight_box(rects.label));
     let response = match label {
         Some(text) if is_overridden(text) => {
             let tip = if tooltip.is_empty() {
@@ -738,18 +832,17 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
             } else {
                 format!("{tooltip}\n{OVERRIDDEN_TIP}")
             };
-            let r = widgets::label(ui, rects.label, text, &tip);
+            let r = widgets::label_over(ui, rects.label, text, &tip, area);
             revert_menu(&r, text);
             r
         }
-        Some(text) => widgets::label(ui, rects.label, text, tooltip),
+        Some(text) => widgets::label_over(ui, rects.label, text, tooltip, area),
         None => ui.interact(
             rects.label,
             ui.id().with(("no-label", rects.row.top() as i32)),
             Sense::hover(),
         ),
     };
-    let anim = take_anim();
     if anim.as_ref().is_some_and(|r| r.selected) {
         paint_selected(ui, rects.label, rects.circle);
     }
@@ -758,7 +851,9 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
         // Click selects (UIC-119); a drag carries the channels (#54) or
         // sweeps a selection (#133).
         let response = response.interact(Sense::click_and_drag());
+        note_label_box(&row, rects.label);
         anim_controls(ui, &response, rects.circle, &row);
+        haul_controls(ui, rects.row, &row);
         return (rects, response);
     }
     if let Some(status) = status {
@@ -858,11 +953,15 @@ pub(crate) fn label_cell(ui: &mut Ui, label: &str) -> Response {
         paint_selected(ui, label_rect, circle);
     }
     paint_status(ui, circle, status);
-    let response = widgets::label(ui, label_rect, label, "");
+    // UIC-119: a channel row's whole label box selects it, not just the
+    // text, so the one-letter "Y" and "Z" rows are easy to hit.
+    let area = anim.as_ref().map(|_| highlight_box(label_rect));
+    let response = widgets::label_over(ui, label_rect, label, "", area);
     if let Some(row) = anim {
         // #133: a drag over the labels selects rows (Item Transform's
         // rows are drawn this way).
         let response = response.interact(Sense::click_and_drag());
+        note_label_box(&row, label_rect);
         anim_controls(ui, &response, circle, &row);
         return response;
     }
@@ -931,10 +1030,16 @@ pub(crate) fn check(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
     let (rects, _) = frame(ui, None, "");
     let row = Row::check(label, label, false);
     let mut v = Value::Bool(*value);
-    let mixed = take_mixed();
+    let (mixed, layers) = crate::value_display::take_mixed_layers();
     let mut response = field(ui, rects.field, &row, &mut v, mixed);
     if let Value::Bool(on) = v {
         *value = on;
+    }
+    // MLE-07: a click on a mixed box over several Shader Tree layers
+    // turns it on for all of them.
+    if mixed && layers && response.changed() {
+        *value = true;
+        crate::value_display::note_mixed_commit();
     }
     if is_overridden(label) {
         response = widgets::hover(response, OVERRIDDEN_TIP);
@@ -978,7 +1083,7 @@ pub(crate) fn popup_button<R: Default>(
     crate::ui_inventory::row(shown);
     let (rects, _) = frame(ui, None, "");
     let (inner, _) = in_field(ui, rects.field, |ui| {
-        let combo = eframe::egui::ComboBox::from_id_salt(id)
+        let combo = crate::controls::dropdown::ComboBox::from_id_salt(id)
             .width(ui.available_width().max(40.))
             .height(320.)
             .truncate()

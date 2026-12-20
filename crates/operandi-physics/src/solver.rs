@@ -4,6 +4,7 @@
 //! the same trait (`SolverSettings::method`), and later solvers follow.
 
 use crate::error::Result;
+use crate::mpm_world::{Mover, Pushed};
 use crate::results::{Contact, FrameState};
 use crate::setup::{SimSetup, SolverMethod};
 use crate::shape_cache::ShapeCache;
@@ -48,6 +49,11 @@ pub trait Solver: Send {
     }
     /// Advances one whole frame (all its substeps) to `frame`.
     fn step_frame(&mut self, frame: i32) -> Result<SolvedFrame>;
+    /// The dynamic bodies as they are now, for a material that may push
+    /// them.
+    fn movers(&self) -> Vec<Mover>;
+    /// Moves bodies on by what a material did to them, in order.
+    fn push(&mut self, pushes: &[Pushed]);
     /// The state as it is now, labelled `frame`.
     fn current(&self, frame: i32) -> SolvedFrame;
     /// Attaches (or takes away) the user's step hook (hooks.rs).

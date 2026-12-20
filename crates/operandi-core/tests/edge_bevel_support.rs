@@ -90,10 +90,11 @@ fn support_edges_add_a_row_beyond_the_bevel_on_each_side() {
             assert!((got - want).abs() < 1e-9, "{near:?}");
         }
     }
-    // Four more points and four more polygons than the plain bevel.
+    // Four more points and four more polygons than the plain bevel: a band
+    // along each side and one across each end polygon (EBM-01, EBM-03).
     let plain = bevel(&mesh, edge, 0.2, 0.);
     assert_eq!(out.vertices.len(), plain.vertices.len() + 4);
-    assert_eq!(out.faces.len(), plain.faces.len() + 2);
+    assert_eq!(out.faces.len(), plain.faces.len() + 4);
 }
 
 #[test]

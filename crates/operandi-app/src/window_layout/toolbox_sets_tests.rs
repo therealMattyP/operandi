@@ -288,7 +288,6 @@ fn every_toolbox_form_icon_slug_resolves() {
         }
     }
     let mut files: Vec<(&str, &str)> = crate::toolbox_form::SHIPPED_FORMS.to_vec();
-    #[cfg(feature = "painting")]
     files.extend_from_slice(crate::toolbox_form::PAINTING_FORMS);
     let mut checked = 0;
     for (file, text) in files {

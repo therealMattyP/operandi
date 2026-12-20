@@ -4,6 +4,7 @@
 //! refined edges between pieces of different cage polygons)
 //! instead of the flat cage floating off the surface. Evaluation is
 //! cached per item and redone only when that item's mesh or settings change.
+use operandi_core::curve_edge_pieces::EdgePiece;
 use operandi_core::subdivision::{SubdivisionSettings, display_surface_edges};
 use operandi_core::{Item, Mesh, Shared};
 use std::collections::BTreeMap;
@@ -755,8 +756,9 @@ impl Evaluated {
 pub(crate) type Segments = Vec<(glam::DVec3, glam::DVec3)>;
 
 /// Cage edges `wanted` of `item` as world segments (through `matrix`):
-/// on the smooth surface where the edge borders a smooth polygon, else the
-/// cage line itself. Edges the mesh doesn't have are skipped.
+/// on the smooth surface where the edge borders a smooth polygon, along
+/// the drawn curve for a smooth curve's edge (none for a Bezier handle
+/// span), else the cage line itself. Edges the mesh doesn't have are skipped.
 pub(crate) fn edge_segments(
     cache: &SubdivisionCache,
     item: &Item,
@@ -773,16 +775,28 @@ pub(crate) fn edge_segments(
                 .map(|surface| surface.cage_edge_paths(&item.mesh, wanted))
                 .unwrap_or_default()
         };
+    // #1442: a smooth curve's edge shows along the drawn curve (CDE-11..13).
+    let mut on_curve =
+        crate::view::curve_edges::curve_edge_pieces(&item.mesh, |e| wanted.contains(&e));
     wanted
         .iter()
         .filter(|&&(a, b)| a < count && b < count)
         .map(|&edge| {
-            let local = on_surface.remove(&edge).unwrap_or_else(|| {
-                vec![(
-                    item.mesh.vertices[edge.0 as usize],
-                    item.mesh.vertices[edge.1 as usize],
-                )]
-            });
+            let curve = match on_curve.remove(&edge) {
+                Some(EdgePiece::Curve(points)) => {
+                    Some(crate::view::curve_edges::piece_segments(&points))
+                }
+                Some(EdgePiece::Hidden) => Some(Vec::new()),
+                Some(EdgePiece::Straight) | None => None,
+            };
+            let local = curve
+                .or_else(|| on_surface.remove(&edge))
+                .unwrap_or_else(|| {
+                    vec![(
+                        item.mesh.vertices[edge.0 as usize],
+                        item.mesh.vertices[edge.1 as usize],
+                    )]
+                });
             let world = local
                 .into_iter()
                 .map(|(a, b)| (matrix.transform_point3(a), matrix.transform_point3(b)))

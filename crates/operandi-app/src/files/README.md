@@ -10,6 +10,9 @@ crash reports.
 
 - `file_commands.rs`: `scene.*` File commands (New, Save, Save As,
   Export, Close, Import).
+- `lw_files.rs` runs `operandi.lwFile` (core `interchange::lw_files`).
+  `lw_files/progress.rs` runs a `background:true` material bake on an
+  immutable snapshot. Cancel and final publication share one lock.
 - `scenes.rs`: several open scenes as root rows of the Items list.
 - `import.rs`, `import_into.rs`, `interchange_ui.rs`,
   `usd_import_dialog.rs`, `kit_import_ui.rs`, `kit_structure_ui.rs`:
@@ -21,10 +24,15 @@ crash reports.
 - `image_viewer.rs`, `image_viewer_ui.rs`: the Image Viewer.
 - `bug_report.rs`, `bug_report_capture.rs`, `report_bug_dialog.rs`:
   reports. Everything is user-initiated; the app never sends anything by
-  itself.
+  itself. `native_crash.rs` catches Windows crashes outside Rust;
+  `startup_failure.rs` shows Windows' "Operandi couldn't start" box for a
+  crash before the first frame; `startup_log.rs` writes the hidden
+  console's output to a log file per launch (`windows_console.rs`);
+  `mac_crash_report.rs` pulls the key lines out of a macOS crash report.
 - `system_open.rs`: opens a link or file with the default app. Use it
   rather than `cmd /C start`, which breaks links with `&` on Windows.
-- `update_check.rs` (+ `_ui.rs`): notify-only update check.
+- `update_check.rs` (+ `_ui.rs`): update check and its prompts.
+- `update_install.rs`: Install Updates: download, checksum, unpack, swap on quit.
 - `app_environment.rs`: launch inputs and paths (data folder, dev data).
 - `recent_scenes.rs`, `image_decode.rs`, `resource_write.rs`, `about.rs`.
 

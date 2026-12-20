@@ -30,6 +30,7 @@ pub(super) struct UvData {
     /// Each polygon's UV bounds (low, high), in `geometry.polygons` order.
     pub bounds: Vec<(DVec2, DVec2)>,
     overlap: OnceCell<Vec<bool>>,
+    islands: OnceCell<Vec<usize>>,
     distortion: OnceCell<Vec<Color32>>,
     flipped: OnceCell<Vec<bool>>,
     coverage: OnceCell<f64>,
@@ -53,6 +54,7 @@ impl UvData {
             geometry,
             bounds,
             overlap: OnceCell::new(),
+            islands: OnceCell::new(),
             distortion: OnceCell::new(),
             flipped: OnceCell::new(),
             coverage: OnceCell::new(),
@@ -96,6 +98,7 @@ impl UvData {
         self.preview = mesh.uv_changes().cloned();
         self.key.stamp = key.stamp;
         self.overlap.take();
+        self.islands.take();
         self.distortion.take();
         self.flipped.take();
         self.coverage.take();
@@ -112,6 +115,12 @@ impl UvData {
     pub fn overlap(&self) -> &[bool] {
         self.overlap
             .get_or_init(|| overlapping(&self.geometry.polygons))
+    }
+
+    /// Per polygon, its island's number (uv_islands.rs).
+    pub fn islands(&self) -> &[usize] {
+        self.islands
+            .get_or_init(|| super::uv_islands::island_of_polygons(&self.geometry))
     }
 
     /// UVV-03: per polygon, its distortion colour. `mesh` must be the mesh

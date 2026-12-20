@@ -180,28 +180,88 @@ fn text_gets_move_arrows_only() {
     assert!(a.session_shape().unwrap().position.x > before.x);
 }
 
-/// #42: Arc and Teapot had no handles at all once drawn. Like Text they
-/// get the move arrows (their sizes are single numbers on the panel).
+/// An open Arc or Teapot session, drawn: configured once, as a drag or a
+/// panel edit does.
+fn drawn_single_size(kind: ShapeKind) -> Operandi {
+    let mut a = box_app();
+    a.run(Command::ArmShape(kind));
+    let mut p = a.editor.session.shape.as_ref().unwrap().requested.clone();
+    // Bigger than the 1 m default, so the +X square sits clear of the X
+    // arrow's tip, where the drags below grab.
+    match &mut p {
+        ShapeParameters::Arc(arc) => arc.radius = 3.,
+        ShapeParameters::Teapot(t) => t.size = 6.,
+        _ => {}
+    }
+    a.run(Command::ConfigureShape(p));
+    assert!(
+        a.editor.session.shape.as_ref().unwrap().preview.is_some(),
+        "{kind:?} drawn: {}",
+        a.status
+    );
+    a
+}
+
+/// The single size of an open Arc (radius) or Teapot (size).
+fn single_size(a: &Operandi) -> f64 {
+    match &a.editor.session.shape.as_ref().unwrap().requested {
+        ShapeParameters::Arc(arc) => arc.radius,
+        ShapeParameters::Teapot(t) => t.size,
+        other => panic!("not an Arc or Teapot: {other:?}"),
+    }
+}
+
+/// #42: Arc and Teapot had no handles at all once drawn. They get the
+/// move arrows, which move them and nothing else.
 #[test]
 fn arc_and_teapot_get_move_arrows() {
     for kind in [ShapeKind::Arc, ShapeKind::Teapot] {
-        let mut a = box_app();
-        a.run(Command::ArmShape(kind));
-        let p = a.editor.session.shape.as_ref().unwrap().requested.clone();
-        // Drawn: configured once, as a drag or a panel edit does.
-        a.run(Command::ConfigureShape(p));
-        assert!(
-            a.editor.session.shape.as_ref().unwrap().preview.is_some(),
-            "{kind:?} drawn: {}",
-            a.status
-        );
+        let mut a = drawn_single_size(kind);
         let ids: Vec<usize> = a.handles(rect()).iter().map(|h| h.0).collect();
-        // Top view: X and Z arrows (Y is end-on), and no squares.
-        assert_eq!(ids, vec![0, 2], "{kind:?}: {}", a.status);
+        // Top view: X and Z arrows (Y is end-on).
+        for id in [0, 2] {
+            assert!(ids.contains(&id), "{kind:?} move arrow {id}: {ids:?}");
+        }
+        let size = single_size(&a);
         let before = a.session_shape().unwrap().position;
         drag(&mut a, 0, 60.);
         let after = a.session_shape().unwrap().position;
         assert!(after.x > before.x, "{kind:?} moved along X");
         assert!((after.z - before.z).abs() < 1e-9, "{kind:?} only along X");
+        assert_eq!(single_size(&a), size, "{kind:?} kept its size");
     }
+}
+
+/// #42: Arc and Teapot also get size squares. Their size is one number,
+/// so a square sets it from the centre and the shape stays put.
+#[test]
+fn arc_and_teapot_squares_set_their_one_size() {
+    for kind in [ShapeKind::Arc, ShapeKind::Teapot] {
+        let mut a = drawn_single_size(kind);
+        let ids: Vec<usize> = a.handles(rect()).iter().map(|h| h.0).collect();
+        // The +X square (3 + axis 0 * 2 + 1) is there for both.
+        assert!(ids.contains(&4), "{kind:?} +X square: {ids:?}");
+        let size = single_size(&a);
+        let before = a.session_shape().unwrap();
+        drag(&mut a, 4, 60.);
+        let after = a.session_shape().unwrap();
+        assert!(single_size(&a) > size + 0.02, "{kind:?} grew: {}", a.status);
+        assert_eq!(after.position, before.position, "{kind:?} stayed put");
+        a.run(Command::Undo);
+    }
+}
+
+/// #42: the Teapot's squares sit across its up axis, never above the lid.
+#[test]
+fn the_teapot_has_no_square_on_its_up_axis() {
+    let a = drawn_single_size(ShapeKind::Teapot);
+    let up = match &a.editor.session.shape.as_ref().unwrap().requested {
+        ShapeParameters::Teapot(t) => t.axis,
+        _ => unreachable!(),
+    };
+    let ids: Vec<usize> = a.handles(rect()).iter().map(|h| h.0).collect();
+    assert!(
+        !ids.contains(&(3 + up * 2)) && !ids.contains(&(4 + up * 2)),
+        "{ids:?}"
+    );
 }

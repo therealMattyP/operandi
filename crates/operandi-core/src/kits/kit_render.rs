@@ -505,7 +505,7 @@ pub fn discover(declared: &KitRenderer) -> Result<Vec<KitRenderer>> {
 
 /// Run `<helper> list` and return what it printed.
 fn run_list(declared: &KitRenderer, helper: &Path) -> Result<String> {
-    let mut child = Command::new(helper)
+    let mut child = super::no_console::no_console_window(&mut Command::new(helper))
         .arg("list")
         .current_dir(&declared.kit_dir)
         .env("OPERANDI_KIT_PROTOCOL", HELPER_PROTOCOL.to_string())
@@ -685,6 +685,10 @@ pub struct FrameRun {
 /// Most stderr lines shown when a frame fails.
 const ERROR_LINES: usize = 5;
 
+/// How long a finished helper's last output lines may take to arrive
+/// through the reader thread (they normally arrive within milliseconds).
+const LAST_LINES_WAIT: Duration = Duration::from_secs(2);
+
 /// Run one frame (helper protocol 2): the helper reads `snapshot` and
 /// writes into `output` (new and empty), whose `outputs` are those the
 /// snapshot asks for. `cancelled` is polled; once it is true the helper
@@ -715,7 +719,7 @@ pub fn run_frame(
     let stderr = std::fs::File::create(&err_log).map_err(|e| format!("{who}: can't start: {e}"))?;
     let snapshot = std::path::absolute(snapshot).map_err(|e| e.to_string())?;
     let output_abs = std::path::absolute(output).map_err(|e| e.to_string())?;
-    let mut child = Command::new(helper)
+    let mut child = super::no_console::no_console_window(&mut Command::new(helper))
         .arg("render")
         .arg(&snapshot)
         .arg(&output_abs)
@@ -744,20 +748,20 @@ pub fn run_frame(
         });
     }
     let mut notes = Vec::new();
-    let mut take_lines = |notes: &mut Vec<String>| {
-        while let Ok(text) = rx.try_recv() {
-            if let Some(l) = parse_line(&text) {
-                if let HelperLine::Note(n) = &l {
-                    notes.push(n.clone());
-                }
-                line(&l);
+    let mut take_line = |text: String, notes: &mut Vec<String>| {
+        if let Some(l) = parse_line(&text) {
+            if let HelperLine::Note(n) = &l {
+                notes.push(n.clone());
             }
+            line(&l);
         }
     };
     let started = Instant::now();
     let mut cancel_at: Option<Instant> = None;
     let status = loop {
-        take_lines(&mut notes);
+        while let Ok(text) = rx.try_recv() {
+            take_line(text, &mut notes);
+        }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(status);
         }
@@ -783,9 +787,15 @@ pub fn run_frame(
         }
         std::thread::sleep(Duration::from_millis(15));
     };
-    // The last lines, printed just before the helper exited.
-    std::thread::sleep(Duration::from_millis(5));
-    take_lines(&mut notes);
+    // The last lines, printed just before the helper exited: the reader
+    // thread may still be passing them on, so take lines until it closes
+    // the channel at the end of the helper's output (a fixed short sleep
+    // lost them on busy machines). A helper's own child that keeps the
+    // output open can't hold the frame past LAST_LINES_WAIT.
+    let last_until = Instant::now() + LAST_LINES_WAIT;
+    while let Ok(text) = rx.recv_timeout(last_until.saturating_duration_since(Instant::now())) {
+        take_line(text, &mut notes);
+    }
     let stderr = std::fs::read_to_string(&err_log).unwrap_or_default();
     let _ = std::fs::remove_file(&err_log);
     let cancelled = cancel_at.is_some();

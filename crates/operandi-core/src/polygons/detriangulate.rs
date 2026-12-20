@@ -333,6 +333,7 @@ impl Editor {
 /// Detriangulate's last-used options (DT-10, UIC-95).
 pub enum DetriangulatePreset {}
 impl crate::PresetKey for DetriangulatePreset {
+    const NAME: &str = "DetriangulatePreset";
     type Value = DetriangulateOptions;
 }
 

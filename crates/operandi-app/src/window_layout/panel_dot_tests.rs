@@ -356,7 +356,31 @@ fn panel_header_menu_floats_and_docks_at_existing_work_area_edges() {
 fn mode_bar_menu_only_offers_top_and_bottom() {
     let (mut a, ctx) = one_view();
     let row = a.layouts.mode_bar_rect.unwrap();
-    let out = right_click_panel(&mut a, &ctx, row.center());
+    // On the bar's plain stretch, between its last part (or its "»"
+    // button) and the zone toggles: a button's own right-click pop-up
+    // would cover the bar's dock menu.
+    let last = a
+        .layouts
+        .mode_bar_overflow_rect
+        .into_iter()
+        .chain(
+            crate::window_layout::mode_bar_overflow::ModeBarPart::ALL
+                .iter()
+                .filter(|part| !a.layouts.mode_bar_hidden.contains(part))
+                .filter_map(|part| {
+                    let key = format!("part:{}", part.name());
+                    a.layouts.mode_bar_rects.get(&key).copied()
+                }),
+        )
+        .map(|r| r.right())
+        .fold(row.left(), f32::max);
+    let zones = crate::window_layout::zone_toggles::ORDER
+        .iter()
+        .map(|z| a.window_pie.toggles[z].left())
+        .fold(row.right(), f32::min);
+    assert!(zones - last > 8., "no plain stretch: {last} .. {zones}");
+    let at = pos2((last + zones) / 2., row.center().y);
+    let out = right_click_panel(&mut a, &ctx, at);
     for label in ["Float Panel", "Float Tab", "Dock at Left", "Dock at Right"] {
         assert!(menu_label(&out, label).is_none(), "unexpected {label}");
     }
@@ -370,6 +394,28 @@ fn mode_bar_menu_only_offers_top_and_bottom() {
     assert!(menu_label(&out, "Dock at Bottom").is_some());
     click(&mut a, &ctx, menu_label(&out, label).unwrap());
     assert_ne!(a.layouts.mode_bar_bottom, was_bottom);
+}
+
+#[test]
+fn mode_bar_buttons_keep_their_right_click_to_themselves() {
+    // #1665: a right-click on a bar button opens that button's own
+    // options (or nothing), never the bar's Dock at Top/Bottom menu too.
+    // Parts that fit in the test window (the rest sit in the "»" menu;
+    // since the four selection switches, Snapping is there at 1440 px).
+    let mut checked = 0;
+    for part in ["Snapping", "Mesh Constraint", "Symmetry", "Falloff"] {
+        let (mut a, ctx) = one_view();
+        if a.layouts.mode_bar_hidden.iter().any(|p| p.name() == part) {
+            continue;
+        }
+        checked += 1;
+        let rect = a.layouts.mode_bar_rects[&format!("part:{part}")];
+        let out = right_click_panel(&mut a, &ctx, rect.center());
+        for label in ["Dock at Top", "Dock at Bottom"] {
+            assert!(menu_label(&out, label).is_none(), "{part} opened {label}");
+        }
+    }
+    assert!(checked >= 3, "only {checked} parts fit the test window");
 }
 
 #[test]
@@ -1945,6 +1991,84 @@ fn a_sidebar_tab_dropped_outside_reopens_with_its_own_window() {
     assert_eq!(reopened.upper_frame.front(), Some(K::ShaderTree));
 }
 
+fn shader_tree_with_detached_mesh_stack() -> (Operandi, Context) {
+    use crate::panel_dot::TabSource;
+    use crate::panel_registry::PanelKind as K;
+
+    let (mut a, ctx) = one_view();
+    a.run(Command::MeshOpCreate("prim.cylinder.item".into()));
+    let target = DockTarget::Compass(Dot::View(0), Zone::Edge(Side::Bottom));
+    a.apply_tab_drop(
+        TabSource::Panel(Panel::Items, K::MeshStack),
+        Over::Dock(target),
+        Pos2::ZERO,
+        Vec2::ZERO,
+    )
+    .unwrap();
+    idle(&mut a, &ctx);
+    assert!(!a.upper_frame.contains(K::MeshStack));
+    assert!(a.dock_tab_visible(K::MeshStack));
+
+    // Row 0 is the mesh (MOL-01); the op is under it.
+    let op = a.mesh_stack_tree.rects[1].1.center();
+    click(&mut a, &ctx, op);
+    assert!(a.selected_mesh_op().is_some());
+    assert_eq!(a.property_tabs(), [crate::mesh_stack_ui::MESH_OP_TAB]);
+    assert_eq!(a.properties_tab_rects.len(), 1);
+
+    let shader_index = a
+        .upper_frame
+        .tabs
+        .iter()
+        .position(|&k| k == K::ShaderTree)
+        .unwrap();
+    let shader = a.upper_frame.rects[shader_index].center();
+    click(&mut a, &ctx, shader);
+    assert!(a.shading_tab());
+    assert!(a.dock_tab_visible(K::MeshStack));
+    assert!(a.selected_mesh_op().is_some());
+    assert!(a.shading.selected.is_empty());
+    (a, ctx)
+}
+
+#[test]
+fn detached_mesh_stack_does_not_leave_an_empty_tab_in_shader_properties() {
+    let (mut a, ctx) = shader_tree_with_detached_mesh_stack();
+    let out = frame(&mut a, &ctx, vec![], Modifiers::NONE);
+    assert_eq!(texts(&out, "Select a layer in the shader tree"), 1);
+    assert!(a.property_tabs().is_empty());
+    assert!(a.properties_tab_rects.is_empty());
+}
+
+#[test]
+fn detached_mesh_stack_does_not_label_shader_layer_properties_as_mesh_op() {
+    let (mut a, ctx) = shader_tree_with_detached_mesh_stack();
+    let layer = a.shading.row_rects[&3][1].center();
+    click(&mut a, &ctx, layer);
+    assert_eq!(a.shading.selected, [3]);
+    assert!(a.selected_mesh_op().is_some());
+
+    let out = frame(&mut a, &ctx, vec![], Modifiers::NONE);
+    assert_eq!(texts(&out, "Opacity"), 1);
+    assert_eq!(a.property_tabs(), ["Shader", "User Channels", "Tags"]);
+    let labels: Vec<&str> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.angle != 0.
+                    && a.properties_tab_rects
+                        .iter()
+                        .any(|rect| rect.contains(t.pos)) =>
+            {
+                Some(t.galley.job.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["Shader", "User Channels", "Tags"]);
+}
+
 #[test]
 fn a_grip_floats_a_mixed_tab_group_and_returns_all_its_tabs() {
     let (mut a, ctx) = two_views();
@@ -2205,6 +2329,9 @@ fn docking_side_column_collapse_restores_its_width() {
         let root = data_root();
         let ctx = Context::default();
         let mut a = launch(&root, &ctx);
+        // The bottom bar's row holds the message line here; the bar ships
+        // at the top (Jason, 2026-12-14).
+        a.dock_mode_bar(true);
         idle(&mut a, &ctx);
         let before: Vec<Rect> = [Pane::Toolbox, Pane::ToolProperties, Pane::Items]
             .into_iter()
@@ -2330,57 +2457,29 @@ fn docking_double_click_collapse_and_reopen_keep_the_column_width() {
     }
 }
 
-/// Jason, 2026-11-19: with the logo clicked, the top bar collapses to the
-/// same thin line as the side columns (no wider empty band), and the line
-/// brings it back.
+/// Jason, 2026-12-17: with the mode bar at the bottom nothing is left
+/// above the views (the logo and tool set row is gone; the tool sets go
+/// with the mode bar).
 #[test]
-fn top_bar_collapses_to_a_thin_line() {
+fn nothing_sits_above_the_views_with_the_mode_bar_at_the_bottom() {
     use crate::layouts_tests::{data_root, launch};
 
     let root = data_root();
     let ctx = Context::default();
     let mut a = launch(&root, &ctx);
+    a.dock_mode_bar(true);
     idle(&mut a, &ctx);
     assert!(a.layouts.mode_bar_bottom);
-    let logo = a.layouts.logo_rect.unwrap();
-    frame(
-        &mut a,
-        &ctx,
-        vec![Event::PointerMoved(logo.center())],
-        Modifiers::NONE,
-    );
-    for pressed in [true, false] {
-        frame(
-            &mut a,
-            &ctx,
-            vec![Event::PointerButton {
-                pos: logo.center(),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            }],
-            Modifiers::NONE,
-        );
-    }
-    idle(&mut a, &ctx);
-    assert!(a.layouts.top_collapsed, "{}", a.status);
-    let strip = a.layouts.strip_rect.expect("the collapsed line");
-    // On Windows and Linux the menu bar keeps its own row above the line
-    // (Jason, 2026-11-22); on macOS the line is the window's top edge.
+    // On Windows and Linux the menu bar keeps its own row at the top;
+    // on macOS the views start at the window's top edge.
     let menu = a.layouts.menu_bar_rect.map_or(0., |r| r.bottom());
-    assert!(
-        strip.height() <= crate::collapse_line::TOP_AREA + 0.5 && strip.top() <= menu + 1.,
-        "a thin line at the top, under the menu row ({menu}): {strip:?}"
-    );
-    // TMB-02: no Tool Tabs row; the side column starts under the line.
+    // TMB-02: no Tool Tabs row; the side column starts under the menu.
     let tools = dock_leaf(&a, Pane::Toolbox);
     assert!(
-        tools.top() <= strip.bottom() + 2.,
-        "the toolbox sits right under the line: {tools:?}"
+        tools.top() <= menu + 2.,
+        "the toolbox sits right under the menu ({menu}): {tools:?}"
     );
-    a.execute("operandi.bar.collapse bar:top on:false");
-    idle(&mut a, &ctx);
-    assert!(!a.layouts.top_collapsed);
+    assert!(!a.layouts.tool_set_rects.is_empty());
 }
 
 #[test]
@@ -3363,4 +3462,50 @@ fn collapsing_left_keeps_the_right_column_width_and_divider() {
     let gap = pos2((view.right() + items.left()) / 2., view.center().y);
     drag_raw(&mut a, &ctx, gap, gap + vec2(55., 0.), Modifiers::NONE);
     assert!((dock_leaf(&a, Pane::Items).width() - right).abs() < 3.);
+}
+
+/// #1063 (spec BP-01, BP-04): panels docked under the views form the
+/// bottom row, which collapses like the side columns; the side columns'
+/// own panels and views stacked on views never count as it.
+#[test]
+fn bottom_row_is_the_panels_docked_under_the_views() {
+    let mut tiles = egui_tiles::Tiles::default();
+    let tools = tiles.insert_pane(Pane::Toolbox);
+    let view = tiles.insert_pane(Pane::Viewport(0));
+    let under = tiles.insert_pane(Pane::DockTab(7));
+    let middle = tiles.insert_vertical_tile(vec![view, under]);
+    let items = tiles.insert_pane(Pane::Items);
+    let props = tiles.insert_pane(Pane::Properties);
+    let right = tiles.insert_vertical_tile(vec![items, props]);
+    let root = tiles.insert_horizontal_tile(vec![tools, middle, right]);
+    let tree = egui_tiles::Tree::new("bottom-row", root, tiles);
+    assert_eq!(crate::views::bottom_row_tiles(&tree), vec![under]);
+
+    // Two views stacked: no bottom row.
+    let mut tiles = egui_tiles::Tiles::default();
+    let a = tiles.insert_pane(Pane::Viewport(0));
+    let b = tiles.insert_pane(Pane::Viewport(1));
+    let root = tiles.insert_vertical_tile(vec![a, b]);
+    let tree = egui_tiles::Tree::new("two-views", root, tiles);
+    assert!(crate::views::bottom_row_tiles(&tree).is_empty());
+}
+
+/// #1063: `operandi.bar.collapse bar:bottom` collapses and restores the
+/// bottom row, and a restart keeps the state, as for the side columns.
+#[test]
+fn bottom_row_collapse_command_and_restart() {
+    use crate::layouts_tests::{data_root, launch};
+
+    let root = data_root();
+    let ctx = Context::default();
+    let mut a = launch(&root, &ctx);
+    idle(&mut a, &ctx);
+    a.execute("operandi.bar.collapse bar:bottom on:true");
+    idle(&mut a, &ctx);
+    assert!(a.layouts.bottom_collapsed);
+    let b = launch(&root, &ctx);
+    assert!(b.layouts.bottom_collapsed);
+    a.execute("operandi.bar.collapse bar:bottom");
+    idle(&mut a, &ctx);
+    assert!(!a.layouts.bottom_collapsed);
 }

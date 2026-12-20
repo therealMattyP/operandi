@@ -17,6 +17,7 @@ pub(crate) mod history_settings;
 pub mod journal_parts;
 pub(crate) mod kit_plan_command;
 pub mod persistence;
+pub(crate) mod select_item_mode;
 pub(crate) mod session_ownership;
 pub(crate) mod undo_history;
 pub(crate) mod undo_memory;

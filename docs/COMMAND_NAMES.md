@@ -134,6 +134,7 @@ and their Rotation counterparts available for binding (UIC-162).
 | transform.reset (new) | named by spec freeze-transforms-2026-11-14 §8 | **new** in core's registry, typed and MCP; Item Properties Reset and Item > Transform run it | `type` (positional or `type:`): translation, rotation, scale, all (default); shear reserved |
 | transform.freeze (new) | named by spec freeze-transforms-2026-11-14 §8 | **new**, as transform.reset; not the geometry `poly.freeze` / `mesh.freeze` / `deformer.freeze` | `type`, as transform.reset |
 | item.transform | no counterpart | Operandi-only (registry-2), typed and MCP; on the live item tool's Texture Locator it takes transform.channel's in-tool route | item, translation, rotation, scale |
+| operandi.transform.addEntry / deleteEntry / moveEntry / resetEntry / renameEntry / setEntry (new, transform stacks #1074) | no match | Operandi-only (UIC-165), one undo step each; entries named by stable `entry` id, rows counted from 0 at the top | kind, row, name; entry; from, to; value `[x,y,z]`; item |
 | MCP only: select.symmetrical | same | already matches | – |
 
 ## Center and Pivot editing (#844)
@@ -238,7 +239,7 @@ lists (CURVE_COMMANDS_ACCEPTANCE). The 2D shapes are Mesh Stack
 `curve.rectangle.item`, `curve.diamond.item`, `curve.nsided.item`,
 `curve.star.item`).
 
-## 3D painting stage 1 (painting builds only)
+## 3D painting stage 1
 
 Operandi's own names (PNT-Q01; the map has none): `operandi.image.new`,
 `.newSequence` (greyed), `.invert`, `.clear`, `.setResolution`,
@@ -246,29 +247,28 @@ Operandi's own names (PNT-Q01; the map has none): `operandi.image.new`,
 `.saveAs`, `.saveAll`, `.reload`, `.select`; `operandi.paint.addTexture
 kind:color|mask|displacement`, `.addFurTexture` (greyed), `.target`,
 `.images`, `.psdLayer`, `.newPsdLayer`, `.alsoSaveImages`, `.autoCreate`,
-`.uvBorder`. Not in a default build's registry
-(`no_painting_tests.rs`).
+`.uvBorder`.
 
-Stage 2 (painting builds only): `operandi.paint.airbrush`, `.paintbrush`,
+Stage 2: `operandi.paint.airbrush`, `.paintbrush`,
 `.eraser` (tools), `.tip kind:smooth|hard`, `.set <name>:<value>` (every
 paint tool row), `.notYet name:<tool>` (greyed later-stage buttons).
 
-Stage 3 (painting builds only): `operandi.paint.smudge`, `.blur`,
+Stage 3: `operandi.paint.smudge`, `.blur`,
 `.sharpen`, `.clone`, `.line`, `.fill`, `.linearGradient`,
 `.radialGradient` (tools), `.lasso`, `.lassoSet`, `.lassoClear`; `.set`
 gains `fillTolerance` and `lineShape`.
 
-Stage 4 (painting builds only): `operandi.paint.tip` takes procedural,
+Stage 4: `operandi.paint.tip` takes procedural,
 sphere, image, stamp, text; `operandi.paint.tipSet` (tip and nozzle rows),
 `.nozzle`, `.savePreset`, `.applyPreset`.
 
-Stage 5 (painting builds only): `operandi.paint.ink kind:<image|parametric|random|projection>`
+Stage 5: `operandi.paint.ink kind:<image|parametric|random|projection>`
 (adds or removes an ink), `.inkSet kind:<ink> <row>:<value>` (ink rows),
 `.inkWidget action:<show|hide|turnRight|turnLeft|smaller|larger>` (Image
 Ink's widget; E/R/D/F), `.sculptInks` (greyed); `operandi.paint.set` gains
 `curveConstraint` (none, background2D, background3D).
 
-Stage 6 (painting builds only): `operandi.paint.layout` (the Paint layout's
+Stage 6: `operandi.paint.layout` (the Paint layout's
 open command), `operandi.paint.unavailable name:<command>` (greyed sculpt
 commands), `operandi.image.view image:<id> layer:<name|composite>` (Image
 Viewer), `operandi.paint.lassoEdit moveX moveY aboutX aboutY scale` (the
@@ -276,7 +276,7 @@ lasso's handles); `pref.value painting.antialiasing | newImageResolution |
 imagesAsIcons | autoCreate | defaultForeground | maxBrushSize |
 defaultBrush`.
 
-Stage 7 (painting builds only): `operandi.paint.sculptTip kind:<…>`,
+Stage 7: `operandi.paint.sculptTip kind:<…>`,
 `.sculptTipSet` (the sculpt tip's values), `.maskBrush kind:<paint|smooth|
 scaleDown|erase|setValue>`, `.maskSet enable invert opacity`, `.maskClear`,
 `.maskBakeFalloff`, `.applyStarter name:<starter>`, `.geometryToBrush mode

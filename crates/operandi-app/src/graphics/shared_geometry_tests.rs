@@ -592,7 +592,11 @@ fn a_big_mesh_out_of_view_is_not_drawn_and_the_picture_is_the_same() {
     let draw = |reference: bool| {
         crate::gpu_scene::set_reference_drawing(reference);
         let made = app(3).map(|(mut a, ctx, _, made)| {
-            // Two instances far off to the sides, one still in view.
+            // Two instances far off to the sides. The third, 1.4 to the
+            // right of the source, is just past the view's right edge too:
+            // the 3D view is taller than wide here (460 x 528 since the
+            // top row went, 2026-12-17) and the camera keeps its vertical
+            // field of view, so the horizontal one is narrower.
             a.editor
                 .scene
                 .item_mut(made[0])
@@ -628,7 +632,7 @@ fn a_big_mesh_out_of_view_is_not_drawn_and_the_picture_is_the_same() {
         println!("no graphics device");
         return;
     };
-    assert_eq!((culled.2, all.2), (4, 0), "two items, two frames");
+    assert_eq!((culled.2, all.2), (6, 0), "three items, two frames");
     let pixels = culled.0.len() / 4;
     for (ours, theirs) in [(&culled.0, &all.0), (&culled.1, &all.1)] {
         assert!(
@@ -652,6 +656,10 @@ fn a_tiny_unselected_item_is_not_drawn_and_the_picture_is_the_same() {
     let draw = |reference: bool| {
         crate::gpu_scene::set_reference_drawing(reference);
         let made = app(3).map(|(mut a, ctx, _, made)| {
+            // A wire built this tiny has no lengths left to tell crowded
+            // strokes by (wire_crowd.rs), and keeps that until it is next
+            // built: not what this compares.
+            a.viewport_preferences.fade_small_wire = false;
             let tiny = DVec3::splat(1e-6);
             for &id in &made[..2] {
                 a.editor.scene.item_mut(id).unwrap().transform.scale = tiny;

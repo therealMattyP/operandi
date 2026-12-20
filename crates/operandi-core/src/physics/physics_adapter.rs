@@ -61,9 +61,16 @@ pub fn build_setup(scene: &Scene, solver_id: u64) -> Result<Option<SolverSetup>>
         plain.physics_poses = Default::default();
         &plain
     };
-    let settings = solver_settings(scene, solver)?;
+    let range = solver_settings(scene, solver)?;
     let rate = scene.time.rate;
-    let start = crate::animation::evaluate_at(scene, rate.tick_of(settings.frame_start.into()));
+    let start = crate::animation::evaluate_at(scene, rate.tick_of(range.frame_start.into()));
+    // Keyed solver channels (physics_channels.rs) take their value at the
+    // start frame, like every other part of the setup.
+    let settings = match start.item(solver_id).and_then(Item::dynamics_solver) {
+        Some(keyed) if !keyed.enabled => return Ok(None),
+        Some(keyed) => solver_settings(&start, keyed)?,
+        None => range,
+    };
     let mut out = SolverSetup {
         setup: op::SimSetup {
             settings,

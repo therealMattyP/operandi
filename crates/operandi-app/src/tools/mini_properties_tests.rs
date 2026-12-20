@@ -18,6 +18,7 @@ fn mini_properties_is_tall_enough_for_the_item_rows() {
             at,
             moved: Vec2::ZERO,
             top_left: None,
+            by_haul: false,
         });
         let size = vec2(1265., 1016.);
         // Opened with nothing selected (one short line), then an item is
@@ -61,6 +62,7 @@ fn mini_properties_corner_drags_to_resize() {
         at: pos2(700., 700.),
         moved: Vec2::ZERO,
         top_left: None,
+        by_haul: false,
     });
     let rect = |ctx: &Context| {
         ctx.memory(|m| m.area_rect(Id::new("mini-properties")))
@@ -112,6 +114,7 @@ fn mini_properties_corner_drags_to_resize() {
         at: pos2(900., 800.),
         moved: Vec2::ZERO,
         top_left: None,
+        by_haul: false,
     });
     for _ in 0..3 {
         let _ = draw(&mut a, &ctx, size, vec![]);

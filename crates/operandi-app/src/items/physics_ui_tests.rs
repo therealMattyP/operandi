@@ -234,3 +234,58 @@ fn the_solver_tab_draws_its_parts_and_changes_nothing() {
         );
     }
 }
+
+/// The channel names (no item) of the rows a tab draws.
+fn row_channels(a: &mut Operandi, ctx: &Context, tab: fn(&mut Operandi, &mut Ui)) -> Vec<String> {
+    let mut seen = Vec::new();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            seen = crate::form::rows::capture_channels(|| tab(a, ui));
+        });
+    });
+    (seen.iter())
+        .filter_map(|key| key.split_once(':').map(|(_, name)| name.to_owned()))
+        .collect()
+}
+
+/// Every Solver and Force setting that is a channel has its key light in
+/// Properties (UIC-112), and the Channels list shows it under the item's
+/// own type.
+#[test]
+fn solver_and_force_rows_are_keyable_and_listed() {
+    use crate::anim::channels_list_rows::type_name;
+    use crate::anim::channels_list_ui::listed_channels;
+    let (mut a, ctx, _) = setup();
+    let solver = a.editor.scene.dynamics_solvers().next().unwrap().id;
+    a.editor.scene.select_item(Some(solver));
+    let rows = row_channels(&mut a, &ctx, Operandi::dynamics_solver_tab);
+    let of = |a: &Operandi, id: u64, prefix: &str| -> Vec<String> {
+        (listed_channels(&a.editor.scene, id).into_iter())
+            .filter(|n| n.starts_with(prefix))
+            .collect()
+    };
+    let listed = of(&a, solver, "solver");
+    assert_eq!(listed.len(), 10, "{listed:?}");
+    for name in &listed {
+        assert!(rows.contains(name), "{name} has no key light: {rows:?}");
+    }
+    assert_eq!(type_name(&a.editor.scene, solver), "Dynamics Solver");
+
+    a.run_command_line("operandi.physics.force.add type:directional");
+    let force = a.editor.scene.physics_forces().next().unwrap().id;
+    a.editor.scene.select_item(Some(force));
+    // Each type shows its own settings; together they are all of them.
+    let mut rows = Vec::new();
+    for kind in ["wind", "newton", "drag", "vortex", "turbulence"] {
+        a.run_command_line(&format!(
+            "item.channel item:{force} name:forceType value:{kind}"
+        ));
+        rows.extend(row_channels(&mut a, &ctx, Operandi::physics_force_tab));
+    }
+    let listed = of(&a, force, "force");
+    assert_eq!(listed.len(), 17, "{listed:?}");
+    for name in &listed {
+        assert!(rows.contains(name), "{name} has no key light: {rows:?}");
+    }
+    assert_eq!(type_name(&a.editor.scene, force), "Dynamics Force");
+}

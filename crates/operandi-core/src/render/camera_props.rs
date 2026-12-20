@@ -648,6 +648,7 @@ mod tests {
             name: "Box".into(),
             visible: true,
             transform: Default::default(),
+            transform_stack: None,
             mesh: mesh.into(),
             parent: None,
             source_id: None,

@@ -392,7 +392,7 @@ fn commands() -> Vec<(table::Entry, HostHandler<Operandi>, State)> {
     ]
 }
 
-/// The registry gets painting's commands (painting builds only).
+/// The registry gets painting's commands.
 pub(crate) fn register(r: &mut Commands) {
     crate::painting_brush::register(r);
     crate::painting_inks::register(r);
@@ -1153,7 +1153,7 @@ impl Operandi {
         let now = paint::psd_layer_of(&self.editor.scene, layer);
         let mut line = None;
         crate::option_row::field_row(ui, "PSD Layer", |ui| {
-            egui::ComboBox::from_id_salt("psd-layer")
+            ComboBox::from_id_salt("psd-layer")
                 .selected_text(now.clone().unwrap_or_else(|| "Composite".into()))
                 .show_ui(ui, |ui| {
                     for row in &rows {
@@ -1652,7 +1652,7 @@ impl Operandi {
                     let shown = target
                         .and_then(|t| targets.iter().find(|(id, _)| *id == t))
                         .map_or("(none)".to_owned(), |(_, n)| n.clone());
-                    egui::ComboBox::from_id_salt("paint-texture")
+                    ComboBox::from_id_salt("paint-texture")
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for (id, name) in &targets {
@@ -1668,59 +1668,7 @@ impl Operandi {
                 }
                 if icons && !images.is_empty() {
                     // Always Display Images as Icons (PNT-214).
-                    ui.horizontal_wrapped(|ui| {
-                        for (id, name, changed, _, _) in &images {
-                            let r = ui
-                                .vertical(|ui| {
-                                    ui.set_width(72.);
-                                    let (rect, r) = ui
-                                        .allocate_exact_size(vec2(64., 64.), egui::Sense::click());
-                                    match buffers.get(id) {
-                                        Some(px) => {
-                                            let t = crate::painting_viewer::texture_of(
-                                                ui.ctx(),
-                                                "paint-image-icon",
-                                                id,
-                                                px,
-                                            );
-                                            ui.painter().image(
-                                                t.id(),
-                                                rect,
-                                                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-                                                egui::Color32::WHITE,
-                                            );
-                                        }
-                                        None => {
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                2.,
-                                                egui::Color32::from_gray(50),
-                                            );
-                                        }
-                                    }
-                                    if selected == Some(*id) {
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            2.,
-                                            egui::Stroke::new(
-                                                2_f32,
-                                                egui::Color32::from_rgb(255, 212, 112),
-                                            ),
-                                            egui::StrokeKind::Outside,
-                                        );
-                                    }
-                                    ui.small(format!("{name}{}", if *changed { " *" } else { "" }));
-                                    r
-                                })
-                                .inner;
-                            if r.clicked() {
-                                lines.push(format!("operandi.image.select image:{id}"));
-                            }
-                            if r.double_clicked() {
-                                lines.push(format!("operandi.image.view image:{id}"));
-                            }
-                        }
-                    });
+                    image_icon_grid(ui, &images, &buffers, selected, &mut lines);
                     return;
                 }
                 for (id, name, changed, (w, h), format) in &images {
@@ -1913,4 +1861,62 @@ impl Operandi {
             ]);
         }
     }
+}
+
+/// The Images window's icon view (PNT-214): one 64 px thumbnail per image,
+/// outlined when it is the current one; a click selects it and a
+/// double-click opens it in the Image Viewer.
+fn image_icon_grid(
+    ui: &mut Ui,
+    images: &[ImageRow],
+    buffers: &std::collections::BTreeMap<u64, std::sync::Arc<pixels::PaintImage>>,
+    selected: Option<u64>,
+    lines: &mut Vec<String>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        for (id, name, changed, _, _) in images {
+            let r = ui
+                .vertical(|ui| {
+                    ui.set_width(72.);
+                    let (rect, r) = ui.allocate_exact_size(vec2(64., 64.), egui::Sense::click());
+                    match buffers.get(id) {
+                        Some(px) => {
+                            let t = crate::painting_viewer::texture_of(
+                                ui.ctx(),
+                                "paint-image-icon",
+                                id,
+                                px,
+                            );
+                            ui.painter().image(
+                                t.id(),
+                                rect,
+                                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                        None => {
+                            ui.painter()
+                                .rect_filled(rect, 2., egui::Color32::from_gray(50));
+                        }
+                    }
+                    if selected == Some(*id) {
+                        ui.painter().rect_stroke(
+                            rect,
+                            2.,
+                            egui::Stroke::new(2_f32, egui::Color32::from_rgb(255, 212, 112)),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                    ui.small(format!("{name}{}", if *changed { " *" } else { "" }));
+                    r
+                })
+                .inner;
+            if r.clicked() {
+                lines.push(format!("operandi.image.select image:{id}"));
+            }
+            if r.double_clicked() {
+                lines.push(format!("operandi.image.view image:{id}"));
+            }
+        }
+    });
 }

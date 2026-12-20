@@ -502,13 +502,14 @@ fn slanted_edge(targets: Targets) -> (Operandi, Rect) {
     (app, rect)
 }
 
-/// Drag the slanted edge's X arrow (tilted along the edge by the Local
-/// action center) with the pointer on `to`; the handle's new position.
+/// Drag the slanted edge's Y arrow (tilted along the edge by the Local
+/// action center: AFS-16, one edge's Y runs along it) with the pointer on
+/// `to`; the handle's new position.
 fn drag_tilted_arrow(app: &mut Operandi, to: DVec3, rect: Rect) -> DVec3 {
     let start = screen(app, app.transform_handle_center(), rect);
     let base = app.editor.session.live.as_ref().unwrap().params.clone();
     let target = screen(app, to, rect);
-    app.update_handle(0, base, start, target, Tool::Move, rect);
+    app.update_handle(1, base, start, target, Tool::Move, rect);
     app.transform_handle_center()
 }
 
@@ -520,7 +521,7 @@ fn drag_tilted_arrow(app: &mut Operandi, to: DVec3, rect: Rect) -> DVec3 {
 fn a_tilted_local_arrow_lands_on_the_vertex_without_overshoot() {
     let (mut app, rect) = slanted_edge(VERTEX);
     let start = app.transform_handle_center();
-    let axis = app.handle_axis(0);
+    let axis = app.handle_axis(1);
     // The arrow really is tilted along the edge (not a world axis).
     let edge = DVec3::new(30_f64.to_radians().cos(), 0.5, 0.);
     assert!(axis.dot(edge).abs() > 1. - 1e-9, "arrow {axis}");

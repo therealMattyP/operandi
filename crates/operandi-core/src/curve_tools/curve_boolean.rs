@@ -88,10 +88,7 @@ struct Piece {
 
 const EPS: f64 = 1e-9;
 
-fn signed_area(p: &[DVec2]) -> f64 {
-    let n = p.len();
-    (0..n).map(|i| p[i].perp_dot(p[(i + 1) % n])).sum::<f64>() / 2.
-}
+use crate::geometry::polygon_maths::signed_area;
 
 /// Even-odd point in polygon.
 fn inside(p: DVec2, poly: &[DVec2]) -> bool {

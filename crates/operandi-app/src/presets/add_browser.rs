@@ -471,7 +471,7 @@ fn search_field(ui: &mut Ui, s: &mut State) {
     let mut margin = egui::Margin::symmetric(4, 2);
     margin.right += CLEAR_WIDTH;
     let field = ui.add(
-        egui::TextEdit::singleline(&mut s.search)
+        crate::controls::field_edit::singleline(&mut s.search)
             .hint_text("Search")
             .margin(margin)
             .desired_width(ui.available_width() - 28. - f32::from(CLEAR_WIDTH)),

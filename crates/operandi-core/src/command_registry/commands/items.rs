@@ -3,14 +3,21 @@ use super::*;
 
 pub(super) const COMMANDS: &[Entry] = &[
     // ---------------------------------------------------------- items
-    script("item.create", Items, "Adds one item after the selected item.")
+    script("item.create", Items, "Adds one item after the selected item, or under parent.")
         .headless(
-            "Add an item from the Items list's Add menu (camera, a light, a mesh...), alone selected.",
-            &[jreq(
-            "type",
-            "string",
-            "Item type key; see the `types` list in command_help item.create.",
-        )],
+            "Add an item from the Items list's Add menu (camera, a light, a mesh...), alone selected. Without parent it goes after the selected item, as the Add menu places it; scripts that build a scene give parent.",
+            &[
+            jreq(
+                "type",
+                "string",
+                "Item type key; see the `types` list in command_help item.create.",
+            ),
+            jopt(
+                "parent",
+                "string",
+                "An item id: the new item becomes its last child (local transform at the parent's origin). \"root\": at the end of the scene root. Left out: after the selected item, as the Add menu does (the MCP bridge's command_run uses root then).",
+            ),
+        ],
         )
         .args(&[arg("type", ITEM_TYPES, N)])
         .undo()
@@ -49,7 +56,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .on_editor(
             "Select the edges between the polygon groups kept in an item tag (polygon_groups.rs).",
             &[
-            jreq("tag", "string", "The item tag holding the groups (PLFG for Plasticity Link)."),
+            jreq("tag", "string", "The item tag holding the groups (for example PLFG)."),
             jopt("item", "integer", "The mesh item (default the active item)."),
             jopt("angle", "number", "Degrees: only borders where the groups meet at more than this, their edges' bends averaged by length (default 0: every border)."),
         ],
@@ -187,7 +194,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         ),
     // The map's Select Item (PD-Q12); item.select is its deprecated alias
     // (command_names::COMMAND_RENAMES).
-    script("select.item", Selection, "Makes an item the active item (none clears the item selection); mode and mask are accepted, not used yet.")
+    script("select.item", Selection, "Makes an item the active item (none clears the item selection); mode add, remove or toggle changes the item selection around it instead; mask is accepted, not used yet.")
         .during_transform_tool()
         .undo()
         .headless(
@@ -195,13 +202,13 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt(
                 "item",
-                "integer",
-                "Item id; omit to clear the item selection.",
+                "item reference",
+                "Item id; omit to clear the item selection. op:<item>:<op> selects a Mesh Stack row, op:<item>:base its Base Mesh row.",
             ),
             jopt(
                 "mode",
-                "integer",
-                "Accepted, not used yet (the map's mode).",
+                "string",
+                "set (default: the only selected item), add (to the item selection, as the primary item), remove (from it) or toggle; 0-3 name the same, in that order.",
             ),
             jopt("mask", "string", "Accepted, not used yet (the map's mask)."),
         ],
@@ -230,14 +237,21 @@ pub(super) const COMMANDS: &[Entry] = &[
     action("Group Stack Rows", Items, "Puts the selection or falloff rows picked in the Mesh Stack panel into a new group, in place (Ctrl+G over the panel).")
         .undo()
         .operandi(),
+    // CHL-65: I and O over the Channels panel.
+    action("Select Input Items", Items, "Selects the items that drive the selected channels (I over the Channels panel).")
+        .ui()
+        .operandi(),
+    action("Select Output Items", Items, "Selects the items the selected channels drive (O over the Channels panel).")
+        .ui()
+        .operandi(),
     // KD-03: L adds a locator (Group Locator, Operandi's only locator).
     action("Add Locator", Items, "Adds a Locator after the selected item (L).")
         .undo()
         .operandi(),
-    script("item.delete", Items, "Deletes the active item; children:delete|root deletes every selected item.")
+    script("item.delete", Items, "Deletes the active item, or the item given; children:delete|root deletes every selected item.")
         .undo()
         .headless(
-            "Delete the active item; with `children`, every selected item.",
+            "Delete the active item; with `item`, that item whatever is selected (the rest of the selection stays); with only `children`, every selected item.",
             &[
             jopt(
                 "children",
@@ -246,8 +260,8 @@ pub(super) const COMMANDS: &[Entry] = &[
             ),
             jopt(
                 "item",
-                "string",
-                "A mesh operation to delete instead, written op:<item>:<op> (Mesh Stack).",
+                "item reference",
+                "The item to delete (an item id), or a mesh operation written op:<item>:<op> (Mesh Stack).",
             ),
         ],
         ),
@@ -266,19 +280,31 @@ pub(super) const COMMANDS: &[Entry] = &[
         ],
         )
         .example("item.name Base"),
-    script("item.visibility", Items, "Toggles an item's visibility.")
+    script("item.visibility", Items, "Shows or hides an item (visible:true|false; toggles without it).")
         .operandi()
         .undo()
         .headless(
-            "Toggle an item's visibility.",
-            &[JSON_ITEM],
+            "Show or hide an item, as its eye in the Items list does: visible true shows it, false hides it, left out toggles. A hidden item hides its children in the 3D view too unless children is false.",
+            &[
+            JSON_ITEM,
+            jopt("visible", "boolean", "true shows the item, false hides it; left out, the eye toggles."),
+            jopt(
+                "children",
+                "boolean",
+                "When hiding: true (default, as the eye with Auto Hide Child Items on) hides its children with it; false hides only the item.",
+            ),
+        ],
         ),
     script("item.parent", Items, "Parents an item to another, or to the scene root.")
         .undo()
         .headless(
             "Parent an item to another (or to the scene root).",
             &[
-            JSON_ITEM,
+            jopt(
+                "item",
+                "item reference",
+                "Item id (default the active item), or a mesh operation op:<item>:<op> to move it in its Mesh Stack (with position).",
+            ),
             jopt(
                 "parent",
                 "integer",
@@ -287,7 +313,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             jopt(
                 "keep_position",
                 "boolean",
-                "Keep the item where it is in the world; default true.",
+                "true (default, as dragging in the Items list): the item stays where it is in the world, so its local transform changes. false: its local transform is kept, so it moves with its new parent.",
             ),
             jopt(
                 "position",
@@ -322,7 +348,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .headless(
             "Add a new falloff item (Linear, Radial, Cylinder or Noise) placed where the mesh is and fitted to the operation's shape, and link it into the operation's Falloffs as a new row on top. The falloff shapes only the operations it is linked to.",
             &[
-            jreq("type", "string", "linear, radial, cylinder or noise; group adds a new, empty falloff group."),
+            jreq("type", "string", "linear, radial, cylinder or noise; weightmap adds a Weight Map Falloff (set its map with meshop.falloffSet map:); group adds a new, empty falloff group."),
             jopt("op", "string", "The op, op:<item>:<op>; default the selected one."),
             jopt("group", "integer", "A falloff group's item id: work on that group's rows instead of the op's own."),
         ],
@@ -380,16 +406,19 @@ pub(super) const COMMANDS: &[Entry] = &[
         ],
         )
         .example("meshop.falloffMove falloff:7 position:0"),
-    script("meshop.falloffSet", Modeling, "Sets a falloff item's layers.")
+    script("meshop.falloffSet", Modeling, "Sets a falloff item's layers, or a Weight Map Falloff's map and strength.")
         .operandi()
         .undo()
         .headless(
-            "Set a falloff item's layers: {\"first\": <falloff>, \"added\": [[<falloff>, <mix>], ...]}, as scene files save them. Only Linear, Radial, Cylinder and Noise layers (and Invert) are taken.",
+            "Set a falloff item's layers: {\"first\": <falloff>, \"added\": [[<falloff>, <mix>], ...]}, as scene files save them. Only Linear, Radial, Cylinder and Noise layers (and Invert) are taken. For a Weight Map Falloff, give map and/or strength instead.",
             &[
             jreq("falloff", "integer", "The falloff item's id."),
-            jreq("layers", "object", "The layers, as JSON."),
+            jopt("layers", "object", "The layers, as JSON."),
+            jopt("map", "string", "A Weight Map Falloff's weight map, by name; none reads no map (every point weighs 1)."),
+            jopt("strength", "number", "A Weight Map Falloff's Strength, percent (100 = full)."),
         ],
-        ),
+        )
+        .example("meshop.falloffSet falloff:7 map:Weight strength:50"),
     script("meshop.falloffUnlink", Modeling, "Takes a falloff item out of a mesh operation's Falloffs; the falloff item stays.")
         .operandi()
         .undo()
@@ -458,6 +487,70 @@ pub(super) const COMMANDS: &[Entry] = &[
             )],
         )
         .example("deformer.rebind deformer:op:2:5"),
+    // A Stash step's buttons as a command (NG-288a, meshop_stash.rs);
+    // Operandi's own name.
+    script("deformer.stash", Modeling, "Stores the mesh coming into a Stash step now, so it passes that copy on; clear:true forgets it.")
+        .operandi()
+        .undo()
+        .headless(
+            "Store the mesh coming into a Stash step now (its Stash and Update Stash buttons): the step then passes that stored copy on, so the steps below can change without the steps above recomputing. With clear, forget it and pass the live mesh. Refuses when the op isn't a Stash step or a step below it failed. One undo step.",
+            &[
+            jopt(
+                "deformer",
+                "string",
+                "The Stash step, op:<item>:<op>; default the selected one.",
+            ),
+            jopt("clear", "boolean", "Forget the stored mesh; default false."),
+        ],
+        )
+        .example("deformer.stash deformer:op:2:5"),
+    // A Mesh Stack graph level's layout and unplugged steps (node graph
+    // plan 4.6, NG-459, NG-462; meshops/stack_layout.rs); Operandi's own names.
+    script("operandi.meshStack.place", Modeling, "Moves nodes on a Mesh Stack's graph level (key@x/y), or forgets their places.")
+        .operandi()
+        .undo()
+        .headless(
+            "Place nodes on a mesh item's Mesh Stack graph level (stack:<item>), saved with the stack: base, result, op:<id>, sel:<id>, falloff:<id> or item:<id>, each key@x/y as drawn. forget drops nodes' places (a selection or falloff node no step uses leaves the level). Layout only, never the result. One undo step.",
+            &[
+                jreq("item", "integer", "The mesh item whose stack it is."),
+                jopt("place", "string", "Places, key@x/y,... (op:3@120/40)."),
+                jopt("forget", "string", "Keys whose places to forget, key,..."),
+            ],
+        )
+        .example("operandi.meshStack.place item:2 place:{op:5@220/120,base@20/120}"),
+    script("operandi.meshStack.unplug", Modeling, "Takes a Mesh Stack step off the chain (kept, not evaluated), or puts it back.")
+        .operandi()
+        .undo()
+        .headless(
+            "Take a step off its Mesh Stack's chain: it keeps its settings but isn't evaluated, so the mesh passes through, and it moves to the top of the op list, shown under Unplugged. unplugged:false puts it back where it stands now (move it with item.parent first). One undo step.",
+            &[
+                jopt("deformer", "string", "The step, op:<item>:<op>; default the selected one."),
+                jopt("unplugged", "boolean", "Off the chain (default true) or back on it."),
+            ],
+        )
+        .example("operandi.meshStack.unplug deformer:op:2:5"),
+    // Effector items (meshop_effector.rs, MFP-05), Operandi's own names.
+    script("operandi.effector.mode", Modeling, "Sets an effector item's Deformation Mode: world, local, localYZ, localXZ or localXY.")
+        .on_editor(
+            "Set an effector item's Deformation Mode: world reads the effector's move in the world; local reads it against each deformed mesh's setup placement, as if the mesh were still at rest; the three local rotation modes apply only the effector's turn. One undo step.",
+            &[
+            jreq("mode", "string", "world, local, localYZ, localXZ or localXY."),
+            jopt("item", "integer", "The effector item (default the active item)."),
+        ],
+            crate::meshops::meshop_effector_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.effector.mode mode:local"),
+    script("operandi.effector.setRest", Modeling, "Set Rest Pose: an effector item's rest pose becomes where it is now, so it deforms nothing until moved again.")
+        .on_editor(
+            "Make an effector item's rest pose its current local transform. The meshes it drives go back to their undeformed shape until the effector moves again. One undo step.",
+            &[jopt("item", "integer", "The effector item (default the active item).")],
+            crate::meshops::meshop_effector_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.effector.setRest"),
     // The Cage Deformer (meshop_cage.rs, meshop_cage_commands.rs;
     // deformer sources step 6), Operandi's own names, reachable over MCP.
     script("operandi.cage.add", Modeling, "Add Cage Deformer: any mesh item becomes a cage that deforms another mesh, bound as things are now.")
@@ -705,7 +798,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .headless(
             "Add a selection operation (index.selop.item, selbyrange.selop.item, pattern.selop.item, previous.selop, operandi.selset.selop, or operandi.group.selop for a new, empty selection group) on top of a mesh operation's Selection input, or of a selection group's rows.",
             &[
-                jreq("type", "string", "The selection operation's type."),
+                jopt("type", "string", "The selection operation's type; required unless existing is given."),
+                jopt("existing", "integer", "Link this selection item, already in the scene, instead of making a new one."),
                 jopt("item", "string", "The op, op:<item>:<op>; default the selected one."),
                 jopt("group", "integer", "A selection group's item id: work on that group's rows instead of the op's own."),
             ],

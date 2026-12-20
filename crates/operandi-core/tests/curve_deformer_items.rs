@@ -1,7 +1,7 @@
 //! Curve items as deformer sources (deformer sources step 5): Spline
 //! Deformer, Bezier Deformer and Curve Constraint can follow a curve of
 //! another mesh item, live where it sits and as its own stack shapes it.
-use crate::mesh_stack_tools::{add, cube, with_base};
+use crate::mesh_stack_tools::{add, add_effector, cube, with_base};
 use glam::DVec3;
 use operandi_core::mesh_stack::OpStatus;
 use operandi_core::mesh_stack_editor::OpRef;
@@ -125,7 +125,7 @@ fn an_animated_curve_item_is_followed_frame_by_frame() {
 #[test]
 fn the_curve_items_own_stack_counts() {
     let (mut e, id, c, _) = setup("deform.spline.item", &X_LINE);
-    add(&mut e, c, "deform.transform.item", json!({ "posZ": 1.5 }));
+    add_effector(&mut e, c, "deform.transform.item", json!({ "posZ": 1.5 }));
     near(&shown(&e, id), &along_x(DVec3::Z * 1.5));
 }
 

@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Range 0, X/Y/Z on, the Rigid switches off. Seed: the Deform button's
 /// 666, which every way of starting the tool in Operandi uses; the bare
 /// tool's 137 is the MeshOp's starting value (DFF-Q01).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct JitterOptions {
     /// Half-widths: each point moves within ±Range on each axis (DP-01).
     pub range: DVec3,
@@ -203,7 +204,8 @@ pub fn jitter_geometry(
 // -------------------------------------------------------------- Quantize
 
 /// Quantize: Step X/Y/Z (DP-05); 0 leaves that axis alone.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct QuantizeOptions {
     pub step: DVec3,
 }
@@ -420,7 +422,7 @@ fn run_normal(points: &[DVec3]) -> DVec3 {
 
 // --------------------------------------------------------- Radial Align
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RadialMode {
     /// A full circle (DP-10).
     #[default]
@@ -443,7 +445,8 @@ impl RadialMode {
 
 /// Radial Align's options; starting values from DP "Starting values".
 /// Angles are degrees.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RadialAlignOptions {
     pub mode: RadialMode,
     pub sides: u32,
@@ -506,6 +509,63 @@ impl RadialAlignOptions {
         }
         Ok(())
     }
+}
+
+/// The radius Radial Align measures for the selection's first run (its
+/// points' mean distance from their centre), which Radius 0 uses (DP-11).
+/// A drag on Radius starts here, so its first pixel doesn't jump (PF-04).
+/// `None` when the selection makes no run.
+pub fn radial_measured_radius(mesh: &Mesh, selection: &crate::Selection) -> Option<f64> {
+    let (runs, _) = align_runs(mesh, selection);
+    let points: Vec<DVec3> = runs
+        .first()?
+        .points
+        .iter()
+        .filter_map(|&v| mesh.vertices.get(v as usize).copied())
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    let n = points.len() as f64;
+    let center = points.iter().sum::<DVec3>() / n;
+    Some(points.iter().map(|p| p.distance(center)).sum::<f64>() / n)
+}
+
+/// Where Radial Align's edge handle sits (PF-11a, probed 2026-12-14): on
+/// the circle of Radius (or the measured radius when Radius is 0) about
+/// the handle centre `center`, in the plane of the selection's first run,
+/// at Start Angle from the direction of the run's first point; with the
+/// run's normal. All in the mesh's own space. The handles only steer the
+/// values: the result still circles each run's own middle (TX-07).
+/// `None` when the selection makes no run.
+pub fn radial_edge_handle(
+    mesh: &Mesh,
+    selection: &crate::Selection,
+    o: &RadialAlignOptions,
+    center: DVec3,
+) -> Option<(DVec3, DVec3)> {
+    let radius = if o.radius > 0. {
+        o.radius
+    } else {
+        radial_measured_radius(mesh, selection)?
+    };
+    let (runs, _) = align_runs(mesh, selection);
+    let points: Vec<DVec3> = runs
+        .first()?
+        .points
+        .iter()
+        .filter_map(|&v| mesh.vertices.get(v as usize).copied())
+        .collect();
+    let first = *points.first()?;
+    let normal = run_normal(&points);
+    let flat = (first - center).reject_from(normal).normalize_or_zero();
+    let u = if flat == DVec3::ZERO {
+        normal.any_orthonormal_vector()
+    } else {
+        flat
+    };
+    let turn = glam::DQuat::from_axis_angle(normal, o.start_angle.to_radians());
+    Some((center + turn * u * radius, normal))
 }
 
 /// Where each point of one run lands on the circle, polygon or arc.
@@ -607,8 +667,8 @@ fn radial_targets(points: &[DVec3], closed: bool, o: &RadialAlignOptions) -> Vec
 }
 
 /// Radial Align (DP-10..15): each run onto its own circle, arc or polygon.
-/// In Polygon mode `inner` points are flattened onto the plane and relaxed
-/// between the aligned border. `weights` (falloff) scale Weight per point.
+/// In Polygon mode `inner` points relax within the aligned border. Flatten
+/// projects them onto the plane first. `weights` (falloff) scale Weight per point.
 pub fn radial_align_geometry(
     mesh: &Mesh,
     runs: &[Run],
@@ -658,8 +718,8 @@ pub fn radial_align_geometry(
     Ok(out)
 }
 
-/// Polygon-mode inner points: flatten onto `plane`, then relax between the
-/// fixed border for `iterations` passes; the weight blends the result.
+/// Polygon-mode inner points: project onto `plane` when supplied, then relax
+/// within the fixed border for `iterations` passes. Weight blends the result.
 fn relax_inner(
     out: &mut Mesh,
     base: &Mesh,
@@ -669,6 +729,10 @@ fn relax_inner(
     iterations: u32,
     weight: &dyn Fn(u32) -> f64,
 ) {
+    // Provisional per-pass step that keeps roughly half a dome's height after
+    // the default 50 passes with Flatten off (#1299).
+    const UNFLATTENED_RELAX_STEP: f64 = 0.057;
+
     let mut work = out.vertices.clone();
     if let Some((c, n)) = plane {
         for &v in inner {
@@ -692,8 +756,13 @@ fn relax_inner(
             if fixed[v as usize] {
                 continue;
             }
-            work[v as usize] =
+            let average =
                 ring.iter().map(|&u| before[u as usize]).sum::<DVec3>() / ring.len() as f64;
+            work[v as usize] = if plane.is_some() {
+                average
+            } else {
+                before[v as usize].lerp(average, UNFLATTENED_RELAX_STEP)
+            };
         }
     }
     for &v in inner {
@@ -704,7 +773,7 @@ fn relax_inner(
 
 // --------------------------------------------------------- Linear Align
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LinearMode {
     /// A straight line between the run's ends.
     #[default]
@@ -723,7 +792,8 @@ impl LinearMode {
 }
 
 /// Linear Align's options; starting values from DP "Starting values".
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LinearAlignOptions {
     pub mode: LinearMode,
     /// Even spacing (DP-16); off, each point moves to its nearest spot on
@@ -914,7 +984,8 @@ pub fn linear_align_geometry(
 // ------------------------------------------------------------ Relax Mesh
 
 /// Relax Mesh... (DP-20..22): Iterations 5, Constrain off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RelaxMeshOptions {
     pub iterations: u32,
     pub constrain: bool,
@@ -1079,5 +1150,6 @@ impl crate::Editor {
 /// Relax Mesh's last-used options (UIC-95).
 pub enum RelaxMeshPreset {}
 impl crate::PresetKey for RelaxMeshPreset {
+    const NAME: &str = "RelaxMeshPreset";
     type Value = RelaxMeshOptions;
 }

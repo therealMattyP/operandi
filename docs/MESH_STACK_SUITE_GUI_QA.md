@@ -336,3 +336,17 @@ Undo, redo and reopen the saved scene to check the same shape.
   Click Select by Pattern. The child and group are both highlighted.
   Under Group Row, change Blend Mode and Convert From. Each field keeps
   its chosen value when you leave and return to the tab.
+
+## Select Loop, Select Ring and Freeze (2026-12-16)
+
+1. On a Cube with 4 x 4 x 4 segments, add a Delete step, give it Select
+   by Index with one polygon, then **Select Loop** above it: a whole band
+   of polygons goes. Switch the Delete step to edges (Convert From) and
+   try **Select Ring**: the ring of edges across the band. Undo, Redo,
+   save and reopen; the rows and result stay.
+2. Ring on a polygon selection changes nothing (provisional, MFP-Q8).
+3. Make a Cube a subdivision mesh (Tab), add a **Freeze** step, then a
+   Polygon Bevel above it with Select by Index: the bevel works on the
+   frozen polygons. Change the mesh's subdivision level in Properties:
+   the frozen shape follows. Turn **Subdivs** off: the cube is smooth
+   again. Polyline, Text and Curve Fill rows are greyed with a reason.

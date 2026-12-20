@@ -163,6 +163,40 @@ impl ViewMode {
     }
 }
 
+/// The browser's two layouts (Jason 2026-12-20), switched by the toggle
+/// in the footer and `operandi.pbview.layout`: the folder tree on the
+/// left beside the contents, or folders as tiles across the whole browser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum BrowserLayout {
+    /// The folder tree on the left, the contents on the right.
+    #[default]
+    Tree,
+    /// No tree: the contents fill the browser, the shown folder's
+    /// subfolders as tiles before its files, a "(parent)" tile first to
+    /// go back up, and a path drop-down at the top left.
+    Folders,
+}
+
+impl BrowserLayout {
+    /// `operandi.pbview.layout`'s name for it (what a `?` query returns).
+    pub(crate) fn script_name(self) -> &'static str {
+        match self {
+            BrowserLayout::Tree => "tree",
+            BrowserLayout::Folders => "folders",
+        }
+    }
+    /// Reads `operandi.pbview.layout`'s layout:. The integers are fixed
+    /// forever, like `pbview.mode`'s: 0 Tree, 1 Folders.
+    pub(crate) fn from_script(text: &str) -> Option<Self> {
+        Some(match text.to_ascii_lowercase().as_str() {
+            "0" | "tree" => BrowserLayout::Tree,
+            "1" | "folders" => BrowserLayout::Folders,
+            _ => return None,
+        })
+    }
+}
+
 /// What `preset-browser.json` holds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -190,6 +224,11 @@ struct Saved {
     known_packs: Vec<PathBuf>,
     /// MC-20: the kind filter.
     kind_filter: Bucket,
+    /// Folder tree or folder tiles (files saved before it: the tree).
+    layout: BrowserLayout,
+    /// The same, for the browser in a viewport zone (files saved before
+    /// it: Folder Tiles, the zone's default).
+    zone_layout: BrowserLayout,
 }
 
 impl Default for Saved {
@@ -212,6 +251,8 @@ impl Default for Saved {
             default_root_added: false,
             known_packs: Vec::new(),
             kind_filter: Bucket::All,
+            layout: BrowserLayout::Tree,
+            zone_layout: BrowserLayout::Folders,
         }
     }
 }
@@ -316,6 +357,19 @@ pub(crate) struct PresetBrowser {
     pub folder: Option<PathBuf>,
     pub expanded: BTreeSet<PathBuf>,
     pub view: ViewMode,
+    /// The layout the browser draws with: in the side panels and its own
+    /// window this one; while it draws in a viewport zone, `zone_layout`
+    /// is swapped in (`swap_zone_layout`).
+    pub layout: BrowserLayout,
+    /// A viewport zone's layout (Jason 2026-12-20: a zone is roomy, so
+    /// the browser opens there on Folder Tiles; its footer toggle still
+    /// switches it, and the zone keeps what it was given).
+    pub zone_layout: BrowserLayout,
+    /// `zone_layout` is in `layout` now: the browser is drawing in a zone.
+    in_zone: bool,
+    /// The browser last drew in a zone, so `operandi.pbview.layout`
+    /// switches the zone's layout (the one on screen).
+    pub last_in_zone: bool,
     pub sort: SortBy,
     pub thumb_size: f32,
     pub only_usable: bool,
@@ -433,6 +487,8 @@ impl PresetBrowser {
             folder: saved.folder.clone(),
             expanded: saved.expanded.iter().cloned().collect(),
             view: saved.view,
+            layout: saved.layout,
+            zone_layout: saved.zone_layout,
             sort: saved.sort,
             thumb_size: saved.thumb_size.clamp(THUMB_MIN, THUMB_MAX),
             only_usable: saved.only_usable,
@@ -473,6 +529,8 @@ impl PresetBrowser {
             folder_drop: None,
             copy_job: None,
             body_rect: None,
+            in_zone: false,
+            last_in_zone: false,
             deferred_drop: None,
             drop_modifiers: egui::Modifiers::NONE,
             drag_in_window: false,
@@ -510,6 +568,8 @@ impl PresetBrowser {
             default_root_added: self.default_root_added,
             known_packs: self.known_packs.clone(),
             kind_filter: self.kind_filter,
+            layout: self.layout,
+            zone_layout: self.zone_layout,
         }
     }
 
@@ -535,6 +595,21 @@ impl PresetBrowser {
             }
         }
         browser
+    }
+
+    /// Puts the viewport zone's layout in `layout` (`in_zone` true) or
+    /// the side panels' back (false), around drawing the browser in a
+    /// zone, so the drawing code reads one field wherever it is.
+    pub(crate) fn set_in_zone(&mut self, in_zone: bool) {
+        if self.in_zone != in_zone {
+            std::mem::swap(&mut self.layout, &mut self.zone_layout);
+            self.in_zone = in_zone;
+        }
+    }
+
+    /// Whether the browser is drawing in a viewport zone now.
+    pub(crate) fn in_zone(&self) -> bool {
+        self.in_zone
     }
 
     /// Write the settings when they changed.

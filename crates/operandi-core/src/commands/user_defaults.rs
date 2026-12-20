@@ -98,6 +98,13 @@ pub struct UserDefaults {
     pub deselect_after_copy: bool,
     pub select_pasted: bool,
     pub deselect_before_paste: bool,
+    /// Preferences > Rendering > Default OCIO Config: the config new
+    /// scenes get (RP-01, ocio_config.rs).
+    pub ocio_config: crate::render::ocio_config::OcioConfig,
+    /// Set Effect from Image Name (MIT-19/20): an image layer that gets a
+    /// name holding a map word ("_normal", "_rgh"…) takes that map's
+    /// Effect. On by default, as in the reference.
+    pub image_name_effects: bool,
 }
 impl Default for UserDefaults {
     fn default() -> Self {
@@ -118,6 +125,8 @@ impl Default for UserDefaults {
             deselect_after_copy: false,
             select_pasted: true,
             deselect_before_paste: true,
+            ocio_config: Default::default(),
+            image_name_effects: true,
         }
     }
 }
@@ -145,10 +154,10 @@ pub fn set_current(mut defaults: UserDefaults) {
     }
     defaults.subdivision_level = defaults
         .subdivision_level
-        .min(crate::subdivision::MAX_LEVEL);
+        .min(crate::subdivision::HARD_MAX_LEVEL);
     defaults.catmull_clark_level = defaults
         .catmull_clark_level
-        .min(crate::subdivision::MAX_LEVEL);
+        .min(crate::subdivision::HARD_MAX_LEVEL);
     if !matches!(
         defaults.primitive_polygon,
         crate::PolygonRepresentation::Face

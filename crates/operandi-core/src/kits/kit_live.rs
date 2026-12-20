@@ -177,7 +177,7 @@ impl LiveSession {
         let folder = render_snapshot::scratch_folder("live")?;
         let stderr = std::fs::File::create(folder.join("stderr.txt"))
             .map_err(|e| format!("{who}: can't start: {e}"))?;
-        let mut child = Command::new(program)
+        let mut child = super::no_console::no_console_window(&mut Command::new(program))
             .args(args)
             .arg("live")
             .arg(&folder)

@@ -12,6 +12,7 @@
 //! not VRTX, until selection ops pick points, MOQ-21).
 use crate::mesh_stack_builtin::finite;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
+use crate::meshops::meshop_clone_effector::{EffectorRows, PivotRow};
 use crate::{Command, Editor, Mesh, Mode, Result};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -237,12 +238,27 @@ impl TypedOp for SymmetrizeOp {
         let id = e.scene.items.last().map(|i| i.id).ok_or("No mesh")?;
         e.scene.item_mut(id).ok_or("No mesh")?.mesh = ctx.input.clone().into();
         e.scene.select_item(Some(id));
-        e.dispatch(Command::Symmetry(crate::Symmetry {
+        let symmetry = crate::Symmetry {
             axis: Some(self.axis as usize),
             offset: self.offset,
             topology: self.topology,
             ..Default::default()
-        }))?;
+        };
+        // G5 (MFP-11): the Selection input's polygons are the region, as a
+        // polygon selection is the tool's (DX-43a..h); Topology keeps to
+        // the whole mesh (DX-43-Q3).
+        if let Some(chosen) = ctx.selection.filter(|_| !self.topology) {
+            let faces = chosen.iter().map(|&f| f as usize).collect();
+            crate::transforms::symmetrize_region::symmetrize_selected(
+                &mut e.scene,
+                symmetry,
+                side,
+                self.merge,
+                &faces,
+            )?;
+            return Ok((*e.scene.item(id).ok_or("No mesh")?.mesh).clone());
+        }
+        e.dispatch(Command::Symmetry(symmetry))?;
         e.dispatch(Command::SymmetrizePolygons {
             side,
             merge: self.merge,
@@ -418,7 +434,9 @@ pub(crate) fn polygon_entries() -> Vec<Arc<dyn OpDef>> {
             "symmetrize.meshop.item",
             "Symmetrize",
             "Polygon",
-            false,
+            // G5 (MFP-11): a polygon Selection input, as the tool's
+            // polygon selection (DX-43a); none means the whole mesh.
+            true,
             vec![
                 choice("axis", "Axis", &["X", "Y", "Z"]),
                 choice(
@@ -1331,11 +1349,13 @@ fn copies(replace: bool, flip: bool, merge: bool, dist: f64) -> Result<crate::du
         item: Default::default(),
     })
 }
-/// The copies of the chosen polygons by `transforms`, with clone groups.
+/// The copies of the chosen polygons by `transforms`, with clone groups,
+/// or only their points with Vertex Only.
 fn copied(
     ctx: &OpContext,
     transforms: &[glam::DMat4],
     c: &crate::duplicate::Copies,
+    rows: &EffectorRows,
 ) -> Result<Mesh> {
     let source: Vec<usize> = ctx
         .chosen_or_all()?
@@ -1350,6 +1370,9 @@ fn copied(
         crate::duplicate::WeldAt::Original,
         c.distance,
     )?;
+    if rows.vertex_only {
+        return rows.points_only(r.mesh, r.new_faces);
+    }
     let mut mesh = r.mesh;
     let end = mesh.faces.len() as u32;
     if let Some(start) = end.checked_sub(r.new_faces as u32) {
@@ -1365,8 +1388,10 @@ fn copied(
     Ok(mesh)
 }
 
+/// Radial Array's values; the effector rows are flattened in, so unknown
+/// names aren't refused on load (edits still refuse them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct RadialArrayOp {
     /// 0 X, 1 Y, 2 Z.
     pub axis: u32,
@@ -1387,6 +1412,8 @@ pub struct RadialArrayOp {
     pub flip: bool,
     pub merge: bool,
     pub dist: f64,
+    #[serde(flatten)]
+    pub effector: EffectorRows,
 }
 impl Default for RadialArrayOp {
     fn default() -> Self {
@@ -1407,6 +1434,7 @@ impl Default for RadialArrayOp {
             flip: false,
             merge: false,
             dist: 0.,
+            effector: EffectorRows::default(),
         }
     }
 }
@@ -1428,12 +1456,14 @@ impl TypedOp for RadialArrayOp {
             copies: copies(self.replace, self.flip, self.merge, self.dist)?,
         };
         let transforms = crate::duplicate::radial_transforms(&r)?;
-        copied(ctx, &transforms, &r.copies)
+        copied(ctx, &transforms, &r.copies, &self.effector)
     }
 }
 
+/// Clone's values; the effector rows are flattened in (see
+/// [`RadialArrayOp`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct LinearCloneOp {
     /// Copies, not counting the original.
     pub num: u32,
@@ -1454,6 +1484,10 @@ pub struct LinearCloneOp {
     pub flip: bool,
     pub merge: bool,
     pub dist: f64,
+    #[serde(flatten)]
+    pub effector: EffectorRows,
+    #[serde(flatten)]
+    pub pivot: PivotRow,
 }
 impl Default for LinearCloneOp {
     fn default() -> Self {
@@ -1474,6 +1508,8 @@ impl Default for LinearCloneOp {
             flip: false,
             merge: false,
             dist: 0.,
+            effector: EffectorRows::default(),
+            pivot: PivotRow::default(),
         }
     }
 }
@@ -1492,10 +1528,43 @@ impl TypedOp for LinearCloneOp {
             .into_iter()
             .map(|f| f as usize)
             .collect();
+        self.pivot.check()?;
         let centre = crate::mesh_stack_builtin::faces_centre(ctx.input, &faces);
-        let transforms = crate::duplicate::clone_transforms(&c, centre)?;
-        copied(ctx, &transforms, &c.copies)
+        let pivot = self.pivot.pivot(ctx.input, &faces);
+        let transforms = pivoted_clones(&c, centre, pivot)?;
+        copied(ctx, &transforms, &c.copies, &self.effector)
     }
+}
+
+/// Clone's copies (CL-10..15) with each copy's Scale read about `pivot`
+/// (Scale Pivot) instead of the copy's centre; Rotate still turns about
+/// the centre. With the pivot at the centre this is the tool's own
+/// placement.
+fn pivoted_clones(
+    c: &crate::duplicate::CloneLine,
+    centre: DVec3,
+    pivot: DVec3,
+) -> Result<Vec<glam::DMat4>> {
+    let placed = crate::duplicate::clone_transforms(c, centre)?;
+    if pivot == centre {
+        return Ok(placed);
+    }
+    // The tool's turns and moves alone, then each copy's own scale.
+    let unscaled = crate::duplicate::CloneLine {
+        scale: DVec3::splat(100.),
+        ..*c
+    };
+    let first = if c.copies.replace_source { 0 } else { 1 };
+    let per = if c.between { c.count.max(1) as f64 } else { 1. };
+    Ok(crate::duplicate::clone_transforms(&unscaled, centre)?
+        .into_iter()
+        .enumerate()
+        .map(|(k, m)| {
+            let n = (first + k) as f64 / per;
+            let scale = glam::DMat4::from_scale((c.scale / 100.).powf(n));
+            m * crate::meshops::meshop_clone_effector::about(pivot, scale)
+        })
+        .collect())
 }
 
 const CLONE_GROUPS: &[(&str, &str)] = &[
@@ -1507,14 +1576,7 @@ const CLONE_GROUPS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn duplicate_entries() -> Vec<Arc<dyn OpDef>> {
-    let effector = || {
-        [
-            check("replace", "Replace Source"),
-            check("flip", "Invert Polygons"),
-            check("merge", "Merge Vertices"),
-            distance("dist", "Distance"),
-        ]
-    };
+    let effector = crate::mesh_stack_builtin::effector_fields;
     let mut radial = vec![
         choice("axis", "Axis", &["X", "Y", "Z"]),
         Field::new(
@@ -1559,6 +1621,7 @@ pub(crate) fn duplicate_entries() -> Vec<Arc<dyn OpDef>> {
         hidden("independent"),
     ];
     clone.extend(effector());
+    clone.push(crate::meshops::meshop_clone_effector::pivot_field());
     vec![
         Arc::new(
             Typed::<RadialArrayOp>::new(
@@ -1717,6 +1780,7 @@ impl TypedOp for AxisSliceOp {
             size: DVec3::new(self.siz_x, self.siz_y, self.siz_z),
             offset: DVec3::new(self.off_x, self.off_y, self.off_z),
             hold: false,
+            started: true,
         };
         let (mesh, _, _) = crate::axis_slice::axis_slice_geometry(
             ctx.input,
@@ -2465,7 +2529,8 @@ pub(crate) fn uv_entries() -> Vec<Arc<dyn OpDef>> {
             "pmodel.transformMap",
             "Transform UV Map",
             "UV",
-            true,
+            // G5 (MFP-11): no Selection input; it moves the whole map.
+            false,
             transform,
         )),
     ]

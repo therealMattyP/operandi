@@ -70,14 +70,19 @@ pub fn answer(message: &Value, result: Result<Value, String>) -> Value {
 /// structured result (MCP image content), for viewport captures.
 pub fn answer_with_image(message: &Value, value: Value, png: &[u8]) -> Value {
     json!({"jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null),
-    "result": {
+        "result": image_result(value, png)})
+}
+
+/// A successful tool result with a PNG image next to the structured result.
+fn image_result(value: Value, png: &[u8]) -> Value {
+    json!({
         "content": [
             {"type": "text", "text": value.to_string()},
             {"type": "image", "data": base64(png), "mimeType": "image/png"},
         ],
         "structuredContent": value,
         "isError": false,
-    }})
+    })
 }
 
 /// Standard base64 with padding (RFC 4648).
@@ -120,9 +125,15 @@ fn tool_result(result: Result<Value, String>) -> Value {
 /// Tools that leave the scene, selection and history unchanged.
 /// Kept in sorted order (case-insensitive), so parallel branches add
 /// lines in different places (AGENTS.md, "Code"); a test checks it.
-pub const NON_EDITING_TOOLS: [&str; 17] = [
+pub const NON_EDITING_TOOLS: [&str; 24] = [
     "command_help",
+    "graph_can_connect",
+    "graph_kinds",
+    "graph_query",
+    "graph_types",
     "item_get",
+    "layout_check",
+    "layout_get",
     "material_get",
     "mesh_get",
     "panel_show",
@@ -132,6 +143,7 @@ pub const NON_EDITING_TOOLS: [&str; 17] = [
     "pymeshop_list",
     "pymeshop_presets",
     "pymeshop_validate",
+    "render_outputs_get",
     "render_settings_get",
     "render_status",
     "scene_info",
@@ -158,7 +170,7 @@ fn initialize(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "operandi-mcp", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Operandi modeling session (headless, or the running app when attached). Read state with scene_info and mesh_get; edit with select, selection_op, tool_run and command_run; every edit is one undo step."
+        "instructions": "Operandi modeling session (headless, or the running app when attached). Read state with scene_info and mesh_get; edit with select, selection_op, tool_run and command_run; every edit is one undo step. For work on many items (building, moving or checking dozens of parts), prefer one python_run script over many single calls: it reaches the same commands, is one undo step, and costs one round trip. In a big scene, read scene_info in parts (under, name, kind, within, brief, offset and limit)."
     })
 }
 
@@ -171,5 +183,15 @@ fn tools_call(bridge: &mut Bridge, params: &Value) -> Result<Value, (i64, String
         return Err((-32602, format!("Unknown tool: {name}")));
     }
     let args = params.get("arguments").unwrap_or(&Value::Null);
+    // A headless render answers with its picture next to the result.
+    if name == "render"
+        && let Some(map) = args.as_object()
+    {
+        return Ok(match crate::render::render(bridge, map) {
+            Ok((value, Some(png))) => image_result(value, &png),
+            Ok((value, None)) => tool_result(Ok(value)),
+            Err(e) => tool_result(Err(e)),
+        });
+    }
     Ok(tool_result(bridge.call(name, args)))
 }

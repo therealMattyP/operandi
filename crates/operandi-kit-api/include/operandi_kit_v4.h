@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: MIT
+ * Operandi Kit API. Copyright (c) 2026 the Operandi contributors.
+ * See LICENSE in this folder's crate and LICENSE-SDK at the repository root. */
+
 #ifndef OPERANDI_KIT_V4_H
 #define OPERANDI_KIT_V4_H
 

@@ -189,14 +189,18 @@ fn label_right_edges(out: &egui::FullOutput, labels: &[&str]) -> Vec<f32> {
 #[test]
 fn properties_labels_right_align_and_side_tabs_follow_the_selection() {
     let (mut a, ctx) = shading_app();
-    // A shader tree layer: one tab named for its kind.
+    // A shader tree layer: a tab named for its kind, then User Channels
+    // (RS-T10).
     a.shading.selected = vec![1];
     draw(&mut a, &ctx, SIZE, vec![]);
-    assert_eq!(a.property_tabs(), vec!["Render Output"]);
+    assert_eq!(
+        a.property_tabs(),
+        vec!["Render Output", "User Channels", "Tags"]
+    );
     a.shading.selected = vec![3];
     draw(&mut a, &ctx, SIZE, vec![]);
     let out = draw(&mut a, &ctx, SIZE, vec![]);
-    assert_eq!(a.property_tabs(), vec!["Shader"]);
+    assert_eq!(a.property_tabs(), vec!["Shader", "User Channels", "Tags"]);
     // Labels sit flush right against one control column.
     let edges = label_right_edges(&out, &["Blend Mode", "Opacity", "Indirect Illum Type"]);
     for e in &edges {
@@ -536,10 +540,12 @@ fn material_rows_sit_in_tabs_and_sections() {
     assert!(has(&t, "Name"));
     assert!(has(&t, "Absorption Distance"));
     assert!(has(&t, "Dispersion"));
-    assert!(!has(&t, "Refractive Index"));
+    // Shown on both tabs (Jason 2026-12-14).
+    assert!(has(&t, "Refractive Index"));
+    assert!(!has(&t, "Use Refractive Index"));
     assert!(!has(&t, "Opacity"));
     a.properties_tab = "Tags".into();
-    assert!(has(&texts(&mut a), "None yet"));
+    assert!(has(&texts(&mut a), "Add Tags"));
     // Editing a row in a section still edits the Material.
     a.properties_tab = "Rays".into();
     assert!(has(&texts(&mut a), "Reflection Rays"));
@@ -764,7 +770,10 @@ fn a_light_clicked_in_the_shader_tree_shows_its_properties() {
     assert!(tabs.contains(&DISPLAY_TAB), "{tabs:?}");
     a.shading.selected = vec![1];
     assert!(!a.shading_light_selected());
-    assert_eq!(a.property_tabs(), vec!["Render Output"]);
+    assert_eq!(
+        a.property_tabs(),
+        vec!["Render Output", "User Channels", "Tags"]
+    );
 }
 
 #[test]
@@ -878,4 +887,256 @@ fn a_replacement_document_closes_the_old_material_dialog() {
     assert!(a.shading.rename_material.is_none());
     assert_eq!(a.editor.scene, before);
     assert!(a.editor.history.undo.is_empty());
+}
+
+/// #1121: dragging Name's divider left moves the B column left (UIC-41),
+/// with Effect taking the width Name gave up, instead of B staying where
+/// the panel's width put it.
+#[test]
+fn the_blend_column_moves_left_when_names_divider_is_dragged() {
+    let (mut a, ctx) = shading_app();
+    let name = a.shading.tree.dividers[1];
+    let before = a.shading.tree.dividers.clone();
+    let y = a.shading.tree.header_y.center();
+    let from = pos2(name, y);
+    let to = pos2(name - 60., y);
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(from)]);
+    draw(
+        &mut a,
+        &ctx,
+        SIZE,
+        vec![pointer(from, true, Modifiers::NONE)],
+    );
+    for step in 1..=4 {
+        let at = from.lerp(to, step as f32 / 4.);
+        draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    }
+    draw(
+        &mut a,
+        &ctx,
+        SIZE,
+        vec![pointer(to, false, Modifiers::NONE)],
+    );
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let after = &a.shading.tree.dividers;
+    assert!(
+        after[1] < before[1] - 40.,
+        "B starts further left: {before:?} -> {after:?}"
+    );
+    // B and % keep their widths; Effect takes the rest.
+    assert!(((after[2] - after[1]) - (before[2] - before[1])).abs() < 0.5);
+    assert!(((after[3] - after[2]) - (before[3] - before[2])).abs() < 0.5);
+}
+
+/// #1123 (EC-09): Material and Group rows show a fixed "(all)" with no
+/// menu, even under a group masked to one tag; texture layers keep their
+/// Effect menu.
+#[test]
+fn material_and_group_rows_show_a_fixed_all_effect() {
+    use crate::materials::shading_panel::effect_cell_text;
+    let mut a = box_app();
+    let (group, material) = tagged_box(&mut a);
+    let tree = &a.editor.scene.shader_tree;
+    for id in [group, material] {
+        let node = tree.get(id).unwrap();
+        assert_eq!(effect_cell_text(tree, node), ("(all)".into(), false));
+    }
+    let texture = tree
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::Texture(_) | NodeKind::Shader(_)))
+        .unwrap();
+    let (label, menu) = effect_cell_text(tree, texture);
+    assert!(menu);
+    assert_eq!(label, tree.effect_label(texture));
+}
+
+/// Every text drawn this frame.
+fn drawn_texts(out: &egui::FullOutput) -> Vec<String> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// RS-T03/T05: a Render Output shows the rows its Effect uses and hides
+/// the rest; settings nothing renders (Contours, Occlusion Rays, Maximum
+/// Motion, a per-output denoiser) are never shown.
+#[test]
+fn render_output_rows_follow_the_effect() {
+    use operandi_core::shader_tree::OutputEffect;
+    let tall = vec2(1440., 3000.);
+    let (mut a, ctx) = shading_app();
+    let final_color = a
+        .editor
+        .scene
+        .shader_tree
+        .nodes
+        .iter()
+        .find(|n| n.kind == NodeKind::RenderOutput(OutputEffect::FinalColor))
+        .unwrap()
+        .id;
+    a.shading.selected = vec![final_color];
+    draw(&mut a, &ctx, tall, vec![]);
+    let texts = drawn_texts(&draw(&mut a, &ctx, tall, vec![]));
+    let has = |t: &[String], s: &str| t.iter().any(|x| x == s);
+    for row in [
+        "Denoising",
+        "Exposure Control",
+        "Tone Map Type",
+        "Vignette Amount",
+        "Gamma",
+    ] {
+        assert!(has(&texts, row), "Final Color lacks {row}");
+    }
+    for row in [
+        "Contours",
+        "Occlusion Rays",
+        "Maximum Motion",
+        "Maximum Depth",
+        "Cryptomatte Type",
+        "Light Path Expression",
+    ] {
+        assert!(!has(&texts, row), "Final Color shows {row}");
+    }
+    let tree = &mut a.editor.scene.shader_tree;
+    let k = tree.nodes.iter().position(|n| n.id == final_color).unwrap();
+    tree.nodes[k].kind = NodeKind::RenderOutput(OutputEffect::Depth);
+    draw(&mut a, &ctx, tall, vec![]);
+    let texts = drawn_texts(&draw(&mut a, &ctx, tall, vec![]));
+    assert!(has(&texts, "Maximum Depth"), "Depth lacks Maximum Depth");
+    assert!(!has(&texts, "Denoising"), "only Final Color has Denoising");
+}
+
+#[test]
+fn shader_file_drop_adds_images_inside_a_material_group_in_one_step() {
+    use operandi_core::ShaderTreeEdit;
+    use operandi_core::shader_tree::{TextureEffect, TextureSource};
+
+    let (mut a, ctx) = shading_app();
+    let group = a.editor.scene.shader_tree.next_id;
+    a.run(Command::ShaderTree(ShaderTreeEdit::Add {
+        layer: NewLayer::Group,
+        selected: None,
+    }));
+    let material = a.editor.scene.shader_tree.next_id;
+    a.run(Command::ShaderTree(ShaderTreeEdit::Add {
+        layer: NewLayer::Material,
+        selected: Some(group),
+    }));
+    a.shading.collapsed_for_test(group);
+    a.shading.selected = vec![4];
+    let selected_items = a.editor.scene.selection.clone();
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let at = a.shading.row_rects[&group][1].center();
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events: vec![Event::PointerMoved(at)],
+            hovered_files: vec![egui::HoveredFile::default()],
+            ..Default::default()
+        },
+        |ctx| a.compose(ctx),
+    );
+    assert!(matches!(
+        a.shading.file_drop,
+        Some(crate::materials::shading_panel::FileDrop::Insert(drop))
+            if drop.parent == Some(group) && drop.index == 0
+    ));
+    let dir = std::env::temp_dir().join(format!("operandi-shader-drop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths: Vec<_> = ["first.png", "second.png", "skip.txt"]
+        .map(|name| dir.join(name))
+        .into();
+    for path in &paths[..2] {
+        image::RgbImage::new(2, 2).save(path).unwrap();
+    }
+    std::fs::write(&paths[2], "not an image").unwrap();
+    let before = a.editor.scene.clone();
+    let undo = a.editor.history.undo.len();
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events: vec![Event::PointerMoved(at)],
+            dropped_files: paths
+                .iter()
+                .cloned()
+                .map(|path| egui::DroppedFile {
+                    path: Some(path),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        },
+        |ctx| a.compose(ctx),
+    );
+
+    let scene = &a.editor.scene;
+    let layers: Vec<_> = scene.shader_tree.children(Some(group)).collect();
+    assert_eq!(layers.len(), 3, "{}", a.status);
+    assert_eq!(layers[2].id, material);
+    for (layer, path) in layers[..2].iter().zip(&paths) {
+        assert!(layer.layer.enable);
+        // #1743 (MIT-09): named after the picture.
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        assert_eq!(layer.name, format!("{stem} (Image)"));
+        let NodeKind::Texture(texture) = &layer.kind else {
+            panic!("expected a texture layer");
+        };
+        assert_eq!(texture.effect, TextureEffect::DiffuseColor);
+        assert!(texture.locator.is_some());
+        let TextureSource::ImageMap {
+            image: Some(id), ..
+        } = texture.source
+        else {
+            panic!("expected a linked Image Map");
+        };
+        assert!(scene.images.iter().any(|i| {
+            i.id == id
+                && i.path
+                    .ends_with(path.file_name().unwrap().to_str().unwrap())
+        }));
+    }
+    assert!(!a.shading.is_collapsed(group));
+    assert_eq!(a.shading.selected, [4]);
+    assert_eq!(scene.selection, selected_items);
+    assert!(a.status.contains("Skipped") && a.status.contains("skip.txt"));
+    assert_eq!(a.editor.history.undo.len(), undo + 1);
+    let after = a.editor.scene.clone();
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene, before);
+    a.run(Command::Redo);
+    assert_eq!(a.editor.scene, after);
+
+    // A Material is a leaf. Its center inserts directly above it, inside
+    // the enclosing group, even in the lower half of its center band.
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let row = a.shading.row_rects[&material][1];
+    let at = row.center() + vec2(0., row.height() * 0.1);
+    let added = a.editor.scene.shader_tree.next_id;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events: vec![Event::PointerMoved(at)],
+            dropped_files: vec![egui::DroppedFile {
+                path: Some(paths[0].clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        |ctx| a.compose(ctx),
+    );
+    let children: Vec<_> = a
+        .editor
+        .scene
+        .shader_tree
+        .children(Some(group))
+        .map(|node| node.id)
+        .collect();
+    assert_eq!(children.len(), 4, "{}", a.status);
+    assert_eq!(&children[2..], &[added, material]);
+    std::fs::remove_dir_all(dir).unwrap();
 }

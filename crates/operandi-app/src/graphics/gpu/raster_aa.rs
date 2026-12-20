@@ -51,12 +51,13 @@ impl Raster {
     }
 }
 
-/// The two kinds' pipelines have different depth bindings at each sample
-/// count. The scene's volumes and splats are uploaded once, then travel
+/// The kinds' pipelines have different depth bindings at each sample
+/// count. The scene's volumes, splats and points are uploaded once, then travel
 /// with the active raster when a different viewport is drawn.
 pub(super) struct KindRenderers {
     volume: crate::volume_gpu::Renderer,
     splat: crate::splat_gpu::Renderer,
+    points: crate::particle_gpu::Renderer,
 }
 
 impl KindRenderers {
@@ -69,26 +70,30 @@ impl KindRenderers {
         Self {
             volume: crate::volume_gpu::Renderer::new(&state.device, &state.queue, targets),
             splat: crate::splat_gpu::Renderer::new(&state.device, targets),
+            points: crate::particle_gpu::Renderer::new(&state.device, targets),
         }
     }
 
     fn take_scene_assets(&mut self, previous: &mut Self) {
         self.volume.take_scene_assets(&mut previous.volume);
         self.splat.take_scene_assets(&mut previous.splat);
+        self.points.take_scene_assets(&mut previous.points);
     }
 
-    pub(super) fn iter(&self) -> std::array::IntoIter<&dyn crate::item_kinds_gpu::KindRenderer, 2> {
-        let renderers: [&dyn crate::item_kinds_gpu::KindRenderer; 2] = [&self.volume, &self.splat];
+    pub(super) fn iter(&self) -> std::array::IntoIter<&dyn crate::item_kinds_gpu::KindRenderer, 3> {
+        let renderers: [&dyn crate::item_kinds_gpu::KindRenderer; 3] =
+            [&self.volume, &self.splat, &self.points];
         renderers.into_iter()
     }
 
-    pub(super) fn iter_mut(&mut self) -> [&mut dyn crate::item_kinds_gpu::KindRenderer; 2] {
-        [&mut self.volume, &mut self.splat]
+    pub(super) fn iter_mut(&mut self) -> [&mut dyn crate::item_kinds_gpu::KindRenderer; 3] {
+        [&mut self.volume, &mut self.splat, &mut self.points]
     }
 
     pub(super) fn forget_view(&mut self, view: u32) {
         self.volume.forget_view(view);
         self.splat.forget_view(view);
+        self.points.forget_view(view);
     }
 }
 

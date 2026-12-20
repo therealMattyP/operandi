@@ -1,5 +1,4 @@
-//! Painting stage 2: brush strokes on a mesh's image (PNT-40..73). Only
-//! built with the `painting` feature.
+//! Painting stage 2: brush strokes on a mesh's image (PNT-40..73).
 //!
 //! - **Projection (PNT-45).** Dabs are circles on the screen. Every texel
 //!   of the image is mapped once per stroke to its surface point (through

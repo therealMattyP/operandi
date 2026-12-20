@@ -212,6 +212,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::AddBackdrop { .. }
             | Command::LoadImage { .. }
             | Command::AddItem(..)
+            | Command::AddItemUnder { .. }
             | Command::AddKitItem(_)
             | Command::SetKitItemValue { .. }
             | Command::ItemPattern { .. }
@@ -236,6 +237,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::SetRenderCamera { .. }
             | Command::CameraView { .. }
             | Command::DeleteItem
+            | Command::DeleteGivenItems { .. }
             | Command::DeleteItems { .. }
             | Command::DuplicateHierarchy
             | Command::DuplicateForDrag(_)
@@ -268,6 +270,9 @@ fn item_level(cmd: &Command) -> bool {
             | Command::ActionContext { .. }
             | Command::SetActionCenter { .. }
             | Command::SetActionMainAxis { .. }
+            | Command::SetActionAxis { .. }
+            | Command::ActionAxisHandle { .. }
+            | Command::TurnActionAxis { .. }
             | Command::ToolClick { .. }
             | Command::ResetActionCenter
             | Command::Symmetry { .. }

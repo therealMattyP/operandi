@@ -53,7 +53,7 @@ pub(super) fn pair() -> CanvasModel {
 }
 
 /// Page coordinates equal screen coordinates scaled by `zoom`.
-fn at(zoom: f32) -> Transform {
+pub(super) fn at(zoom: f32) -> Transform {
     CanvasView {
         pan: vec2(0., 0.),
         zoom,
@@ -108,11 +108,12 @@ fn a_point_on_a_wire_hits_it_and_one_off_it_does_not() {
     let model = pair();
     let style = CanvasStyle::default();
     let g = ScreenGeometry::new(&model, &style, &at(1.));
-    let pts = g.wire_curve("w").unwrap();
+    let pts = g.wire_curve("w").unwrap()[0];
     let middle = pos2(200., 80.);
     assert!(wire_distance(pts, middle) < 1.);
     assert_eq!(g.wire_at(middle).as_deref(), Some("w"));
-    assert_eq!(g.wire_at(middle + vec2(0., 10.)), None);
+    assert_eq!(g.wire_at(middle + vec2(0., 8.)).as_deref(), Some("w"));
+    assert_eq!(g.wire_at(middle + vec2(0., 20.)), None);
 }
 
 #[test]

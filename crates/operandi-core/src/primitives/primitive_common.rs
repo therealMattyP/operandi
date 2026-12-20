@@ -21,7 +21,8 @@ pub const MAX_UV_GAPS: f64 = 50.;
 
 /// Flip Plane, Distortion Compensation and Gaps, as every primitive tool and
 /// its MeshOp carry them.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PrimitiveCommon {
     /// Which side of the work plane a drawn shape grows to (PR-02).
     /// Provisional: no effect on typed creation, as measured.

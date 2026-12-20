@@ -132,19 +132,36 @@ fn lay50_the_old_float_toolbox_items_and_properties_are_palettes() {
     crate::layouts_tests::install_legacy_model(&root);
     let (mut a, ctx) = app(&root);
     let docked = a.viewport_rect;
-    a.menu_action(
-        &ctx,
-        app_menu::line_action(&format!("layout.window hash:{}", "toolbox")),
-    );
+    // The panel header's Float entry moves the panel out of the side column.
+    a.set_floating(Panel::Toolbox, true);
     assert!(a.is_floating(Panel::Toolbox));
     frames(&mut a, &ctx, 2);
-    // The side column gives the toolbox up, as Float Toolbox did.
     assert!(a.viewport_rect.left() < docked.left() - 100.);
-    // The panel header's Float entry is the same toggle.
     a.set_floating(Panel::Toolbox, false);
     assert!(!a.palette_open("toolbox"));
     frames(&mut a, &ctx, 2);
     assert_eq!(a.viewport_rect, docked);
+}
+
+/// Jason's correction (2026-12-12, #1191): the Windows/Palettes entry of a
+/// docked side panel toggles one extra floating copy; the docked panel stays.
+#[test]
+fn lay50_the_menu_toggles_a_floating_copy_beside_the_docked_panel() {
+    let root = data_root();
+    crate::layouts_tests::install_legacy_model(&root);
+    let (mut a, ctx) = app(&root);
+    let docked = a.viewport_rect;
+    let line = app_menu::line_action("layout.window hash:toolbox");
+    a.menu_action(&ctx, line);
+    assert!(a.palettes.copies.contains("toolbox"));
+    assert!(a.palette_shown("toolbox"));
+    assert!(!a.is_floating(Panel::Toolbox), "the docked panel stays");
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.viewport_rect, docked);
+    // Again: the copy goes (one copy at most, never a second).
+    a.menu_action(&ctx, line);
+    assert!(a.palettes.copies.is_empty());
+    assert!(!a.palette_shown("toolbox"));
 }
 
 #[test]
@@ -225,7 +242,7 @@ fn lay52_palettes_stay_open_where_they_are_across_a_layout_switch() {
         assert_eq!(a.layouts.current, layout);
         frames(&mut a, &ctx, 2);
         assert!(a.palette_open(UV_EDITOR), "{layout}");
-        assert!(a.palette_open("items") && a.palette_open("groups"));
+        assert!(a.palette_shown("items") && a.palette_open("groups"));
         assert_eq!(place(&a), before, "{layout}");
         let key = a.palettes.views[UV_EDITOR];
         assert!(a.is_uv_editor(key) && a.uv_views.contains_key(&key));

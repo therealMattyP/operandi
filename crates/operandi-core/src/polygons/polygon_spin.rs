@@ -20,9 +20,7 @@ fn remap_maps<R: crate::CornerRow>(maps: &mut BTreeMap<String, Vec<R>>, donors: 
 }
 /// Newell area vector (twice the vector area) of the given positions.
 fn newell(points: &[glam::DVec3]) -> glam::DVec3 {
-    (0..points.len()).fold(glam::DVec3::ZERO, |n, i| {
-        n + points[i].cross(points[(i + 1) % points.len()])
-    })
+    crate::geometry::polygon_maths::cross_sum(points)
 }
 /// A spun polygon must face the pair's side with real area and, when planar,
 /// stay simple. Nonplanar pairs (curved surfaces) use the facing test alone.

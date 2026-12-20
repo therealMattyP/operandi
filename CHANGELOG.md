@@ -5,6 +5,110 @@ Notable changes, newest first. The day-to-day build log is
 
 ## Unreleased
 
+- Liquid pushes the Dynamic bodies it touches (Push Bodies, on for new
+  liquids): wood floats as deep as its density says, a stone sinks
+  slower than it falls, a wave carries a box along and what lies on the
+  floor comes up when it is lighter than the water. Scenes saved before
+  keep it off.
+- Liquid stays in a tank built of Collider bodies: it no longer drains
+  along the seam where a wall stands on the floor or slips through a
+  thin wall, and a body settling on the floor no longer blows the water
+  apart.
+- Smoke, fire and liquid simulate faster: a frame takes at most Max
+  Substeps steps (4 for new ones) at a CFL Number of 4, where fast
+  smoke and liquid took 6 to 8. A capped dam break runs more than twice
+  as fast, fire about 1.5 times. Scenes saved before keep their steps
+  and their look. Liquid also spreads its particles onto the grid on
+  all cores, and smoke its forces.
+- A physics body's and a Particle Emitter's settings are channels, like the
+  solver's and a force's: key them, set them with `item.channel`, or wire
+  them on the item's Schematic node (mass, friction, bounce, start
+  velocity, emission rate, speed…). A keyed emission Rate changes during
+  the simulation, so an emitter can fade in and out.
+- Sand, snow, soil and slurry push the Dynamic bodies they touch (Push
+  Bodies, on for new ones): a box lands on sand instead of falling
+  through it. Scenes saved before keep it off.
+- Smoke, sand, snow, soil and liquids no longer need a domain that fits
+  them: with Grow (on for new ones) the simulation goes on past its box
+  and the solver follows it. Scenes saved before keep their boxes.
+- Sand, snow and the other materials skip the empty grid between pieces
+  that lie far apart.
+- Fires that stand well apart simulate faster: each piece of smoke gets
+  a box of its own, so the empty space between them costs nothing.
+  Liquid does the same for drops and pools far from the rest.
+- Particles, sand, snow and liquid draw with the scene's depth: an item in
+  front of them hides them, where they always drew on top (#1690).
+- A selected material body shows the domain it is simulated in as a box.
+- Smoke and fire in a small domain no longer blow up: air drawn in
+  through an open side came in at the edge's own speed and fed the flow.
+- Liquid: lone drops fall instead of hanging in the air, a spreading
+  puddle keeps its volume instead of gaining particles as long as it
+  runs, and a step costs what the liquid costs, not its whole domain.
+- MCP `scene_info` gives particles, sand, snow and liquid the bounds of
+  their simulated points at the current frame, not of the starting mesh.
+- Live play keeps up with a running simulation: the playhead moves on
+  as soon as each frame is simulated instead of holding until the whole
+  range is done. The simulation worker now lets the window read between
+  frames.
+- Playblast records particles and material points; it left them out
+  with the view's overlays.
+- MCP `scene_info` now gives each item's world bounds (`bounds`: min,
+  max and size in metres, a Reference item's whole file included), so an
+  agent can check where a part is without reading every point. It also
+  tells the eye (`visible`, `shown`) apart from the Display tab's Visible
+  row (`display_visible`, 3D view only). A headless `reference.reload`
+  now moves `revision`, so an agent polling it sees the new file.
+- Layouts kept in the scene: blocking items tagged `layout.part`
+  (plus `layout.shape`, `layout.contacts`, `layout.allow`) are a part's
+  proxies. MCP `layout_get` returns or writes them as a layout file for
+  headless workers, and `layout_check` reads them when no layout is
+  given.
+- MCP `layout_check`: checks a part of a multi-agent build against its
+  layout (proxy hull, floor / wall / top / on contacts, other parts'
+  proxies except allowed pairs) and answers how far off each is in
+  millimetres, so an agent can fix a floating or sunk part without a
+  shadowed render.
+- Agents can start over in the running app: `scene_new` with
+  `discard: true` throws away unsaved changes instead of being refused,
+  and says so (`discarded_unsaved_changes`, status bar). Without it the
+  app still refuses, as before.
+- Reference items from scripts and agents: `reference.add`, `reference.reload`
+  and `reference.makeLocal` now run without a window (`operandi-mcp`,
+  `command_run`). A new Reference item goes to the top of the scene, or
+  under the item `parent:` names, instead of next to whatever was
+  selected (which nested each new part inside the last one). Reload takes
+  `item:` or `filename:`, the Properties Reload button reads only that
+  item's file, and Make Local takes `item:`. The bridge's `scene_info`
+  lists every Reference item with its file, what it shows and whether the
+  file changed on disk since it was read.
+- Several copies of Operandi running at once (for example copies agents
+  drive over the MCP bridge) no longer overwrite each other's renders in
+  the Render window's Recent Frames: each render claims its own slot, and
+  saving the list keeps the other copies' renders.
+- The headless MCP sidecar (`operandi-mcp`) can render: `render` writes a
+  PNG of the session's scene and returns the picture, so agents working
+  without the app can look at their result. `renderer: "hydra.storm"`
+  renders a quick Storm picture through the bundled Hydra kit; Cycles
+  works when the sidecar is built with `--features cycles`. Without a
+  render camera it frames every mesh.
+- Cached smoke plays back smoothly: the next frames of a simulated
+  domain are read ahead while one is shown, instead of each frame being
+  read only once it is due, which held the smoke on one frame now and
+  then (#1078).
+- Sand, snow, soil and slurry: a new Method row on the Material Body tab.
+  Position Based solves the material with position-based MPM, which nudges
+  it back into shape a few times per step (Iterations) instead of working
+  from its stiffness, so it takes far longer steps: a sand column
+  simulates about 2.3 times as fast and snow about 1.4 times, a little
+  softer than before. MLS stays the default, and older scenes simulate as
+  they did. Scenes using it save as native version 152. With Compute
+  set to Graphics Card on the Dynamics Solver, Position Based material
+  runs whole frames on the graphics card (very close to the CPU's
+  result, the same every time on the same machine).
+- Cloth has a second Method, VBD (Vertex Block Descent): a few passes per
+  step keep stiff cloth stiff with fewer substeps. XPBD stays the
+  default. Pick it on the Cloth tab, or with
+  `operandi.physics.cloth.set attr:method value:vbd` and `attr:passes`.
 - Instancers on simulations: a 3D view now shows how many particles each
   shown simulation has at the current frame (a liquid's particles, a sand
   pile's grains), and warns in orange when it shows more than 100,000

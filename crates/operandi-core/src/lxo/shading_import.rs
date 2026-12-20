@@ -77,6 +77,11 @@ pub(super) fn build(
         }
         notes.extend(layer_notes.into_iter().map(|(_, note)| note));
         converted_materials += usize::from(matches!(node.kind, NodeKind::Material(_)));
+        if matches!(node.kind, NodeKind::RenderOutput(_))
+            && let Some(settings) = super::render_settings_import::output(item)
+        {
+            tree.outputs.insert(id, settings);
+        }
         tree.nodes.push(node);
         nodes.insert(item.id, id);
         tree.next_id += 1;
@@ -166,7 +171,9 @@ pub(super) fn convert(
         kind if MATERIAL_TYPES.contains(&kind) => {
             NodeKind::Material(Box::new(material_channels(&source, notes)))
         }
-        "defaultShader" => NodeKind::Shader(Default::default()),
+        "defaultShader" => {
+            NodeKind::Shader(super::shader_settings_import::shader(item).unwrap_or_default())
+        }
         "renderOutput" => match text(item, "effect") {
             Some("shade.color") => NodeKind::RenderOutput(OutputEffect::FinalColor),
             Some("shade.alpha") => NodeKind::RenderOutput(OutputEffect::Alpha),

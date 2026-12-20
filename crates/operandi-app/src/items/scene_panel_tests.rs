@@ -3,6 +3,88 @@ use crate::tests::{box_app, draw, key, pointer};
 use crate::*;
 
 #[test]
+fn enter_over_items_list_renames_after_focus_leaves() {
+    let mut a = box_app();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1440., 900.);
+    for _ in 0..2 {
+        draw(&mut a, &ctx, size, vec![]);
+    }
+
+    let item = a.editor.scene.selection.item.unwrap();
+    let row = a.scene_rows[&item].center();
+    let focus = Id::new("scene-list-focus");
+    let click = |at| {
+        vec![
+            pointer(at, true, Modifiers::NONE),
+            pointer(at, false, Modifiers::NONE),
+        ]
+    };
+    draw(&mut a, &ctx, size, click(row));
+    assert!(ctx.memory(|m| m.has_focus(focus)));
+
+    let outside = a.viewport_rect.left_top() + vec2(40., 40.);
+    draw(&mut a, &ctx, size, click(outside));
+    assert!(!ctx.memory(|m| m.has_focus(focus)));
+    assert_eq!(a.editor.scene.selection.item, Some(item));
+
+    draw(&mut a, &ctx, size, vec![key(Key::Enter)]);
+    assert!(a.items_tree.rename.is_none());
+    draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+
+    draw(&mut a, &ctx, size, vec![Event::PointerMoved(row)]);
+    draw(&mut a, &ctx, size, vec![key(Key::Enter)]);
+    let here = a.scenes.active_tab().id;
+    assert_eq!(
+        a.items_tree.rename.as_ref().map(|(key, _)| *key),
+        Some(crate::items::items_tree::ItemKey::Item(here, item))
+    );
+}
+
+#[test]
+fn enter_over_items_list_still_commits_a_focused_property_field() {
+    let mut a = box_app();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1440., 900.);
+    for _ in 0..2 {
+        draw(&mut a, &ctx, size, vec![]);
+    }
+
+    let field = a.field_rects["item-translation0"].center();
+    draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![
+            pointer(field, true, Modifiers::NONE),
+            pointer(field, false, Modifiers::NONE),
+        ],
+    );
+    let item = a.editor.scene.selection.item.unwrap();
+    let row = a.scene_rows[&item].center();
+    draw(&mut a, &ctx, size, vec![Event::PointerMoved(row)]);
+    assert!(a.text_editor_focused(&ctx));
+
+    a.item_fields.insert("translation0".into(), "2".into());
+    draw(&mut a, &ctx, size, vec![key(Key::Enter)]);
+    assert!(a.items_tree.rename.is_none());
+    assert_eq!(a.editor.scene.active().unwrap().transform.translation.x, 2.);
+}
+
+#[test]
 fn par_t13_scene_keyboard_owns_object_not_components_and_history_roundtrip() {
     for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon] {
         let mut a = box_app();

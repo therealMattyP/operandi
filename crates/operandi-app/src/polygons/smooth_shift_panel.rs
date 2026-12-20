@@ -16,6 +16,8 @@ fn surface(app: &Operandi) -> Option<&Live> {
 
 impl ToolFields for SurfaceFields {
     type P = SmoothShiftParameters;
+    // UIC-326: its number fields carry haul icons.
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Surface);
     fn params(app: &Operandi) -> Option<SmoothShiftParameters> {
         surface(app).map(|l| l.params.smooth_shift)
     }

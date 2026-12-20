@@ -298,7 +298,7 @@ impl ParticleWorld {
             if first && frame == e.start {
                 count += e.burst;
             }
-            let carry = p.carry[slot].1 + e.rate * h;
+            let carry = p.carry[slot].1 + e.rate_at(frame) * h;
             let whole = carry.floor();
             p.carry[slot].1 = carry - whole;
             count = count.saturating_add(whole as u32);
@@ -361,7 +361,7 @@ impl ParticleWorld {
                 _ => continue,
             };
             let (pose, _) = self.emitter_at(e, frame, 0.0);
-            let per_event = e.rate.round() as u32;
+            let per_event = e.rate_at(frame).round() as u32;
             for (at, moving) in points {
                 for _ in 0..per_event {
                     let r = Rand::new(system.seed, p.next_id);

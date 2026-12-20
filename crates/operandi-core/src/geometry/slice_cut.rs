@@ -533,6 +533,48 @@ fn split_creases(mesh: &Mesh, places: &Places, out: &mut Mesh) {
     }
 }
 
+/// A split edge inherits the admitted uses of its source edge. New chords
+/// must still satisfy the ordinary winding and edge-use rules.
+fn split_edge_exceptions(
+    mesh: &Mesh,
+    places: &Places,
+    piece_sources: &[(u32, u32)],
+    out: &mut Mesh,
+) -> Result<()> {
+    if mesh.attributes.extrude_edge_uses.is_empty() {
+        return Ok(());
+    }
+    let mut admitted = BTreeSet::new();
+    for &[f, from, to] in mesh.attributes.extrude_edge_uses.values().flatten() {
+        let (low, high) = edge_key(from, to);
+        let ends = places
+            .get(&(low, high))
+            .into_iter()
+            .flatten()
+            .map(|cut| cut.1)
+            .chain(std::iter::once(high));
+        let mut a = low;
+        for b in ends {
+            admitted.insert(if from == low { [f, a, b] } else { [f, b, a] });
+            a = b;
+        }
+    }
+    let exceptions = out.exceptional_edge_uses();
+    let first_piece = mesh.faces.len() as u32;
+    for &[f, a, b] in exceptions.values().flatten() {
+        let source = if f < first_piece {
+            f
+        } else {
+            piece_sources[(f - first_piece) as usize].1
+        };
+        if !admitted.contains(&[source, a, b]) {
+            return Err("Nonmanifold edge or inconsistent winding".into());
+        }
+    }
+    out.attributes.extrude_edge_uses = (*exceptions).clone();
+    Ok(())
+}
+
 /// Cut `mesh` as described. Fails (and changes nothing) when a cut names a
 /// missing edge or sits on an edge end, a chord's ends aren't on its
 /// polygon, or the result isn't a valid mesh.
@@ -585,7 +627,8 @@ pub(crate) fn cut(
         piece_sources.push((index as u32, *fi as u32));
     }
     split_creases(mesh, &places, &mut out);
-    out.validate()
+    split_edge_exceptions(mesh, &places, &piece_sources, &mut out)
+        .and_then(|()| out.validate())
         .map_err(|e| format!("The slice produced an invalid mesh ({e}); nothing changed"))?;
     new_edges.sort_unstable();
     new_edges.dedup();

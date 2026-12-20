@@ -309,3 +309,57 @@ fn uvt43_box_transform_moves_scales_and_turns_the_selected_uvs() {
     );
     assert!((r[0].unwrap() - DVec2::new(0.1, 0.)).length() < 1e-9);
 }
+
+#[test]
+fn uv_box_pivot_resets_on_reactivation() {
+    let mut m = tube(4, 1);
+    m.uv_maps.insert(
+        "Texture".into(),
+        (0..4)
+            .map(|f| {
+                [DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y]
+                    .map(|p| Some(p + DVec2::new(f as f64, 0.)))
+                    .to_vec()
+            })
+            .collect(),
+    );
+    let mut e = editor_with(m, Mode::Polygon);
+    e.scene.selection.faces = vec![0].into();
+    e.dispatch(Command::Activate(Tool::UvBoxTransform)).unwrap();
+    e.dispatch(Command::UvToolSpace(Some(None))).unwrap();
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    let placed = DVec2::new(0., 1.);
+    p.uv_box.pivot = Some(placed);
+    p.uv_box.snap_angle = 30.;
+    e.dispatch(Command::Preview(p)).unwrap();
+    assert_eq!(
+        e.session.live.as_ref().unwrap().params.uv_box.pivot,
+        Some(placed)
+    );
+    e.dispatch(Command::Drop).unwrap();
+
+    e.scene.selection.faces = vec![2].into();
+    e.dispatch(Command::Activate(Tool::UvBoxTransform)).unwrap();
+    e.dispatch(Command::UvToolSpace(Some(None))).unwrap();
+    let (lo, hi) = e.uv_box_base().unwrap();
+    let b = e.session.live.as_ref().unwrap().params.uv_box;
+    assert_eq!(b.pivot_of(lo, hi), DVec2::new(2.5, 0.5));
+    assert_eq!(b.snap_angle, 30.);
+    e.dispatch(Command::Drop).unwrap();
+
+    // Older preferences can still contain a pivot from a previous session.
+    e.presets
+        .get_mut::<tool_memory::LiveToolMemory>()
+        .get_mut(&tool_memory::memory_name(Tool::UvBoxTransform))
+        .unwrap()
+        .uv_box
+        .pivot = Some(placed);
+    let saved = tool_memory::ToolMemory::of(&e).to_json();
+    tool_memory::ToolMemory::from_json(&saved).put(&mut e);
+    e.dispatch(Command::Activate(Tool::UvBoxTransform)).unwrap();
+    e.dispatch(Command::UvToolSpace(Some(None))).unwrap();
+    let (lo, hi) = e.uv_box_base().unwrap();
+    let b = e.session.live.as_ref().unwrap().params.uv_box;
+    assert_eq!(b.pivot_of(lo, hi), DVec2::new(2.5, 0.5));
+    assert_eq!(b.snap_angle, 30.);
+}

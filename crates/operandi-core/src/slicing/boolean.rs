@@ -33,7 +33,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// BOOL-05: the Operation choice, in the command's numeric order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum BooleanOp {
     #[default]
     Union,
@@ -69,7 +71,9 @@ impl BooleanOp {
 }
 
 /// BOOL-06: which meshes drive the boolean.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum DriveMesh {
     /// Every visible mesh item that isn't selected.
     #[default]
@@ -115,7 +119,8 @@ impl DriveMesh {
 }
 
 /// The dialog's and `poly.boolean`'s options (BOOL-23/25).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BooleanOptions {
     pub op: BooleanOp,
     pub drive: DriveMesh,
@@ -1271,6 +1276,7 @@ struct BooleanOpOnly {
 /// Boolean's last-used options (BOOL-23).
 pub enum BooleanPreset {}
 impl crate::PresetKey for BooleanPreset {
+    const NAME: &str = "BooleanPreset";
     type Value = BooleanOptions;
 }
 

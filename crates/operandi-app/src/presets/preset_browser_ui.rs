@@ -13,7 +13,7 @@
 //! and a note (UIC-117); with no pack installed the contents offer "Get the
 //! free Operandi Library…" and "Locate Library Folder…" (UIC-03: both open
 //! something else, so both carry "…").
-use crate::preset_browser::{Ask, Drag, READ_ONLY_NOTE, SaveMenu, Target, ViewMode};
+use crate::preset_browser::{Ask, BrowserLayout, Drag, READ_ONLY_NOTE, SaveMenu, Target, ViewMode};
 use crate::tree_list::{
     Cell, Column, Heading, RowIcon, Selected, TreeEvent, TreeHooks, TreeRow, TreeSpec,
 };
@@ -23,6 +23,9 @@ use operandi_core::preset::library::{Bucket, Entry, EntryKind, ResolutionChoice,
 use operandi_core::preset::{PresetKind, PresetSource};
 use std::collections::HashMap;
 use std::path::Path;
+
+mod folders;
+use folders::FolderTile;
 
 /// Tree row key for "(add path…)".
 const ADD_KEY: u64 = u64::MAX;
@@ -140,6 +143,8 @@ type DropNear = (PathBuf, bool);
 #[derive(Default)]
 struct Wants {
     load: Option<Entry>,
+    /// A folder tile double-clicked in the Folders layout.
+    show_tile: Option<PathBuf>,
     /// A34: an online asset's menu choice.
     online: Option<crate::online_library_ui::Want>,
     show: Option<PathBuf>,
@@ -479,6 +484,7 @@ impl Operandi {
         let mut wants = Wants::default();
         let full = ui.available_rect_before_wrap();
         self.preset_browser.body_rect = Some((full, in_window));
+        self.preset_browser.last_in_zone = self.preset_browser.in_zone();
         // MC-02: in its own window, folders dropped from the Finder land
         // here (the main window sees its own drops).
         if in_window {
@@ -495,53 +501,10 @@ impl Operandi {
                 self.browser_folder_dropped(folder, at.or(Some(full.center())), true);
             }
         }
-        // Top row: where we are, the busy mark, the search toggle (PB-26).
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.;
-            let label = self
-                .preset_browser
-                .folder
-                .as_ref()
-                .map(|f| crate::preset_browser::folder_name(f))
-                .unwrap_or_else(|| "No folder".into());
-            ui.label(RichText::new(label).strong());
-            if self.preset_browser.listing_busy() || self.preset_browser.thumbs.busy() {
-                ui.add(egui::Spinner::new().size(11.))
-                    .on_hover_text("Reading the folder…");
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let on = self.preset_browser.search_open;
-                // The funnel stays at the far right (UIC-132); the kind
-                // filter is a label and a dropdown beside it (UIC-133).
-                if tree_list::toggle_button(ui, "F", on)
-                    .on_hover_text(if on {
-                        "Hide the search"
-                    } else {
-                        "Search this folder and everything below it"
-                    })
-                    .clicked()
-                {
-                    self.preset_browser.search_open = !on;
-                    self.preset_browser.search_focus = !on;
-                }
-                let mut bucket = self.preset_browser.kind_filter;
-                egui::ComboBox::from_id_salt("preset-browser-kind")
-                    .selected_text(bucket.label())
-                    .width(96.)
-                    .show_ui(ui, |ui| {
-                        for b in Bucket::ALL {
-                            ui.selectable_value(&mut bucket, b, b.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text("Show only one kind of file (operandi.pbview.kindFilter)");
-                self.preset_browser.set_kind_filter(bucket);
-                ui.weak("Show");
-            });
-        });
+        self.preset_browser_top_row(ui, &mut wants);
         if self.preset_browser.search_open {
             let field = ui.add(
-                TextEdit::singleline(&mut self.preset_browser.search)
+                crate::controls::field_edit::singleline(&mut self.preset_browser.search)
                     .hint_text("Search")
                     .id_salt("preset-browser-search")
                     .desired_width(f32::INFINITY),
@@ -579,20 +542,7 @@ impl Operandi {
             body.min,
             pos2(body.max.x, (body.max.y - footer).max(body.min.y + 40.)),
         );
-        let tree_width = (body.width() * 0.3).clamp(130., 260.);
-        let tree_rect = Rect::from_min_max(body.min, pos2(body.min.x + tree_width, body.max.y));
-        let contents_rect = Rect::from_min_max(pos2(tree_rect.max.x + 4., body.min.y), body.max);
-        let mut tree_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(tree_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        self.preset_browser_tree(&mut tree_ui, &mut wants, in_window);
-        ui.painter().vline(
-            tree_rect.max.x + 2.,
-            body.y_range(),
-            ui.visuals().widgets.noninteractive.bg_stroke,
-        );
+        let contents_rect = self.preset_browser_tree_pane(ui, body, &mut wants, in_window);
         let mut contents_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(contents_rect)
@@ -614,7 +564,93 @@ impl Operandi {
         self.preset_browser_drag_frame(ui.ctx(), in_window);
         self.preset_browser_save_menu(&ui.ctx().clone(), in_window);
         self.preset_browser_folder_drop_menu(&ui.ctx().clone(), in_window);
+        if let Some(folder) = wants.show_tile.take() {
+            self.preset_browser.open_folder_tile(folder);
+        }
         self.run_browser_wants(wants);
+    }
+
+    /// Top row: where we are (the folder's name, or in the Folders layout
+    /// the path drop-down), the busy mark, the search toggle (PB-26).
+    fn preset_browser_top_row(&mut self, ui: &mut Ui, wants: &mut Wants) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            if self.preset_browser.layout == BrowserLayout::Folders {
+                self.browser_path_menu(ui, wants);
+            } else {
+                let label = self
+                    .preset_browser
+                    .folder
+                    .as_ref()
+                    .map(|f| crate::preset_browser::folder_name(f))
+                    .unwrap_or_else(|| "No folder".into());
+                ui.label(RichText::new(label).strong());
+            }
+            if self.preset_browser.listing_busy() || self.preset_browser.thumbs.busy() {
+                ui.add(egui::Spinner::new().size(11.))
+                    .on_hover_text("Reading the folder…");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let on = self.preset_browser.search_open;
+                // The funnel stays at the far right (UIC-132); the kind
+                // filter is a label and a dropdown beside it (UIC-133).
+                if tree_list::toggle_button(ui, "F", on)
+                    .on_hover_text(if on {
+                        "Hide the search"
+                    } else {
+                        "Search this folder and everything below it"
+                    })
+                    .clicked()
+                {
+                    self.preset_browser.search_open = !on;
+                    self.preset_browser.search_focus = !on;
+                }
+                let mut bucket = self.preset_browser.kind_filter;
+                ComboBox::from_id_salt("preset-browser-kind")
+                    .selected_text(bucket.label())
+                    .width(96.)
+                    .show_ui(ui, |ui| {
+                        for b in Bucket::ALL {
+                            ui.selectable_value(&mut bucket, b, b.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Show only one kind of file (operandi.pbview.kindFilter)");
+                self.preset_browser.set_kind_filter(bucket);
+                ui.weak("Show");
+            });
+        });
+    }
+
+    /// The folder tree on the left of `body` in the Tree layout; returns
+    /// where the contents go: beside it, or all of `body` in the Folders
+    /// layout, whose folder tiles become the drop targets instead.
+    fn preset_browser_tree_pane(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        wants: &mut Wants,
+        in_window: bool,
+    ) -> Rect {
+        if self.preset_browser.layout == BrowserLayout::Folders {
+            self.preset_browser.folder_rects.clear();
+            self.preset_browser.folder_rects_in_window = in_window;
+            return body;
+        }
+        let tree_width = (body.width() * 0.3).clamp(130., 260.);
+        let tree_rect = Rect::from_min_max(body.min, pos2(body.min.x + tree_width, body.max.y));
+        let mut tree_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(tree_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        self.preset_browser_tree(&mut tree_ui, wants, in_window);
+        ui.painter().vline(
+            tree_rect.max.x + 2.,
+            body.y_range(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
+        Rect::from_min_max(pos2(tree_rect.max.x + 4., body.min.y), body.max)
     }
 
     /// The folder tree (PB-103, PB-11..13, CD-01).
@@ -862,7 +898,8 @@ impl Operandi {
         if self.preset_browser.search_truncated() {
             ui.weak("Search limited to the first 20,000 entries");
         }
-        if entries.is_empty() {
+        let folders = self.preset_browser.folder_tiles();
+        if entries.is_empty() && folders.iter().all(|f| f.parent) {
             if !self.preset_browser.listing_busy() {
                 let searching = self.preset_browser.search_open
                     && !self.preset_browser.search.trim().is_empty();
@@ -880,11 +917,16 @@ impl Operandi {
                     None => "This folder holds nothing the browser can use",
                 });
             }
-            return;
+            // Folders layout: "(parent)" still leads back up.
+            if folders.is_empty() {
+                return;
+            }
         }
         match self.preset_browser.view {
-            ViewMode::Vertical | ViewMode::Horizontal => self.thumbnail_grid(ui, &entries, wants),
-            ViewMode::List => self.entry_list(ui, &entries, wants),
+            ViewMode::Vertical | ViewMode::Horizontal => {
+                self.thumbnail_grid(ui, &folders, &entries, wants)
+            }
+            ViewMode::List => self.entry_list(ui, &folders, &entries, wants),
         }
     }
 
@@ -907,16 +949,20 @@ impl Operandi {
     /// PB-104 tiles, wrapping across and scrolling down, in the Vertical
     /// or Horizontal layout. Only visible rows are drawn and asked for
     /// (PB-106). The size is read each frame, so the footer slider resizes
-    /// the tiles live while it's dragged.
-    fn thumbnail_grid(&mut self, ui: &mut Ui, entries: &[Entry], wants: &mut Wants) {
-        let size = self.preset_browser.thumb_size;
+    /// the tiles live while it's dragged. In the Folders layout the
+    /// folder tiles come first.
+    fn thumbnail_grid(
+        &mut self,
+        ui: &mut Ui,
+        folders: &[FolderTile],
+        entries: &[Entry],
+        wants: &mut Wants,
+    ) {
         let cell = self.tile_cell();
-        let horizontal = self.preset_browser.view == ViewMode::Horizontal;
         let columns = self.grid_columns(ui.available_width());
         self.preset_browser.grid_columns = columns;
-        let rows = entries.len().div_ceil(columns);
+        let rows = (folders.len() + entries.len()).div_ceil(columns);
         let cycles = operandi_cycles::available();
-        let accent = theme::chrome::active();
         egui::ScrollArea::vertical()
             .id_salt("preset-browser-grid")
             .auto_shrink([false, false])
@@ -925,167 +971,200 @@ impl Operandi {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.;
                         for col in 0..columns {
-                            let Some(entry) = entries.get(row * columns + col) else {
+                            let at = row * columns + col;
+                            let folder = folders.get(at);
+                            let entry = at.checked_sub(folders.len()).and_then(|i| entries.get(i));
+                            if folder.is_none() && entry.is_none() {
                                 break;
-                            };
+                            }
                             let (rect, response) =
                                 ui.allocate_exact_size(cell, Sense::click_and_drag());
-                            let highlighted =
-                                self.preset_browser.highlight.as_ref() == Some(&entry.path);
-                            // Where the picture, the name and the kind go.
-                            let (picture, name_rect, kind_rect, align) = if horizontal {
-                                let picture = Rect::from_min_size(
-                                    pos2(rect.left() + 4., rect.top() + 4.),
-                                    vec2(size, size),
-                                );
-                                let text_left = picture.right() + 6.;
-                                let mid = picture.center().y;
-                                (
-                                    picture,
-                                    Rect::from_min_max(
-                                        pos2(text_left, mid - TILE_NAME),
-                                        pos2(rect.right() - 4., mid),
-                                    ),
-                                    Rect::from_min_max(
-                                        pos2(text_left, mid + 1.),
-                                        pos2(rect.right() - 4., mid + 1. + TILE_KIND),
-                                    ),
-                                    false,
-                                )
-                            } else {
-                                let name_rect = Rect::from_min_max(
-                                    pos2(rect.left() + 2., rect.top() + 3.),
-                                    pos2(rect.right() - 2., rect.top() + 3. + TILE_NAME),
-                                );
-                                let picture = Rect::from_center_size(
-                                    pos2(rect.center().x, name_rect.bottom() + 1. + size / 2.),
-                                    vec2(size, size),
-                                );
-                                let kind_rect = Rect::from_min_max(
-                                    pos2(rect.left() + 2., picture.bottom() + 1.),
-                                    pos2(rect.right() - 2., picture.bottom() + 1. + TILE_KIND),
-                                );
-                                (picture, name_rect, kind_rect, true)
-                            };
-                            if highlighted {
-                                ui.painter().rect_filled(
-                                    rect.shrink(1.),
-                                    3.,
-                                    ui.visuals().selection.bg_fill.gamma_multiply(0.5),
-                                );
-                            }
-                            let job = crate::preset_browser::PresetBrowser::thumb_job(entry);
-                            // MC-12: greyed tiles keep Modo's own picture
-                            // (MC-31), dimmed (UIC-117).
-                            let greyed = !entry.kind.usable();
-                            match self.preset_browser.thumbs.get(&job) {
-                                Some(texture) => {
-                                    let t = texture.size_vec2();
-                                    let fit = (size / t.x.max(t.y)).min(1e6);
-                                    let shown = Rect::from_center_size(picture.center(), t * fit);
-                                    ui.painter().image(
-                                        texture.id(),
-                                        shown,
-                                        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-                                        if greyed {
-                                            Color32::from_gray(255).gamma_multiply(0.35)
-                                        } else {
-                                            Color32::WHITE
-                                        },
-                                    );
+                            match (folder, entry) {
+                                (Some(f), _) => self.folder_tile(ui, rect, response, f, wants),
+                                (None, Some(e)) => {
+                                    self.entry_tile(ui, rect, response, e, wants, cycles)
                                 }
-                                None => {
-                                    ui.painter().rect_filled(
-                                        picture.shrink(size * 0.12),
-                                        6.,
-                                        ui.visuals().faint_bg_color,
-                                    );
-                                    ui.painter().text(
-                                        picture.center(),
-                                        Align2::CENTER_CENTER,
-                                        letter(entry.kind),
-                                        FontId::proportional((size * 0.3).max(12.)),
-                                        ui.visuals().weak_text_color(),
-                                    );
-                                }
+                                (None, None) => {}
                             }
-                            // A34: thumbnail request and download state.
-                            self.online_tile_badge(ui, entry, picture);
-                            // MC-10: Modo scenes come in as geometry only.
-                            if entry.is_modo_scene() {
-                                ui.painter().text(
-                                    picture.left_bottom() + vec2(3., -3.),
-                                    Align2::LEFT_BOTTOM,
-                                    "geometry only",
-                                    FontId::proportional(9.),
-                                    ui.visuals().weak_text_color(),
-                                );
-                            }
-                            // LXP-05: a "partial" badge where the look
-                            // depends mainly on dropped layers; LXP-02: an
-                            // info dot when anything was dropped or
-                            // approximated, which shows the note.
-                            if let Some(info) = self.lxp_info(entry) {
-                                if info.partial {
-                                    ui.painter().text(
-                                        picture.left_bottom() + vec2(3., -3.),
-                                        Align2::LEFT_BOTTOM,
-                                        "partial",
-                                        FontId::proportional(9.),
-                                        ui.visuals().warn_fg_color,
-                                    );
-                                }
-                                if info.changed_look {
-                                    let dot = Rect::from_center_size(
-                                        picture.right_top() + vec2(-7., 7.),
-                                        vec2(12., 12.),
-                                    );
-                                    let hit = ui
-                                        .interact(
-                                            dot,
-                                            ui.id().with(("lxp-note", &entry.path)),
-                                            Sense::click(),
-                                        )
-                                        .on_hover_text(info.notes.join("\n"));
-                                    ui.painter().circle_filled(
-                                        dot.center(),
-                                        if hit.hovered() { 4.5 } else { 3.5 },
-                                        accent,
-                                    );
-                                    if hit.clicked() {
-                                        self.status =
-                                            format!("{}: {}", entry.name, info.notes.join(" · "));
-                                    }
-                                }
-                            }
-                            let name_color = if highlighted {
-                                accent
-                            } else if greyed {
-                                ui.visuals().weak_text_color()
-                            } else {
-                                ui.visuals().text_color()
-                            };
-                            tile_text(ui, &entry.name, 11., name_color, name_rect, align);
-                            tile_text(
-                                ui,
-                                &entry.kind_label(),
-                                10.,
-                                ui.visuals().weak_text_color(),
-                                kind_rect,
-                                align,
-                            );
-                            // The tip is made only while hovered (a matcap's
-                            // reads its sidecar file).
-                            let response = if response.hovered() {
-                                response.on_hover_text(self.entry_tip(entry))
-                            } else {
-                                response
-                            };
-                            self.entry_response(&response, entry, wants, cycles);
                         }
                     });
                 }
             });
+    }
+
+    /// Where a tile's picture, name and kind go inside `rect`, and whether
+    /// its text is centred: Vertical stacks them, Horizontal puts the
+    /// picture on the left with the text beside it.
+    fn tile_rects(&self, rect: Rect) -> (Rect, Rect, Rect, bool) {
+        let size = self.preset_browser.thumb_size;
+        if self.preset_browser.view == ViewMode::Horizontal {
+            let picture =
+                Rect::from_min_size(pos2(rect.left() + 4., rect.top() + 4.), vec2(size, size));
+            let text_left = picture.right() + 6.;
+            let mid = picture.center().y;
+            (
+                picture,
+                Rect::from_min_max(
+                    pos2(text_left, mid - TILE_NAME),
+                    pos2(rect.right() - 4., mid),
+                ),
+                Rect::from_min_max(
+                    pos2(text_left, mid + 1.),
+                    pos2(rect.right() - 4., mid + 1. + TILE_KIND),
+                ),
+                false,
+            )
+        } else {
+            let name_rect = Rect::from_min_max(
+                pos2(rect.left() + 2., rect.top() + 3.),
+                pos2(rect.right() - 2., rect.top() + 3. + TILE_NAME),
+            );
+            let picture = Rect::from_center_size(
+                pos2(rect.center().x, name_rect.bottom() + 1. + size / 2.),
+                vec2(size, size),
+            );
+            let kind_rect = Rect::from_min_max(
+                pos2(rect.left() + 2., picture.bottom() + 1.),
+                pos2(rect.right() - 2., picture.bottom() + 1. + TILE_KIND),
+            );
+            (picture, name_rect, kind_rect, true)
+        }
+    }
+
+    /// One entry's tile in `rect`: highlight, picture, badges, name and
+    /// kind, then its clicks, drags and menu.
+    fn entry_tile(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        response: Response,
+        entry: &Entry,
+        wants: &mut Wants,
+        cycles: bool,
+    ) {
+        let accent = theme::chrome::active();
+        let highlighted = self.preset_browser.highlight.as_ref() == Some(&entry.path);
+        let (picture, name_rect, kind_rect, align) = self.tile_rects(rect);
+        if highlighted {
+            ui.painter().rect_filled(
+                rect.shrink(1.),
+                3.,
+                ui.visuals().selection.bg_fill.gamma_multiply(0.5),
+            );
+        }
+        // MC-12: greyed tiles keep Modo's own picture (MC-31), dimmed
+        // (UIC-117).
+        let greyed = !entry.kind.usable();
+        self.tile_picture(ui, entry, picture, greyed);
+        // A34: thumbnail request and download state.
+        self.online_tile_badge(ui, entry, picture);
+        self.tile_badges(ui, entry, picture);
+        let name_color = if highlighted {
+            accent
+        } else if greyed {
+            ui.visuals().weak_text_color()
+        } else {
+            ui.visuals().text_color()
+        };
+        tile_text(ui, &entry.name, 11., name_color, name_rect, align);
+        tile_text(
+            ui,
+            &entry.kind_label(),
+            10.,
+            ui.visuals().weak_text_color(),
+            kind_rect,
+            align,
+        );
+        // The tip is made only while hovered (a matcap's reads its sidecar
+        // file).
+        let response = if response.hovered() {
+            response.on_hover_text(self.entry_tip(entry))
+        } else {
+            response
+        };
+        self.entry_response(&response, entry, wants, cycles);
+    }
+
+    /// A tile's picture: its thumbnail fitted into `picture`, or the kind's
+    /// letter on a soft square until the thumbnail is ready.
+    fn tile_picture(&mut self, ui: &Ui, entry: &Entry, picture: Rect, greyed: bool) {
+        let size = self.preset_browser.thumb_size;
+        let job = crate::preset_browser::PresetBrowser::thumb_job(entry);
+        match self.preset_browser.thumbs.get(&job) {
+            Some(texture) => {
+                let t = texture.size_vec2();
+                let fit = (size / t.x.max(t.y)).min(1e6);
+                let shown = Rect::from_center_size(picture.center(), t * fit);
+                ui.painter().image(
+                    texture.id(),
+                    shown,
+                    Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                    if greyed {
+                        Color32::from_gray(255).gamma_multiply(0.35)
+                    } else {
+                        Color32::WHITE
+                    },
+                );
+            }
+            None => {
+                ui.painter().rect_filled(
+                    picture.shrink(size * 0.12),
+                    6.,
+                    ui.visuals().faint_bg_color,
+                );
+                ui.painter().text(
+                    picture.center(),
+                    Align2::CENTER_CENTER,
+                    letter(entry.kind),
+                    FontId::proportional((size * 0.3).max(12.)),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+        }
+    }
+
+    /// The notes drawn over a tile's picture: "geometry only" (MC-10),
+    /// "partial" (LXP-05) and the info dot (LXP-02).
+    fn tile_badges(&mut self, ui: &Ui, entry: &Entry, picture: Rect) {
+        // MC-10: Modo scenes come in as geometry only.
+        if entry.is_modo_scene() {
+            ui.painter().text(
+                picture.left_bottom() + vec2(3., -3.),
+                Align2::LEFT_BOTTOM,
+                "geometry only",
+                FontId::proportional(9.),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        // LXP-05: a "partial" badge where the look depends mainly on
+        // dropped layers; LXP-02: an info dot when anything was dropped or
+        // approximated, which shows the note.
+        let Some(info) = self.lxp_info(entry) else {
+            return;
+        };
+        if info.partial {
+            ui.painter().text(
+                picture.left_bottom() + vec2(3., -3.),
+                Align2::LEFT_BOTTOM,
+                "partial",
+                FontId::proportional(9.),
+                ui.visuals().warn_fg_color,
+            );
+        }
+        if info.changed_look {
+            let dot = Rect::from_center_size(picture.right_top() + vec2(-7., 7.), vec2(12., 12.));
+            let hit = ui
+                .interact(dot, ui.id().with(("lxp-note", &entry.path)), Sense::click())
+                .on_hover_text(info.notes.join("\n"));
+            ui.painter().circle_filled(
+                dot.center(),
+                if hit.hovered() { 4.5 } else { 3.5 },
+                theme::chrome::active(),
+            );
+            if hit.clicked() {
+                self.status = format!("{}: {}", entry.name, info.notes.join(" · "));
+            }
+        }
     }
 
     /// Clicks, double-clicks, drags and the menu on one entry.
@@ -1155,7 +1234,15 @@ impl Operandi {
     }
 
     /// PB-104 list: icon, name, kind and size on the shared tree list.
-    fn entry_list(&mut self, ui: &mut Ui, entries: &[Entry], wants: &mut Wants) {
+    /// In the Folders layout the folders come first, as rows that open on
+    /// double-click.
+    fn entry_list(
+        &mut self,
+        ui: &mut Ui,
+        folders: &[FolderTile],
+        entries: &[Entry],
+        wants: &mut Wants,
+    ) {
         let spec = TreeSpec {
             id: "preset-browser-list",
             columns: vec![
@@ -1167,26 +1254,28 @@ impl Operandi {
             last_fills: false,
         };
         let mut keys: HashMap<u64, Entry> = HashMap::new();
-        let rows: Vec<TreeRow<u64>> = entries
+        let mut folder_keys: HashMap<u64, PathBuf> = HashMap::new();
+        let mut rows: Vec<TreeRow<u64>> = folders
             .iter()
-            .map(|e| {
-                let key = key_of(&e.path);
-                keys.insert(key, e.clone());
-                let mut row = TreeRow::new(key, 0, e.name.clone(), 3);
-                row.icon = RowIcon::Letter(letter(e.kind));
-                row.cells[1] = Cell::Custom;
-                row.cells[2] = Cell::Custom;
-                row.draggable = false;
-                row.style.dimmed = !e.kind.usable();
-                row.selected = if self.preset_browser.highlight.as_ref() == Some(&e.path) {
-                    Selected::Primary
-                } else {
-                    Selected::No
-                };
-                row.tip = Some(format!("{}\n{}", self.entry_tip(e), e.path.display()));
-                row
-            })
+            .map(|f| folder_list_row(f, &mut folder_keys))
             .collect();
+        rows.extend(entries.iter().map(|e| {
+            let key = key_of(&e.path);
+            keys.insert(key, e.clone());
+            let mut row = TreeRow::new(key, 0, e.name.clone(), 3);
+            row.icon = RowIcon::Letter(letter(e.kind));
+            row.cells[1] = Cell::Custom;
+            row.cells[2] = Cell::Custom;
+            row.draggable = false;
+            row.style.dimmed = !e.kind.usable();
+            row.selected = if self.preset_browser.highlight.as_ref() == Some(&e.path) {
+                Selected::Primary
+            } else {
+                Selected::No
+            };
+            row.tip = Some(format!("{}\n{}", self.entry_tip(e), e.path.display()));
+            row
+        }));
         struct ListHooks<'a> {
             keys: &'a HashMap<u64, Entry>,
             wants: &'a mut Wants,
@@ -1209,8 +1298,9 @@ impl Operandi {
                     ui.visuals().weak_text_color(),
                 );
             }
-            fn has_row_menu(&self, _: u64) -> bool {
-                true
+            fn has_row_menu(&self, key: u64) -> bool {
+                // Folder rows (Folders layout) have no menu (UIC-07).
+                self.keys.contains_key(&key)
             }
             fn row_menu(&mut self, ui: &mut Ui, key: u64, _rename: &mut dyn FnMut()) {
                 if let Some(e) = self.keys.get(&key) {
@@ -1256,6 +1346,8 @@ impl Operandi {
                 TreeEvent::DoubleClick(key) => {
                     if let Some(e) = keys.get(&key) {
                         wants.load = Some(e.clone());
+                    } else if let Some(folder) = folder_keys.get(&key) {
+                        wants.show_tile = Some(folder.clone());
                     }
                 }
                 _ => {}
@@ -1307,6 +1399,15 @@ impl Operandi {
                 )
                 .on_hover_text("Saving a material preset writes a .mtlx file of the material beside it");
                 ui.separator();
+                // The same settings as Preferences > Defaults >
+                // Application > Online Libraries, drawn by the same code.
+                ui.menu_button("Online Libraries", |ui| {
+                    ui.set_min_width(320.);
+                    self.online_preferences_rows(ui);
+                })
+                .response
+                .on_hover_text("Poly Haven, ambientCG, download size and cache (also in Preferences)");
+                ui.separator();
                 if ui.button("Refresh").clicked() {
                     self.preset_browser.refresh(None);
                     ui.close();
@@ -1314,6 +1415,7 @@ impl Operandi {
             })
             .response
             .on_hover_text("Options");
+            self.browser_layout_toggle(ui);
             // Right to left: List, Horizontal, Vertical, then the slider.
             for mode in ViewMode::ALL.into_iter().rev() {
                 let on = self.preset_browser.view == mode;
@@ -2183,4 +2285,24 @@ fn library_has_subfolders(folder: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .into_iter()
         .collect()
+}
+
+/// A folder's row in the List view of the Folders layout.
+fn folder_list_row(f: &FolderTile, keys: &mut HashMap<u64, PathBuf>) -> TreeRow<u64> {
+    let key = key_of(&f.path) ^ u64::from(f.parent);
+    keys.insert(key, f.path.clone());
+    let name = if f.parent {
+        "(parent)".to_owned()
+    } else {
+        crate::preset_browser::folder_name(&f.path)
+    };
+    let mut row = TreeRow::new(key, 0, name, 3);
+    row.icon = RowIcon::Icon(crate::icons::Icon::TreeFolder);
+    row.draggable = false;
+    row.tip = Some(if f.parent {
+        format!("Up to {}", f.path.display())
+    } else {
+        format!("Double-click to open\n{}", f.path.display())
+    });
+    row
 }

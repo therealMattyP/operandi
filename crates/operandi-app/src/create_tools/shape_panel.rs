@@ -659,6 +659,8 @@ pub(crate) struct ShapeFields;
 
 impl ToolFields for ShapeFields {
     type P = ShapeParameters;
+    // UIC-326: its number fields carry haul icons.
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Shape);
     fn params(app: &Operandi) -> Option<P> {
         app.editor
             .session
@@ -734,10 +736,10 @@ impl ToolFields for ShapeFields {
         // Spec: NPR-Q01, NPR-Q02
         f.note(match kind {
             ShapeKind::Torus | ShapeKind::Capsule => "Set the values here; drawing and handles in the viewport and Polygon Type aren't available yet.",
-            ShapeKind::Arc => "Set the values here; Arc's viewport handles aren't available yet.",
+            ShapeKind::Arc => "Set the values here, or drag in the viewport: the arrows move the arc, the squares set its Radius.",
             ShapeKind::Text => "Type the text, then Drop to keep it as polygons. Drag in the viewport to move it. Dropped text can't be edited as text again yet.",
             // MT6-06: the shape's credit, as the data asks.
-            ShapeKind::Teapot => "The Utah Teapot (1987 version, Frank Crow; University of Utah). Set the values here, or drag in the viewport to move it; drawing its size isn't available.",
+            ShapeKind::Teapot => "The Utah Teapot (1987 version, Frank Crow; University of Utah). Set the values here, or drag in the viewport: the arrows move it, the squares set its Size.",
             ShapeKind::Tube => "Click in the viewport to add a point after the current one; drag a point to move it; middle-click a point to delete it (Shift: and every later one). Tube profiles aren't available yet.",
         });
         f

@@ -34,7 +34,6 @@ pub(crate) const KNOWN_GAPS: &[&str] = &[
     "properties/Render Output | Input Gray Level",
     "properties/Render Output | Input White Level",
     "properties/Render Output | Maximum Depth",
-    "properties/Render Output | Maximum Motion",
     "properties/Render Output | Output Black Level",
     "properties/Render Output | Output White Level",
     "properties/Render Output | Tone Map Amount",

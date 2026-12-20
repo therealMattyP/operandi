@@ -59,6 +59,8 @@ pub enum UnwrapSolver {
     #[default]
     Conformal,
     AngleBased,
+    /// SLIM: least stretch, never flips; Iterations are its solver steps.
+    MinimumStretch,
 }
 
 /// Where seams come from (UV Seam Type).
@@ -151,10 +153,8 @@ pub fn target_uv_map(mesh: &Mesh, preferred: Option<&str>) -> String {
     if mesh.uv_maps.contains_key(DEFAULT_UV_MAP) || mesh.uv_maps.is_empty() {
         return DEFAULT_UV_MAP.into();
     }
-    mesh.uv_maps
-        .keys()
-        .next()
-        .cloned()
+    // VMO-05: the first map in list order.
+    crate::scene_items::vertex_map_order::first_uv_map(mesh)
         .unwrap_or_else(|| DEFAULT_UV_MAP.into())
 }
 
@@ -520,10 +520,14 @@ pub fn unwrap_mesh(
                 method: match options.method {
                     UnwrapSolver::Conformal => uv::UnwrapMethod::Conformal,
                     UnwrapSolver::AngleBased => uv::UnwrapMethod::AngleBased,
+                    UnwrapSolver::MinimumStretch => uv::UnwrapMethod::MinimumStretch,
+                },
+                slim: uv::SlimOptions {
+                    iterations: options.iterations as usize,
+                    ..Default::default()
                 },
                 construct,
                 average_scale: true,
-                ..Default::default()
             };
             let r = uv::unwrap(&input, &o).map_err(|e| e.to_string())?;
             (r.uvs, r.islands, r.island_count)
@@ -1141,6 +1145,14 @@ impl crate::Editor {
     /// Select Connected in a UV view (UVV-04): every polygon (or its
     /// points or edges, by mode) of the UV islands holding the selection.
     pub(crate) fn select_uv_islands(&mut self, map: Option<String>) -> Result<()> {
+        self.select_uv_islands_from(map, &[])
+    }
+
+    pub(crate) fn select_uv_islands_from(
+        &mut self,
+        map: Option<String>,
+        polygon_seeds: &[u32],
+    ) -> Result<()> {
         self.require_idle()?;
         let item = self.scene.active().ok_or("Select a mesh")?;
         let mesh = &item.mesh;
@@ -1167,7 +1179,7 @@ impl crate::Editor {
         let sel = &self.scene.selection;
         let points: BTreeSet<u32> = sel.vertices.iter().copied().collect();
         let edges: BTreeSet<(u32, u32)> = sel.edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
-        let polys: BTreeSet<u32> = sel.faces.iter().copied().collect();
+        let polys: BTreeSet<u32> = sel.faces.iter().chain(polygon_seeds).copied().collect();
         let mode = sel.mode;
         let mut hit = vec![false; count];
         for (k, &f) in used.iter().enumerate() {
@@ -1433,8 +1445,12 @@ pub fn unwrap_args(a: &Args, base: &UnwrapOptions) -> Result<UnwrapOptions> {
     o.offset_angle = angle.to_degrees();
     arg_bool(a, "seal", &mut o.seal_holes)?;
     arg_bool(a, "layout", &mut o.update_layout)?;
-    if let Some(i) = arg_choice(a, "mode", &["conformal", "angleBased"])? {
-        o.method = [UnwrapSolver::Conformal, UnwrapSolver::AngleBased][i];
+    if let Some(i) = arg_choice(a, "mode", &["conformal", "angleBased", "slim"])? {
+        o.method = [
+            UnwrapSolver::Conformal,
+            UnwrapSolver::AngleBased,
+            UnwrapSolver::MinimumStretch,
+        ][i];
     }
     refuse_on(a, "symmetrize", "Symmetrize")?;
     if let Some(i) = arg_choice(a, "symmAxis", &["x", "y", "z"])? {
@@ -1562,11 +1578,13 @@ pub fn pack_args(a: &Args, base: &PackOptions) -> Result<PackOptions> {
 /// them between uses, UV-Q10).
 pub enum UvUnwrapPreset {}
 impl crate::PresetKey for UvUnwrapPreset {
+    const NAME: &str = "UvUnwrapPreset";
     type Value = UnwrapOptions;
 }
 
 /// UvPack's last-used values (preset_store.rs).
 pub enum UvPackPreset {}
 impl crate::PresetKey for UvPackPreset {
+    const NAME: &str = "UvPackPreset";
     type Value = PackOptions;
 }

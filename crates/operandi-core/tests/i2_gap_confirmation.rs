@@ -7,7 +7,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 fn read(p: &str) -> Value {
-    serde_json::from_slice(&std::fs::read(root().join("docs/i2-gap-plan").join(p)).unwrap())
+    serde_json::from_slice(&std::fs::read(root().join("fixtures/i2-gap-plan").join(p)).unwrap())
         .unwrap()
 }
 fn fixed(name: &str) -> Value {
@@ -346,7 +346,7 @@ fn fixed_successful_active_and_parked_save_bytes() {
         let path = d.join(format!("{label}.opscene"));
         assert!(!path.exists());
         std::fs::copy(
-            root().join(format!("docs/i2-gap-plan/wire/{v0}.expected.opscene")),
+            root().join(format!("fixtures/i2-gap-plan/wire/{v0}.expected.opscene")),
             &path,
         )
         .unwrap();
@@ -357,9 +357,10 @@ fn fixed_successful_active_and_parked_save_bytes() {
             (1, 1)
         );
         check(&e, state);
-        let expected =
-            std::fs::read(root().join(format!("docs/i2-gap-plan/wire/{want}.expected.opscene")))
-                .unwrap();
+        let expected = std::fs::read(
+            root().join(format!("fixtures/i2-gap-plan/wire/{want}.expected.opscene")),
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), expected);
         let decoded = persistence::load(&path).unwrap();
         assert_eq!(decoded, e.scene);

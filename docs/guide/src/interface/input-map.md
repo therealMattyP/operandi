@@ -1,4 +1,4 @@
-<!-- help-ids: operandi.key.bind, operandi.key.unbind, operandi.key.query, operandi.key.exportMap, operandi.key.importMap, operandi.key.conditional ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: operandi.key.bind, operandi.key.unbind, operandi.key.query, operandi.key.exportMap, operandi.key.importMap, operandi.key.conditional, operandi.view3d.toggle ; template: concept ; since: 0.1.0 -->
 # The Input Map
 
 The **Input Map** is where you change Operandi's keys. Open it from
@@ -83,6 +83,22 @@ Scripts can do the same with **operandi.key.bind** (add
 `activeTool:Bevel` for a key that works only in that tool), take a key away with
 **operandi.key.unbind**, and ask what a key does with
 **operandi.key.query**. These save the Input Map straight away.
+
+## One key to flip a view setting
+
+Some actions have no key at first, so you can pick your own.
+**Toggle Orbit Selected** is one: it turns **Orbit Selected** on or off
+in the active view (the same check box as in **Viewport Properties >
+Drawing and Control**), and the status line says which. Find it in the
+Input Map and give it a key.
+
+Any other on/off row of **Viewport Properties** can have a key the same
+way: give a key the line **operandi.view3d.toggle setting:showLights** (the
+name after `view3d.` in the row's command). A row that isn't on/off,
+such as **Point Size**, can't be flipped and nothing changes. **Show
+Grid** is the one exception: `setting:showGrid` switches it between
+**Always** and **Never** (from **Inactive Work Plane** it goes to
+**Never**).
 
 ## One key, a command by selection
 

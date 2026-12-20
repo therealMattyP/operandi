@@ -1,9 +1,7 @@
-//! #162: mesh operations show in the Items list under their mesh, with a
-//! gear on the mesh row; a click picks the op and shows its values; the
-//! eye turns it on and off; Delete removes the op, not the mesh.
+//! The Items list and mesh operations: a mesh with a stack has a gear on
+//! its row, but its operators aren't listed (EFX-04, MOL-11, 2026-12-16;
+//! #162 listed them until then); effectors are top-level items.
 use super::*;
-use crate::tree_list::Badge;
-use operandi_core::mesh_stack_editor::OpRow;
 
 /// A mesh with a Cube op and a Rich Text op.
 fn stacked() -> (Operandi, u64, u64, u64) {
@@ -37,96 +35,57 @@ fn event(a: &mut Operandi, ev: TreeEvent<ItemKey>) {
     });
 }
 
+/// EFX-04, MOL-11: the Items list shows no operators (the Mesh Ops list
+/// does); the gear still marks a mesh with a stack.
 #[test]
-fn ops_show_under_their_mesh_top_first_with_a_gear_on_the_mesh() {
-    let (a, item, cube, text) = stacked();
+fn ops_are_not_listed_but_the_mesh_keeps_its_gear() {
+    let (a, item, _, _) = stacked();
     let s = a.scenes.active_tab().id;
     let rows = a.item_rows();
     let at = rows
         .iter()
         .position(|r| r.key == ItemKey::Item(s, item))
         .unwrap();
-    assert!(rows[at].badges.contains(&Badge::MeshStack));
-    assert_eq!(rows[at].disclosure, Some(true));
-    assert_eq!(rows[at + 1].key, ItemKey::MeshOp(s, item, text));
-    assert_eq!(rows[at + 2].key, ItemKey::MeshOp(s, item, cube));
-    assert_eq!(rows[at + 1].depth, rows[at].depth + 1);
-    assert_eq!(rows[at + 1].name, "Rich Text");
-    // Folded, the ops hide with the rest of the item's children.
-    let mut a = a;
-    a.item_disclosure(ItemKey::Item(s, item), false);
+    assert_eq!(rows[at].icon, RowIcon::Icon(icons::Icon::ListMeshStack));
+    assert!(!rows[at].badges.contains(&Badge::MeshStack));
     assert!(
-        !a.item_rows()
-            .iter()
-            .any(|r| matches!(r.key, ItemKey::MeshOp(..)))
+        !rows.iter().any(|r| r.name == "Rich Text"),
+        "no operator rows"
     );
 }
 
+/// EFX-04: an effector is a top-level scene item, listed once; its
+/// operator isn't listed.
 #[test]
-fn a_click_picks_the_op_and_its_eye_and_delete_act_on_the_op() {
-    let (mut a, item, cube, text) = stacked();
+fn an_effector_is_listed_once_as_a_top_level_item() {
+    let mut a = Operandi::empty();
     a.run(Command::NewMesh);
-    let other = a.editor.scene.items.last().unwrap().id;
-    assert_eq!(a.editor.scene.selection.item, Some(other));
+    let mesh = a.editor.scene.items[0].id;
+    a.run(Command::MeshOpCreate("deform.bend.item".into()));
+    let fx = a.editor.scene.active().unwrap().id;
+    assert_ne!(fx, mesh);
+    a.editor.scene.item_mut(fx).unwrap().name = "Lamp arm".into();
     let s = a.scenes.active_tab().id;
-    let key = ItemKey::MeshOp(s, item, text);
-    event(
-        &mut a,
-        TreeEvent::Click {
-            key,
-            how: ClickHow::Only,
-        },
-    );
-    assert_eq!(a.editor.scene.selection.item, Some(item));
+    let rows = a.item_rows();
+    let listed: Vec<_> = rows
+        .iter()
+        .filter(|r| r.key == ItemKey::Item(s, fx))
+        .collect();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].icon, RowIcon::Icon(icons::Icon::ListEffector));
+    let mesh_row = rows
+        .iter()
+        .find(|r| r.key == ItemKey::Item(s, mesh))
+        .unwrap();
     assert_eq!(
-        a.editor.meshop_row,
-        Some(OpRow {
-            item,
-            op: Some(text)
-        })
+        listed[0].depth, mesh_row.depth,
+        "beside the mesh, not under it"
     );
-    assert!(a.mesh_op_tab(), "its values show in Properties");
-    let row = a.item_rows().into_iter().find(|r| r.key == key).unwrap();
-    assert_eq!(row.selected, Selected::Primary);
-    // The eye: one undo step.
-    event(
-        &mut a,
-        TreeEvent::Toggle {
-            key,
-            column: EYE,
-            solo: false,
-        },
-    );
-    let enabled = |a: &Operandi, op: u64| {
-        a.editor.scene.items[0]
-            .mesh_stack
-            .as_ref()
-            .unwrap()
-            .ops
+    assert!(
+        !rows
             .iter()
-            .find(|o| o.id == op)
-            .map(|o| o.enabled)
-    };
-    assert_eq!(enabled(&a, text), Some(false));
-    a.run(Command::Undo);
-    assert_eq!(enabled(&a, text), Some(true));
-    // Delete takes the op, keeps the mesh, and undoes.
-    let items = a.editor.scene.items.len();
-    a.request_delete();
-    assert_eq!(a.editor.scene.items.len(), items);
-    assert_eq!(enabled(&a, text), None);
-    assert_eq!(enabled(&a, cube), Some(true));
-    a.run(Command::Undo);
-    assert_eq!(enabled(&a, text), Some(true));
-    // An item row click goes back to item behaviour.
-    event(
-        &mut a,
-        TreeEvent::Click {
-            key: ItemKey::Item(s, item),
-            how: ClickHow::Only,
-        },
+            .any(|r| r.name.starts_with("Bend") && r.key != ItemKey::Item(s, fx))
     );
-    assert_eq!(a.rig_row, None);
 }
 
 #[test]

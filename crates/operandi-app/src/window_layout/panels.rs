@@ -1,3 +1,4 @@
+use crate::link_mode::LinkMode;
 use crate::unavailable::Gate;
 use crate::*;
 
@@ -12,6 +13,8 @@ pub(crate) enum ToolPanel {
     Pen,
     SolidSketch,
     Reduction,
+    /// The channels Channel Haul would change (channel_haul_ui.rs).
+    ChannelHaul,
     Bridge,
     Spike,
     Ellipsoid,
@@ -22,6 +25,12 @@ pub(crate) enum ToolPanel {
     Live,
     EdgeInsert,
     None,
+}
+
+fn links_radial_primitive_radii(tool: Option<Tool>, base: &str, mode: LinkMode) -> bool {
+    matches!(tool, Some(Tool::Sphere | Tool::Cylinder))
+        && base == "radius"
+        && matches!(mode, LinkMode::Relative | LinkMode::Proportional)
 }
 
 impl Operandi {
@@ -74,7 +83,7 @@ impl Operandi {
                 ui.put(
                     field_rect,
                     // UIC-90: the value reads from the left, unit after it.
-                    TextEdit::singleline(text)
+                    crate::controls::field_edit::singleline(text)
                         .horizontal_align(Align::LEFT)
                         .id_salt(key),
                 )
@@ -103,6 +112,10 @@ impl Operandi {
         if let Some(text) = self.fields.get(key) {
             crate::numeric_tab::register(ui, &response, Some(text));
         }
+        // Dragging the value itself scrubs too; a still click types.
+        let shown = self.fields.get(key).cloned().unwrap_or_default();
+        let body = scrub::body(ui, &response, &shown);
+        let handle = scrub::driver(handle, body.as_ref());
         if response.has_focus() {
             self.field_focus = Some(response.id);
             self.field_focus_words = false;
@@ -179,20 +192,26 @@ impl Operandi {
     /// `mode` spreads the typed value of row `axis` (UIC-56/57). Rows whose
     /// confirmed text doesn't read as a number are left alone, and so is
     /// everything when the typed text doesn't; the form's own checks then
-    /// confirm or refuse the lot. Whole-number groups round.
+    /// confirm or refuse the lot. Whole-number groups round. Returns false
+    /// when linked radii pass through a shape with no preview (a line)
+    /// during a scrub.
     fn spread_link(
         &mut self,
         key: &str,
         base: &str,
         axis: usize,
         unit: &str,
-        mode: crate::link_mode::LinkMode,
-    ) {
-        if mode == crate::link_mode::LinkMode::Independent {
-            return;
+        mode: LinkMode,
+    ) -> bool {
+        if mode == LinkMode::Independent {
+            return true;
         }
         let tool = self.editor.session.live.as_ref().map(|l| l.tool);
-        let kind = scrub::Kind::for_field(key, unit, tool);
+        let linked_radii = links_radial_primitive_radii(tool, base, mode);
+        // UIC-56: keep the starting radii through a zero so a drag can
+        // retain its proportions or recover an axis that reached its limit.
+        let scrub = self.scrub.as_ref().filter(|s| linked_radii && s.key == key);
+        let kind = self.scrub_kind(key, unit, tool);
         let quantity = if crate::live_fields::scale_factor_field(self, key) {
             numeric::Quantity::ScaleFactor
         } else {
@@ -200,16 +219,27 @@ impl Operandi {
         };
         let parse = |t: &String| numeric::parse_quantity(t, quantity).ok();
         let Some(typed) = self.fields.get(key).and_then(parse) else {
-            return;
+            return true;
         };
         let mut old = [0.; 3];
         for (i, slot) in old.iter_mut().enumerate() {
             let row = format!("{base}{i}");
-            match self.confirmed_fields.get(&row).and_then(parse) {
+            let text = match scrub {
+                Some(s) if i == axis => Some(&s.start_text),
+                Some(s) => s
+                    .linked_start
+                    .iter()
+                    .find(|(k, _)| k == &row)
+                    .map(|(_, t)| t),
+                None => self.confirmed_fields.get(&row),
+            };
+            match text.and_then(parse) {
                 Some(v) => *slot = v,
-                None => return,
+                None => return true,
             }
         }
+        // Radii pass through 0 unclamped (research 2026-12-16: the
+        // reference never clamps a Sphere/Cylinder radius at 0).
         let new = mode.apply(old, axis, typed);
         for (i, v) in new.into_iter().enumerate() {
             if i == axis {
@@ -223,6 +253,7 @@ impl Operandi {
             self.fields
                 .insert(format!("{base}{i}"), workspace::number_text(v, unit));
         }
+        scrub.is_none() || operandi_core::primitive_shapes::radii_show(new.into())
     }
     /// Put the confirmed texts back in the other rows of `base`'s group
     /// (a spread the form refused).
@@ -232,6 +263,20 @@ impl Operandi {
             if let Some(text) = self.confirmed_fields.get(&row).cloned() {
                 self.fields.insert(row, text);
             }
+        }
+    }
+    /// What field `key` holds, for its scrub step and how its text reads
+    /// back. A form row declared whole-number (`Unit::Count`) scrubs in
+    /// whole steps; scrubbing it in 0.01 steps gave fractions the row
+    /// refused, so the drag did nothing (field sweep, 2026-12-14: UV
+    /// Iterations, Curve Steps, Scatter Count and Seed, Edge Relax
+    /// Propagate, falloff Steps and Seed, Number of Points). Other rows go
+    /// by their key and unit (`scrub::Kind::for_field`).
+    pub(crate) fn scrub_kind(&self, key: &str, unit: &str, tool: Option<Tool>) -> scrub::Kind {
+        match self.field_kinds.get(key) {
+            Some(scrub::Kind::Count) => scrub::Kind::Count,
+            // A whole-number field drawn this frame scrubs in whole steps too.
+            _ => scrub::Kind::for_number(key, unit, tool, self.drawing_whole),
         }
     }
     /// Drive a drag on `key`'s scrub handle: write each new value into the
@@ -252,9 +297,11 @@ impl Operandi {
         linked: Option<&(String, usize, crate::link_mode::LinkMode)>,
     ) -> bool {
         let tool = self.editor.session.live.as_ref().map(|l| l.tool);
+        let linked_radii =
+            linked.is_some_and(|(base, _, mode)| links_radial_primitive_radii(tool, base, *mode));
         // UIC-53: a click on a whole-number field's arrows steps it by one,
         // as its own undo step.
-        let kind = scrub::Kind::for_field(key, unit, tool);
+        let kind = self.scrub_kind(key, unit, tool);
         if let Some(step) = scrub::click_step(handle, kind, ui.input(|i| i.modifiers)) {
             let current = self
                 .confirmed_fields
@@ -285,7 +332,7 @@ impl Operandi {
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| workspace::number_text(value, unit));
-            let kind = scrub::Kind::for_field(key, unit, tool);
+            let kind = self.scrub_kind(key, unit, tool);
             let mut scrub = scrub::Scrub::new(key, kind, value, start_text);
             if let Some((base, axis, _)) = linked {
                 scrub.linked_start = (0..3)
@@ -326,10 +373,17 @@ impl Operandi {
                 let candidate = scrub.start + change;
                 self.fields
                     .insert(key.into(), workspace::number_text(candidate, unit));
-                if let Some((base, axis, mode)) = linked {
-                    self.spread_link(key, base, *axis, unit, *mode);
-                }
-                if self.confirm_fields() {
+                let can_preview = linked.is_none_or(|(base, axis, mode)| {
+                    self.spread_link(key, base, *axis, unit, *mode)
+                });
+                // The drag's steps fold into one (Guides records a step
+                // per change; field sweep, 2026-12-14).
+                let gesture = self.scrub.as_ref().map(|s| s.gesture);
+                let previous = self.editor.history.undo_fold;
+                self.editor.history.undo_fold = gesture.or(previous);
+                let confirmed = can_preview && self.confirm_fields();
+                self.editor.history.undo_fold = previous;
+                if confirmed {
                     // A tool may clamp what it takes (Bevel Segments at 1);
                     // follow the value it shows so dragging back responds
                     // at once.
@@ -338,7 +392,12 @@ impl Operandi {
                         .get(key)
                         .and_then(|t| numeric::parse_quantity(t, kind.quantity()).ok());
                     if let Some(scrub) = self.scrub.as_mut() {
-                        scrub.accept(change, shown.map_or(change, |v| v - scrub.start));
+                        let shown_change = if linked_radii {
+                            change
+                        } else {
+                            shown.map_or(change, |v| v - scrub.start)
+                        };
+                        scrub.accept(change, shown_change);
                     }
                 } else {
                     // Stop at the last value the tool took; its message
@@ -352,7 +411,9 @@ impl Operandi {
                         self.unspread_link(base, *axis);
                     }
                     self.field_errors.remove(key);
-                    if let Some(scrub) = self.scrub.as_mut() {
+                    // A point or line has no primitive preview. Keep the
+                    // drag's travel so the next valid size can still appear.
+                    if can_preview && let Some(scrub) = self.scrub.as_mut() {
                         scrub.refuse();
                     }
                 }
@@ -407,7 +468,6 @@ impl Operandi {
         if let Some(brush) = self.sculpt.brush {
             return sculpt_ui::title(brush);
         }
-        #[cfg(feature = "painting")]
         if let Some(tool) = self.painting.brush.tool {
             return tool.label();
         }
@@ -423,6 +483,9 @@ impl Operandi {
         }
         if e.session.reduction.is_some() {
             return "Polygon Reduction";
+        }
+        if e.session.channel_haul.is_some() {
+            return "Channel Haul";
         }
         if e.session.bridge.is_some() {
             return "Bridge";
@@ -464,6 +527,8 @@ impl Operandi {
             ToolPanel::SolidSketch
         } else if e.session.reduction.is_some() {
             ToolPanel::Reduction
+        } else if e.session.channel_haul.is_some() {
+            ToolPanel::ChannelHaul
         } else if e.session.bridge.is_some() {
             ToolPanel::Bridge
         } else if e.session.spike.is_some() {
@@ -506,7 +571,6 @@ impl Operandi {
         }
     }
     pub(crate) fn tool_parameters(&mut self, ui: &mut Ui) {
-        #[cfg(feature = "painting")]
         if self.painting.brush.tool.is_some() || self.painting.brush.lasso_mode {
             self.paint_properties(ui);
             return;
@@ -516,13 +580,13 @@ impl Operandi {
             ToolPanel::Sculpt => {
                 self.tool_panel::<sculpt_ui::SculptFields>(ui);
                 // Painting builds: tips, nozzle, inks and the mask (PNT-151).
-                #[cfg(feature = "painting")]
                 self.sculpt_painting_properties(ui);
             }
             ToolPanel::Draw => self.tool_panel::<draw_tools::DrawFields>(ui),
             ToolPanel::Pen => self.tool_panel::<pen_interactive_ui::PenFields>(ui),
             ToolPanel::SolidSketch => self.tool_panel::<solid_sketch_ui::SolidSketchFields>(ui),
             ToolPanel::Reduction => self.tool_panel::<reduction_panel::ReductionFields>(ui),
+            ToolPanel::ChannelHaul => self.channel_haul_properties(ui),
             ToolPanel::Bridge => self.tool_panel::<bridge_panel::BridgeFields>(ui),
             ToolPanel::Spike => self.tool_panel::<spike_panel::SpikeFields>(ui),
             ToolPanel::Ellipsoid => self.tool_panel::<ellipsoid_panel::EllipsoidFields>(ui),
@@ -571,7 +635,7 @@ impl Operandi {
             ToolPanel::Primitive => self.confirm_form::<primitive_panel::PrimitiveFields>(),
             ToolPanel::Live => self.confirm_form::<live_fields::LiveFields>(),
             ToolPanel::EdgeInsert => self.confirm_form::<edge_panel::EdgeInsertFields>(),
-            ToolPanel::None => true,
+            ToolPanel::ChannelHaul | ToolPanel::None => true,
         }
     }
 
@@ -597,39 +661,14 @@ impl Operandi {
             #[cfg(not(test))]
             let _ = panel;
         }
-        // Collapsed with nothing else in it, the bar is just the thin line,
-        // as thin as the side columns' (Jason, 2026-11-19: the panel's own
-        // margins left a wider empty band).
-        let bare = self.layouts.top_collapsed && self.layouts.mode_bar_bottom;
-        let panel = TopBottomPanel::top("top");
-        let panel = if bare {
-            panel
-                .frame(Frame::NONE.fill(theme::chrome::background()))
-                .exact_height(collapse_line::TOP_AREA)
-        } else {
-            panel
-        };
-        panel.show(ctx, |ui| {
-            // UIC-16 (Jason 2026-11-18): clicking the logo collapses this
-            // row to a thin line; a double-click on the line, or a drag
-            // down, brings it back (collapse_line.rs).
-            if self.layouts.top_collapsed {
-                self.layouts.logo_rect = None;
-                #[cfg(test)]
-                self.layouts.tool_set_rects.clear();
-                let (response, reopen) = collapse_line::show(ui, collapse_line::Bar::Top);
-                self.layouts.strip_rect = Some(response.rect);
-                if reopen.is_some() {
-                    self.execute("operandi.bar.collapse bar:top on:false");
-                }
-            } else {
-                self.layouts.strip_rect = None;
-                self.top_bar_row(ui);
-            }
-            if !self.layouts.mode_bar_bottom {
-                self.mode_bar(ui);
-            }
-        });
+        // Jason, 2026-12-17 ("centred modes"): the row with the logo and
+        // the tool sets is gone; the tool sets sit at the mode bar's left
+        // end (tool_set_segment.rs) and the zone toggles at its right end.
+        // The logo's collapse (UIC-16) went with its row; the saved
+        // `top_collapsed` is still read and written but no longer used.
+        if !self.layouts.mode_bar_bottom {
+            TopBottomPanel::top("top").show(ctx, |ui| self.mode_bar(ui));
+        }
         // Jason, 2026-11-19: the mode bar docks at the top or the bottom
         // of the window only (it is too wide for a side); the shipped
         // Model layout puts it at the bottom, above the command line.
@@ -641,13 +680,32 @@ impl Operandi {
         }
     }
 
-    /// The mode bar: Selection modes, Action Center, Falloff, Symmetry,
-    /// constraints, snapping, Work Plane, Drop Action, Render and Preview.
-    /// Its grip moves it between the window's top and bottom.
+    /// The mode bar: the tool sets (over the toolbox column), then
+    /// Selection modes, Action Center, Falloff, Symmetry, constraints,
+    /// snapping, Work Plane, Drop Action, Render and Preview, and the zone
+    /// toggles at its right end. Its grip moves it between the window's
+    /// top and bottom.
     pub(crate) fn mode_bar(&mut self, ui: &mut Ui) {
-        // #445: the parts that don't fit go into a "»" menu at the end
-        // (mode_bar_overflow.rs), so a narrow window clips nothing.
-        let row = ui.horizontal(|ui| self.mode_bar_parts(ui)).response.rect;
+        let row = ui
+            .horizontal(|ui| {
+                self.tool_set_segment(ui);
+                // #809: the zone toggles reserve the right edge first, so
+                // they always show; the mode bar's parts that don't fit
+                // go into its "»" menu (#445, mode_bar_overflow.rs).
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    self.zone_toggles(ui);
+                    ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                        ui.shrink_clip_rect(ui.max_rect());
+                        // UIC-323: leave room for the 20-point icons and 11-point
+                        // labels before moving whole groups to the overflow menu.
+                        ui.spacing_mut().button_padding.x = 2.;
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        self.mode_bar_parts(ui);
+                    });
+                });
+            })
+            .response
+            .rect;
         self.mode_bar_grip(ui, row);
     }
 
@@ -723,7 +781,7 @@ impl Operandi {
                 bottom,
             );
         }
-        panel_dot::grip_menu(ui, id.with("menu"), row, |ui| {
+        panel_dot::grip_menu_off_controls(ui, id.with("menu"), row, |ui| {
             self.menu_owned_input = true;
             for (bottom, label) in [(false, "Dock at Top"), (true, "Dock at Bottom")] {
                 let why = crate::unavailable::unless(
@@ -750,102 +808,13 @@ impl Operandi {
             };
         }
     }
-    /// D-08: the fixed tool set bar. The owner approved moving the set
-    /// controls here (UIC-197); layout switches still run layout.restore.
-    fn top_bar_row(&mut self, ui: &mut Ui) {
-        #[cfg(test)]
-        self.layouts.tool_set_rects.clear();
-        ui.horizontal(|ui| {
-            // #809: reserve the right edge before tool-set or history labels
-            // can use the row's width.
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                self.zone_toggles(ui);
-                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-                    ui.shrink_clip_rect(ui.max_rect());
-                    self.top_bar_controls(ui);
-                });
-            });
-        });
-    }
-
-    fn top_bar_controls(&mut self, ui: &mut Ui) {
-        let logo = branding::identity(ui);
-        self.layouts.logo_rect = Some(logo.rect);
-        if logo.clicked() {
-            self.execute("operandi.bar.collapse bar:top on:true");
-        }
-        ui.separator();
-        for &set in toolbox::ToolSet::ALL {
-            let line = format!("operandi.toolbox.set {}", set.label());
-            let response = ui.add(Button::selectable(
-                self.commands
-                    .state(self, &line)
-                    .is_some_and(|state| state.on),
-                set.label(),
-            ));
-            #[cfg(test)]
-            self.layouts.tool_set_rects.push((set, response.rect));
-            if response.clicked() {
-                self.execute(&line);
-            }
-        }
-        ui.separator();
-        // Save, Undo and Redo stay on this row; the menus have their
-        // own row above it (`toolbar`).
-        if !self.menus_in_system_bar() {
-            if ui.button("Save").clicked() {
-                self.save_current();
-            }
-            // UIC-22: leave room for Redo even when the undo label is
-            // long. The label and its shortcut can shorten to fit.
-            let mut undo_rect = ui.available_rect_before_wrap();
-            let gap = ui.spacing().item_spacing.x;
-            undo_rect.set_width((undo_rect.width() - gap).max(0.) * 0.5);
-            let undo = ui.scope_builder(egui::UiBuilder::new().max_rect(undo_rect), |ui| {
-                self.history_button(ui, false)
-            });
-            if undo.inner.clicked() {
-                self.run(Command::Undo);
-            }
-            if self.history_button(ui, true).clicked() {
-                self.run(Command::Redo);
-            }
-        }
-        // The scene's name and its unsaved mark are in the window title
-        // (main.rs), so the bar doesn't repeat them (Jason, 2026-11-19).
-    }
-    fn history_button(&self, ui: &mut Ui, redo: bool) -> Response {
-        let action = if redo { "Redo" } else { "Undo" };
-        let query = self.editor.history_eligibility(if redo {
-            HistoryAction::Redo
-        } else {
-            HistoryAction::Undo
-        });
-        let available = query.is_available();
-        let display = query
-            .label
-            .map(|label| format!("{action} {label}{}", self.shortcut(action)))
-            .unwrap_or_else(|| format!("{action}{}", self.shortcut(action)));
-        let disabled_reason = match &query.availability {
-            HistoryAvailability::Refused(reason) => reason.to_string(),
-            HistoryAvailability::EmptyHistory => "No history available".into(),
-            HistoryAvailability::Available => String::new(),
-        };
-        ui.gated(
-            crate::unavailable::unless(available, &disabled_reason),
-            if available {
-                Button::new(display.as_str())
-            } else {
-                Button::new(RichText::new(display.as_str()).color(theme::disabled_text()))
-                    .fill(theme::panel())
-                    .stroke(Stroke::new(0.5f32, theme::border()))
-            }
-            .truncate(),
-        )
-        .on_hover_text(display)
-    }
     pub(crate) fn sidebars(&mut self, ctx: &Context) {
         if self.layouts.mixed_dock {
+            if self.layouts.bottom_collapsed
+                && !crate::views::bottom_row_tiles(&self.views.main).is_empty()
+            {
+                self.collapsed_bottom(ctx);
+            }
             if self.layouts.left_collapsed && !self.is_floating(floating::Panel::Toolbox) {
                 self.collapsed_side(ctx, collapse_line::Bar::Left);
             }
@@ -918,6 +887,21 @@ impl Operandi {
                 }
             });
     }
+    /// The collapsed bottom panel row (#1063): the side bars' line, along
+    /// the window's bottom edge. A double-click or a drag up reopens it at
+    /// its old height.
+    fn collapsed_bottom(&mut self, ctx: &Context) {
+        TopBottomPanel::bottom("bottom-row-collapsed")
+            .resizable(false)
+            .exact_height(collapse_line::SIDE_AREA)
+            .frame(Frame::NONE.fill(theme::chrome::background()))
+            .show(ctx, |ui| {
+                let (_, reopen) = collapse_line::show(ui, collapse_line::Bar::Bottom);
+                if reopen.is_some() {
+                    self.execute("operandi.bar.collapse bar:bottom on:false");
+                }
+            });
+    }
     /// The width a drag-out asked for, clamped to the bar's range; under
     /// its minimum, the old width stays.
     fn apply_side_reopen(&mut self, ctx: &Context) {
@@ -927,6 +911,8 @@ impl Operandi {
         let window = ctx.content_rect().width();
         let (id, min, max) = match bar {
             collapse_line::Bar::Left => ("tools", layout::LEFT_MIN, layout::left_max(window)),
+            // The bottom row keeps its height in the dock tree (#1063).
+            collapse_line::Bar::Top | collapse_line::Bar::Bottom => return,
             _ => (
                 "scene",
                 layout::RIGHT_MIN,
@@ -1154,7 +1140,7 @@ mod history_widget_tests {
     fn app() -> Operandi {
         let mut a = Operandi::empty();
         a.editor.scene = serde_json::from_str(include_str!(
-            "../../../../docs/i2/expectations/graphs/G0.json"
+            "../../../../fixtures/i2/expectations/graphs/G0.json"
         ))
         .unwrap();
         a.editor.synchronize_identities().unwrap();
@@ -1187,30 +1173,6 @@ mod history_widget_tests {
             text_shapes(&shape.shape, &mut text);
         }
         text
-    }
-    fn widget(
-        a: &Operandi,
-        ctx: &Context,
-        redo: bool,
-        time: f64,
-        events: Vec<Event>,
-    ) -> (Response, Vec<(String, Pos2)>) {
-        let mut response = None;
-        let output = ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1800., 600.))),
-                focused: true,
-                time: Some(time),
-                events,
-                ..Default::default()
-            },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    response = Some(a.history_button(ui, redo));
-                });
-            },
-        );
-        (response.unwrap(), texts(&output))
     }
     fn toolbar(
         a: &mut Operandi,
@@ -1250,9 +1212,9 @@ mod history_widget_tests {
         a.editor.dispatch(Command::BeginExtrude).unwrap();
         a
     }
-    /// Jason, 2026-11-22 (UIC-11, UIC-16): on Windows and Linux the menu
-    /// bar is its own row above the tool set bar, and stays when that bar
-    /// is collapsed to its thin line.
+    /// Jason, 2026-11-22 (UIC-11): on Windows and Linux the menu bar is
+    /// its own row above the mode bar (which holds the tool sets since
+    /// 2026-12-17).
     #[test]
     fn in_window_menu_bar_has_its_own_row_above_the_tool_sets() {
         let mut a = app();
@@ -1266,33 +1228,34 @@ mod history_widget_tests {
             .expect("File menu")
             .1;
         assert!(menu.contains(file), "File sits in the menu row");
-        let logo = a.layouts.logo_rect.expect("logo shown");
         let (_, model) = a.layouts.tool_set_rects[0];
-        assert!(
-            menu.bottom() <= logo.top(),
-            "menu {menu:?} above logo {logo:?}"
-        );
         assert!(
             menu.bottom() <= model.top(),
             "menu {menu:?} above {model:?}"
         );
-        // Save/Undo/Redo stay on the tool set row.
-        let save = texts.iter().find(|(t, _)| t == "Save").expect("Save").1;
-        assert!(save.y > menu.bottom() && save.y < logo.bottom());
+        // Jason, 2026-12-15: no Save/Undo/Redo buttons on the tool set
+        // row; they are in the File and Edit menus, as on a Mac.
+        assert!(
+            !texts
+                .iter()
+                .any(|(t, _)| t == "Save" || t.starts_with("Undo") || t.starts_with("Redo")),
+            "no Save/Undo/Redo buttons on the top bar: {texts:?}"
+        );
 
-        // Collapsed by the logo (UIC-16): the menu row stays, the thin
-        // line sits under it.
-        for mode_bar_bottom in [false, true] {
-            a.layouts.top_collapsed = true;
-            a.layouts.mode_bar_bottom = mode_bar_bottom;
-            a.layouts.menu_bar_rect = None;
-            let texts = toolbar(&mut a, &ctx, 1., vec![]);
-            let menu = a.layouts.menu_bar_rect.expect("menu row while collapsed");
-            assert!(texts.iter().any(|(t, _)| t == "File"));
-            assert!(a.layouts.logo_rect.is_none());
-            let line = a.layouts.strip_rect.expect("collapsed line");
-            assert!(menu.bottom() <= line.top(), "menu {menu:?} above {line:?}");
-        }
+        // Jason, 2026-12-17: with the mode bar at the bottom no row is
+        // left under the menus; the tool sets go with the bar.
+        a.layouts.mode_bar_bottom = true;
+        a.layouts.menu_bar_rect = None;
+        let texts = toolbar(&mut a, &ctx, 1., vec![]);
+        assert!(a.layouts.menu_bar_rect.is_some());
+        assert!(texts.iter().any(|(t, _)| t == "File"));
+        let menu = a.layouts.menu_bar_rect.unwrap();
+        // The set buttons show pictures, not names (Jason, 2026-12-18).
+        let (_, model) = a.layouts.tool_set_rects[0];
+        assert!(
+            model.top() > menu.bottom() + 100.,
+            "the tool sets went down with the mode bar: {texts:?}"
+        );
 
         // macOS: the menus are in the system bar, so no in-window row.
         let mut mac = app();
@@ -1640,49 +1603,11 @@ mod history_widget_tests {
         assert!(menu_title_rects(&closed, bar).is_empty());
     }
 
+    /// The Windows/Linux Edit menu titles Undo with the step it takes and
+    /// the remapped key (HW-C03; the top-bar button it was once checked
+    /// against is gone, Jason 2026-12-15).
     #[test]
-    fn hw_c01_armed_surface_widget_agrees_with_authoritative_undo() {
-        let mut a = app();
-        a.editor.dispatch(Command::Activate(Tool::Bevel)).unwrap();
-        assert!(
-            a.editor
-                .history_eligibility(HistoryAction::Undo)
-                .is_available()
-        );
-        let (response, _) = widget(&a, &context(), false, 0., vec![]);
-        println!(
-            "HW-C01 fixed: widget={}, core=Available",
-            response.enabled()
-        );
-        assert!(response.enabled());
-    }
-    #[test]
-    fn hw_c02_numeric_widget_agrees_with_authoritative_history() {
-        for cone in [false, true] {
-            let mut a = app();
-            a.editor
-                .dispatch(if cone {
-                    Command::ArmCone
-                } else {
-                    Command::ArmEllipsoid
-                })
-                .unwrap();
-            // Undo now runs mid-tool for the primitives (MTU-Q4).
-            assert!(
-                a.editor
-                    .history_eligibility(HistoryAction::Undo)
-                    .is_available()
-            );
-            let (response, _) = widget(&a, &context(), false, 0., vec![]);
-            println!(
-                "HW-C02 fixed: Cone={cone}, widget={}, core=Available",
-                response.enabled()
-            );
-            assert!(response.enabled());
-        }
-    }
-    #[test]
-    fn hw_c03_toolbar_and_fallback_edit_use_local_labels_and_remapping() {
+    fn hw_c03_fallback_edit_uses_local_labels_and_remapping() {
         let mut a = local();
         a.bindings.insert("Undo".into(), "Ctrl+U".into());
         assert_eq!(
@@ -1691,15 +1616,6 @@ mod history_widget_tests {
         );
         let ctx = context();
         let first = toolbar(&mut a, &ctx, 0., vec![]);
-        let expected = "Undo Begin Extrude  [Ctrl+U] ";
-        println!(
-            "HW-C03 toolbar labels: {:?}",
-            first
-                .iter()
-                .filter(|(t, _)| t.starts_with("Undo"))
-                .collect::<Vec<_>>()
-        );
-        assert!(first.iter().any(|(text, _)| text == expected));
         // Headless test process never installs AppKit. Exercise the actual
         // fallback Edit caller by opening its egui menu, without OS changes.
         assert!(!native_menu::installed());
@@ -1724,108 +1640,15 @@ mod history_widget_tests {
             "actual Edit popup must open"
         );
         let menu = toolbar(&mut a, &ctx, 0.4, vec![]);
-        println!(
-            "HW-C03 fallback labels: {:?}",
-            menu.iter()
-                .filter(|(t, _)| t.starts_with("Undo"))
-                .collect::<Vec<_>>()
-        );
-        // The toolbar button keeps its bracketed key; the menu entry paints
-        // its shortcut on its own at the right end (#88, UIC-315).
+        // The menu entry paints its shortcut on its own at the right end
+        // (#88, UIC-315).
         assert!(
-            menu.iter().any(|(text, _)| text == expected)
-                && menu.iter().any(|(text, _)| text == "Undo Begin Extrude")
+            menu.iter().any(|(text, _)| text == "Undo Begin Extrude")
                 && menu
                     .iter()
                     .any(|(text, _)| *text == crate::menu_chord_text::chord_text("Ctrl+U")),
-            "toolbar and fallback popup must each paint the label: {menu:?}"
+            "fallback popup must paint the label: {menu:?}"
         );
-    }
-    fn hovered_text(a: &Operandi) -> Vec<(String, Pos2)> {
-        let ctx = context();
-        let (response, _) = widget(a, &ctx, false, 0., vec![]);
-        assert!(!response.enabled());
-        widget(
-            a,
-            &ctx,
-            false,
-            0.1,
-            vec![Event::PointerMoved(response.rect.center())],
-        );
-        widget(a, &ctx, false, 2., vec![]);
-        widget(a, &ctx, false, 2.2, vec![]).1
-    }
-    #[test]
-    fn hw_c04_empty_and_refused_widgets_show_distinct_real_tooltips() {
-        let mut a = app();
-        let (_, ordinary) = widget(&a, &context(), false, 0., vec![]);
-        // The label carries the input-map chord (Cmd+Z by default).
-        let label = format!("Undo Rename Mesh{}", a.shortcut("Undo"));
-        assert!(ordinary.iter().any(|(t, _)| t == &label));
-        a.editor.history.undo.clear();
-        assert!(
-            hovered_text(&a)
-                .iter()
-                .any(|(t, _)| t == "No history available")
-        );
-        // A tool that still refuses Undo while active.
-        a.editor.dispatch(Command::ArmReduction).unwrap();
-        let expected = match a
-            .editor
-            .history_eligibility(HistoryAction::Undo)
-            .availability
-        {
-            HistoryAvailability::Refused(reason) => reason.to_string(),
-            other => panic!("expected numeric refusal: {other:?}"),
-        };
-        let text = hovered_text(&a);
-        assert!(
-            text.iter().any(|(t, _)| t == &expected),
-            "actual tooltip text: {text:?}"
-        );
-    }
-    #[test]
-    fn hw_c05_widget_queries_are_pure_and_stale_enabled_state_is_not_a_permit() {
-        let mut a = app();
-        let before = a.editor.clone();
-        let marks = (
-            a.editor.identities.next_id().unwrap(),
-            a.editor.i2.serial.next().unwrap(),
-        );
-        let ctx = context();
-        for time in [0., 0.1, 0.2] {
-            assert!(widget(&a, &ctx, false, time, vec![]).0.enabled());
-        }
-        assert!(a.editor == before);
-        assert_eq!(
-            marks,
-            (
-                a.editor.identities.next_id().unwrap(),
-                a.editor.i2.serial.next().unwrap()
-            )
-        );
-        // State changed after the visible Available widget. run still routes to
-        // the same execution guard and cannot consume the old availability.
-        // (Move now keeps running through Undo, so Polygon Reduction is
-        // the refusing owner here.)
-        a.editor.dispatch(Command::ArmReduction).unwrap();
-        let protected = a.editor.clone();
-        a.run(Command::Undo);
-        assert_eq!(a.status, "Drop or Cancel Polygon Reduction before Undo");
-        assert!(a.editor == protected);
-        assert!(!widget(&a, &ctx, false, 0.3, vec![]).0.enabled());
-
-        let mut a = local();
-        let mut p = a.editor.session.live.as_ref().unwrap().params.clone();
-        p.extent = DVec3::Z * 0.5;
-        a.editor.dispatch(Command::Preview(p)).unwrap();
-        let (_, text) = widget(&a, &context(), false, 0., vec![]);
-        let label = format!("Undo Move Extrude{}", a.shortcut("Undo"));
-        assert!(text.iter().any(|(t, _)| t == &label));
-        a.run(Command::Undo);
-        let (_, text) = widget(&a, &context(), true, 0., vec![]);
-        let label = format!("Redo Move Extrude{}", a.shortcut("Redo"));
-        assert!(text.iter().any(|(t, _)| t == &label));
     }
 }
 
@@ -1872,7 +1695,7 @@ mod mode_availability_tests {
         for tool in ["cone", "ellipsoid", "spike", "smooth shift", "thicken"] {
             let mut a = Operandi::empty();
             a.editor.scene = serde_json::from_str(include_str!(
-                "../../../../docs/i2/expectations/graphs/G0.json"
+                "../../../../fixtures/i2/expectations/graphs/G0.json"
             ))
             .unwrap();
             a.execute(tool);

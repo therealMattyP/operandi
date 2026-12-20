@@ -12,6 +12,7 @@ pub(crate) mod cycles_view_settings;
 pub(crate) mod environment_preset_ui;
 pub(crate) mod environment_ui;
 pub(crate) mod exr_multilayer;
+pub(crate) mod item_icons;
 pub(crate) mod light_tier2_ui;
 pub(crate) mod light_tier3_ui;
 pub(crate) mod locator_shape_ui;
@@ -20,6 +21,8 @@ pub(crate) mod pass_group_tree_ui;
 #[cfg(test)]
 pub(crate) mod pass_group_tree_ui_tests;
 pub(crate) mod post_effects_ui;
+pub(crate) mod render_item_cycles_ui;
+pub(crate) mod render_item_gi_ui;
 pub(crate) mod render_item_ui;
 #[cfg(all(test, feature = "cycles", feature = "usd"))]
 pub(crate) mod usd_render_tests;
@@ -62,6 +65,7 @@ pub(crate) mod render_passes_ui;
 #[cfg(test)]
 pub(crate) mod render_passes_ui_tests;
 pub(crate) mod render_ui;
+pub(crate) mod storm_pose;
 pub(crate) mod storm_view;
 #[cfg(test)]
 pub(crate) mod storm_view_tests;

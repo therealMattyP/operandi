@@ -11,8 +11,8 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Solid Sketch** · `Solid Sketch`
   - **Topology Pen** · `Topology Pen`
 - **Subdivision ▸**
-  - **Toggle Subdivision** (**Tab**) · `Toggle Subdivision`
-  - **Toggle Catmull-Clark** (**Shift+Tab**) · `Toggle Catmull-Clark`
+  - **Toggle Subdivision** (**Shift+Tab**) · `Toggle Subdivision`
+  - **Toggle Catmull-Clark** (**Tab**) · `Toggle Catmull-Clark`
   - **Freeze** · `Freeze`
 - **Polygon ▸**
   - **Smooth Shift** · `Smooth Shift`
@@ -20,7 +20,7 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Shift** · `Shift`
   - **Inset** · `Inset`
   - **Smart Inset** · `Smart Inset`
-  - **Bridge** · `Bridge`
+  - **Bridge** (**Ctrl+Shift+B**) · `Bridge`
   - **Set Part...** · `Set Part`
   - **Auto Part by Distance...** · `Auto Part by Distance...`
   - **Straight Skeleton...** · `Straight Skeleton...`
@@ -35,7 +35,7 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Pack UVs...** · `Pack UVs`
 - **Duplicate ▸**
   - **Radial Sweep** (**Shift+L**) · `Radial Sweep`
-  - **Bridge** · `Bridge`
+  - **Bridge** (**Ctrl+Shift+B**) · `Bridge`
   - **Curve Extrude** · `Curve Extrude`
   - **Bezier Extrude** · `Bezier Extrude`
   - **B-Spline Extrude** · `B-Spline Extrude`

@@ -76,7 +76,7 @@
       "command": "Freeze",
       "label": "Freeze...",
       "look": "flat",
-      "icon": "curve-freeze"
+      "icon": "freeze"
     },
     {
       "command": "curve.winding",

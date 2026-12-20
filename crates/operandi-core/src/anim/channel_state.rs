@@ -81,6 +81,15 @@ pub fn run(_e: &mut Editor, _name: &str, _a: &Args) -> Result<Option<Command>> {
     Ok(None)
 }
 
+/// A channel's value now: a String user channel's text, else its number
+/// (null when it has none).
+fn value_now(s: &Scene, k: &ChannelKey) -> Value {
+    match s.animation.rig.user_channel(k.item, &k.channel) {
+        Some(u) if u.ty == crate::rig::UserType::String => Value::String(u.text.clone()),
+        _ => json!(animation::read(s, k)),
+    }
+}
+
 /// `operandi.channel.state`'s JSON: each channel with its value now,
 /// whether it can hold keys, and its state.
 pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
@@ -128,6 +137,16 @@ fn query(e: &Editor, a: &Args) -> Result<String> {
         animation::keyable_channels(s, owner)
             .iter()
             .map(|n| ChannelKey::new(owner, n))
+            // String user channels hold text and no keys, but scripts
+            // read them here too (MCP report, 2026-12-13).
+            .chain(
+                s.animation
+                    .rig
+                    .user
+                    .iter()
+                    .filter(|u| u.item == owner && u.ty == crate::rig::UserType::String)
+                    .map(|u| ChannelKey::new(owner, &u.name)),
+            )
             .collect()
     };
     let at = e.key_time();
@@ -136,7 +155,7 @@ fn query(e: &Editor, a: &Args) -> Result<String> {
         .map(|k| {
             json!({
                 "channel": k.text(),
-                "value": animation::read(s, k),
+                "value": value_now(s, k),
                 "keyable": animation::keyable(s, k.item, &k.channel),
                 "state": state(s, k, at).name(),
             })

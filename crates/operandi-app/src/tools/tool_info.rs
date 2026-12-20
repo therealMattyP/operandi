@@ -80,10 +80,9 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
         command_id: "poly.shift",
         names: &["shift"],
     },
-    // Taz' Smart Inset kit. Placeholder icon: ScaleOffset (no studio icon yet).
     ToolInfo {
         tool: Tool::SmartInset,
-        icon: icons::Icon::ScaleOffset,
+        icon: icons::Icon::SmartInset,
         tooltip: "Inset that never crosses itself (Safe) or splits concave polygons into islands (Padding); from Taz' Smart Inset kit",
         command_id: "poly.smartInset",
         names: &["smart inset"],
@@ -218,17 +217,13 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
         command_id: "vert.extrude",
         names: &["vertex extrude"],
     },
-    // Placeholders: Merge Tool, Tear and Slide have no admitted
-    // artwork yet (artwork gaps logged in the M3 acceptance packet).
     ToolInfo {
         tool: Tool::VertexMerge,
-        icon: icons::Icon::VertexMerge,
+        icon: icons::Icon::VertexMergeTool,
         tooltip: "Drag Distance: selected points within it merge · tool.set vert.merge on",
         command_id: "vert.merge",
         names: &["merge tool"],
     },
-    // Placeholders: Merge Tool, Tear and Slide have no admitted
-    // artwork yet (artwork gaps logged in the M3 acceptance packet).
     ToolInfo {
         tool: Tool::VertexTear,
         icon: icons::Icon::VertexTear,
@@ -236,8 +231,6 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
         command_id: "vert.tear",
         names: &["tear"],
     },
-    // Placeholders: Merge Tool, Tear and Slide have no admitted
-    // artwork yet (artwork gaps logged in the M3 acceptance packet).
     ToolInfo {
         tool: Tool::VertexSlide,
         icon: icons::Icon::VertexSlide,

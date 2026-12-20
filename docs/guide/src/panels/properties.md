@@ -19,7 +19,7 @@ mesh's own tabs, click the mesh in **Items** again.
 | **Surface** | Smoothing and other surface settings. |
 | **Display** | How the item draws in the 3D view. |
 | **Assembly** | Settings for the item's place in an assembly. |
-| **User Channels** | Channels you add yourself. |
+| **User Channels** | Channels you add yourself (**Add User Channel...**). They are the same channels the **Channels** panel lists, so you can key and link them; **✕** deletes one. |
 | **Tags** | Tags on the item. |
 
 An item imported from a USD file shows where it came from as a grey line
@@ -33,6 +33,19 @@ because it is a new item.
 Other kinds of item (cameras, lights, the render item) show their own
 pages. A shader tree layer's settings show here when you click it in the
 [Shader Tree](shader-tree.md).
+
+When **Shader Tree** is the front tab in its group, **Properties** shows
+its selection even if **Mesh Stack** is open in a separate panel. If
+you haven't selected a layer or tree item, **Properties** prompts you
+to select a layer and leaves the side strip empty.
+
+Every Shader Tree layer (materials, shaders, groups, textures, render
+outputs) and the **Environment** also end with **User Channels** and
+**Tags** tabs.
+**User Channels** works like a mesh item's: **Add User Channel...** makes a channel of
+your own on that layer, which you can key and link like any other.
+**Tags** holds notes and tags of your own (**Add Tags**, **Remove Tags**),
+like an item's.
 
 In a narrow panel, a label too long to fit beside its field sits on its
 own line above it, and the field takes the whole width underneath. A
@@ -53,6 +66,16 @@ You can use either effect on its own or both together. Press **F9** to render.
 
 ## Common tasks
 
+- **Load a Backdrop image**. Select the **Backdrop** in **Items**, or press
+  **5** and click an exposed part of the backdrop in the 3D view. Click its
+  **Image** field, open **Add Clip** and choose **(load image)…**.
+  The picker accepts PNG, JPEG, TIFF, OpenEXR, HDR, TGA and BMP.
+- **Trace a Backdrop in front of the model**. Press **O** over a 3D view
+  to open its **Viewport Properties**, and on the **Visibility** tab turn
+  on **Backdrop Overlay** (under **Show Backdrop**). In that view the
+  picture now draws on top of the meshes and grid. Raise the Backdrop's
+  own **Transparency** to see the model through it, for example 50 %.
+  Other views keep the picture behind the meshes.
 - **Type an exact value**: click a field, type, and press **Return**.
   Fields take expressions, such as `250 mm` or `1 m/4`. A number typed
   after the shown value replaces it: `0 m` with `1` typed after it
@@ -60,7 +83,8 @@ You can use either effect on its own or both together. Press **F9** to render.
   until you press **Return** or **Tab**, or click somewhere else; **Esc**
   puts the old value back.
 - **Nudge a value**: drag the small arrows at a field's right end to
-  change it as you drag (**Shift** coarser, **Option** finer), or click
+  change it as you drag (**Shift** coarser, **Option** finer; a percentage
+  snaps to whole percents with **Control** and to tens with **Shift**), or click
   them to step it once: the right arrow up, the left arrow down. A click
   steps a distance by 10 cm, an angle by 5°, a percentage by 5% and a
   plain number by 0.1; whole numbers step by one. Hold **Shift** to step
@@ -72,7 +96,13 @@ You can use either effect on its own or both together. Press **F9** to render.
 - **Animate a value**: click the dot before a field to set a key on it.
   Right-click a row for Add Key, Remove Key, Remove Animation, Reset and
   Bake; on a selected row they act on every selected channel.
-- **Select channels**: click a row's label to select that value; its
+- **Haul a channel**: drag on the small mouse at a number row's left
+  edge with a mouse button, sideways or up and down. That button and
+  direction then change the channel when you drag in a 3D view, and
+  [Channel Haul](../animation/channel-haul.md) turns on. Click the mouse
+  to clear it.
+- **Select channels**: click anywhere in a row's label area (not just on
+  the letters, so a short "Y" or "Z" row is easy to hit) to select that value; its
   status light gets an orange bar. **Shift**-click another label to
   select every row in between, **Cmd**-click (**Ctrl** on Windows and
   Linux) to add or remove one row, or press a label and drag up or down

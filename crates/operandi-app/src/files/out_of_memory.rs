@@ -140,8 +140,9 @@ pub(crate) fn disarm() {
     }
 }
 
-/// Last run's note as a crash file, timed by when the note was written.
-fn report_last_run(pending: &Path, crash_dir: &Path) -> Option<PathBuf> {
+/// Last run's note as a crash file, timed by when the note was written
+/// (also used for native_crash.rs's note).
+pub(crate) fn report_last_run(pending: &Path, crash_dir: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(pending).ok()?;
     let mut record = bug_report::parse_crash_file(&text)?;
     let secs = std::fs::metadata(pending)

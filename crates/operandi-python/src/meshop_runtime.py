@@ -115,13 +115,16 @@ class Mesh(object):
     morphs: {map: {point: (dx, dy, dz)}}: vertex maps, sparse.
     uvs: {map: [per polygon: [(u, v) per corner] or None]}.
     creases: {(a, b): weight}: edge weights (subdivision creases), a < b.
+    rotations: {point: (x, y, z)}: per-point rotation (XYZ angles in
+        radians) a Replicator gives the copy on that point.
+    scales: {point: (x, y, z)}: per-point scale for the Replicator.
     selected: the polygons the op's Selection picked, or None (all).
     falloff: the op's falloff weight per point, or None (no falloff).
     """
 
     __slots__ = ("points", "polygons", "materials", "parts", "kinds", "weights",
-                 "colors", "morphs", "uvs", "creases", "selected", "falloff",
-                 "name", "item")
+                 "colors", "morphs", "uvs", "creases", "rotations", "scales",
+                 "selected", "falloff", "name", "item")
 
     def __init__(self, points=None, polygons=None, materials=None):
         self.points = list(points) if points is not None else []
@@ -135,6 +138,8 @@ class Mesh(object):
         self.morphs = {}
         self.uvs = {}
         self.creases = {}
+        self.rotations = {}
+        self.scales = {}
         self.selected = None
         self.falloff = None
         self.name = ""
@@ -166,6 +171,8 @@ class Mesh(object):
         m.morphs = {k: dict(v) for k, v in self.morphs.items()}
         m.uvs = {k: [None if c is None else list(c) for c in v] for k, v in self.uvs.items()}
         m.creases = dict(self.creases)
+        m.rotations = dict(self.rotations)
+        m.scales = dict(self.scales)
         m.name = self.name
         m.item = self.item
         return m
@@ -248,6 +255,8 @@ def _mesh_from(points, polygons, materials, extra):
     m.uvs = {k: [None if c is None else [None if uv is None else tuple(uv) for uv in c] for c in v]
              for k, v in (extra.get("uvs") or {}).items()}
     m.creases = {(int(a), int(b)): w for a, b, w in (extra.get("creases") or [])}
+    m.rotations = {int(p): tuple(r) for p, r in (extra.get("rotations") or {}).items()}
+    m.scales = {int(p): tuple(r) for p, r in (extra.get("scales") or {}).items()}
     m.selected = extra.get("selected")
     m.falloff = extra.get("falloff")
     return m
@@ -274,6 +283,8 @@ def _extra_of(m, n):
                          for c in pad(v, None)]
                 for k, v in m.uvs.items()},
         "creases": [[min(int(a), int(b)), max(int(a), int(b)), num(w)] for (a, b), w in m.creases.items()],
+        "rotations": {str(int(p)): [num(c) for c in r] for p, r in m.rotations.items()},
+        "scales": {str(int(p)): [num(c) for c in r] for p, r in m.scales.items()},
     }
     return _json.dumps(out)
 
@@ -450,7 +461,8 @@ def run(code, points, polygons, materials, channels_json, scene_time, extra_json
         extra = _json.loads(extra_json) or {}
         inputs = []
         for i in extra.get("inputs") or []:
-            m = _mesh_from(i["points"], i["polygons"], i["materials"], {"kinds": i.get("kinds")})
+            # Parts, kinds, UVs and maps come too (selected / falloff don't).
+            m = _mesh_from(i["points"], i["polygons"], i["materials"], i)
             m.name = i.get("name", "")
             m.item = i.get("item", 0)
             inputs.append(m)

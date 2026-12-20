@@ -89,7 +89,7 @@ fn storm_is_left_out_without_the_hydra_kit() {
     let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
     kit_render::set_kit_renderers(Vec::new());
     let (mut a, _) = app();
-    assert!(crate::storm_view::available().is_none());
+    assert!(crate::storm_view::live_renderer(crate::storm_view::RENDERER).is_none());
     a.execute("operandi.view.hydra on:true");
     assert!(!a.storm_on(a.active_view));
     assert!(a.status.contains("Hydra kit"), "{}", a.status);
@@ -98,7 +98,7 @@ fn storm_is_left_out_without_the_hydra_kit() {
     let mut r = storm(&dir, QUIET);
     r.helper = None;
     kit_render::set_kit_renderers(vec![r]);
-    assert!(crate::storm_view::available().is_none());
+    assert!(crate::storm_view::live_renderer(crate::storm_view::RENDERER).is_none());
     kit_render::set_kit_renderers(Vec::new());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -300,6 +300,114 @@ fn storm_draws_the_view_and_operandi_draws_the_selection_over_it() {
     kit_render::set_kit_renderers(Vec::new());
 }
 
+/// #1229: in Polygon mode the selected polygons show over Storm's picture
+/// as a see-through fill (gpu/storm_marks.rs), not only as their wire.
+/// With `OPERANDI_STORM_DIR=<folder>` the views are saved as PNGs.
+#[test]
+fn storm_tints_the_selected_polygons() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(table) = hydra_kit() else { return };
+    let Some(state) = crate::performance_tests::headless_gpu() else {
+        eprintln!("skipped: no graphics device");
+        return;
+    };
+    let (mut a, ctx) = app();
+    a.viewport_gpu = Some(crate::gpu::ViewportGpu::new(state));
+    a.camera.yaw += 0.5;
+    a.camera.pitch -= 0.35;
+    a.run(operandi_core::Command::Mode(operandi_core::Mode::Polygon));
+    let id = a.editor.scene.items[0].id;
+    a.editor.scene.select_item(Some(id));
+    a.frame(false);
+    kit_render::set_kit_renderers(table.clone());
+    let view = a.active_view;
+    a.execute("operandi.view.hydra on:true");
+    assert!(a.storm_on(view), "{}", a.status);
+    frames_until(&mut a, &ctx, &table, "Storm's first picture", |a| {
+        a.storm_views.picture_key(view).is_some()
+    });
+    let frame = |a: &mut Operandi, name: &str| {
+        kit_render::set_kit_renderers(table.clone());
+        draw(a, &ctx, Vec2::new(800., 600.), vec![]);
+        let (_, size, rgba) = a.viewport_gpu.as_ref().unwrap().read_views().remove(0);
+        if let Some(dir) = std::env::var_os("OPERANDI_STORM_DIR").map(PathBuf::from) {
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(format!("{name}.png"));
+            image::RgbaImage::from_raw(size[0], size[1], rgba.clone())
+                .unwrap()
+                .save(&file)
+                .unwrap();
+            eprintln!("saved {}", file.display());
+        }
+        rgba
+    };
+    let plain = frame(&mut a, "storm-nothing-selected");
+    // Five of the box's six polygons: some face the eye. (All six would
+    // draw as a whole selected item, which goes the same way.)
+    a.editor.scene.selection.faces = vec![0u32, 1, 2, 3, 4].into();
+    a.frame(false);
+    let selected = frame(&mut a, "storm-polygons-selected");
+    let fill = crate::theme::viewport::selection_fill();
+    let toward_fill = |before: &[u8], after: &[u8]| {
+        let d = |p: &[u8]| {
+            (0..3)
+                .map(|c| (i32::from(p[c]) - i32::from(fill.to_array()[c])).abs())
+                .sum::<i32>()
+        };
+        d(after) + 20 < d(before)
+    };
+    let tinted = plain
+        .chunks(4)
+        .zip(selected.chunks(4))
+        .filter(|(before, after)| toward_fill(before, after))
+        .count();
+    // The wire alone changes a few thousand pixels at most; the fill
+    // covers the faces.
+    assert!(
+        tinted > 20_000,
+        "the selected polygons are tinted over Storm ({tinted} pixels)"
+    );
+    kit_render::set_kit_renderers(Vec::new());
+}
+
+/// #1229: while Storm's picture is behind a moved item, the view draws
+/// Operandi's layers from the picture's scene (with the live selection),
+/// and from the live scene again once the picture catches up.
+#[test]
+fn storm_keeps_the_wire_on_its_picture_while_it_catches_up() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(table) = hydra_kit() else { return };
+    let (mut a, ctx) = app();
+    a.run(operandi_core::Command::Mode(operandi_core::Mode::Polygon));
+    let id = a.editor.scene.items[0].id;
+    a.editor.scene.select_item(Some(id));
+    a.editor.scene.selection.faces = vec![0u32].into();
+    kit_render::set_kit_renderers(table.clone());
+    let view = a.active_view;
+    a.execute("operandi.view.hydra on:true");
+    assert!(a.storm_on(view), "{}", a.status);
+    frames_until(&mut a, &ctx, &table, "Storm's first picture", |a| {
+        a.storm_views.picture_key(view).is_some() && a.storm_pose(view).is_none()
+    });
+    let x = |scene: &operandi_core::Scene| scene.items[0].transform.translation.x;
+    let before = x(&a.editor.scene);
+    a.editor.scene.item_mut(id).unwrap().transform.translation.x += 0.5;
+    // Past the view's next look for changes (`SCENE_CHECK`): this frame
+    // queues the moved scene, whose picture can't be back yet.
+    std::thread::sleep(Duration::from_millis(40));
+    kit_render::set_kit_renderers(table.clone());
+    draw(&mut a, &ctx, Vec2::new(800., 600.), vec![]);
+    let pose = a
+        .storm_pose(view)
+        .expect("the picture is behind the moved box");
+    assert_eq!(x(&pose), before, "drawn where Storm's picture shows it");
+    assert_eq!(pose.selection, a.editor.scene.selection);
+    frames_until(&mut a, &ctx, &table, "Storm's picture of the move", |a| {
+        a.storm_pose(view).is_none()
+    });
+    kit_render::set_kit_renderers(Vec::new());
+}
+
 /// Orbit frame time in the Storm mode on an imported USD scene, for the
 /// H4 report (opt-in; needs the USD and Cycles libraries and the built
 /// helper):
@@ -423,6 +531,8 @@ fn render_exports_include_automatic_and_manual_card_memory_unloads() {
             .into_owned(),
         view: operandi_cycles::View::perspective(eye, right, up, forward, 0.5),
         size: [64, 64],
+        number: 1,
+        display: std::sync::Arc::new(app.editor.scene.clone()),
     }
     .snapshot()
     .unwrap();
@@ -449,4 +559,103 @@ fn render_exports_include_automatic_and_manual_card_memory_unloads() {
             "Hydra snapshot is missing renderable geometry for item {id}"
         );
     }
+}
+
+/// Another kit's live renderer, as a kit like "Silica" would declare it
+/// (`live = true` in its kit.toml), its helper `script`.
+fn other_live(dir: &Path, script: &str) -> KitRenderer {
+    KitRenderer {
+        id: "silica.silica".into(),
+        name: "silica".into(),
+        kit_id: "silica".into(),
+        kit_name: "Silica".into(),
+        label: "Silica".into(),
+        ..storm(dir, script)
+    }
+}
+
+#[test]
+fn the_display_menu_lists_every_live_kit_renderer_storm_first() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("list");
+    let storm_r = storm(&dir, QUIET);
+    let silica = other_live(&dir, QUIET);
+    // A kit renderer without live sessions is F9 only.
+    let still = KitRenderer {
+        id: "still.still".into(),
+        kit_id: "still".into(),
+        label: "Still".into(),
+        live: false,
+        ..storm(&dir, QUIET)
+    };
+    // One with no helper for this computer is left out (UIC-117).
+    let elsewhere = KitRenderer {
+        id: "elsewhere.r".into(),
+        kit_id: "elsewhere".into(),
+        label: "Aardvark".into(),
+        helper: None,
+        ..storm(&dir, QUIET)
+    };
+    // The Hydra kit lists Arnold once the Arnold kit is installed.
+    let arnold = KitRenderer {
+        id: "hydra.arnold".into(),
+        name: "arnold".into(),
+        label: "Arnold (Hydra)".into(),
+        ..storm(&dir, QUIET)
+    };
+    kit_render::set_kit_renderers(vec![silica.clone(), still, elsewhere, arnold, storm_r]);
+    let ids: Vec<String> = crate::storm_view::live_renderers()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(ids, ["hydra.storm", "hydra.arnold", "silica.silica"]);
+    // Without the Hydra kit, the other kit's renderer still shows.
+    kit_render::set_kit_renderers(vec![silica]);
+    let ids: Vec<String> = crate::storm_view::live_renderers()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(ids, ["silica.silica"]);
+    kit_render::set_kit_renderers(Vec::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn another_live_kit_renderer_draws_the_view_in_place_of_storm() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("other");
+    let table = vec![storm(&dir, QUIET), other_live(&dir, QUIET)];
+    let (mut a, ctx) = app();
+    kit_render::set_kit_renderers(table.clone());
+    let view = a.active_view;
+    a.execute("operandi.view.hydra on:true renderer:silica.silica");
+    assert_eq!(a.live_renderer_of(view), Some("silica.silica"));
+    assert_eq!(a.status, "Shading style: Silica");
+    frames_until(&mut a, &ctx, &table, "Silica's helper", |a| {
+        a.storm_views.running(view)
+    });
+    // Picking Storm swaps the view's renderer; one session per view.
+    a.execute("operandi.view.hydra on:true");
+    assert_eq!(a.live_renderer_of(view), Some("hydra.storm"));
+    assert_eq!(a.storm_views.len(), 1);
+    // A bare line with a renderer toggles that renderer.
+    a.execute("operandi.view.hydra renderer:silica.silica");
+    assert_eq!(a.live_renderer_of(view), Some("silica.silica"));
+    a.execute("operandi.view.hydra renderer:silica.silica");
+    assert!(!a.storm_on(view));
+    // A renderer that isn't here says so and leaves the view alone.
+    a.execute("operandi.view.hydra on:true renderer:nowhere.r");
+    assert!(!a.storm_on(view));
+    assert!(a.status.contains("can't draw a view here"), "{}", a.status);
+    // Its kit turned off ends the mode, while Storm's kit stays on.
+    a.execute("operandi.view.hydra on:true renderer:silica.silica");
+    frames_until(&mut a, &ctx, &table, "Silica's helper", |a| {
+        a.storm_views.running(view)
+    });
+    kit_render::set_kit_renderers(vec![storm(&dir, QUIET)]);
+    draw(&mut a, &ctx, Vec2::new(800., 600.), vec![]);
+    assert!(!a.storm_on(view), "the kit turned off ends the mode");
+    kit_render::set_kit_renderers(Vec::new());
+    let _ = std::fs::remove_dir_all(&dir);
 }

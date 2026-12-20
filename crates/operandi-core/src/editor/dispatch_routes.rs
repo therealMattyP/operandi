@@ -17,6 +17,9 @@ impl Editor {
         if let Command::ResetTransform { items, part } = cmd {
             return self.reset_transform(items, part).map(|()| None);
         }
+        if let Command::TransformStackEdit { item, edit } = cmd {
+            return self.edit_transform_stack(item, edit).map(|()| None);
+        }
         if let Command::MatchWorkplane(edit) = cmd {
             return self.match_workplane(edit).map(|()| None);
         }
@@ -110,7 +113,6 @@ impl Editor {
         if let Command::ShaderTree(edit) = &cmd {
             return self.edit_shader_tree(edit.clone()).map(|()| None);
         }
-        #[cfg(feature = "painting")]
         if let Command::Paint(edit) = &cmd {
             return self.edit_paint(edit.clone()).map(|()| None);
         }

@@ -1,5 +1,5 @@
 //! The Surface / Curve Generator tab in Properties (generator.rs, RP-Q3):
-//! Source, Spacing, Seed (surfaces only) and Align. Each change is one undo step
+//! Source, Spacing, Seed (surfaces only), Align and Max Points (#1168). Each change is one undo step
 //! (`Command::SetGenerator`); a field drag ends as one step too.
 //! Rows use the option-row layout of the other item tabs (UIC-87, UIC-100).
 use crate::unavailable::Gate;
@@ -16,6 +16,7 @@ impl Operandi {
         let curve = kind == generator::GeneratorKind::Curve;
         let scene = &self.editor.scene;
         let count = generator::generated_count(scene, item.id);
+        let wanted = generator::uncapped_count(scene, item.id);
         // Source: any real mesh, "(none)" (id 0) first.
         let meshes: Vec<(u64, String)> = std::iter::once((0, "(none)".to_string()))
             .chain(
@@ -89,13 +90,8 @@ impl Operandi {
                         "Each point's Y axis follows its polygon's normal"
                     },
                 );
-                crate::form::rows::note(
-                    ui,
-                    &format!(
-                        "{} points.",
-                        operandi_core::polygon_subdivide::group_thousands(count)
-                    ),
-                );
+                max_points_row(ui, &mut next.max_points);
+                crate::form::rows::note(ui, &count_note(count, wanted));
                 if users.is_empty() {
                     ui.weak("Pick this generator as an Instancer's Point Source to place copies.");
                 } else {
@@ -125,5 +121,40 @@ impl Operandi {
             self.execute_instancer_settings("operandi.generator.set", item.id, &next);
             self.editor.history.undo_fold = previous;
         }
+    }
+}
+
+/// Max Points (#1168): a safety limit so a small Spacing can't make
+/// millions of copies. 0 turns it off. Option-row layout as the rows
+/// above (UIC-87, UIC-100).
+fn max_points_row(ui: &mut Ui, max_points: &mut u64) {
+    ui.horizontal(|ui| {
+        crate::option_row::label(ui, "Max Points");
+        crate::option_row::fill(ui, |ui| {
+            ui.add(
+                crate::numeric_tab::DragValue::new(max_points)
+                    .range(0..=operandi_core::replicator::MAX_COPIES as u64)
+                    .speed(10.),
+            )
+            .on_hover_text(
+                "The most points this generator makes; past it the points spread \
+                 wider to stay under it. 0 means no limit",
+            );
+        });
+    });
+}
+
+/// "1,000 points." or, when Max Points holds them back,
+/// "1,000 points (Max Points; Spacing alone makes 52,000)."
+fn count_note(count: u64, wanted: u64) -> String {
+    let group = operandi_core::polygon_subdivide::group_thousands;
+    if wanted > count {
+        format!(
+            "{} points (Max Points; Spacing alone makes {}).",
+            group(count),
+            group(wanted)
+        )
+    } else {
+        format!("{} points.", group(count))
     }
 }

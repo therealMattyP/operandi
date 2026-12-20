@@ -462,11 +462,19 @@ pub(super) const COMMANDS: &[Entry] = &[
         ).undo(),
     script("operandi.mesh.setData", Modeling, "Set Mesh Data: replaces a mesh item's points, and its polygons when given, as one undo step (scripts, K9).")
         .on_editor(
-            "Set Mesh Data (K9): sets a mesh item's points (a list of [x, y, z] in item space, metres) and, when polygons is given, its polygons (lists of point indices; the mesh is rebuilt and its UV maps, vertex maps and component selection go). Points alone must keep the point count. One undo step; a bad mesh is refused and nothing changes.",
+            "Set Mesh Data (K9): sets a mesh item's points (a list of [x, y, z] in item space, metres) and, when polygons is given, its polygons (lists of point indices; the mesh is rebuilt and its UV maps, vertex maps and component selection go). Points alone must keep the point count. Per-polygon data comes in the same step: materials, parts, kinds and uvs (one entry per polygon), and the point maps weights, colors, morphs and creases, in the shapes a Python Mesh Op uses; each one given replaces the mesh's own. One undo step; a bad mesh is refused and nothing changes.",
             &[
             jopt("item", "integer", "Mesh item id; default the active item."),
             jreq("points", "array", "Points as [x, y, z] lists."),
             jopt("polygons", "array", "Polygons as lists of point indices."),
+            jopt("materials", "array", "Per polygon: its material tag, or null for the default (the first old polygon's material, else Default)."),
+            jopt("parts", "array", "Per polygon: its part name, or null for none."),
+            jopt("kinds", "array", "Per polygon: face, subdiv, catmull_clark, patch, line, curve, bspline or bezier (the line kinds also closed_...)."),
+            jopt("uvs", "object", "UV maps: {map name: per polygon [per corner [u, v] or null] or null}; each map given replaces the mesh's map of that name."),
+            jopt("weights", "object", "Weight maps: {map name: {point index: weight}}."),
+            jopt("colors", "object", "Colour maps: {map name: {point index: [r, g, b] or [r, g, b, a]}}."),
+            jopt("morphs", "object", "Relative morph maps: {map name: {point index: [dx, dy, dz]}}."),
+            jopt("creases", "array", "Subdivision creases: [[a, b, weight], ...] by point index."),
         ],
             crate::script_mesh::run,
         )
@@ -486,9 +494,9 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[],
         ).undo(),
     script("@ppi_vert_tear.py", Tools, "Starts the Tear tool.").tool(),
-    script("poly.split", Modeling, "Connects pairs of selected vertices of one polygon with new edges.")
+    script("poly.split", Modeling, "Connects consecutive selected vertices with a cut, adding points where it crosses shared edges on a flat surface.")
         .headless(
-            "Split the selected polygons along selected vertices.",
+            "Split polygons between consecutive selected vertices in Vertex mode.",
             &[],
         ).undo(),
     script("poly.quadruple", Modeling, "Turns polygons laid out as two rows into a row of quads.")

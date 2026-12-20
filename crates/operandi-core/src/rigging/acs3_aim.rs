@@ -575,6 +575,16 @@ pub fn build(scene: &mut Scene, root: u64) -> Result<()> {
             arm_follows(scene, &rig, &tag, side, panel)?;
         }
     }
+    let stale: Vec<u64> = rig
+        .controllers
+        .iter()
+        .filter(|p| is_role(&p.role) && !made.iter().any(|new| new.role == p.role))
+        .map(|p| p.item)
+        .filter(|id| scene.item(*id).is_some())
+        .collect();
+    if !stale.is_empty() {
+        scene.delete_items(&stale, crate::item_delete::ChildrenOnDelete::MoveToRoot)?;
+    }
     let c = scene.character_rig_mut(root).expect("checked");
     c.controllers.retain(|p| !is_role(&p.role));
     c.controllers.extend(made);

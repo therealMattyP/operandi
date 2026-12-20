@@ -9,6 +9,7 @@ use crate::*;
 use operandi_core::profile_preset::{self as pp, SaveProfileOptions};
 use operandi_core::{CustomProfile, Profile, ProfileAxis, ProfileDimension, ProfileShape};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The Presets sub-folder Save Profile Preset… uses by default.
@@ -51,6 +52,39 @@ pub(crate) fn profile_choices(user: &[Arc<CustomProfile>]) -> Vec<(Option<Profil
             (Some(p), name)
         }))
         .collect()
+}
+
+/// The tool-panel profile pickers built from [`profile_choices`] (Edge
+/// Bevel and Edge Chamfer, Loop Slice). Bevel's own picker is a menu and
+/// gets its pictures where it is built (`bevel_extras`).
+const PICKER_KEYS: [&str; 2] = ["edge-bevel-profile", "loop-slice-profile"];
+
+/// A picture of `profile`: its own curve, drawn from its points, so the
+/// user's saved profiles get one too. A data preview like the Content
+/// Browse tiles (PR-53), not an icon.
+pub(crate) fn profile_thumb(profile: Profile) -> tool_form::Thumb {
+    Rc::new(move |ui, tile, colour| profile_browser::draw_profile(ui, tile, &profile, colour))
+}
+
+/// Puts each profile's picture beside its name in the panel's profile
+/// dropdowns, so a profile can be picked by its shape. Entry `i` of those
+/// dropdowns is `profile_choices(user)[i]`; None has no picture.
+pub(crate) fn add_picker_thumbs<P>(form: &mut tool_form::ToolForm<P>, user: &[Arc<CustomProfile>]) {
+    if !PICKER_KEYS.iter().any(|key| form.field_mut(key).is_some()) {
+        return;
+    }
+    let profiles: Vec<Option<Profile>> =
+        profile_choices(user).into_iter().map(|(p, _)| p).collect();
+    let thumbs: tool_form::OptionThumbs = Rc::new(move |ui, index, tile, colour| {
+        if let Some(Some(profile)) = profiles.get(index) {
+            profile_browser::draw_profile(ui, tile, profile, colour);
+        }
+    });
+    for key in PICKER_KEYS {
+        if let Some(field) = form.field_mut(key) {
+            field.option_thumbs = Some(thumbs.clone());
+        }
+    }
 }
 
 /// The rows of the Save Profile Preset dialog (PR-52; UIC-80..99).
@@ -317,5 +351,61 @@ mod tests {
         assert!(a.status.contains("already there"), "{}", a.status);
         // It's a 1D user profile the pickers can use.
         assert!(matches!(after.last().unwrap().0, Some(Profile::Custom(_))));
+    }
+
+    /// Both panel profile dropdowns get pictures, found inside sections
+    /// too; None draws nothing and a profile draws its curve.
+    #[test]
+    fn picker_thumbs_reach_every_profile_dropdown_and_draw_curves() {
+        use crate::tool_form::{self as tf, Item, ToolForm};
+        type P = operandi_core::Parameters;
+        let user = Vec::new();
+        let choices = profile_choices(&user);
+        let options: Vec<(usize, &str)> = choices
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name))| (i, name.as_str()))
+            .collect();
+        let pick = |key: &str| tf::choice(key, "Profile", &options, |_: &P| 0, |_, _| {});
+        let mut form: ToolForm<P> = ToolForm::new();
+        form.field(pick("edge-bevel-profile"));
+        form.push(Item::Section {
+            name: "Slice",
+            folded: false,
+            items: vec![Item::Field(Box::new(pick("loop-slice-profile")))],
+        });
+        form.field(pick("other"));
+        add_picker_thumbs(&mut form, &user);
+        let thumbs = form
+            .field_mut("loop-slice-profile")
+            .and_then(|f| f.option_thumbs.clone())
+            .expect("loop slice profile has pictures");
+        assert!(
+            form.field_mut("edge-bevel-profile")
+                .unwrap()
+                .option_thumbs
+                .is_some()
+        );
+        assert!(form.field_mut("other").unwrap().option_thumbs.is_none());
+        // Count what each entry paints: shapes in a frame that draws it.
+        let shapes = |index: Option<usize>| {
+            let ctx = egui::Context::default();
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let tile = Rect::from_min_size(pos2(10., 10.), vec2(40., 20.));
+                    if let Some(i) = index {
+                        thumbs(ui, i, tile, Color32::WHITE);
+                    }
+                });
+            })
+            .shapes
+            .len()
+        };
+        let empty = shapes(None);
+        let painted: Vec<usize> = (0..choices.len())
+            .map(|i| shapes(Some(i)) - empty)
+            .collect();
+        assert_eq!(painted[0], 0, "None has no picture");
+        assert!(painted[1..].iter().all(|&n| n == 1), "{painted:?}");
     }
 }

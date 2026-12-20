@@ -49,7 +49,6 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
     let root = data_root();
     let (mut a, ctx) = app(&root);
     // Default-build menus; painting's entries: painting_tests.rs.
-    #[cfg(feature = "painting")]
     {
         a.painting.hide_menus = true;
     }

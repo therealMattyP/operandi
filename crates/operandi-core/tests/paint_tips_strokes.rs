@@ -1,7 +1,6 @@
 //! Painting stage 4's tips and nozzle on strokes (PNT-130..141), acceptance
 //! 20–23, on the flat UV-matched plane; brush presets round trip (24).
 //! Painting builds only.
-#![cfg(feature = "painting")]
 use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_stroke::*;

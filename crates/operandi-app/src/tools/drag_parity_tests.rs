@@ -237,6 +237,41 @@ fn dt11_ctrl_shift_drag_in_edge_mode_extrudes_the_edge() {
     );
 }
 
+#[test]
+fn ctrl_shift_move_extends_edges_with_click_to_start_enabled() {
+    for on_center_handle in [false, true] {
+        let mut rig = Rig::new(Mode::Edge);
+        rig.a.click_to_start = true;
+        rig.a.editor.scene.selection.edges = vec![(0, 1)].into();
+        rig.activate(Tool::Move);
+        let (points, faces) = counts(&rig);
+        let rect = rig.a.viewport_rect;
+        let from = if on_center_handle {
+            let center = rig.a.transform_handle_center();
+            let at = rig.a.camera.project(center, rect).unwrap().0;
+            assert_eq!(
+                rig.a.handle_hit(at, rect),
+                Some(crate::viewport::FREE_HANDLE)
+            );
+            at
+        } else {
+            rig.corner()
+        };
+
+        drag_with(
+            &mut rig,
+            from,
+            vec2(0., 100.),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+
+        assert_eq!(counts(&rig), (points + 2, faces + 1), "{}", rig.a.status);
+        assert_eq!(rig.tool(), Some(Tool::Move));
+        let edges = &rig.a.editor.scene.selection.edges;
+        assert_eq!(edges.as_slice(), &[(points as u32, points as u32 + 1)]);
+    }
+}
+
 /// A right drag with no modifiers, in four steps.
 fn right_drag(rig: &mut Rig, from: Pos2, by: Vec2) {
     let press = |pos, pressed| Event::PointerButton {
@@ -469,4 +504,95 @@ fn dt20_rotate_and_scale_plain_drags_match_the_measured_rates() {
         "{scaled}: {}",
         rig.a.status
     );
+}
+
+/// PF-04 (tester video): Radial Align's left drag off the handles sets
+/// Radius sideways, from the measured radius when Radius is 0 (DP-11), and
+/// Start Angle up and down; Weight is left to the middle drag.
+#[test]
+fn pf04_radial_align_left_drag_sets_radius_and_start_angle() {
+    let mut rig = Rig::new(Mode::Polygon);
+    rig.activate(Tool::RadialAlign);
+    let measured = {
+        let live = rig.a.editor.session.live.as_ref().unwrap();
+        let mesh = &live.base.active().unwrap().mesh;
+        operandi_core::deform_finish::radial_measured_radius(mesh, &live.base.selection).unwrap()
+    };
+    let weight = rig.params().radial_align.weight;
+    let corner = rig.corner();
+    rig.drag(corner, vec2(100., 0.));
+    let o = rig.params().radial_align;
+    let want = measured + 100. * per_px(&rig);
+    assert!((o.radius - want).abs() < 1e-6, "{} vs {want}", o.radius);
+    assert_eq!(o.start_angle, 0.);
+    assert_eq!(o.weight, weight, "the left drag leaves Weight alone");
+    rig.drag(corner, vec2(0., -40.));
+    let o = rig.params().radial_align;
+    let want = 40. * operandi_core::haul::feel::DEGREES_PER_PX;
+    assert!((o.start_angle - want).abs() < 1e-9, "{}", o.start_angle);
+}
+
+/// PF-11c (probed 2026-12-14): Push shows one arrow along the selection's
+/// normal, labelled Distance; dragging it out pushes out.
+#[test]
+fn pf11_push_arrow_sets_distance() {
+    let mut rig = Rig::new(Mode::Polygon);
+    // Seen from the front the arrow points straight at the camera.
+    rig.a.camera.view = View::Perspective;
+    rig.activate(Tool::Push);
+    rig.frame(vec![]);
+    let r = rig.a.viewport_rect;
+    let before = rig.params().shift;
+    let handles = rig.a.handles(r);
+    assert_eq!(handles.len(), 1, "{handles:?}");
+    let (id, base, tip, label) = handles[0].clone();
+    assert_eq!((id, label.as_str()), (0, "Distance"));
+    let out = (tip - base).normalized() * 40.;
+    rig.drag(tip, out);
+    assert!(rig.params().shift > before, "{}", rig.params().shift);
+}
+
+/// PF-11a (probed 2026-12-14): a click places Radial Align's centre
+/// handle; then a centre gizmo and an edge point show. The edge point
+/// changes Radius only; the X arrow moves the centre along X (it steers
+/// the handles only, TX-07).
+#[test]
+fn pf11a_radial_align_click_sets_the_centre_and_handles_drag() {
+    let mut rig = Rig::new(Mode::Polygon);
+    rig.a.camera.view = View::Perspective;
+    rig.activate(Tool::RadialAlign);
+    rig.frame(vec![]);
+    let r = rig.a.viewport_rect;
+    let ids = |rig: &Rig| -> Vec<usize> { rig.a.handles(r).iter().map(|h| h.0).collect() };
+    assert!(ids(&rig).is_empty(), "no handles before the click");
+    let corner = rig.corner();
+    rig.drag(corner, vec2(0., 0.));
+    rig.frame(vec![]);
+    let o = rig.params().radial_align;
+    let center = rig
+        .params()
+        .hands_on
+        .radial_center
+        .expect("the click places the centre");
+    assert!(
+        ids(&rig).contains(&100) && ids(&rig).contains(&104),
+        "{:?}",
+        ids(&rig)
+    );
+    // The edge point: Radius changes, Start Angle and the centre don't.
+    let edge = rig.a.handles(r).into_iter().find(|h| h.0 == 104).unwrap();
+    let out = (edge.2 - edge.1).normalized() * 30.;
+    rig.drag(edge.2, out);
+    let after = rig.params().radial_align;
+    assert!(after.radius > 0., "{}", after.radius);
+    assert_eq!(after.start_angle, o.start_angle);
+    assert_eq!(rig.params().hands_on.radial_center, Some(center));
+    // The X arrow moves the centre along X only.
+    rig.frame(vec![]);
+    let x = rig.a.handles(r).into_iter().find(|h| h.0 == 101).unwrap();
+    let along = (x.2 - x.1).normalized() * 30.;
+    rig.drag(x.2, along);
+    let moved = rig.params().hands_on.radial_center.unwrap();
+    assert!(moved.x > center.x, "{moved} vs {center}");
+    assert!((moved.y - center.y).abs() < 1e-9 && (moved.z - center.z).abs() < 1e-9);
 }

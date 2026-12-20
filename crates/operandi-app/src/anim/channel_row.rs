@@ -31,7 +31,7 @@ pub(crate) struct Kind {
 }
 
 /// Why a driven channel's field is greyed (CP-54).
-const DRIVEN: &str = "Driven by a link, constraint or modifier";
+pub(crate) const DRIVEN: &str = "Driven by a link, constraint or modifier";
 
 const DEG: f64 = 180.0 / std::f64::consts::PI;
 
@@ -44,6 +44,26 @@ fn of(scale: f64, suffix: &'static str, rate: f64) -> Kind {
         max: None,
         whole: false,
         boolean: false,
+    }
+}
+
+/// A Mesh Stack op channel's kind, from its op's own field (Radius in
+/// metres, Angle in degrees), so it shows and hauls as its form row does.
+fn op_kind(unit: operandi_core::meshop_channels::OpUnit) -> Kind {
+    use operandi_core::meshop_channels::OpUnit;
+    match unit {
+        OpUnit::Distance => of(1., " m", 0.02),
+        OpUnit::Angle => of(DEG, "°", 1.),
+        OpUnit::Percent => of(100., " %", 1.),
+        OpUnit::Whole => Kind {
+            whole: true,
+            ..of(1., "", 0.2)
+        },
+        OpUnit::Switch => Kind {
+            boolean: true,
+            ..of(1., "", 0.)
+        },
+        OpUnit::Plain => of(1., "", 0.02),
     }
 }
 
@@ -75,6 +95,9 @@ pub(crate) fn kind(scene: &operandi_core::Scene, key: &ChannelKey) -> Kind {
             "rot" => of(DEG, "°", 1.),
             _ => of(100., " %", 1.),
         };
+    }
+    if let Some(unit) = operandi_core::meshop_channels::unit(scene, key.item, &key.channel) {
+        return op_kind(unit);
     }
     let base = key.channel.split('.').next().unwrap_or("");
     match operandi_core::channels::find(scene, Target::Item(key.item), base).map(|c| c.ty) {
@@ -120,10 +143,37 @@ impl Operandi {
     /// `key`'s value field (CP-41..43); lines to run are pushed on
     /// `lines`. Driven channels show their value, not editable (CP-54).
     pub(crate) fn channel_field(&mut self, ui: &mut Ui, key: &ChannelKey, lines: &mut Vec<String>) {
+        self.channel_field_with(ui, key, lines, true);
+    }
+
+    /// [`Self::channel_field`]; `scrub` off leaves out the drag (the
+    /// Channels panel uses its own flat value with drag instead).
+    pub(crate) fn channel_field_with(
+        &mut self,
+        ui: &mut Ui,
+        key: &ChannelKey,
+        lines: &mut Vec<String>,
+        scrub: bool,
+    ) {
+        if let Some(new) = self.channel_field_edit(ui, key, scrub) {
+            lines.push(set_line(&self.editor.scene, key, new));
+        }
+    }
+
+    /// [`Self::channel_field_with`], answering the stored value that was
+    /// committed this frame (clamped to the channel's range, CHL-57)
+    /// instead of running it: the Channels panel sets it on every item of
+    /// a merged row (CHL-32).
+    pub(crate) fn channel_field_edit(
+        &mut self,
+        ui: &mut Ui,
+        key: &ChannelKey,
+        scrub: bool,
+    ) -> Option<f64> {
         let scene = &self.editor.scene;
         let Some(value) = animation::read(scene, key) else {
             ui.weak("—");
-            return;
+            return None;
         };
         let k = kind(scene, key);
         let driven = operandi_core::rig::driven_by(scene, key.item, &key.channel).is_some();
@@ -133,10 +183,7 @@ impl Operandi {
                 crate::unavailable::unless(!driven, DRIVEN),
                 egui::Checkbox::without_text(&mut on),
             );
-            if r.changed() {
-                lines.push(set_line(scene, key, if on { 1. } else { 0. }));
-            }
-            return;
+            return r.changed().then_some(if on { 1. } else { 0. });
         }
         let id = egui::Id::new(("channel-field", key));
         let before = id.with("before");
@@ -155,7 +202,7 @@ impl Operandi {
         if r.changed() && !r.dragged() {
             ui.data_mut(|d| d.insert_temp(id, shown));
         }
-        if r.drag_started() {
+        if r.drag_started() && scrub {
             if let Some(p) = r.interact_pointer_pos() {
                 ui.data_mut(|d| d.insert_temp(home, p));
             }
@@ -164,7 +211,7 @@ impl Operandi {
                     .send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::Locked));
             }
         }
-        if r.dragged() {
+        if r.dragged() && scrub {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
             let dx = if LOCK_POINTER {
                 crate::viewport_buttons::raw_motion(ui).map_or(0., |d| d.x)
@@ -195,7 +242,7 @@ impl Operandi {
                 let _ = animation::write(&mut self.editor.scene, key, shown / k.scale);
             }
         }
-        if r.drag_stopped() {
+        if r.drag_stopped() && scrub {
             if LOCK_POINTER {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::None));
@@ -211,14 +258,21 @@ impl Operandi {
                 .data_mut(|d| d.remove_temp::<f64>(before))
                 .unwrap_or(value);
             let _ = animation::write(&mut self.editor.scene, key, old);
-            let new = if k.whole {
+            let mut new = if k.whole {
                 (shown / k.scale).round()
             } else {
                 shown / k.scale
             };
+            if let Some(lo) = k.min {
+                new = new.max(lo);
+            }
+            if let Some(hi) = k.max {
+                new = new.min(hi);
+            }
             if (new - old).abs() > 1e-12 {
-                lines.push(set_line(&self.editor.scene, key, new));
+                return Some(new);
             }
         }
+        None
     }
 }

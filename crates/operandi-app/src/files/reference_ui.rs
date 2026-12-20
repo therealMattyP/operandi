@@ -44,39 +44,55 @@ impl Operandi {
         name: &str,
         args: &[String],
     ) -> std::result::Result<(), String> {
+        let id = |text: Option<&str>, what: &str| -> std::result::Result<Option<u64>, String> {
+            text.map(|t| {
+                t.trim()
+                    .parse()
+                    .map_err(|_| format!("{what} must be an item id, not {t}"))
+            })
+            .transpose()
+        };
         match name {
             "reference.add" => {
-                let bound = command_args::bind(name, args, &["filename"])?;
+                let bound = command_args::bind(name, args, &["filename", "parent"])?;
+                let parent = id(bound[1], "parent")?;
                 match bound[0] {
-                    Some(path) => self.add_reference(Path::new(path)),
+                    Some(path) => self.add_reference(Path::new(path), parent),
                     None => self.choose_reference_file(),
                 }
             }
             "reference.makeLocal" => {
-                command_args::bind(name, args, &[])?;
-                let Some(id) = self.selected_references().first().map(|(id, _)| *id) else {
-                    return Err("Select a Reference item to make local".into());
+                let bound = command_args::bind(name, args, &["item"])?;
+                let item = match id(bound[0], "item")? {
+                    Some(item) => item,
+                    None => reference_item::selected_references(&self.editor)
+                        .first()
+                        .map(|(id, _)| *id)
+                        .ok_or("Select a Reference item to make local")?,
                 };
-                self.make_reference_local(id);
+                self.make_reference_local(item);
             }
             _ => {
-                command_args::bind(name, args, &[])?;
-                self.reload_references();
+                let bound = command_args::bind(name, args, &["item", "filename"])?;
+                let item = match id(bound[0], "item")? {
+                    Some(item) => Some((item, self.reference_file(item)?)),
+                    None => None,
+                };
+                let files = reference_item::reload_files(&self.editor, item, bound[1])?;
+                self.reload_reference_files(&files);
             }
         }
         Ok(())
     }
 
-    /// The selected Reference items (all of them when none is selected
-    /// is the caller's choice), with their files.
-    fn selected_references(&self) -> Vec<(u64, String)> {
-        let scene = &self.editor.scene;
-        scene
-            .selected_items()
-            .into_iter()
-            .filter_map(|id| scene.item(id))
-            .filter_map(|i| i.reference.as_ref().map(|r| (i.id, r.file.clone())))
-            .collect()
+    /// The file Reference item `id` links.
+    fn reference_file(&self, id: u64) -> std::result::Result<String, String> {
+        self.editor
+            .scene
+            .item(id)
+            .and_then(|i| i.reference.as_ref())
+            .map(|r| r.file.clone())
+            .ok_or(format!("Item {id} isn't a Reference item"))
     }
 
     /// File > Reference…: the Import panel's file types, then a link.
@@ -90,11 +106,12 @@ impl Operandi {
         }
     }
 
-    /// Link `path` as a new Reference item, selected (one undo step).
-    pub(crate) fn add_reference(&mut self, path: &Path) {
+    /// Link `path` as a new Reference item, selected (one undo step): at
+    /// the top of the scene, or under `parent`.
+    pub(crate) fn add_reference(&mut self, path: &Path, parent: Option<u64>) {
         let file = path.to_string_lossy().into_owned();
         let name = crate::preset_browser::folder_name(path);
-        if self.run_ok(Command::Reference(ReferenceEdit::Add { file })) {
+        if self.run_ok(Command::Reference(ReferenceEdit::Add { file, parent })) {
             self.status = format!("Referenced {name}");
         }
     }
@@ -107,31 +124,9 @@ impl Operandi {
         }
     }
 
-    /// Reload: read the selected Reference items' files again, or every
-    /// Reference item's when none is selected. Not an undo step: the
-    /// scene itself doesn't change.
-    pub(crate) fn reload_references(&mut self) {
-        let mut files: Vec<String> = self
-            .selected_references()
-            .into_iter()
-            .map(|(_, f)| f)
-            .collect();
-        if files.is_empty() {
-            files = self
-                .editor
-                .scene
-                .items
-                .iter()
-                .filter_map(|i| i.reference.as_ref().map(|r| r.file.clone()))
-                .collect();
-        }
-        files.sort();
-        files.dedup();
-        if files.is_empty() {
-            self.status = "No Reference item to reload".into();
-            return;
-        }
-        for file in &files {
+    /// Read `files` again and say how that went.
+    fn reload_reference_files(&mut self, files: &[String]) {
+        for file in files {
             reference_item::reload(file);
             CHECKED.with(|c| c.borrow_mut().1.remove(file));
         }
@@ -205,7 +200,7 @@ impl Operandi {
                 .on_hover_text("Read the file again (reference.reload)")
                 .clicked()
             {
-                self.reload_references();
+                self.reload_reference_files(std::slice::from_ref(&file));
             }
             if ui
                 .button(reference_item::MAKE_LOCAL)
@@ -309,6 +304,42 @@ mod tests {
             a.status
         );
         assert!(a.editor.scene.items.len() > count + 1);
+
+        // A second one goes to the top even with a local item selected,
+        // or under the item parent names; reload by item.
+        let local = a
+            .editor
+            .scene
+            .items
+            .iter()
+            .rev()
+            .find(|i| i.parent == Some(id))
+            .unwrap()
+            .id;
+        a.execute(&format!("select.item item:{local}"));
+        a.execute(&format!("reference.add filename:\"{}\"", file.display()));
+        let top = a.editor.scene.selection.item.unwrap();
+        assert_eq!(
+            a.editor.scene.item(top).unwrap().parent,
+            None,
+            "{}",
+            a.status
+        );
+        a.execute(&format!(
+            "reference.add filename:\"{}\" parent:{id}",
+            file.display()
+        ));
+        let under = a.editor.scene.selection.item.unwrap();
+        assert_eq!(
+            a.editor.scene.item(under).unwrap().parent,
+            Some(id),
+            "{}",
+            a.status
+        );
+        a.execute(&format!("reference.reload item:{under}"));
+        assert_eq!(a.status, "Reloaded prop.opscene");
+        a.execute("reference.reload item:9999");
+        assert!(a.status.contains("isn't a Reference item"), "{}", a.status);
 
         a.execute(&format!(
             "reference.add filename:\"{}\"",

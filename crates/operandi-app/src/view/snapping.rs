@@ -679,122 +679,7 @@ impl crate::Operandi {
         rows::plain(|| {
             rows::scope(ui, "snapping-options", |ui| {
                 let s = &mut self.snapping;
-                rows::section(ui, "Snap Types", false, |ui| {
-                    let modes: Vec<(usize, &str)> =
-                        MODES.iter().enumerate().map(|(k, n)| (k, *n)).collect();
-                    let before = mode;
-                    rows::choice_d(
-                        ui,
-                        "Mode",
-                        &mut mode,
-                        &0,
-                        &modes,
-                        "Global ticks apply in every selection mode; Component ticks add to \
-                         them in Vertex, Edge and Polygon modes, Items ticks in Items mode",
-                    );
-                    if mode != before {
-                        step = None;
-                    }
-                    // SN2-12: this Mode's presets, then the two list actions.
-                    const NEW: &str = "(New Preset)";
-                    const REMOVE: &str = "(Remove Preset)";
-                    let names: Vec<String> = s.presets[mode]
-                        .list
-                        .iter()
-                        .map(|(n, _)| n.clone())
-                        .collect();
-                    let mut options: Vec<(String, &str)> =
-                        names.iter().map(|n| (n.clone(), n.as_str())).collect();
-                    options.push((NEW.into(), NEW));
-                    options.push((REMOVE.into(), REMOVE));
-                    let mut picked = s.presets[mode].current.clone();
-                    rows::choice_d(
-                        ui,
-                        "Preset",
-                        &mut picked,
-                        &DEFAULT_PRESET.to_owned(),
-                        &options,
-                        "This Mode's ticks, saved under a name",
-                    );
-                    match picked.as_str() {
-                        NEW => step = Some(PresetStep::New),
-                        REMOVE => step = Some(PresetStep::Remove),
-                        name if name != s.presets[mode].current => {
-                            step = None;
-                            s.select_preset(mode, name);
-                        }
-                        _ => {}
-                    }
-                    match step {
-                        Some(PresetStep::New) => {
-                            let mut add = false;
-                            rows::row(ui, "Name", |ui| {
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        let edit = ui.add(
-                                            egui::TextEdit::singleline(naming).desired_width(120.),
-                                        );
-                                        text_editors.insert(edit.id);
-                                        crate::numeric_tab::register(
-                                            ui,
-                                            &edit,
-                                            Some(naming.as_str()),
-                                        );
-                                        add = ui.button("Add").clicked()
-                                            || (edit.lost_focus()
-                                                && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                                    },
-                                );
-                            });
-                            if add {
-                                match s.new_preset(mode, naming) {
-                                    Ok(()) => {
-                                        naming.clear();
-                                        step = None;
-                                    }
-                                    Err(e) => note = Some(e),
-                                }
-                            }
-                        }
-                        Some(PresetStep::Remove) => {
-                            let removable: Vec<&String> =
-                                names.iter().filter(|n| *n != DEFAULT_PRESET).collect();
-                            rows::row(ui, "Remove", |ui| {
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        if removable.is_empty() {
-                                            ui.label("No presets to remove");
-                                        }
-                                        for name in removable {
-                                            if ui.button(name.as_str()).clicked() {
-                                                s.remove_preset(mode, name);
-                                                step = None;
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        None => {}
-                    }
-                    let defaults = match mode {
-                        1 => d.component,
-                        2 => d.items,
-                        _ => d.global,
-                    };
-                    let targets = s.ticks_mut(mode);
-                    for kind in crate::snap_kinds::Kind::ALL {
-                        rows::check_d(
-                            ui,
-                            kind.label(),
-                            targets.flag(kind),
-                            defaults.get(kind),
-                            kind.tip(),
-                        );
-                    }
-                });
+                snap_types_section(ui, s, &mut mode, &mut step, naming, &mut note, text_editors);
                 // SN2-08: each type's options, while it is active (ticked in
                 // Global or in the Mode on show). Groups appearing departs from
                 // UIC-92; Jason approved it (2026-11-14).
@@ -1772,6 +1657,131 @@ fn occluding_scene(
         mesh.faces = kept.into();
     }
     occluding
+}
+
+/// The popover's Snap Types section: the Mode, its presets (SN2-12) and
+/// the type ticks.
+fn snap_types_section(
+    ui: &mut egui::Ui,
+    s: &mut SnappingPreferences,
+    mode_io: &mut usize,
+    step_io: &mut Option<PresetStep>,
+    naming: &mut String,
+    note_io: &mut Option<String>,
+    text_editors: &mut std::collections::HashSet<egui::Id>,
+) {
+    use crate::form::rows;
+    let d = SnappingPreferences::default();
+    let mut mode = *mode_io;
+    let mut step = *step_io;
+    let mut note = note_io.take();
+    rows::section(ui, "Snap Types", false, |ui| {
+        let modes: Vec<(usize, &str)> = MODES.iter().enumerate().map(|(k, n)| (k, *n)).collect();
+        let before = mode;
+        rows::choice_d(
+            ui,
+            "Mode",
+            &mut mode,
+            &0,
+            &modes,
+            "Global ticks apply in every selection mode; Component ticks add to \
+             them in Vertex, Edge and Polygon modes, Items ticks in Items mode",
+        );
+        if mode != before {
+            step = None;
+        }
+        // SN2-12: this Mode's presets, then the two list actions.
+        const NEW: &str = "(New Preset)";
+        const REMOVE: &str = "(Remove Preset)";
+        let names: Vec<String> = s.presets[mode]
+            .list
+            .iter()
+            .map(|(n, _)| n.clone())
+            .collect();
+        let mut options: Vec<(String, &str)> =
+            names.iter().map(|n| (n.clone(), n.as_str())).collect();
+        options.push((NEW.into(), NEW));
+        options.push((REMOVE.into(), REMOVE));
+        let mut picked = s.presets[mode].current.clone();
+        rows::choice_d(
+            ui,
+            "Preset",
+            &mut picked,
+            &DEFAULT_PRESET.to_owned(),
+            &options,
+            "This Mode's ticks, saved under a name",
+        );
+        match picked.as_str() {
+            NEW => step = Some(PresetStep::New),
+            REMOVE => step = Some(PresetStep::Remove),
+            name if name != s.presets[mode].current => {
+                step = None;
+                s.select_preset(mode, name);
+            }
+            _ => {}
+        }
+        match step {
+            Some(PresetStep::New) => {
+                let mut add = false;
+                rows::row(ui, "Name", |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let edit = ui.add(
+                            crate::controls::field_edit::singleline(naming).desired_width(120.),
+                        );
+                        text_editors.insert(edit.id);
+                        crate::numeric_tab::register(ui, &edit, Some(naming.as_str()));
+                        add = ui.button("Add").clicked()
+                            || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                    });
+                });
+                if add {
+                    match s.new_preset(mode, naming) {
+                        Ok(()) => {
+                            naming.clear();
+                            step = None;
+                        }
+                        Err(e) => note = Some(e),
+                    }
+                }
+            }
+            Some(PresetStep::Remove) => {
+                let removable: Vec<&String> =
+                    names.iter().filter(|n| *n != DEFAULT_PRESET).collect();
+                rows::row(ui, "Remove", |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if removable.is_empty() {
+                            ui.label("No presets to remove");
+                        }
+                        for name in removable {
+                            if ui.button(name.as_str()).clicked() {
+                                s.remove_preset(mode, name);
+                                step = None;
+                            }
+                        }
+                    });
+                });
+            }
+            None => {}
+        }
+        let defaults = match mode {
+            1 => d.component,
+            2 => d.items,
+            _ => d.global,
+        };
+        let targets = s.ticks_mut(mode);
+        for kind in crate::snap_kinds::Kind::ALL {
+            rows::check_d(
+                ui,
+                kind.label(),
+                targets.flag(kind),
+                defaults.get(kind),
+                kind.tip(),
+            );
+        }
+    });
+    *mode_io = mode;
+    *step_io = step;
+    *note_io = note;
 }
 
 #[cfg(test)]

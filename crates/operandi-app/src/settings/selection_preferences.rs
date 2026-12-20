@@ -180,6 +180,17 @@ pub struct SelectionPreferences {
     /// Shortest Path Mode (SL-03): Shift+click adds the element and the
     /// path to it from the last selected one. Off by default.
     pub shortest_path_mode: bool,
+    /// Select Through (Jason, 2026-12-19): with Move, Rotate, Scale or
+    /// Transform on, a press on an unselected item or element selects it
+    /// and drags it. Off by default; files from before it load it as off.
+    /// Turned on and off by the `Select Through` command only (Jason,
+    /// 2026-12-19: not a Preferences row; a small button comes later).
+    pub select_through: bool,
+    /// Auto Select (SMB-40..44): in Vertices, Edges or Polygons mode with
+    /// nothing selected, a click on another kind of element switches to its
+    /// mode and selects it. Off by default. Saved like the other selection
+    /// switches (provisional, SMB-08 unmeasured).
+    pub auto_select: bool,
     /// Selection Style: fill and wires, or wires only. Files from before
     /// it load Fill + Wires.
     pub selection_style: SelectionStyle,
@@ -216,6 +227,8 @@ impl Default for SelectionPreferences {
             pick_other_meshes: false,
             lazy_selection: false,
             shortest_path_mode: false,
+            select_through: false,
+            auto_select: false,
             selection_style: SelectionStyle::FillAndWires,
             selection_fill_opacity: 100,
             item_highlight: ItemHighlight::Outline,
@@ -290,113 +303,7 @@ impl crate::Operandi {
         let partial = &mut self.lasso_partial;
         use crate::form::{Unit, rows};
         rows::section(ui, "Selection", false, |ui| {
-            let modes: Vec<_> = [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item]
-                .into_iter()
-                .map(|m| (m, mode_label(m)))
-                .collect();
-            rows::choice_d(
-                ui,
-                "Initial Selection Type",
-                &mut s.initial_mode,
-                &d.initial_mode,
-                &modes,
-                "The selection mode a new session starts in",
-            );
-            let rollovers: Vec<_> = Rollovers::ALL.iter().map(|&r| (r, r.label())).collect();
-            rows::choice_d(
-                ui,
-                "Selection Rollovers",
-                &mut s.rollovers,
-                &d.rollovers,
-                &rollovers,
-                "What the pointer pre-highlights before a click",
-            );
-            rows::check_d(
-                ui,
-                "Mouse Regions Trigger Selections",
-                &mut s.mouse_regions,
-                d.mouse_regions,
-                "Right-click a point, edge or polygon to switch to its mode",
-            );
-            rows::check_d(
-                ui,
-                "Pick Other Meshes in Component Modes",
-                &mut s.pick_other_meshes,
-                d.pick_other_meshes,
-                "In Vertex, Edge and Polygon modes, a click on another mesh makes it \
-                 active. Off: clicks pick only the active mesh, through other meshes",
-            );
-            rows::check_d(
-                ui,
-                "Selecting a Curve Opens Its Tool",
-                &mut s.curve_tool_on_select,
-                d.curve_tool_on_select,
-                "In Polygons mode, a click on a Curve, B-Spline or Bezier turns on that \
-                 tool with the curve's points ready to drag",
-            );
-            rows::number_d(
-                ui,
-                "OpenGL Point Size",
-                &mut s.point_size,
-                d.point_size,
-                Unit::Suffix(" px"),
-                POINT_SIZE_RANGE,
-                "How large points draw in the views",
-            );
-            rows::number_d(
-                ui,
-                "Selected Point Size",
-                &mut s.selected_point_scale,
-                d.selected_point_scale,
-                Unit::Suffix("×"),
-                SELECTED_SCALE_RANGE,
-                "How much larger selected points draw",
-            );
-            rows::number_d(
-                ui,
-                "Selection Hit Size",
-                &mut s.hit_size,
-                d.hit_size,
-                Unit::Suffix(" px"),
-                HIT_SIZE_RANGE,
-                "How near the pointer must be to pick a point or edge",
-            );
-            let polygon: Vec<_> = PolygonSelection::ALL
-                .iter()
-                .map(|&m| (m, m.label()))
-                .collect();
-            rows::choice_d(
-                ui,
-                "Polygon Selection",
-                &mut s.polygon_selection,
-                &d.polygon_selection,
-                &polygon,
-                "Which polygons the lasso takes",
-            );
-            rows::number_d(
-                ui,
-                "Point Selection Priority",
-                &mut s.point_priority,
-                d.point_priority,
-                Unit::Suffix(" px"),
-                POINT_PRIORITY_RANGE,
-                "Where points and edges are picked together, a point wins over an \
-                 edge up to this much nearer",
-            );
-            rows::check_d(
-                ui,
-                "Lasso: Ignore Shading Style",
-                &mut s.lasso_ignore_shading,
-                d.lasso_ignore_shading,
-                "The lasso picks the same elements whatever the view's shading",
-            );
-            rows::check_d(
-                ui,
-                "Lasso: Allow Partial Element Selection",
-                partial,
-                d.lasso_partial,
-                "The lasso takes edges and polygons it only partly covers",
-            );
+            selection_section(ui, s, &d, partial);
         });
         // UIC-105..107 sections, UIC-113 dropdown and number fields (no
         // long sliders; typed values commit as UIC-51), UIC-117 greyed.
@@ -489,6 +396,15 @@ impl crate::Operandi {
             // With a sculpt brush a press sculpts; nothing pre-highlights
             // (and a stroke must not re-pick the changing mesh every frame).
             && self.sculpt.brush.is_none()
+            // PDS-04 (#1626): Pen Delete only removes the Pen's own points,
+            // so existing geometry doesn't pre-highlight as if a click
+            // would delete it. Its points still light up (DPM-12).
+            && !self.pen_deletes_points()
+    }
+    /// Pen is open in its Delete mode.
+    pub(crate) fn pen_deletes_points(&self) -> bool {
+        self.editor.session.pen_draft.is_some()
+            && self.point_modes.pen == crate::draw_tools::DrawMode::Delete
     }
     /// Show Selections as the views draw it now: the selected tint,
     /// outline, edges and points. Off while a brush hides it.
@@ -500,7 +416,6 @@ impl crate::Operandi {
     /// Painting builds: whether element highlighting is hidden now (the
     /// rule is [`brush_hides_selection`]). The wire and the brush ring
     /// always draw.
-    #[cfg(feature = "painting")]
     pub(crate) fn brush_hides_selection(&self) -> bool {
         brush_hides_selection(BrushInUse {
             paint_tool: self.painting.brush.tool.is_some(),
@@ -508,20 +423,13 @@ impl crate::Operandi {
             other_task: self.editor.session.has_active_task(),
         })
     }
-    #[cfg(not(feature = "painting"))]
-    pub(crate) fn brush_hides_selection(&self) -> bool {
-        false
-    }
-    /// Painting builds: Texture Locators don't draw while a paint tool or
+    /// Texture Locators don't draw while a paint tool or
     /// sculpt brush is the tool in use, unless Show Texture Locators while
     /// Painting is on.
     pub(crate) fn brush_hides_locators(&self) -> bool {
-        #[cfg(feature = "painting")]
-        return (self.painting.brush.tool.is_some() || self.sculpt.brush.is_some())
+        (self.painting.brush.tool.is_some() || self.sculpt.brush.is_some())
             && !self.editor.session.has_active_task()
-            && !self.painting.prefs.show_locators;
-        #[cfg(not(feature = "painting"))]
-        false
+            && !self.painting.prefs.show_locators
     }
     /// What the pointer at `p` pre-highlights, if anything.
     #[cfg(test)]
@@ -550,7 +458,6 @@ impl crate::Operandi {
 }
 
 /// The brush tools on now, for [`brush_hides_selection`].
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BrushInUse {
     /// A paint tool (Paintbrush, Airbrush, …) is on.
@@ -569,9 +476,126 @@ pub(crate) struct BrushInUse {
 /// (Jason, 2026-11-23); the pre-highlight stays off for it either way
 /// (`rollovers_on`). Any other tool running brings the highlight back.
 /// Display only: the selection itself never changes (UIC-243).
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 pub(crate) fn brush_hides_selection(brush: BrushInUse) -> bool {
     brush.paint_tool && !brush.limited_by_selection && !brush.other_task
+}
+
+/// The "Selection" section of Preferences > Input > Selection (split out of
+/// `selection_page` to keep it under the function-size limit).
+fn selection_section(
+    ui: &mut egui::Ui,
+    s: &mut SelectionPreferences,
+    d: &SelectionPreferences,
+    partial: &mut bool,
+) {
+    use crate::form::{Unit, rows};
+    let modes: Vec<_> = [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item]
+        .into_iter()
+        .map(|m| (m, mode_label(m)))
+        .collect();
+    rows::choice_d(
+        ui,
+        "Initial Selection Type",
+        &mut s.initial_mode,
+        &d.initial_mode,
+        &modes,
+        "The selection mode a new session starts in",
+    );
+    let rollovers: Vec<_> = Rollovers::ALL.iter().map(|&r| (r, r.label())).collect();
+    rows::choice_d(
+        ui,
+        "Selection Rollovers",
+        &mut s.rollovers,
+        &d.rollovers,
+        &rollovers,
+        "What the pointer pre-highlights before a click",
+    );
+    rows::check_d(
+        ui,
+        "Mouse Regions Trigger Selections",
+        &mut s.mouse_regions,
+        d.mouse_regions,
+        "Right-click a point, edge or polygon to switch to its mode",
+    );
+    rows::check_d(
+        ui,
+        "Pick Other Meshes in Component Modes",
+        &mut s.pick_other_meshes,
+        d.pick_other_meshes,
+        "In Vertex, Edge and Polygon modes, a click on another mesh makes it \
+         active. Off: clicks pick only the active mesh, through other meshes",
+    );
+    rows::check_d(
+        ui,
+        "Selecting a Curve Opens Its Tool",
+        &mut s.curve_tool_on_select,
+        d.curve_tool_on_select,
+        "In Polygons mode, a click on a Curve, B-Spline or Bezier turns on that \
+         tool with the curve's points ready to drag",
+    );
+    rows::number_d(
+        ui,
+        "OpenGL Point Size",
+        &mut s.point_size,
+        d.point_size,
+        Unit::Suffix(" px"),
+        POINT_SIZE_RANGE,
+        "How large points draw in the views",
+    );
+    rows::number_d(
+        ui,
+        "Selected Point Size",
+        &mut s.selected_point_scale,
+        d.selected_point_scale,
+        Unit::Suffix("×"),
+        SELECTED_SCALE_RANGE,
+        "How much larger selected points draw",
+    );
+    rows::number_d(
+        ui,
+        "Selection Hit Size",
+        &mut s.hit_size,
+        d.hit_size,
+        Unit::Suffix(" px"),
+        HIT_SIZE_RANGE,
+        "How near the pointer must be to pick a point or edge",
+    );
+    let polygon: Vec<_> = PolygonSelection::ALL
+        .iter()
+        .map(|&m| (m, m.label()))
+        .collect();
+    rows::choice_d(
+        ui,
+        "Polygon Selection",
+        &mut s.polygon_selection,
+        &d.polygon_selection,
+        &polygon,
+        "Which polygons the lasso takes",
+    );
+    rows::number_d(
+        ui,
+        "Point Selection Priority",
+        &mut s.point_priority,
+        d.point_priority,
+        Unit::Suffix(" px"),
+        POINT_PRIORITY_RANGE,
+        "Where points and edges are picked together, a point wins over an \
+         edge up to this much nearer",
+    );
+    rows::check_d(
+        ui,
+        "Lasso: Ignore Shading Style",
+        &mut s.lasso_ignore_shading,
+        d.lasso_ignore_shading,
+        "The lasso picks the same elements whatever the view's shading",
+    );
+    rows::check_d(
+        ui,
+        "Lasso: Allow Partial Element Selection",
+        partial,
+        d.lasso_partial,
+        "The lasso takes edges and polygons it only partly covers",
+    );
 }
 
 #[cfg(test)]

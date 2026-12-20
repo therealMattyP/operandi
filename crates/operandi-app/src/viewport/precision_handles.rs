@@ -58,7 +58,8 @@ impl Operandi {
         let Some(l) = &self.editor.session.live else {
             return false;
         };
-        l.tool == Tool::Rotate
+        l.params.uv.is_none()
+            && l.tool == Tool::Rotate
             && (matches!(
                 self.snap_preset.map(|(p, _)| p),
                 Some(SnapPreset::PlanarRotateSnap | SnapPreset::PlanarRotateSnapAxis)
@@ -72,7 +73,7 @@ impl Operandi {
     }
     fn absolute_on(&self) -> Option<AbsoluteHandles> {
         let l = self.editor.session.live.as_ref()?;
-        (l.tool == Tool::Scale)
+        (l.tool == Tool::Scale && l.params.uv.is_none())
             .then_some(l.params.absolute_handles)
             .flatten()
     }

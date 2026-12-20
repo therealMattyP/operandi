@@ -711,7 +711,7 @@ impl Operandi {
     fn form_editor_tree(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.form_editor.search)
+                crate::controls::field_edit::singleline(&mut self.form_editor.search)
                     .hint_text("Search forms")
                     .desired_width(ui.available_width() - 80.),
             );
@@ -727,7 +727,7 @@ impl Operandi {
         });
         ui.horizontal(|ui| {
             let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.form_editor.new_group)
+                crate::controls::field_edit::singleline(&mut self.form_editor.new_group)
                     .hint_text("Group name")
                     .desired_width(110.),
             );
@@ -739,7 +739,7 @@ impl Operandi {
         });
         ui.horizontal(|ui| {
             let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.form_editor.new_form)
+                crate::controls::field_edit::singleline(&mut self.form_editor.new_form)
                     .hint_text("Form id")
                     .desired_width(110.),
             );
@@ -903,8 +903,10 @@ impl Operandi {
                 .get(&key)
                 .cloned()
                 .unwrap_or_else(|| current.to_owned());
-            let r =
-                ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width()));
+            let r = ui.add(
+                crate::controls::field_edit::singleline(&mut text)
+                    .desired_width(ui.available_width()),
+            );
             crate::numeric_tab::register(ui, &r, None);
             if r.changed() {
                 self.form_editor.drafts.insert(key.clone(), text.clone());
@@ -941,7 +943,7 @@ impl Operandi {
         ui.horizontal(|ui| {
             ui.add_sized([96., 18.], egui::Label::new(label));
             let mut picked = None;
-            egui::ComboBox::from_id_salt(("form-choice", form, index, attr))
+            ComboBox::from_id_salt(("form-choice", form, index, attr))
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for c in choices {
@@ -1123,7 +1125,7 @@ impl Operandi {
             ui.horizontal(|ui| {
                 ui.add_sized([96., 18.], egui::Label::new(mode.label()));
                 let mut picked = None;
-                egui::ComboBox::from_id_salt(("form-editor-bar-buttons", mode.label()))
+                ComboBox::from_id_salt(("form-editor-bar-buttons", mode.label()))
                     .selected_text(now.label())
                     .show_ui(ui, |ui| {
                         for look in BarButtons::ALL {
@@ -1328,7 +1330,7 @@ impl Operandi {
         // Add a command: typed, or from the Command History (UIC-160).
         ui.horizontal(|ui| {
             let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.form_editor.add_line)
+                crate::controls::field_edit::singleline(&mut self.form_editor.add_line)
                     .hint_text("Command line")
                     .desired_width(ui.available_width() - 150.),
             );
@@ -1371,7 +1373,7 @@ impl Operandi {
                 .filter(|f| *f != id)
                 .map(str::to_owned)
                 .collect();
-            egui::ComboBox::from_id_salt(("form-add-sub", &id))
+            ComboBox::from_id_salt(("form-add-sub", &id))
                 .selected_text(if self.form_editor.add_sub.is_empty() {
                     "Sub-form…"
                 } else {

@@ -29,9 +29,10 @@ pub(super) fn extend_handle_for(tool: Tool, axis: Option<usize>) -> usize {
         (Tool::Rotate, _) => EXTEND_ROTATE_FREE,
         (Tool::Scale, Some(a)) if a < 3 => 6 + a,
         (Tool::Scale, _) => EXTEND_SCALE_FREE,
-        // Move and Transform: the same handle ids; off them, Edge Extend's
-        // own free move in the view plane.
-        (_, a) => a.unwrap_or(OFF_HANDLE),
+        // Move and Transform use Edge Extend's view-plane move both from
+        // the centre square and away from the gizmo.
+        (_, None | Some(FREE_HANDLE)) => OFF_HANDLE,
+        (_, Some(a)) => a,
     }
 }
 

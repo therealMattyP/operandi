@@ -480,14 +480,15 @@ fn acs_selection_in_edge_and_vertex_mode() {
                 let pa = mesh.vertices[a as usize];
                 let pb = mesh.vertices[b as usize];
                 close(frame.center, (pa + pb) / 2.);
-                // One edge: X runs along it (pointing the positive way).
-                let along = (pb - pa).normalize();
-                close(frame.basis.x_axis, along * along.element_sum().signum());
-                // Z is on the side of its two polygons.
-                assert!(frame.basis.z_axis.dot(up) > 0.5, "{:?}", frame.basis);
+                // One edge (AFS-16): Y runs along it, its largest part
+                // positive; Z is its edge normal, the mean of its two
+                // polygons' normals; X = Y × Z.
+                let along = selection_axes::largest_part_positive((pb - pa).normalize());
+                close(frame.basis.y_axis, along);
+                close(frame.basis.z_axis, up);
                 close(
-                    frame.basis.y_axis,
-                    frame.basis.z_axis.cross(frame.basis.x_axis),
+                    frame.basis.x_axis,
+                    frame.basis.y_axis.cross(frame.basis.z_axis),
                 );
             }
             _ => {

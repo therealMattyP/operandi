@@ -61,6 +61,74 @@ fn trace_open() {
     }
 }
 
+/// While recording (`record_open_sites`), notes where a slot that holds
+/// a packed form was read through `Deref`. Every such read is noted, not
+/// only the first one that opens the slot: once something has opened it,
+/// later readers would go unseen, and each of them opens it again after
+/// the slot is packed anew.
+fn note_packed_read() {
+    if OPEN_SITES.with_borrow(|s| s.is_none()) {
+        return;
+    }
+    let site = open_site(&std::backtrace::Backtrace::force_capture().to_string());
+    OPEN_SITES.with_borrow_mut(|s| {
+        if let Some(sites) = s {
+            *sites.entry(site).or_default() += 1;
+        }
+    });
+}
+
+thread_local! {
+    /// Where packed slots were read through `Deref` on this thread while
+    /// recording (`record_open_sites`), with how many each.
+    static OPEN_SITES: std::cell::RefCell<Option<std::collections::BTreeMap<String, u64>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts (or stops) remembering, on this thread, where slots holding a
+/// packed form are read through `Deref` (each such read is a hidden open
+/// once the slot rests packed), for the hidden-open probe (huge-scene
+/// E3a). Slow while on: every such read takes a backtrace.
+pub fn record_open_sites(on: bool) {
+    OPEN_SITES.with_borrow_mut(|s| *s = on.then(Default::default));
+}
+
+/// The sites recorded since the last call (or since recording started):
+/// each function that read a slot holding a packed form through `Deref`,
+/// with how many times. Recording stays on.
+pub fn take_open_sites() -> std::collections::BTreeMap<String, u64> {
+    OPEN_SITES.with_borrow_mut(|s| s.as_mut().map(std::mem::take).unwrap_or_default())
+}
+
+/// The first frame of a backtrace in this workspace's own code outside
+/// this file: the function that read the slot through `Deref`. Frames
+/// print as `N: function` (test builds carry no line numbers, so the
+/// function names the site). `<A as Trait>::f` frames from std and the
+/// slot's own frames are skipped; closure suffixes are dropped so one
+/// function is one site.
+fn open_site(trace: &str) -> String {
+    for line in trace.lines().map(str::trim) {
+        let Some((number, function)) = line.split_once(": ") else {
+            continue;
+        };
+        if !number.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let ours = function.contains("operandi_") && !function.contains("mesh_slot");
+        let foreign = ["<std::", "<core::", "<alloc::"]
+            .iter()
+            .any(|p| function.starts_with(p));
+        if ours && !foreign {
+            return function
+                .split("::{closure")
+                .next()
+                .unwrap_or(function)
+                .to_owned();
+        }
+    }
+    "unknown (no frame in the workspace)".to_owned()
+}
+
 /// Preview provenance. Stamps identify contents even across Undo and Redo.
 #[derive(Clone, Debug)]
 pub struct UvChanges {
@@ -181,6 +249,9 @@ impl MeshSlot {
 
     /// The open mesh's shared handle, opening a packed slot (counted).
     pub fn shared(&self) -> &Shared<Mesh> {
+        if self.packed.is_some() {
+            note_packed_read();
+        }
         self.open.get_or_init(|| {
             READ_OPENS.with(|n| n.set(n.get() + 1));
             trace_open();

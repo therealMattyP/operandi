@@ -137,7 +137,7 @@ pub fn add_joint(
 
 /// Sets `id`'s world matrix; its children keep their world places (the
 /// Skeleton tool's Compensation, SK-13, and alignment, SK-16).
-fn set_world_keep_children(scene: &mut Scene, id: u64, world: DMat4) -> Result<()> {
+pub(super) fn set_world_keep_children(scene: &mut Scene, id: u64, world: DMat4) -> Result<()> {
     let kids: Vec<(u64, DMat4)> = scene
         .items
         .iter()
@@ -547,25 +547,14 @@ pub fn placement(scene: &Scene, origin: DVec3, dir: DVec3, intersection: bool) -
     }
 }
 
+/// Hits strictly inside a triangle, a little in front of the eye.
+const HIT_TOLERANCE: crate::geometry::polygon_maths::RayTriangleTolerance =
+    crate::geometry::polygon_maths::RayTriangleTolerance {
+        parallel: 1e-14,
+        edge: 0.,
+        near: 1e-9,
+    };
+
 fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let e1 = b - a;
-    let e2 = c - a;
-    let p = d.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-14 {
-        return None;
-    }
-    let inv = 1. / det;
-    let s = o - a;
-    let u = s.dot(p) * inv;
-    if !(0. ..=1.).contains(&u) {
-        return None;
-    }
-    let q = s.cross(e1);
-    let v = d.dot(q) * inv;
-    if v < 0. || u + v > 1. {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
-    (t > 1e-9).then_some(t)
+    crate::geometry::polygon_maths::ray_triangle(o, d, [a, b, c], HIT_TOLERANCE)
 }

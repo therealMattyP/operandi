@@ -603,7 +603,12 @@ impl ViewportGpu {
                 &self.shadow_sampler,
                 &self.materials,
                 &self.matcaps,
-                (&self.env_light, depth, &self.reflection_placeholder),
+                (
+                    &self.env_light,
+                    depth,
+                    &self.reflection_placeholder,
+                    &self.colour_lut,
+                ),
             )
         });
         let opaque_depth = device.create_bind_group(&wgpu::BindGroupDescriptor {

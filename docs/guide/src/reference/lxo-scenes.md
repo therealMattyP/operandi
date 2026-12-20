@@ -10,6 +10,7 @@
 - **Keys and curves.** Every keyed channel Operandi has becomes a key curve on that channel, with the same shape between keys, the same slopes and handle weights, stepped and linear segments, and the same behaviour before the first key and after the last (Repeat, Oscillate, Offset Repeat, Linear and the rest). Where Operandi would work a handle out differently, the handle comes in as **Manual** so the curve keeps its exact shape. A key whose in and out values differ comes in as two keys one tick apart.
 - **Time.** The frame rate, the scene range, the playback range, the time display and the current time.
 - **Cameras** with their lens, film back, clipping, depth of field and resolution settings, and **lights** of every type with their intensity, falloff, shadows, size, cone and colour. Keyed focal length, intensity, colour and cone angle play back.
+- **ACS3 character rigs** come in as an **Auto Rig**, rebuilt from the scene's guides and counts. See [Auto Rig](../rigging/auto-rig.md#opening-acs3-scenes).
 - **Joints and skins.** Joints come in as joints, and each skinned mesh gets a skin whose weight maps are named after their joints. The joints' setup values become the setup pose the skin binds to.
 - **Custom channels** (user channels) with their type, label, limits, value and keys, so the sliders a rig is driven by are there before anything that reads them.
 - **Constraints.** Position, rotation, scale, direction and path constraints, and dynamic parents, with their offsets and target weights. Open curves come in too, so a path constraint has its path.
@@ -17,8 +18,15 @@
 - **IK.** Two-bone IK and two-bar planar IK come in as two-bone IK; three-bar planar IK comes in as chain IK.
 - **Materials in newer LXO scenes** keep their basic saved settings, including color and roughness. In the **Shading** tab, the Shader Tree shows the imported material layers and their groups. If a material's refractive index exceeds Operandi's limit, the import caps it at 10 and lists the adjustment in the report. Polygon material tags still come in from older scenes.
 - **Morph maps** come in as morph shapes on the mesh, and weight maps as weight maps.
+- **Edge weights** (the subdivision weights on a mesh's edges) come in as edge weights, from older LXO scenes (formats 2.x to 4.x) as well as newer ones, so a subdivided mesh keeps its creases. Weights on edges no polygon has are left out, and the report counts them.
 - **Channel sets** come in with their names, their channels in the same order, and the same set current, so the channel panel opens as it was. Whole items placed in a set, and channels Operandi has no equivalent for (such as a mesh's visibility), are left out. Key sets and other kinds of group are not channel sets and stay out.
 - **Render pass groups** come in with **File > Open** and show in the **Render Passes** panel: each group with its name, its channels and items, and its passes in the same order with their names, their **Render** setting and the values each pass stores. Material settings a pass changes, such as a colour, come in as that material's channels. No pass is active when the scene opens, so it shows its base values; click a pass to switch to it. Values on channels Operandi has no equivalent for are left out, and the report counts them.
+
+## ACS3 characters and older samples
+
+Use **File > Open…** for an ACS3 sample scene (`.lxo`) or a format 4.1 character preset (`.lxp`). The importer keeps mesh cages and their weight maps, and rebuilds recognized Biped, Retarget Biped, Quadruped, Rex and Car rigs using Operandi's Auto Rig. Bolo's skin uses the matching weight maps. Dog's proxy meshes follow their matching joints.
+
+The import report lists unsupported rig modules, skipped instances and any maps or attachments that could not be matched. Save your imported character as an Operandi scene to keep editing it.
 
 ## What is left out
 

@@ -33,11 +33,8 @@ impl Operandi {
         }
     }
 
-    /// A paint tool is on (always off in a build without painting).
+    /// A paint tool is on.
     fn paint_tool_on(&self) -> bool {
-        #[cfg(feature = "painting")]
-        return self.painting.brush.tool.is_some();
-        #[cfg(not(feature = "painting"))]
-        false
+        self.painting.brush.tool.is_some()
     }
 }

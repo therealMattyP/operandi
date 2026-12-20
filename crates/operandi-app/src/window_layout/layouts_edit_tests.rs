@@ -243,10 +243,12 @@ fn uic14_uic16_stars_starred_only_and_collapse() {
     a.execute("operandi.layout.starredOnly");
     frames(&mut a, &ctx, 1);
     assert_eq!(a.layouts.shown_names().len(), 4);
-    // The top bar collapsed: no tool sets, a thin line.
+    // Jason, 2026-12-17: the old top bar is gone, so its collapse flag
+    // hides nothing; the tool sets stay in the mode bar. The flag is
+    // still saved so older state files read.
     a.execute("operandi.bar.collapse");
     frames(&mut a, &ctx, 1);
-    assert!(a.layouts.tool_set_rects.is_empty());
+    assert!(!a.layouts.tool_set_rects.is_empty());
     a.execute("operandi.layout.starredOnly on");
     // A restart keeps the stars, the starred-only and collapsed states.
     let (b, _) = app(&root);
@@ -274,16 +276,18 @@ fn d08_tool_set_buttons_change_tools_and_keep_the_layout() {
     let active_view = a.active_view;
     let viewports = a.views.viewports();
     let tree = a.views.main.clone();
+    // Jason, 2026-12-17: the sets sit over the toolbox column; the ones a
+    // narrow column has no room for are in its "▾" menu.
     let drawn = a.layouts.tool_set_rects.clone();
-    assert_eq!(
-        drawn.iter().map(|(set, _)| *set).collect::<Vec<_>>(),
-        ToolSet::ALL
-    );
-    let logo = a.layouts.logo_rect.unwrap();
-    for (set, rect) in drawn {
-        assert!(rect.left() >= logo.right() && rect.right() < SIZE.x);
-        assert_eq!(rect.center().y, logo.center().y);
-        click_at(&mut a, &ctx, rect.center());
+    let shown: Vec<ToolSet> = drawn.iter().map(|(set, _)| *set).collect();
+    assert_eq!(shown, ToolSet::ALL[..shown.len()]);
+    let bar = a.layouts.mode_bar_rect.expect("the mode bar drew");
+    for (_, rect) in &drawn {
+        assert!(rect.left() >= 0. && rect.right() < SIZE.x);
+        assert!(bar.y_range().contains(rect.center().y), "{rect:?} {bar:?}");
+    }
+    for &set in ToolSet::ALL {
+        click_tool_set(&mut a, &ctx, set);
         frames(&mut a, &ctx, 2);
         assert_eq!(a.layouts.tool_set, set);
         let (category, tool) = match set {
@@ -312,7 +316,10 @@ fn d08_tool_set_buttons_change_tools_and_keep_the_layout() {
     }
     a.execute("operandi.bar.collapse bar:top on:true");
     frames(&mut a, &ctx, 1);
-    assert!(a.layouts.tool_set_rects.is_empty());
+    assert!(
+        !a.layouts.tool_set_rects.is_empty(),
+        "the collapse flag hides nothing now"
+    );
 }
 
 #[test]
@@ -651,70 +658,175 @@ fn drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
     frames(a, ctx, 1);
 }
 
-/// UIC-16, Jason 2026-11-18: the logo is the top bar's collapse control.
-/// A click leaves a thin line across the window; a single click on the
-/// line does nothing, a double-click or a drag down brings the bar back;
-/// the state survives a restart; there is no other collapse button.
+/// A press on the tool set "▾" menu where it hangs over a 3D view runs
+/// the menu, and doesn't make that view the active one (the Linux CI
+/// caught it after #1649: its wider font put the Workbench row's centre
+/// over the left view).
 #[test]
-fn logo_click_collapses_the_top_bar_and_the_line_brings_it_back() {
+fn a_press_on_the_tool_set_menu_over_a_view_keeps_the_active_view() {
+    use crate::toolbox::ToolSet;
     let root = data_root();
     let (mut a, ctx) = app(&root);
+    a.split_view();
+    frames(&mut a, &ctx, 3);
+    // Every set's picture fits the shipped column (Jason, 2026-12-18), so
+    // narrow the column until the last sets move into the ▾ menu.
+    let now = toolbox_column(&a, &ctx).width();
+    let tree = &mut a.views.main;
+    let bar = crate::toolbar_mode::bar_column(tree).expect("the toolbox column");
+    crate::toolbar_mode::set_bar_width_at(tree, &bar, now, NARROW_TOOLBOX, None).expect("narrowed");
+    frames(&mut a, &ctx, 3);
+    let active = a.active_view;
+    let more = a
+        .layouts
+        .tool_set_overflow_rect
+        .expect("the narrow segment has a ▾ menu");
+    click_at(&mut a, &ctx, more.center());
     frames(&mut a, &ctx, 1);
-    assert!(!a.layouts.top_collapsed);
-    assert!(a.layouts.strip_rect.is_none());
-    let logo = a.layouts.logo_rect.expect("the logo is drawn");
+    let (_, game) = *a
+        .layouts
+        .tool_set_rects
+        .iter()
+        .rev()
+        .find(|(set, _)| *set == ToolSet::Game)
+        .expect("Game in the ▾ menu");
+    // Just inside the 3D view, on the menu's Game row.
+    let at = pos2(toolbox_column(&a, &ctx).right() + 4., game.center().y);
     assert!(
-        logo.left() < 40.,
-        "the logo sits at the bar's left end: {logo:?}"
+        ctx.layer_id_at(at)
+            .is_some_and(|layer| layer.order == egui::Order::Foreground),
+        "the menu hangs over the view at {at:?}"
     );
-    let tabs = a.layouts.tool_set_rects.len();
-    assert!(tabs > 0);
-    // A double-click on the logo collapses it once: the second click lands
-    // on the new line, which ignores it.
-    double_click_at(&mut a, &ctx, logo.center());
-    assert!(a.layouts.top_collapsed, "{}", a.status);
-    assert!(a.layouts.logo_rect.is_none() && a.layouts.tool_set_rects.is_empty());
-    let strip = a.layouts.strip_rect.expect("the collapsed line is drawn");
+    click_at(&mut a, &ctx, at);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.active_view, active);
+}
+
+/// Jason, 2026-12-17 ("centred modes"): no row with a logo and the tool
+/// sets above the views. The tool sets sit at the mode bar's left end, in
+/// a segment as wide as the toolbox column; the selection modes start at
+/// the 3D view's left edge; the zone toggles end the bar on the right.
+#[test]
+fn tool_sets_sit_over_the_toolbox_and_the_modes_start_at_the_view() {
+    use crate::toolbox::ToolSet;
+    let root = data_root();
+    let (mut a, ctx) = app(&root);
+    a.dock_mode_bar(false);
+    frames(&mut a, &ctx, 4);
+    let bar = a.layouts.mode_bar_rect.expect("the mode bar drew");
+    let segment = a.layouts.tool_set_segment_rect.expect("the tool sets drew");
+    let sets = a.layouts.tool_set_rects.clone();
+    // As pictures (Jason, 2026-12-18), all seven sets fit the shipped
+    // toolbox column, in order, with no "▾" menu.
+    let shown: Vec<ToolSet> = sets.iter().map(|(set, _)| *set).collect();
+    assert_eq!(shown, ToolSet::ALL, "in order");
+    let more = a.layouts.tool_set_overflow_rect;
+    assert_eq!(more.is_some(), shown.len() < ToolSet::ALL.len());
+    if let Some(more) = more {
+        assert!(
+            more.right() <= segment.right() + 0.5,
+            "{more:?} {segment:?}"
+        );
+    }
+    for (set, rect) in &sets {
+        assert!(bar.y_range().contains(rect.center().y), "{set:?} {rect:?}");
+        assert!(rect.right() <= segment.right() + 0.5, "{set:?} {rect:?}");
+    }
+    // Nothing sits between the mode bar and the window's top but the
+    // in-window menu row.
+    let menu = a.layouts.menu_bar_rect.map_or(0., |r| r.bottom());
+    assert!(bar.top() <= menu + 12., "{bar:?} under the menu ({menu})");
+    // The segment ends at the toolbox column's right edge, where the
+    // selection modes start.
+    let column = toolbox_column(&a, &ctx);
+    let modes = a.layouts.mode_bar_rects["part:Selection Modes"];
     assert!(
-        strip.width() > SIZE.x * 0.9,
-        "the line runs across the window: {strip:?}"
+        (modes.left() - column.right()).abs() <= 2.,
+        "modes {modes:?} start at the column's edge {column:?}"
     );
+    assert!(segment.left() < column.left() + 16.);
+    // The zone toggles end the bar on the right.
+    let zones: Vec<Rect> = crate::window_layout::zone_toggles::ORDER
+        .iter()
+        .map(|z| a.window_pie.toggles[z])
+        .collect();
+    assert!(SIZE.x - zones[2].right() < 24., "{zones:?}");
+    for z in &zones {
+        assert!(bar.y_range().contains(z.center().y), "{z:?} {bar:?}");
+        assert!(z.left() > modes.right());
+    }
+    // A click on a set still swaps the toolbox.
+    let (set, rect) = sets[1];
+    click_at(&mut a, &ctx, rect.center());
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.layouts.tool_set, set);
+    // The "▾" menu holds the rest, and they work the same.
+    if let Some(more) = more {
+        click_at(&mut a, &ctx, more.center());
+        frames(&mut a, &ctx, 2);
+        let game = a
+            .layouts
+            .tool_set_rects
+            .iter()
+            .find(|(set, _)| *set == ToolSet::Game)
+            .expect("Game in the menu")
+            .1;
+        click_at(&mut a, &ctx, game.center());
+        frames(&mut a, &ctx, 2);
+        assert_eq!(a.layouts.tool_set, ToolSet::Game);
+    }
+
+    // Docked at the bottom, the tool sets go with the bar, and nothing is
+    // left above the views.
+    a.dock_mode_bar(true);
+    frames(&mut a, &ctx, 4);
+    let bar = a.layouts.mode_bar_rect.expect("the mode bar drew");
+    assert!(bar.top() > SIZE.y / 2., "{bar:?}");
+    assert!(!a.layouts.tool_set_rects.is_empty());
+    for (set, rect) in &a.layouts.tool_set_rects {
+        assert!(bar.y_range().contains(rect.center().y), "{set:?} {rect:?}");
+    }
+    let column = toolbox_column(&a, &ctx);
     assert!(
-        strip.height() <= crate::collapse_line::TOP_AREA + 0.5,
-        "and stays thin: {strip:?}"
+        column.top() <= menu + 2.,
+        "{column:?} under the menu ({menu})"
     );
-    // Collapsed is remembered between launches.
-    let (b, _) = app(&root);
-    assert!(b.layouts.top_collapsed);
-    // Keys and menus don't live in this row: commands still run.
-    a.execute("operandi.layout.starredOnly on:true");
-    assert!(a.layouts.starred_only);
-    a.execute("operandi.layout.starredOnly on:false");
-    // A single click on the line does nothing.
-    click_at(&mut a, &ctx, strip.center());
-    frames(&mut a, &ctx, 20);
-    assert!(
-        a.layouts.top_collapsed,
-        "a single click leaves it collapsed"
-    );
-    // A double-click brings it back.
-    double_click_at(&mut a, &ctx, strip.center());
-    assert!(!a.layouts.top_collapsed, "{}", a.status);
-    assert!(a.layouts.strip_rect.is_none());
-    assert_eq!(a.layouts.tool_set_rects.len(), tabs);
-    let (b, _) = app(&root);
-    assert!(!b.layouts.top_collapsed);
-    // So does a drag down past the line.
-    a.execute("operandi.bar.collapse bar:top on:true");
-    frames(&mut a, &ctx, 40);
-    let strip = a.layouts.strip_rect.unwrap();
-    drag(&mut a, &ctx, strip.center(), strip.center() + vec2(0., 2.));
-    assert!(
-        a.layouts.top_collapsed,
-        "a drag that stays on the line doesn't"
-    );
-    drag(&mut a, &ctx, strip.center(), strip.center() + vec2(0., 40.));
-    assert!(!a.layouts.top_collapsed, "{}", a.status);
+}
+
+/// Clicks `set`'s button, in the mode bar or, when the toolbox column has
+/// no room for it, in the tool set "▾" menu.
+fn click_tool_set(a: &mut Operandi, ctx: &Context, set: crate::toolbox::ToolSet) {
+    let find = |a: &Operandi| {
+        a.layouts
+            .tool_set_rects
+            .iter()
+            .find(|(s, _)| *s == set)
+            .map(|(_, r)| *r)
+    };
+    let rect = match find(a) {
+        Some(rect) => rect,
+        None => {
+            let more = a.layouts.tool_set_overflow_rect.expect("the ▾ button");
+            click_at(a, ctx, more.center());
+            frames(a, ctx, 1);
+            find(a).expect("the set in the ▾ menu")
+        }
+    };
+    click_at(a, ctx, rect.center());
+}
+
+/// The docked toolbox column on screen: its column in the dock tree, or
+/// the old side panel.
+/// A toolbox column too narrow for all seven tool set buttons.
+const NARROW_TOOLBOX: f32 = 150.;
+
+fn toolbox_column(a: &Operandi, ctx: &Context) -> Rect {
+    let tree = &a.views.main;
+    let id = crate::toolbar_mode::bar_column(tree)
+        .map(|bar| bar.split)
+        .or_else(|| tree.tiles.find_pane(&Pane::Toolbox));
+    id.and_then(|id| tree.tiles.rect(id))
+        .unwrap_or_else(|| panel_rect(ctx, "tools"))
 }
 
 /// Jason 2026-11-18: the layout tabs' own "‹" hide button is gone; a saved

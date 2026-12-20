@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(5);
 const STALL: Duration = Duration::from_millis(100);
+/// Starting a worker: the first launch of a freshly built binary can take
+/// several seconds on macOS (the system scans it) or on a loaded machine.
+/// The 5 s limit timed out in merge checks; a request's limit stays WAIT.
+const START_WAIT: Duration = Duration::from_secs(60);
 
 fn exchange() -> Exchange {
     let mut recording: Recording =
@@ -14,7 +18,15 @@ fn exchange() -> Exchange {
 }
 
 fn wait(worker: &mut Worker, basis: Option<SnapshotBasis>) -> Result<Event, WorkerError> {
-    let end = Instant::now() + WAIT;
+    wait_up_to(worker, basis, WAIT)
+}
+
+fn wait_up_to(
+    worker: &mut Worker,
+    basis: Option<SnapshotBasis>,
+    limit: Duration,
+) -> Result<Event, WorkerError> {
+    let end = Instant::now() + limit;
     loop {
         if let Some(event) = worker.poll(basis)? {
             return Ok(event);
@@ -27,10 +39,13 @@ fn wait(worker: &mut Worker, basis: Option<SnapshotBasis>) -> Result<Event, Work
 fn start(mode: &str) -> Worker {
     let mut worker = Worker::spawn(
         Command::new(env!("CARGO_BIN_EXE_operandi-kit-worker")).arg(mode),
-        WAIT,
+        START_WAIT,
     )
     .unwrap();
-    assert!(matches!(wait(&mut worker, None).unwrap(), Event::Ready));
+    assert!(matches!(
+        wait_up_to(&mut worker, None, START_WAIT).unwrap(),
+        Event::Ready
+    ));
     worker
 }
 

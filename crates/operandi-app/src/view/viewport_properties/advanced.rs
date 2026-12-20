@@ -3,9 +3,9 @@ mod transparency;
 
 use super::*;
 use crate::view::advanced_view::{
-    self, Anisotropic, CurvatureDisplay, CurvatureMode, Detail, DisplayOverride, Dither, Lighting,
-    MAX_CURVATURE_INTENSITY, MsaaSamples, Options, Preset, ShadowCascades, ShadowResolution,
-    SurfaceAa, WireframeAa,
+    self, Anisotropic, ColorSpace, CurvatureDisplay, CurvatureMode, Detail, DisplayOverride,
+    Dither, Lighting, MAX_CURVATURE_INTENSITY, MsaaSamples, Options, Preset, ShadowCascades,
+    ShadowResolution, SurfaceAa, WireframeAa,
 };
 
 use advanced_view::{
@@ -20,6 +20,7 @@ const ANISOTROPIC: &str = "advanced_anisotropic";
 const AREA_SAMPLES: &str = "advanced_area_light_samples";
 const BUMP: &str = "advanced_bump";
 const CASCADES: &str = "advanced_shadow_cascades";
+const COLOR_SPACE: &str = "advanced_color_space";
 const CURVATURE_DISPLAY: &str = "advanced_curvature_display";
 const CURVATURE_INTENSITY: &str = "advanced_curvature_intensity";
 const CURVATURE_MODE: &str = "advanced_curvature_mode";
@@ -47,6 +48,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("operandi.view3d.advancedAoRadius", AO_RADIUS),
     ("operandi.view3d.advancedAreaLightSamples", AREA_SAMPLES),
     ("operandi.view3d.advancedBumpMaps", BUMP),
+    ("operandi.view3d.advancedColorSpace", COLOR_SPACE),
     (
         "operandi.view3d.advancedCurvatureDisplay",
         CURVATURE_DISPLAY,
@@ -110,6 +112,7 @@ pub(super) fn apply(drawing: &mut view_display::Drawing, values: &Values, k: &st
         }
         CASCADES => opt.shadow_cascades = ShadowCascades::CHOICES[choice].0,
         BUMP => opt.bump_maps = values.bool(k),
+        COLOR_SPACE => opt.color_space = ColorSpace::CHOICES[choice].0,
         CURVATURE_DISPLAY => opt.curvature_display = CurvatureDisplay::CHOICES[choice].0,
         CURVATURE_INTENSITY => {
             opt.curvature_intensity = values
@@ -170,6 +173,7 @@ pub(super) fn values(v: &mut Values, drawing: &view_display::Drawing) {
         (AO, o.occlusion.mode.index()),
         (ANISOTROPIC, o.anisotropic.index()),
         (CASCADES, o.shadow_cascades.index()),
+        (COLOR_SPACE, o.color_space.index()),
         (DETAIL, o.detail.index()),
         (DISPLAY, o.display_override.index()),
         (DITHER, o.dither.index()),
@@ -203,7 +207,7 @@ pub(super) fn values(v: &mut Values, drawing: &view_display::Drawing) {
     }
 }
 
-pub(super) const SECTION_NAME: &str = "Advanced";
+pub(super) const SECTION_NAME: &str = "Lux";
 
 pub(super) fn extend_tabs(tabs: &mut [panel::Tab]) {
     let sections = &mut tabs[Tab::Advanced.index()].sections;
@@ -313,6 +317,7 @@ pub(super) fn extend_tabs(tabs: &mut [panel::Tab]) {
             o.dither.index(),
             "Ordered dithering reduces banding in smooth shading",
         ),
+        color_space_row(o),
         choice(
             ANISOTROPIC,
             "Anisotropic Filtering",
@@ -333,6 +338,19 @@ pub(super) fn extend_tabs(tabs: &mut [panel::Tab]) {
     rows.extend(sampling_rows(o));
     rows.extend(transparency::rows(o.transparency));
     rows.extend(curvature_rows(o));
+}
+
+// Advanced viewport §6. UIC-105/125: one choice row with a tooltip, saved
+// with the view like the other Advanced options.
+fn color_space_row(o: Options) -> Row {
+    choice(
+        COLOR_SPACE,
+        "Color Space",
+        ColorSpace::CHOICES,
+        o.color_space.index(),
+        "How this view shows colour. sRGB is the usual display, Linear shows the raw values, \
+         OCIO uses the OCIO config's default display and view ($OCIO, else the built-in config)",
+    )
 }
 
 // UIC-113/115/117/125: keep the count visible and only enable it in MSAA mode.

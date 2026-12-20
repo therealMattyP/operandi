@@ -66,7 +66,14 @@ and testing credits.
 Operandi is free software under the GNU General Public License, version 3
 or later ([LICENSE](LICENSE)). Contributions come in under the same
 licence, except Blender-derived modules, which keep GPL-2.0-or-later; see
-[CONTRIBUTING.md](CONTRIBUTING.md). Third-party credits and licences are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+Kits can use any licence, including closed source and commercial. The kit
+SDK (the Kit API headers, the Python `operandi` module's public face, the
+example kits and the kit docs) is under the MIT licence
+([LICENSE-SDK](LICENSE-SDK) lists the paths), and the
+[Operandi Kit Exception](KIT-EXCEPTION) lets a kit that uses only the
+public kit interface run with Operandi without becoming GPL. Third-party credits and licences are in
 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) and [docs/licenses](docs/licenses).
 The Matcap viewport style uses Blender matcaps (CC0); thank you to the
 Blender community.

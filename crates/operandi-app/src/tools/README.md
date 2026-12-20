@@ -10,6 +10,9 @@ the speed and performance tests.
 
 - `tool_info.rs`: one entry per `Tool`: icon, tooltip and how the command
   line names it.
+- `tool_memory_sync.rs`: saves the tools' last values per user
+  (`tool-memory.json`), hands them to every new document, and Reset All
+  Tool Settings (#1424).
 - `live_fields.rs`: Tool Properties of the editor's live tools. The field
   lists themselves are data in `window_layout/tool_form.rs`.
 - `edge_slide_panel.rs`: Edge Slide's own rows (Mode, Direction, Use

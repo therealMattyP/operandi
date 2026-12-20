@@ -12,6 +12,36 @@ const MATERIAL: &str = "red_material";
 const NO_LEGACY: &str = "Operandi's Polygon Reduce has no Legacy Mode";
 
 impl Operandi {
+    /// The Polygon Reduction start (toolbox row, input action and
+    /// `tool.set poly.reduct on`): arm, then initialize from the selected
+    /// mesh right away when it can, so Number shows the current count and a
+    /// field scrub or viewport drag reduces from there (Jason, 2026-12-14;
+    /// provisional, Q-RD-04). When it can't, it stays armed at Number 0 and
+    /// the status line says why.
+    pub(crate) fn start_reduction(&mut self) {
+        if self.run_ok(Command::ArmReduction) {
+            self.ready_reduction();
+        }
+    }
+    /// Initialize an armed, uninitialized Reduction when the selection is
+    /// eligible; otherwise leave it armed and say why on the status line.
+    pub(crate) fn ready_reduction(&mut self) {
+        let armed = self
+            .editor
+            .session
+            .reduction
+            .as_ref()
+            .is_some_and(|r| !r.initialized());
+        if !armed {
+            return;
+        }
+        if self.run_ok(Command::InitializeReduction) {
+            self.status = self.reduction_status();
+        } else {
+            self.status = format!("Polygon Reduction armed · {}", self.status);
+        }
+        self.clear_fields();
+    }
     /// One Configure route for the field and the property command.
     pub(crate) fn configure_reduction_number(&mut self, number: u32) -> Result<u32> {
         self.configure_reduction_with(|p| p.number = number)?;
@@ -114,6 +144,7 @@ impl Operandi {
 pub(crate) struct ReductionFields;
 
 impl ToolFields for ReductionFields {
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Reduction);
     type P = ReductionParameters;
     fn params(app: &Operandi) -> Option<ReductionParameters> {
         app.editor.session.reduction.as_ref().map(|s| s.parameters)
@@ -160,7 +191,8 @@ impl ToolFields for ReductionFields {
             .wide(
                 Button::run("Apply", |app| {
                     if app.run_ok(Command::Apply) {
-                        app.status = app.reduction_status();
+                        // Ready for the next reduction of the result.
+                        app.ready_reduction();
                     }
                 })
                 .enabled_if(app.field_errors.is_empty(), crate::unavailable::FIELD_ERRORS),

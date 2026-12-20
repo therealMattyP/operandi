@@ -18,7 +18,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 /// Where the weight is read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FalloffSample {
     /// Once per ring, on the spine at the ring's height: rings stay round.
     #[default]
@@ -37,7 +37,7 @@ impl FalloffSample {
 }
 
 /// Where the Segment rings sit along the spine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FalloffSpacing {
     /// As the shape makes them.
     #[default]
@@ -58,7 +58,8 @@ impl FalloffSpacing {
 
 /// What the weight drives: the Falloff section's values. The default scale
 /// of 0% makes the radius follow the weight directly.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ShapeFalloff {
     /// The fraction of each ring's original radius at weight 0.
     pub scale: f64,

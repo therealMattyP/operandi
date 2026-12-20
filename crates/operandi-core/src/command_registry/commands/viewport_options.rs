@@ -99,6 +99,12 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.showBackdrop ?"),
+    script("operandi.view3d.backdropOverlay", ViewportOptions, "Backdrop Overlay of the active view: Backdrops draw on top of the meshes and grid, mixed by each one's Transparency; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.backdropOverlay true"),
     script("view3d.useTrackball", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()
@@ -109,6 +115,18 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.orbitSelected ?"),
+    // OST-03 (Jason, 2026-12-20): flips any on/off row by its view3d name,
+    // so an on/off setting needs one key, not two.
+    script("operandi.view3d.toggle", ViewportOptions, "Flips one on/off Viewport Properties setting of the active view, named as in its view3d command (setting:orbitSelected for view3d.orbitSelected); setting:showGrid switches Show Grid between Always and Never; bgmesh:1 for the Inactive Meshes group.")
+        .operandi()
+        .args(&[arg("setting", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .ui()
+        .example("operandi.view3d.toggle setting:orbitSelected"),
+    // OST-01/02: the Input Map action (no factory key) for the line above.
+    action("Toggle Orbit Selected", ViewportOptions, "Flips Orbit Selected in the active view. No default key.")
+        .operandi()
+        .modo("operandi.view3d.toggle setting:orbitSelected")
+        .ui(),
     script("view3d.gnzAmbientIntensity", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()

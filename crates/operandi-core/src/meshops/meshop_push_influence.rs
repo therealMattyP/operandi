@@ -8,7 +8,7 @@
 //! polygon don't move.
 use crate::mesh_stack_builtin::distance;
 use crate::meshop_deformer_common::{FOLDER, deform_points, strength, weights};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -44,8 +44,8 @@ impl TypedOp for PushInfluenceOp {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<PushInfluenceOp>::new(
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(
+        Typed::<PushInfluenceOp>::new(
             PUSH_INFLUENCE_ID,
             "Push Influence",
             FOLDER,
@@ -55,7 +55,6 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 distance("distance", "Distance"),
                 strength(),
             ],
-        ))],
-        SelElement::Point,
-    )
+        ),
+    )])
 }

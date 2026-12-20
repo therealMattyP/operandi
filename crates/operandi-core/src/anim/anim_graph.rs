@@ -381,8 +381,9 @@ impl Editor {
                 key.slope_out = Slope::Manual;
                 key.manual_in = slope;
                 key.manual_out = slope;
-                if snapshot.keys[i - 1].slope_out == Slope::Stepped {
-                    key.slope_out = Slope::Stepped;
+                // A key put into a step keeps the hold on both sides of it.
+                if snapshot.keys[i].slope_in == Slope::Stepped {
+                    key.slope_in = Slope::Stepped;
                 }
                 c.curve.put(key);
                 changed = true;
@@ -447,15 +448,24 @@ impl Editor {
         };
         self.edit_curves("Interpolation", channels, |c| {
             for k in &mut c.keys {
-                k.slope_in = if slope == Slope::Stepped {
-                    Slope::Flat
-                } else {
-                    slope
-                };
+                k.slope_in = slope;
                 k.slope_out = slope;
             }
             Ok(())
         })
+    }
+
+    /// GE-62: whether the cycle option is on for every channel the Cycle
+    /// button would change (`curve_scope`); false when there are none. The
+    /// Graph Editor lights the button from this and turns cycle off when
+    /// it's lit (#1221).
+    pub fn curve_cycle_on(&self) -> bool {
+        let scope = self.curve_scope(None);
+        let channels = &self.scene.animation.channels;
+        !scope.is_empty()
+            && scope
+                .iter()
+                .all(|k| channels.get(k).is_some_and(|c| c.curve.cycle))
     }
 
     /// GE-62: the cycle option.

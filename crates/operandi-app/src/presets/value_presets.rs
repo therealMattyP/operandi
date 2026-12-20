@@ -11,7 +11,7 @@
 //! replaces them (built-ins can be deleted too). Restore Defaults puts the
 //! built-ins back.
 use eframe::egui::{
-    self, Align, Id, Key, Layout, PopupCloseBehavior, Response, RichText, Sense, TextEdit, Ui, vec2,
+    self, Align, Id, Key, Layout, PopupCloseBehavior, Response, RichText, Sense, Ui, vec2,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -285,7 +285,7 @@ fn list_ui(
     // (new): name the current value.
     if let Some(mut name) = ui.data(|d| d.get_temp::<String>(naming_id)) {
         ui.label(format!("Save {} as:", format(current)));
-        let r = ui.add(TextEdit::singleline(&mut name).desired_width(200.));
+        let r = ui.add(crate::controls::field_edit::singleline(&mut name).desired_width(200.));
         crate::numeric_tab::register(ui, &r, Some(&name));
         r.request_focus();
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));

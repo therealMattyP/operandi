@@ -705,23 +705,23 @@ fn unassigned_default_help_remap_persistence_and_text_focus() {
     // leaves Scale Offset unassigned; no key is stolen.
     let legacy = dir.join(format!("legacy-{}.json", std::process::id()));
     assert!(!legacy.exists());
-    std::fs::write(&legacy, br#"{"Unify":"C"}"#).unwrap();
+    std::fs::write(&legacy, br#"{"Unify":"F12"}"#).unwrap();
     let loaded = input::load_bindings(&legacy);
-    assert_eq!(loaded["Unify"], "C");
+    assert_eq!(loaded["Unify"], "F12");
     assert_eq!(loaded["Scale Offset"], "");
     std::fs::remove_file(&legacy).unwrap();
     // A task remap persists and changes only this action.
     let path = dir.join(format!("remap-{}.json", std::process::id()));
     assert!(!path.exists());
-    std::fs::write(&path, br#"{"Scale Offset":"C"}"#).unwrap();
+    std::fs::write(&path, br#"{"Scale Offset":"F12"}"#).unwrap();
     let loaded = input::load_bindings(&path);
     std::fs::remove_file(&path).unwrap();
     let mut expected = input::default_bindings();
-    expected.insert("Scale Offset".into(), "C".into());
+    expected.insert("Scale Offset".into(), "F12".into());
     assert_eq!(loaded, expected);
     a.bindings = loaded;
     a.execute(&format!("help {ACTION}"));
-    assert!(a.status.contains("shortcut C"), "{}", a.status);
+    assert!(a.status.contains("shortcut F12"), "{}", a.status);
     let c = context();
     frame(&mut a, &c, vec![]);
     let row = button_by_line(&a, "Scale Offset");
@@ -730,17 +730,18 @@ fn unassigned_default_help_remap_persistence_and_text_focus() {
         text = labels(&frame(&mut a, &c, vec![Event::PointerMoved(row.center())]));
     }
     assert!(
-        text.iter().any(|s| s.contains(ACTION) && s.contains("[C]")),
+        text.iter()
+            .any(|s| s.contains(ACTION) && s.contains("[F12]")),
         "{text:?}"
     );
 
     // Suppressed while the command entry owns text input.
     c.memory_mut(|m| m.request_focus(Id::new("command-entry")));
-    frame(&mut a, &c, vec![key(Key::C), Event::Text("c".into())]);
+    frame(&mut a, &c, vec![key(Key::F12), Event::Text("c".into())]);
     assert!(a.scale_offset.is_none());
     c.memory_mut(|m| m.surrender_focus(Id::new("command-entry")));
     let release = Event::Key {
-        key: Key::C,
+        key: Key::F12,
         physical_key: None,
         pressed: false,
         repeat: false,
@@ -748,12 +749,12 @@ fn unassigned_default_help_remap_persistence_and_text_focus() {
     };
     frame(&mut a, &c, vec![release.clone()]);
     let p = a.viewport_rect.center();
-    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
     frame(&mut a, &c, vec![release.clone()]);
     assert!(a.scale_offset.is_some(), "{}", a.status);
     // While the dialog owns input the key is ordinary text, not a re-open.
     let before = a.editor.clone();
-    frame(&mut a, &c, vec![key(Key::C), release]);
+    frame(&mut a, &c, vec![key(Key::F12), release]);
     assert!(a.editor == before);
     button(&mut a, &c, "Cancel");
     assert!(a.scale_offset.is_none());
@@ -774,12 +775,12 @@ fn open_by(a: &mut Operandi, c: &Context, route: Route) {
         Route::RemappedKey => {
             frame(a, c, vec![]);
             let p = a.viewport_rect.center();
-            frame(a, c, vec![Event::PointerMoved(p), key(Key::C)]);
+            frame(a, c, vec![Event::PointerMoved(p), key(Key::F12)]);
             frame(
                 a,
                 c,
                 vec![Event::Key {
-                    key: Key::C,
+                    key: Key::F12,
                     physical_key: None,
                     pressed: false,
                     repeat: false,
@@ -806,7 +807,7 @@ fn ineligible_app(points: Vec<DVec3>, extra: Option<(Vec<DVec3>, Vec<u32>)>) -> 
     a.run(Command::Undo);
     assert_eq!(a.editor.history.redo.len(), 1, "{}", a.status);
     assert_eq!(a.editor.scene.selection, selection);
-    a.bindings.insert("Scale Offset".into(), "C".into());
+    a.bindings.insert("Scale Offset".into(), "F12".into());
     a
 }
 
@@ -862,7 +863,7 @@ fn eligible_targets_still_open_by_every_route_and_distance_refusal_retries() {
     let c = context();
     for route in [Route::Row, Route::Command, Route::RemappedKey] {
         let mut a = app_with(square());
-        a.bindings.insert("Scale Offset".into(), "C".into());
+        a.bindings.insert("Scale Offset".into(), "F12".into());
         a.editor.scene.active_mut().unwrap().transform.scale = DVec3::new(-2., 3., 1.);
         a.editor.synchronize_identities().unwrap();
         let before = a.editor.clone();

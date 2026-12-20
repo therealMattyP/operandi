@@ -14,6 +14,20 @@
 4. Press **Q**, or click **Drop Tool**, to keep the copies. **Cancel** takes
    them back.
 
+## Handles
+
+The handles show after your first drag in the view.
+
+| Handle | Drag it to |
+|---|---|
+| **Arrows** (red, green, blue) at the first copy | Change one part of **Offset**: X, Y or Z. |
+| **Cube** at the first copy | Move the first copy freely; all three parts of **Offset** can change. |
+| Anywhere else | Nudge the first copy by the drag. It doesn't start another clone. |
+| Right-drag left or right | Add or remove copies. |
+
+The line from the original to the first copy, and the rulers along X, Y and Z
+at the original, show the **Offset**. Their ticks are one grid step apart.
+
 ## Properties
 
 | Name | What it does | Default |

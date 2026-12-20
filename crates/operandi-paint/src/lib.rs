@@ -4,9 +4,8 @@
 //! image files, Photoshop documents included.
 //!
 //! Nothing here knows about scenes or the shader tree; `operandi-core`'s
-//! `paint` module (behind its `painting` feature) ties images to them.
-//! The whole crate is only linked when the app is built with
-//! `--features painting`, so release and tester builds don't carry it.
+//! `paint` module ties images to them. Painting is always built in
+//! (the maintainer, 2026-12-11).
 pub mod blend;
 pub mod image;
 pub mod io;

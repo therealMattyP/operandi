@@ -334,3 +334,88 @@ fn schematic_uses_the_editable_frame_bindings_without_moving_the_camera() {
     assert_eq!(a.camera.distance, before.distance);
     assert_eq!(a.editor.history.undo.len(), history);
 }
+
+/// #1193: the Math node's menu line changes its operation, and only a
+/// Math node gets the Operation entries.
+#[test]
+fn the_math_node_menu_sets_the_operation() {
+    let mut a = box_app();
+    a.editor.scene.new_mesh().unwrap();
+    let b = a.editor.scene.items.last().unwrap().id;
+    a.execute(&format!("operandi.rig.modifierAdd kind:math item:{b}"));
+    let m = a.editor.scene.animation.rig.pieces[0].id;
+    let op = |a: &Operandi| {
+        operandi_core::rig::math_op(a.editor.scene.animation.rig.piece(m).unwrap()).to_owned()
+    };
+    assert_eq!(op(&a), "add");
+    a.schematic_run(vec![crate::schematic_ui::math_op_line(
+        &m.to_string(),
+        "subtract",
+    )]);
+    assert_eq!(op(&a), "subtract");
+    a.execute("Undo");
+    assert_eq!(op(&a), "add");
+    // The menu: nothing for a non-Math piece, entries (no pick yet) for Math.
+    a.execute(&format!("operandi.rig.modifierAdd kind:clamp item:{b}"));
+    let clamp = a.editor.scene.animation.rig.pieces[1].id;
+    let ctx = Context::default();
+    let mut lines = Vec::new();
+    let mut picked = (true, true);
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            picked.0 = a.schematic_math_menu(ui, &clamp.to_string(), &mut lines);
+            picked.1 = a.schematic_math_menu(ui, &m.to_string(), &mut lines);
+        });
+    });
+    assert_eq!(picked, (false, false));
+    assert!(lines.is_empty());
+}
+
+/// #1194: Edit Expression opens with the formula so far, refuses one
+/// that doesn't parse, and sets a good one in one undo step.
+#[test]
+fn edit_expression_sets_the_formula() {
+    use crate::schematic_ui::expression_line;
+    let mut a = box_app();
+    a.editor.scene.new_mesh().unwrap();
+    let b = a.editor.scene.items.last().unwrap().id;
+    a.execute(&format!(
+        "operandi.rig.modifierAdd kind:expression item:{b}"
+    ));
+    let m = a.editor.scene.animation.rig.pieces[0].id;
+    let expr = |a: &Operandi| {
+        a.editor
+            .scene
+            .animation
+            .rig
+            .piece(m)
+            .unwrap()
+            .names
+            .get("expr")
+            .cloned()
+    };
+    a.open_expression_edit(m);
+    let edit = a.schematic.expression_edit.clone().unwrap();
+    assert_eq!(
+        (edit.piece, edit.text.as_str()),
+        (m, "A"),
+        "a new one reads A"
+    );
+    assert!(expression_line(m, "  ").is_err());
+    assert!(
+        expression_line(m, "a +")
+            .unwrap_err()
+            .starts_with("Error at")
+    );
+    assert!(expression_line(m, "{a}").is_err());
+    a.schematic_run(vec![expression_line(m, " a * 2 ").unwrap()]);
+    assert_eq!(expr(&a).as_deref(), Some("a * 2"));
+    a.open_expression_edit(m);
+    assert_eq!(
+        a.schematic.expression_edit.as_ref().unwrap().text,
+        "a * 2",
+        "prefilled"
+    );
+    a.execute("Undo");
+    assert_eq!(expr(&a).as_deref(), Some("A"));
+}

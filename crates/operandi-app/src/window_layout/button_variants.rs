@@ -73,6 +73,8 @@ pub(crate) enum ButtonId {
     Vertices,
     Edges,
     Polygons,
+    /// Item mode (Jason, 2026-12-17: after Polygons on the mode bar).
+    Items,
 }
 
 impl ButtonId {
@@ -81,6 +83,7 @@ impl ButtonId {
             Self::Vertices => ButtonAction::Mode(Mode::Vertex),
             Self::Edges => ButtonAction::Mode(Mode::Edge),
             Self::Polygons => ButtonAction::Mode(Mode::Polygon),
+            Self::Items => ButtonAction::Mode(Mode::Item),
         }
     }
 }
@@ -119,6 +122,7 @@ impl ButtonAction {
     }
     fn description(self) -> &'static str {
         match self {
+            Self::Mode(Mode::Item) => "select and move whole items",
             Self::Mode(_) => "Click the active component mode again for Items",
             Self::Selection(SelectionOperation::Convert(Mode::Vertex)) => {
                 "convert the current selection to vertices"
@@ -203,7 +207,7 @@ fn overrides(button: ButtonId) -> Overrides {
             ],
             opt_out: &[],
         },
-        ButtonId::Vertices | ButtonId::Polygons => Overrides {
+        ButtonId::Vertices | ButtonId::Polygons | ButtonId::Items => Overrides {
             variants: &[],
             opt_out: &[],
         },

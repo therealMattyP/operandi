@@ -7,6 +7,7 @@ pub mod axis_slice;
 pub mod boolean;
 pub mod dicer;
 pub mod drill;
+pub mod multi_slice;
 pub mod path_slice;
 pub(crate) mod polygon_slice_apply;
 pub mod slice;

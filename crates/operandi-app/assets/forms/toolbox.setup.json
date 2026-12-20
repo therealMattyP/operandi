@@ -12,13 +12,13 @@
           {
             "command": "Action Center origin",
             "label": "World",
-            "icon": "action-world",
+            "icon": "setup-action-world",
             "tooltip": "World · transform about the world origin (Action Center origin){andBinding}"
           },
           {
             "command": "Action Center local",
             "label": "Local",
-            "icon": "action-local",
+            "icon": "setup-action-local",
             "tooltip": "Local · transform each item about its own centre and axes (Action Center local){andBinding}"
           }
         ]
@@ -36,12 +36,12 @@
           {
             "command": "item.create camera",
             "label": "Camera",
-            "icon": "camera"
+            "icon": "setup-camera"
           },
           {
             "command": "item.create mesh",
             "label": "Mesh",
-            "icon": "tree-mesh"
+            "icon": "setup-item-mesh"
           },
           {
             "form": {
@@ -50,42 +50,42 @@
                 {
                   "command": "item.create light.point",
                   "label": "Point Light",
-                  "icon": "tree-light"
+                  "icon": "setup-light-point"
                 },
                 {
                   "command": "item.create light.spot",
                   "label": "Spot Light",
-                  "icon": "light-spot"
+                  "icon": "setup-light-spot"
                 },
                 {
                   "command": "item.create light.area",
                   "label": "Area Light",
-                  "icon": "light-area"
+                  "icon": "setup-light-area"
                 },
                 {
                   "command": "item.create light.directional",
                   "label": "Directional Light",
-                  "icon": "light-directional"
+                  "icon": "setup-light-directional"
                 },
                 {
                   "command": "item.create light.cylinder",
                   "label": "Cylinder Light",
-                  "icon": "light-cylinder"
+                  "icon": "setup-light-cylinder"
                 },
                 {
                   "command": "item.create light.dome",
                   "label": "Dome Light",
-                  "icon": "light-dome"
+                  "icon": "setup-light-dome"
                 },
                 {
                   "command": "item.create light.photometric",
                   "label": "Photometric Light",
-                  "icon": "light-photometric"
+                  "icon": "setup-light-photometric"
                 },
                 {
                   "command": "item.create light.portal",
                   "label": "Portal Light",
-                  "icon": "light-portal"
+                  "icon": "setup-light-portal"
                 }
               ]
             },
@@ -94,12 +94,12 @@
           {
             "command": "item.create backdrop",
             "label": "Backdrop",
-            "icon": "backdrop"
+            "icon": "setup-backdrop"
           },
           {
             "command": "item.create environment",
             "label": "Environment",
-            "icon": "environment"
+            "icon": "setup-environment"
           }
         ]
       }
@@ -175,7 +175,7 @@
     {
       "command": "operandi.rig.compensation",
       "label": "Compensation",
-      "icon": "compensation",
+      "icon": "setup-compensation",
       "look": "check"
     },
     {
@@ -186,27 +186,27 @@
           {
             "command": "operandi.rig.parent",
             "label": "Parent",
-            "icon": "hierarchy"
+            "icon": "setup-hierarchy"
           },
           {
             "command": "operandi.rig.unparent",
             "label": "Unparent",
-            "icon": "unparent"
+            "icon": "setup-unparent"
           },
           {
             "command": "operandi.rig.insert",
             "label": "Insert",
-            "icon": "rig-insert"
+            "icon": "setup-rig-insert"
           },
           {
             "command": "operandi.rig.extract",
             "label": "Extract",
-            "icon": "rig-extract"
+            "icon": "setup-rig-extract"
           },
           {
             "command": "Parent to Group Locator",
             "label": "Parent to Group Locator",
-            "icon": "parent-group-locator"
+            "icon": "setup-parent-group-locator"
           }
         ]
       }
@@ -353,7 +353,7 @@
       "command": "mirror.clone.create",
       "label": "Mirror Operation",
       "tooltip": "Mirror Operation · adds a Mirror mesh operation to the selected mesh (mirror.clone.create)",
-      "icon": "mirror-operation"
+      "icon": "setup-mirror-operation"
     },
     {
       "divider": "Measure",

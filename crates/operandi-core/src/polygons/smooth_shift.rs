@@ -4,7 +4,8 @@ use crate::topology::edge_key;
 use crate::*;
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SmoothShiftParameters {
     pub offset: f64,
     pub scale: f64,
@@ -1424,11 +1425,13 @@ pub(crate) fn compact(source: &Mesh, out: &mut Mesh) -> Vec<Option<u32>> {
 /// SmoothShift's last-used values (preset_store.rs).
 pub enum SmoothShiftPreset {}
 impl crate::PresetKey for SmoothShiftPreset {
+    const NAME: &str = "SmoothShiftPreset";
     type Value = SmoothShiftParameters;
 }
 
 /// Thicken's last-used values (preset_store.rs).
 pub enum ThickenPreset {}
 impl crate::PresetKey for ThickenPreset {
+    const NAME: &str = "ThickenPreset";
     type Value = Option<SmoothShiftParameters>;
 }

@@ -7,7 +7,10 @@
 
 ## How to use
 
-1. Make sure the mesh you want to add to is selected in the **Items list**.
+1. Select the mesh you want to add to in the **Items list**. With no
+   mesh selected, the shape goes into the mesh you selected last. If
+   there is none, a new **Mesh** item appears to hold it; drop the tool
+   without drawing and that empty mesh goes away again.
 2. Click **Cube** in the **Primitives** section of the **Create** tool tab.
 3. Drag in the **3D view**. The drag draws the cube's base flat on the
    **Work Plane**, from where you press to where you let go.
@@ -118,8 +121,7 @@ You can also add a Cube as a step of a mesh's **Mesh Stack**: choose
 list. It has the same properties as the tool, and the tool and the stack
 step build exactly the same cube from the same values, so you can
 change it later without rebuilding the mesh. A **Falloff** step below it in the stack shapes it (see Mesh Stack tool
-steps): its **Falloff** rows work as above, with that step's falloff. Rows that only steer the
-tool's handles (**Handle Mode**, **Min** and **Max**) aren't there. Scripts
+steps): its **Falloff** rows work as above, with that step's falloff. **Handle Mode** only steers the tool's handles, so it isn't there. On the step, **Min** and **Max** don't change **Position** or **Size**: a side you set away from its starting value sits exactly there, and a side left at its starting value follows **Position** and **Size**. Scripts
 add it with `meshop.create type:prim.cube.item`.
 
 With the step selected in the stack and no tool on, its handles show in the

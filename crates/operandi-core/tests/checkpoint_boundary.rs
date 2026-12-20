@@ -3,8 +3,10 @@ use operandi_core::*;
 
 fn fixture() -> Editor {
     let mut e = Editor {
-        scene: serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G0.json"))
-            .unwrap(),
+        scene: serde_json::from_str(include_str!(
+            "../../../fixtures/i2/expectations/graphs/G0.json"
+        ))
+        .unwrap(),
         ..Default::default()
     };
     e.synchronize_identities().unwrap();

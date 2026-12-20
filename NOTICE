@@ -1,5 +1,7 @@
 Operandi
-Copyright the Operandi contributors. Licensed under the GNU GPL v3 (LICENSE).
+Copyright the Operandi contributors. Licensed under the GNU GPL v3 (LICENSE),
+with the Operandi Kit Exception (KIT-EXCEPTION). The kit SDK paths listed in
+LICENSE-SDK are under the MIT licence.
 
 This product includes code and knowledge adapted from third-party projects.
 Full details, versions and licences: docs/DEPENDENCIES.md.
@@ -38,6 +40,7 @@ crates/operandi-core/src/rigging/acs3_biped.rs,
 crates/operandi-core/src/rigging/acs3_controllers.rs,
 crates/operandi-core/src/rigging/acs3_ik.rs,
 crates/operandi-core/src/rigging/acs3_ikfk.rs,
+crates/operandi-core/src/rigging/acs3_rig_clay.rs,
 crates/operandi-core/src/rigging/acs3_spline_spine.rs,
 crates/operandi-app/src/rigging/character_rig_ui.rs) is ported from it:
 its code and its Biped preset's data are carried over to Rust (from
@@ -65,9 +68,31 @@ permissive notice (both in LICENSES/MIT-avbd-demo3d.txt). The AVBD solver
 is ported from its solver.cpp, manifold.cpp and maths.h, and the AVBD
 joints (avbd_joints.rs) from its joint.cpp and spring.cpp.
 
+pbmpm (https://github.com/electronicarts/pbmpm), commit 61749b6
+Copyright (c) 2024 Electronic Arts Inc. All rights reserved. BSD-3-Clause
+licence (LICENSES/BSD-3-Clause-pbmpm.txt). Position-based MPM
+(crates/operandi-physics/src/mpm_pb.rs and the position-based substep in
+mpm_world.rs) is adapted from its shaders/g2p2g.wgsl.
+
 PolyPartition (https://github.com/ivanfratric/polypartition), commit b000a4a
 Copyright (c) 2011-2021 Ivan Fratric and contributors. MIT licence
 (LICENSES/MIT-polypartition.txt). The optimal convex partition behind CDT
 Triangulation's Convex Partitioning
 (crates/operandi-core/src/polygons/convex_partition.rs) is ported from its
 ConvexPartition_OPT.
+
+Yoshiaki Tazaki's kits (https://github.com/tazee), ported with his agreement
+Copyright (c) 2024-2026 Yoshiaki Tazaki.
+- SmartInset at 11d38fe, GPL-2.0-or-later (the repository is GPL-3.0):
+  crates/operandi-core/src/polygons/smart_inset.rs.
+- SelectConditional at 92b6699, SelectEdgesByPolyAngle at 92b2833,
+  SelectColinearVerts at 0d8c4dc, AutoPartByDistance at b99d7e4,
+  RandomFalloff at 25cc815, PartActionCenter at 64b9929, laplacian at
+  81d80ba and SelectWithinSelection at 697d2ce, all MPL-2.0: the files
+  under crates/operandi-core/src/selections/select_conditional.rs,
+  polygons/auto_part.rs, deformers/falloff_random.rs,
+  deformers/laplacian_smooth.rs, transforms/part_action_center.rs and
+  crates/operandi-app/src/viewport/within_lasso.rs.
+- The heat_weight, triangulate (GPL-3.0), skeleton (GPL-3.0) and subdivide
+  kits are followed for their ideas and options only; no code is copied.
+Details per file: docs/DEPENDENCIES.md.

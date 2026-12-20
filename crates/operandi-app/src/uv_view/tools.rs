@@ -15,8 +15,6 @@ use operandi_core::{TweakElement, TweakGrab, TweakMode};
 /// How close (screen points) the pointer must be to pick a UV point or
 /// edge, as the UV view's selection picking.
 const POINT_PICK: f32 = 10.;
-/// UVT-310 (provisional): one full field-haul span turns Bend 90 degrees.
-const UV_BEND_TURN_PER_HAUL: f64 = 90.;
 const EDGE_PICK: f32 = 8.;
 
 /// Which element kinds a Tweak mode picks: points, edges, polygons.
@@ -31,7 +29,8 @@ fn picks(mode: TweakMode) -> (bool, bool, bool) {
 
 /// The proxy element under `p` (screen): in Automatic mode a point near the
 /// pointer, else an edge near it, else the polygon it is inside; the
-/// fixed modes pick only their kind (UVT-131).
+/// fixed modes pick only their kind (UVT-131). Only eligible components
+/// can supply the press location that starts the drag (UIC-77).
 pub(super) fn pick(
     proxy: &UvProxy,
     mode: TweakMode,
@@ -48,7 +47,7 @@ pub(super) fn pick(
     if points
         && let Some((v, _)) = (0..mesh.vertices.len() as u32)
             .map(|v| (v, screen(v).distance(p)))
-            .filter(|(_, d)| *d <= POINT_PICK)
+            .filter(|(v, d)| *d <= POINT_PICK && proxy.allows_tweak(TweakElement::Vertex(*v)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     {
         return Some(TweakElement::Vertex(v));
@@ -62,7 +61,7 @@ pub(super) fn pick(
                 (0..v.len()).map(move |i| (v[i], v[(i + 1) % v.len()]))
             })
             .map(|(a, b)| ((a, b), segment_distance(p, screen(a), screen(b))))
-            .filter(|(_, d)| *d <= EDGE_PICK)
+            .filter(|&((a, b), d)| d <= EDGE_PICK && proxy.allows_tweak(TweakElement::Edge(a, b)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     {
         return Some(TweakElement::Edge(a.min(b), a.max(b)));
@@ -74,13 +73,13 @@ pub(super) fn pick(
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, f)| {
+            .find(|(i, f)| {
                 let poly: Vec<DVec2> = f
                     .vertices
                     .iter()
                     .map(|&v| mesh.vertices[v as usize].truncate())
                     .collect();
-                point_in_polygon(at, &poly)
+                point_in_polygon(at, &poly) && proxy.allows_tweak(TweakElement::Polygon(*i as u32))
             })
             .map(|(f, _)| TweakElement::Polygon(f as u32));
     }
@@ -137,6 +136,9 @@ impl Operandi {
     ) -> Option<(TweakGrab, Option<usize>)> {
         let grab = uv.tweak_clicked?;
         let proxy = self.editor.uv_tool_proxy()?;
+        if grab.item != proxy.item || !proxy.allows_tweak(grab.element) {
+            return None;
+        }
         let c = uv.to_screen(r, Self::uv_element_middle(&proxy, grab.element)?);
         let on = |a: Pos2, b: Pos2| super::segment_distance(p, a, b) <= super::GRAB;
         if c.distance(p) <= super::GRAB + 2. {
@@ -252,7 +254,6 @@ impl Operandi {
             Tool::Smooth,
             Tool::EdgeSlide,
             Tool::Jitter,
-            Tool::Bend,
             Tool::Quantize,
             Tool::RadialAlign,
             Tool::LinearAlign,
@@ -277,10 +278,6 @@ impl Operandi {
         let dx = (p.x - start.x) as f64 / 200.;
         let du = (p.x - start.x) as f64 / uv.zoom.max(1e-9);
         let tool = self.editor.session.live.as_ref().map(|l| l.tool);
-        if tool == Some(Tool::Bend) {
-            self.uv_bend_haul(uv, start, base.bend.angle, dx);
-            return;
-        }
         if let Some(t) = tool
             && let Some(next) = self.uv_iterations_drag(base, t, (p.x - start.x) as f64)
         {
@@ -342,25 +339,6 @@ impl Operandi {
         }
         self.run(Command::Preview(params));
         self.clear_fields();
-    }
-
-    /// UVT-310 (provisional): start Bend at the press in the UV plane,
-    /// then haul its angle using the shared field-drag span.
-    fn uv_bend_haul(&mut self, uv: &UvView, start: Pos2, angle: f64, travel: f64) {
-        if self.editor.is_armed()
-            && !self.run_ok(Command::ToolClick {
-                point: uv.to_uv(uv.rect, start).extend(0.),
-                plane: operandi_core::uv_pipe::UV_WORK_PLANE,
-            })
-        {
-            return;
-        }
-        if let Some(live) = self.editor.session.live.as_ref() {
-            let mut params = live.params.clone();
-            params.bend.angle = angle + travel * UV_BEND_TURN_PER_HAUL;
-            self.run(Command::Preview(params));
-            self.clear_fields();
-        }
     }
 
     /// Outline the UV element a press would grab (TWK-02), and the Range
@@ -525,12 +503,13 @@ impl Operandi {
             }
             Some(Falloff::Linear(f)) => {
                 let (a, b) = (at(f.start), at(f.end));
+                // The Start and End dots are its handles
+                // (`paint_uv_falloff_handles`).
                 painter.line_segment([a, b], Stroke::new(1.5_f32, colour));
-                painter.circle_filled(a, 4., colour);
-                painter.circle_stroke(b, 4., Stroke::new(1.5_f32, colour));
             }
             _ => {}
         }
+        self.paint_uv_falloff_handles(painter, r, uv);
     }
 }
 

@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1,
+            1,
+            1
           ],
           "zxy": false
         },
@@ -307,284 +307,284 @@
           },
           "vertices": [
             [
-              -0.48,
-              -0.48,
-              0.48
+              -0.69334148,
+              -0.69334148,
+              0.374478553
             ],
             [
-              -0.48,
-              -0.38,
-              0.48
+              -0.69334148,
+              -0.582110226,
+              0.374478553
             ],
             [
-              -0.48,
-              -0.38,
-              0.38
+              -0.69334148,
+              -0.582110226,
+              0.2632473
             ],
             [
-              -0.48,
-              -0.48,
-              0.38
+              -0.69334148,
+              -0.69334148,
+              0.2632473
             ],
             [
-              -0.38,
-              -0.48,
-              0.38
+              -0.582110226,
+              -0.69334148,
+              0.2632473
             ],
             [
-              -0.38,
-              -0.48,
-              0.48
+              -0.582110226,
+              -0.69334148,
+              0.374478553
             ],
             [
-              -0.38,
-              -0.38,
-              0.38
+              -0.582110226,
+              -0.582110226,
+              0.2632473
             ],
             [
-              -0.38,
-              -0.38,
-              0.48
+              -0.582110226,
+              -0.582110226,
+              0.374478553
             ],
             [
-              -0.48,
-              0.38,
-              0.48
+              -0.69334148,
+              0.2632473,
+              0.374478553
             ],
             [
-              -0.48,
-              0.38,
-              0.38
+              -0.69334148,
+              0.2632473,
+              0.2632473
             ],
             [
-              -0.38,
-              0.38,
-              0.38
+              -0.582110226,
+              0.2632473,
+              0.2632473
             ],
             [
-              -0.38,
-              0.38,
-              0.48
+              -0.582110226,
+              0.2632473,
+              0.374478553
             ],
             [
-              -0.48,
-              0.38,
-              -0.38
+              -0.69334148,
+              0.2632473,
+              -0.582110226
             ],
             [
-              -0.48,
-              0.48,
-              -0.38
+              -0.69334148,
+              0.374478553,
+              -0.582110226
             ],
             [
-              -0.48,
-              0.48,
-              -0.48
+              -0.69334148,
+              0.374478553,
+              -0.69334148
             ],
             [
-              -0.48,
-              0.38,
-              -0.48
+              -0.69334148,
+              0.2632473,
+              -0.69334148
             ],
             [
-              -0.38,
-              0.38,
-              -0.48
+              -0.582110226,
+              0.2632473,
+              -0.69334148
             ],
             [
-              -0.38,
-              0.38,
-              -0.38
+              -0.582110226,
+              0.2632473,
+              -0.582110226
             ],
             [
-              -0.38,
-              0.48,
-              -0.38
+              -0.582110226,
+              0.374478553,
+              -0.582110226
             ],
             [
-              -0.38,
-              0.48,
-              -0.48
+              -0.582110226,
+              0.374478553,
+              -0.69334148
             ],
             [
-              -0.48,
-              0.48,
-              0.38
+              -0.69334148,
+              0.374478553,
+              0.2632473
             ],
             [
-              -0.38,
-              0.48,
-              0.38
+              -0.582110226,
+              0.374478553,
+              0.2632473
             ],
             [
-              -0.48,
-              0.48,
-              0.48
+              -0.69334148,
+              0.374478553,
+              0.374478553
             ],
             [
-              -0.38,
-              0.48,
-              0.48
+              -0.582110226,
+              0.374478553,
+              0.374478553
             ],
             [
-              0.38,
-              -0.48,
-              0.38
+              0.2632473,
+              -0.69334148,
+              0.2632473
             ],
             [
-              0.38,
-              -0.48,
-              0.48
+              0.2632473,
+              -0.69334148,
+              0.374478553
             ],
             [
-              0.38,
-              -0.38,
-              0.48
+              0.2632473,
+              -0.582110226,
+              0.374478553
             ],
             [
-              0.38,
-              -0.38,
-              0.38
+              0.2632473,
+              -0.582110226,
+              0.2632473
             ],
             [
-              0.38,
-              0.38,
-              -0.48
+              0.2632473,
+              0.2632473,
+              -0.69334148
             ],
             [
-              0.38,
-              0.38,
-              -0.38
+              0.2632473,
+              0.2632473,
+              -0.582110226
             ],
             [
-              0.38,
-              0.48,
-              -0.38
+              0.2632473,
+              0.374478553,
+              -0.582110226
             ],
             [
-              0.38,
-              0.48,
-              -0.48
+              0.2632473,
+              0.374478553,
+              -0.69334148
             ],
             [
-              0.38,
-              0.38,
-              0.38
+              0.2632473,
+              0.2632473,
+              0.2632473
             ],
             [
-              0.38,
-              0.38,
-              0.48
+              0.2632473,
+              0.2632473,
+              0.374478553
             ],
             [
-              0.38,
-              0.48,
-              0.48
+              0.2632473,
+              0.374478553,
+              0.374478553
             ],
             [
-              0.38,
-              0.48,
-              0.38
+              0.2632473,
+              0.374478553,
+              0.2632473
             ],
             [
-              0.38,
-              -0.48,
-              -0.38
+              0.2632473,
+              -0.69334148,
+              -0.582110226
             ],
             [
-              0.38,
-              -0.38,
-              -0.38
+              0.2632473,
+              -0.582110226,
+              -0.582110226
             ],
             [
-              0.38,
-              -0.38,
-              -0.48
+              0.2632473,
+              -0.582110226,
+              -0.69334148
             ],
             [
-              0.38,
-              -0.48,
-              -0.48
+              0.2632473,
+              -0.69334148,
+              -0.69334148
             ],
             [
-              0.48,
-              -0.48,
-              -0.48
+              0.374478553,
+              -0.69334148,
+              -0.69334148
             ],
             [
-              0.48,
-              -0.38,
-              -0.48
+              0.374478553,
+              -0.582110226,
+              -0.69334148
             ],
             [
-              0.48,
-              -0.38,
-              -0.38
+              0.374478553,
+              -0.582110226,
+              -0.582110226
             ],
             [
-              0.48,
-              -0.48,
-              -0.38
+              0.374478553,
+              -0.69334148,
+              -0.582110226
             ],
             [
-              0.48,
-              -0.38,
-              0.38
+              0.374478553,
+              -0.582110226,
+              0.2632473
             ],
             [
-              0.48,
-              -0.48,
-              0.38
+              0.374478553,
+              -0.69334148,
+              0.2632473
             ],
             [
-              0.48,
-              -0.38,
-              0.48
+              0.374478553,
+              -0.582110226,
+              0.374478553
             ],
             [
-              0.48,
-              -0.48,
-              0.48
+              0.374478553,
+              -0.69334148,
+              0.374478553
             ],
             [
-              0.48,
-              0.38,
-              -0.48
+              0.374478553,
+              0.2632473,
+              -0.69334148
             ],
             [
-              0.48,
-              0.38,
-              -0.38
+              0.374478553,
+              0.2632473,
+              -0.582110226
             ],
             [
-              0.48,
-              0.38,
-              0.38
+              0.374478553,
+              0.2632473,
+              0.2632473
             ],
             [
-              0.48,
-              0.38,
-              0.48
+              0.374478553,
+              0.2632473,
+              0.374478553
             ],
             [
-              0.48,
-              0.48,
-              -0.48
+              0.374478553,
+              0.374478553,
+              -0.69334148
             ],
             [
-              0.48,
-              0.48,
-              -0.38
+              0.374478553,
+              0.374478553,
+              -0.582110226
             ],
             [
-              0.48,
-              0.48,
-              0.38
+              0.374478553,
+              0.374478553,
+              0.2632473
             ],
             [
-              0.48,
-              0.48,
-              0.48
+              0.374478553,
+              0.374478553,
+              0.374478553
             ]
           ],
           "faces": [
@@ -595,9 +595,9 @@
                 2,
                 3
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -608,9 +608,9 @@
                 0,
                 3
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -621,9 +621,9 @@
                 4,
                 3
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -634,9 +634,9 @@
                 7,
                 1
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -647,9 +647,9 @@
                 9,
                 2
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -660,9 +660,9 @@
                 11,
                 7
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -673,9 +673,9 @@
                 6,
                 2
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -686,9 +686,9 @@
                 11,
                 8
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -699,9 +699,9 @@
                 14,
                 15
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -712,9 +712,9 @@
                 12,
                 15
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -725,9 +725,9 @@
                 18,
                 19
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -738,9 +738,9 @@
                 16,
                 15
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -751,9 +751,9 @@
                 13,
                 12
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -764,9 +764,9 @@
                 21,
                 10
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -777,9 +777,9 @@
                 9,
                 12
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -790,9 +790,9 @@
                 21,
                 18
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -803,9 +803,9 @@
                 20,
                 9
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -816,9 +816,9 @@
                 23,
                 21
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -829,9 +829,9 @@
                 23,
                 22
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -842,9 +842,9 @@
                 5,
                 4
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -855,9 +855,9 @@
                 26,
                 27
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -868,9 +868,9 @@
                 24,
                 4
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -881,9 +881,9 @@
                 26,
                 7
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -894,9 +894,9 @@
                 17,
                 16
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -907,9 +907,9 @@
                 30,
                 31
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -920,9 +920,9 @@
                 28,
                 16
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -933,9 +933,9 @@
                 30,
                 18
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -946,9 +946,9 @@
                 11,
                 10
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -959,9 +959,9 @@
                 34,
                 35
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -972,9 +972,9 @@
                 32,
                 10
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -985,9 +985,9 @@
                 34,
                 23
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -998,9 +998,9 @@
                 38,
                 39
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1011,9 +1011,9 @@
                 42,
                 43
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1024,9 +1024,9 @@
                 36,
                 39
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1037,9 +1037,9 @@
                 40,
                 39
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1050,9 +1050,9 @@
                 37,
                 36
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1063,9 +1063,9 @@
                 44,
                 45
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1076,9 +1076,9 @@
                 24,
                 36
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1089,9 +1089,9 @@
                 44,
                 42
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1102,9 +1102,9 @@
                 46,
                 47
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1115,9 +1115,9 @@
                 25,
                 24
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1128,9 +1128,9 @@
                 46,
                 26
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1141,9 +1141,9 @@
                 28,
                 38
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1154,9 +1154,9 @@
                 49,
                 42
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1167,9 +1167,9 @@
                 41,
                 38
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1180,9 +1180,9 @@
                 49,
                 29
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1193,9 +1193,9 @@
                 32,
                 27
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1206,9 +1206,9 @@
                 51,
                 46
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1219,9 +1219,9 @@
                 44,
                 27
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1232,9 +1232,9 @@
                 51,
                 33
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1245,9 +1245,9 @@
                 53,
                 49
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1258,9 +1258,9 @@
                 53,
                 52
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1271,9 +1271,9 @@
                 48,
                 28
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1284,9 +1284,9 @@
                 30,
                 29
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1297,9 +1297,9 @@
                 54,
                 50
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1310,9 +1310,9 @@
                 32,
                 29
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1323,9 +1323,9 @@
                 54,
                 53
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1336,9 +1336,9 @@
                 55,
                 51
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1349,9 +1349,9 @@
                 55,
                 54
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -1362,9 +1362,9 @@
                 55,
                 34
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             }

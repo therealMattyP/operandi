@@ -93,6 +93,7 @@ impl Editor {
                 self.set_primitive_params(params)?;
             }
             Command::ArmReduction => self.arm_reduction()?,
+            Command::ArmChannelHaul => self.arm_channel_haul()?,
             Command::InitializeReduction => self.initialize_reduction()?,
             Command::ConfigureReduction(p) => self.configure_reduction(p)?,
             Command::ArmEllipsoid => self.arm_ellipsoid()?,
@@ -196,9 +197,10 @@ impl Editor {
                         if self.action_context.axis == crate::AxisOrientation::Selection
                             && live.params.uv.is_none() =>
                     {
+                        let base = self.component_pivot_scene(&live.base, live.tool);
                         crate::pivot_service::PivotRequest {
                             placed: Some(point),
-                            ..self.pivot_request(&live.base, live.tool)
+                            ..self.pivot_request(&base, live.tool)
                         }
                         .frame()
                         .map_or(frame.basis, |f| f.basis)
@@ -217,6 +219,9 @@ impl Editor {
                 live.placed_centre = Some(point);
             }
             Command::SetActionMainAxis(axis) => self.set_main_axis(axis)?,
+            Command::SetActionAxis(axis) => self.set_action_axis(axis)?,
+            Command::ActionAxisHandle(handle) => self.set_action_axis_handle(handle)?,
+            Command::TurnActionAxis(frame) => self.turn_action_axis(frame)?,
             Command::ResetActionCenter => {
                 let live = self
                     .session
@@ -246,6 +251,7 @@ impl Editor {
                 }
             }
             Command::CommitTransformStep => self.commit_transform_step()?,
+            Command::CommitViewportTransformStep => self.finish_transform_step(false, true)?,
             Command::ContinueTransformStep => self.continue_transform_step()?,
             Command::DuplicateSelectedPolygons => {
                 self.require_idle()?;
@@ -360,6 +366,7 @@ impl Editor {
         cmd: Command,
         report: &mut Option<crate::history_completion::HistoryReport>,
     ) -> Result<()> {
+        let adjusting = matches!(cmd, Command::AdjustTransformStep(_));
         match cmd {
             Command::ConfigureExtrude(p) => self.handle_configure_extrude(p)?,
             Command::ResetPolyHaul => {
@@ -453,7 +460,10 @@ impl Editor {
             }
             Command::ActivateDeform(preset) => self.activate_preset(preset.id())?,
             Command::ActivatePreset(name) => self.activate_preset(&name)?,
-            Command::Preview(p) => {
+            Command::Preview(p) | Command::AdjustTransformStep(p) => {
+                if adjusting {
+                    self.resume_editable_transform_step()?;
+                }
                 // #184: the transform tools' Duplicate Mode sticks for the
                 // session (transform_duplicate.rs).
                 if self
@@ -475,6 +485,9 @@ impl Editor {
                         live.preview_error = Some(error.clone());
                     }
                     return Err(error);
+                }
+                if adjusting {
+                    self.finish_transform_step(true, true)?;
                 }
             }
             Command::ToolItemChannel { item, edit } => self.tool_item_channel(item, &edit)?,
@@ -527,31 +540,7 @@ impl Editor {
                 hit,
                 replace,
                 remove,
-            } => {
-                self.require_idle()?;
-                let before = self.selection_start.is_none().then(|| self.scene.clone());
-                let copies = self.scene.selection.take_uv_copies();
-                self.scene.select_component(item, hit, replace, remove)?;
-                // SYM-B2-10: with Symmetry on, a pick also selects the mirror
-                // counterpart (measured for polygons; points and edges, and
-                // removing, follow the same rule provisionally).
-                if let Some(mirror) =
-                    self.scene
-                        .symmetric_counterpart(item, hit, self.active_symmetry())
-                    && mirror != hit
-                {
-                    self.scene.select_component(item, mirror, false, remove)?;
-                    if self.selection_start.is_some() && !remove {
-                        self.session.gesture_partners.push((item, mirror));
-                    }
-                }
-                self.scene.selection.carry_uv_copies(copies, hit);
-                if let Some(before) = before
-                    && self.scene != before
-                {
-                    self.record_selection("Selection".into(), before);
-                }
-            }
+            } => self.select_with_symmetry(item, hit, replace, remove)?,
             Command::SelectPolygonSet(name) => self.handle_select_polygon_set(name)?,
             Command::AssignSelectionSet(name) => self.assign_selection_set(name)?,
             Command::UseSelectionSet { name, mode } => self.use_selection_set(name, mode)?,
@@ -608,6 +597,9 @@ impl Editor {
             | Command::MeshOpSelOp { .. }
             | Command::MeshOpFreeze { .. }
             | Command::MeshOpFreezeAll
+            | Command::MeshOpStash { .. }
+            | Command::MeshStackPlace { .. }
+            | Command::MeshStackUnplug { .. }
             | Command::MeshOpEditBase { .. }
             | Command::SolidDrill(_)
             | Command::AxisDrill(_)
@@ -653,6 +645,41 @@ impl Editor {
         Ok(())
     }
 
+    /// One component pick (`Command::Select`), with its mirror when
+    /// Symmetry is on. Records an undo step unless a gesture is open.
+    fn select_with_symmetry(
+        &mut self,
+        item: u64,
+        hit: crate::Component,
+        replace: bool,
+        remove: bool,
+    ) -> Result<()> {
+        self.require_idle()?;
+        let before = self.selection_start.is_none().then(|| self.scene.clone());
+        let copies = self.scene.selection.take_uv_copies();
+        self.scene.select_component(item, hit, replace, remove)?;
+        // SYM-B2-10: with Symmetry on, a pick also selects the mirror
+        // counterpart (measured for polygons; points and edges, and
+        // removing, follow the same rule provisionally).
+        if let Some(mirror) = self
+            .scene
+            .symmetric_counterpart(item, hit, self.active_symmetry())
+            && mirror != hit
+        {
+            self.scene.select_component(item, mirror, false, remove)?;
+            if self.selection_start.is_some() && !remove {
+                self.session.gesture_partners.push((item, mirror));
+            }
+        }
+        self.scene.selection.carry_uv_copies(copies, hit);
+        if let Some(before) = before
+            && self.scene != before
+        {
+            self.record_selection("Selection".into(), before);
+        }
+        Ok(())
+    }
+
     /// Selection operations, symmetry, and selecting items.
     /// A command that isn't one of these goes on to the next group.
     pub(super) fn run_selection_command(&mut self, cmd: Command) -> Result<()> {
@@ -670,6 +697,14 @@ impl Editor {
                 }
             }
             Command::SelectUvCopy(click) => self.select_uv_copy(click)?,
+            Command::RememberUvEdgePicks {
+                map,
+                previous,
+                remove,
+                hits,
+            } => {
+                self.remember_uv_edge_picks(map, previous, remove, hits)?;
+            }
             Command::ToggleSymmetry => self.toggle_symmetry()?,
             Command::Symmetry(symmetry) => self.set_symmetry(symmetry)?,
             Command::SelectSymmetrical => {
@@ -747,6 +782,9 @@ impl Editor {
                     self.record_selection("Select Connected".into(), before);
                 }
             }
+            Command::SelectPolygonIslands { seeds, uv_map } => {
+                self.select_polygon_islands(&seeds, uv_map)?;
+            }
             Command::ClearSelection => {
                 self.require_idle()?;
                 let before = self.scene.clone();
@@ -799,6 +837,38 @@ impl Editor {
             cmd => return self.run_item_command(cmd),
         }
         self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn select_polygon_islands(
+        &mut self,
+        seeds: &crate::Selection,
+        uv_map: Option<String>,
+    ) -> Result<()> {
+        self.require_idle()?;
+        if self.scene.selection.mode != crate::Mode::Polygon {
+            return Err("Select Connected needs Polygons mode".into());
+        }
+        if let Some(map) = uv_map {
+            let id = self.scene.active().ok_or("Select a mesh")?.id;
+            return self.select_uv_islands_from(Some(map), seeds.faces_of(id));
+        }
+        let mut scene = self.scene.clone();
+        scene.on_active_meshes(|s| {
+            let id = s.active().ok_or("Select a visible mesh")?.id;
+            let mut faces: std::collections::BTreeSet<_> =
+                seeds.faces_of(id).iter().copied().collect();
+            faces.extend(s.selection.faces.iter().copied());
+            if faces.is_empty() {
+                return Ok(());
+            }
+            s.selection.faces = faces.into_iter().collect();
+            s.selection_operation(crate::SelectionOperation::Connected)
+        })?;
+        if scene != self.scene {
+            let before = std::mem::replace(&mut self.scene, scene);
+            self.record_selection("Select Connected".into(), before);
+        }
         Ok(())
     }
 }

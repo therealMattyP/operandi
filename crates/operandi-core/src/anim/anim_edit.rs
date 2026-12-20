@@ -160,6 +160,7 @@ impl Editor {
         } else {
             t
         };
+        self.cancel_channel_haul_drag();
         if !keep_key_time {
             self.anim.key_time = None;
         }
@@ -527,6 +528,11 @@ impl Editor {
             return Err("None of those channels has a value to copy".into());
         }
         let n = copied.len();
+        self.anim.channel_clipboard_kinds = channels
+            .iter()
+            .filter(|k| animation::read(&self.scene, k).is_some())
+            .map(|k| crate::channel_menu_edits::channel_kind(&self.scene, k))
+            .collect();
         self.anim.channel_clipboard = copied;
         Ok(n)
     }
@@ -556,21 +562,29 @@ impl Editor {
         let by_name = targets
             .iter()
             .any(|t| copied.iter().any(|(n, _)| *n == t.channel));
-        let pairs: Vec<(ChannelKey, f64)> = if by_name {
+        // The copied channel each target takes: its own name, else in order.
+        let sources: Vec<(ChannelKey, usize)> = if by_name {
             targets
                 .iter()
                 .filter_map(|t| {
-                    let v = copied.iter().find(|(n, _)| *n == t.channel)?.1;
-                    Some((t.clone(), v))
+                    Some((t.clone(), copied.iter().position(|(n, _)| *n == t.channel)?))
                 })
                 .collect()
         } else {
-            targets
-                .iter()
-                .zip(copied.iter())
-                .map(|(t, (_, v))| (t.clone(), *v))
-                .collect()
+            targets.iter().cloned().zip(0..copied.len()).collect()
         };
+        // CHL-80: only between compatible channels (same number kind and
+        // unit kind); a float pasted onto a distance changes nothing.
+        let kinds = &self.anim.channel_clipboard_kinds;
+        let pairs: Vec<(ChannelKey, f64)> = sources
+            .into_iter()
+            .filter(|(t, i)| {
+                kinds.get(*i).is_none_or(|kind| {
+                    *kind == crate::channel_menu_edits::channel_kind(&self.scene, t)
+                })
+            })
+            .map(|(t, i)| (t, copied[i].1))
+            .collect();
         // A target without that channel (a copied light Intensity pasted
         // onto a mesh, say) is skipped, so the rest still paste.
         let pairs: Vec<(ChannelKey, f64)> = pairs

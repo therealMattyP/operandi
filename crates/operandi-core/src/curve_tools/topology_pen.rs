@@ -17,7 +17,7 @@ fn key(a: u32, b: u32) -> (u32, u32) {
 }
 
 /// What a plain left-drag does (TP-10). The order is the drop-down's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PenMode {
     #[default]
     Move,
@@ -56,7 +56,8 @@ impl PenMode {
 
 /// Topology Pen's Tool Properties. The values stick for the session (the
 /// editor keeps a copy, `Editor::topology_pen_memory`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TopologyPenOptions {
     pub mode: PenMode,
     /// Edges act on their whole loop (Move, Duplicate, Remove, Smoothing).

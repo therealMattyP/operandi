@@ -855,6 +855,8 @@ impl Operandi {
         };
         self.views.reveal_docked_tab(pane);
         self.layouts.right_collapsed = false;
+        // A panel opened into the bottom row shows the row (#1063).
+        self.layouts.bottom_collapsed = false;
         self.palettes.hidden = false;
         self.activate_dot(Self::dot_for_pane(pane));
         if let Some(ctx) = &self.frame_ctx {

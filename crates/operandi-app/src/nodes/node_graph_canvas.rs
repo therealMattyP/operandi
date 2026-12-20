@@ -73,6 +73,8 @@ pub(crate) fn graph_canvas(ui: &mut Ui, g: &StoredGraph, w: &mut GraphWindow) {
         style: &style,
         nav: &SimpleNav,
         accepts: &|_, _| false,
+        tool: None,
+        outside_wire: None,
     };
     let out = show_fitting(ui, &mut w.canvas, &mut view, &input, fit);
     w.pan = view.pan;
@@ -118,6 +120,8 @@ pub(crate) fn graph_model(g: &StoredGraph, selected: Option<usize>) -> CanvasMod
         boxes,
         wires: graph_wires(g),
         stubs: vec![],
+        links: vec![],
+        carries: Default::default(),
     }
 }
 
@@ -135,6 +139,10 @@ fn graph_box(g: &StoredGraph, i: usize, n: &GraphNode, at: Pos2, selected: bool)
     let rows = ins.len().max(outs.len()).max(1);
     let ports = ports(ins, Side::Input).chain(ports(outs, Side::Output));
     CanvasBox {
+        display: Default::default(),
+        raised: false,
+        banks: None,
+        resize_min: None,
         id: BoxId::new(i.to_string()),
         rect: [at.x, at.y, NODE_W, ROWS_TOP + ROW_H * rows as f32],
         ports: ports.collect(),
@@ -142,14 +150,17 @@ fn graph_box(g: &StoredGraph, i: usize, n: &GraphNode, at: Pos2, selected: bool)
         title: n.name.clone(),
         header_h: HEADER_H,
         look: BoxLook {
+            strip: None,
             fill: theme::panel(),
             header: Some(header),
             outline: theme::text().gamma_multiply(OUTLINE_TINT),
             text: theme::text(),
             locked: false,
+            pinned: false,
         },
         selected,
         movable: false,
+        opens: false,
     }
 }
 
@@ -162,6 +173,7 @@ fn ports(sockets: Vec<String>, side: Side) -> impl Iterator<Item = Port> {
         y: ROWS_TOP + ROW_H * (k as f32 + 0.5),
         colour: theme::text(),
         drag: PortDrag::None,
+        ..Port::default()
     })
 }
 
@@ -210,6 +222,9 @@ fn graph_wires(g: &StoredGraph) -> Vec<Wire> {
                 to: PortRef::new(b.to_string(), l.to.key(), Side::Input),
                 colour,
                 selected: false,
+                ignores_pointer: false,
+                elbows: vec![],
+                selected_elbow: None,
             })
         })
         .collect()

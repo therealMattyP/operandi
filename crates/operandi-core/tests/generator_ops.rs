@@ -40,6 +40,7 @@ fn run(id: &str, input: &Mesh, values: serde_json::Value, links: &[Linked]) -> M
         notes: Default::default(),
         falloff: None,
         reads: &[],
+        effector: None,
     };
     def.run(&ctx, &v).unwrap()
 }
@@ -345,6 +346,58 @@ fn ur1_a_wobbly_grid_becomes_equal_cells_keeping_shape_corner_and_area() {
     for row in &r.mesh.uv_maps["Texture"] {
         let p: Vec<DVec2> = row.iter().map(|c| c.unwrap()).collect();
         assert!((p[1] - p[0]).dot(p[2] - p[1]).abs() < 1e-9);
+    }
+}
+
+/// A cylinder wall: a closed ring of `n` quads, cut open in UV along one
+/// seam (the last column's right edge sits at u = 1, not back at u = 0).
+fn uv_ring(n: u32) -> Mesh {
+    let mut m = Mesh::default();
+    for j in 0..2 {
+        for i in 0..n {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            m.vertices.push(DVec3::new(a.cos(), j as f64, a.sin()));
+        }
+    }
+    let mut uv = Vec::new();
+    for i in 0..n {
+        let k = (i + 1) % n;
+        m.faces.push(face(vec![i, k, n + k, n + i]));
+        let w = |i: u32, j: u32| {
+            let t = (i * 7 + j * 13) as f64;
+            Some(DVec2::new(
+                i as f64 / n as f64 + 0.01 * t.sin(),
+                j as f64 * 0.5 + 0.01 * t.cos(),
+            ))
+        };
+        uv.push(vec![w(i, 0), w(i + 1, 0), w(i + 1, 1), w(i, 1)]);
+    }
+    m.uv_maps.insert("Texture".into(), uv);
+    m.validate().unwrap();
+    m
+}
+
+#[test]
+fn ur6_a_cylinder_wall_cut_along_its_seam_is_one_grid() {
+    // Greg's video (12-17): Rectangle "does nothing" on a wrapped island.
+    // The seam column's points are the same mesh points as the first
+    // column's, so the grid has to follow UV corners, not mesh points.
+    let m = uv_ring(6);
+    for faces in [vec![], (0..6).collect::<Vec<u32>>()] {
+        let r = generator_ops::uv_rectangle(&m, &faces, &RectangleOptions::default()).unwrap();
+        assert_eq!((r.straightened, r.skipped), (1, 0), "faces {faces:?}");
+        let sizes = cell_sizes(&r.mesh);
+        for (w, h) in &sizes {
+            assert!(
+                (w - sizes[0].0).abs() < 1e-9 && (h - sizes[0].1).abs() < 1e-9,
+                "{sizes:?}"
+            );
+        }
+        // The cut stays cut: the last column ends one full width after the first.
+        let rows = &r.mesh.uv_maps["Texture"];
+        let first = rows[0][0].unwrap();
+        let last = rows[5][1].unwrap();
+        assert!((first.distance(last) - 6. * sizes[0].0).abs() < 1e-9);
     }
 }
 

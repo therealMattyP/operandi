@@ -313,7 +313,7 @@ impl Operandi {
         let tool = self.editor.session.live.as_ref()?.tool;
         if !tool.transforms_items()
             || !tool.card().layers.falloff
-            || operandi_core::haul::claims(tool, operandi_core::haul::Button::Right)
+            || self.haul_tool(operandi_core::haul::Button::Right).is_some()
         {
             return None;
         }

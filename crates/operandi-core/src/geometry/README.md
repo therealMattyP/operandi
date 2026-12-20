@@ -24,7 +24,29 @@ possible.
 - `packed_mesh.rs`, `mesh_pack.rs`, `mesh_slot.rs`: compact storage of big
   meshes, in memory and in scene files. `packed_mesh/builder.rs`
   (`PackedBuilder`) builds a packed mesh directly, for importers.
+  Reading a packed slot through `Deref` (`item.mesh.faces`) opens it;
+  code that only looks should use `MeshSlot::read()`. Finding those
+  readers: `mesh_slot::read_opens` counts hidden opens,
+  `OPERANDI_TRACE_OPENS=1` prints each one's backtrace, and
+  `record_open_sites` lists every reader by function (the app's
+  `hidden_opens_probe` runs it over every command).
+- `mesh_carry.rs`: `MeshCarry`, the one place that carries a mesh's extra
+  data (UV maps, weights, normals, sets, labels) through polygon changes.
+  Every field of `Mesh` and `MeshAttributes` is named there with no `..`,
+  so a new field needs a rule before it builds. Step 1: whole polygons
+  moved or removed (`FaceMap`, `carry_faces`). Step 2: Append
+  (`mesh_carry/append.rs`; `append_mesh` calls it): map joins, UV id
+  offsets, mesh-wide fields. Step 3: `carried_faces` (the same rules
+  into a new mesh, copying only what stays; Polygon Remove) and
+  `mesh_carry/subset.rs` (part of a mesh as a new mesh; Cut, Copy,
+  Duplicate via `clipboard::subset`). Step 4: `mesh_carry/rebuilt.rs`
+  (new polygons from old ones: `OutFace` donors and `CornerBlend`s,
+  `PointOrigin::Copy`/`Average` for new points); the edge commands'
+  `rebuild` and Polygon Subdivide call it. Old-vs-new checks reuse the
+  random valid meshes in `mesh_carry/test_meshes.rs`.
 - `slice_cut.rs`: the shared cutting engine of the Slice tools.
+- `polygon_maths.rs`: polygon normal sums (Newell and cross sum), signed
+  area and the ray-triangle test. Use these instead of a local copy.
 - `heat_geodesic.rs`, `fxhash.rs`, `topology.rs`: helpers.
 
 ## Testing

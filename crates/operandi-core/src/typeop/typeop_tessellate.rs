@@ -79,12 +79,7 @@ impl ttf_parser::OutlineBuilder for Flatten {
     }
 }
 
-pub fn signed_area(c: &[DVec2]) -> f64 {
-    (0..c.len())
-        .map(|i| c[i].perp_dot(c[(i + 1) % c.len()]))
-        .sum::<f64>()
-        / 2.
-}
+pub use crate::geometry::polygon_maths::signed_area;
 
 fn inside(pt: DVec2, c: &[DVec2]) -> bool {
     let mut odd = false;

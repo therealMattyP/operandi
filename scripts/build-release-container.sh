@@ -4,9 +4,9 @@
 # as scripts/build-release.sh on Linux. Needs podman (sudo apt install podman).
 #
 # The container's Cycles build goes in development/cycles-rocky8, its
-# Hydra kit build in development/hydra-rocky8 and its Rust build in
-# target-rocky8, beside the normal ones; the Cycles download
-# (development/cycles/src) is shared.
+# Hydra kit build in development/hydra-rocky8, its USD bridge in
+# development/usd-rocky8 and its Rust build in target-rocky8, beside the
+# normal ones; the Cycles download (development/cycles/src) is shared.
 set -eu
 cd "$(dirname "$0")/.."
 # The image is tagged with its Containerfile's checksum, so checkouts on
@@ -44,6 +44,7 @@ podman run --rm "$@" \
     -w /src \
     -e OPERANDI_CYCLES_OUT=development/cycles-rocky8 \
     -e OPERANDI_HYDRA_OUT=development/hydra-rocky8 \
+    -e OPERANDI_USD_OUT=development/usd-rocky8 \
     -e CARGO_TARGET_DIR=/src/target-rocky8 \
     -e OPERANDI_RELEASE_OUTPUT=/out \
     -e OPERANDI_CYCLES_GPU="${OPERANDI_CYCLES_GPU:-require}" \

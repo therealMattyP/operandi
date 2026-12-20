@@ -248,3 +248,186 @@ fn link_loops_are_refused() {
     e.scene.item_mut(b).unwrap().transform.translation.y = 7.;
     assert!((shown(&e, c, "pos.Z") - 7.).abs() < 1e-9);
 }
+
+/// CHL-73, 75, 76, 78: the Channels panel's user channel edits.
+#[test]
+fn chl_user_channel_retype_range_removal_and_colour_rule() {
+    let mut e = Editor::default();
+    let a = item(&mut e);
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelAdd item:{a} name:spin type:angle min:-10 max:10"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelAdd item:{a} name:note type:string"),
+    );
+    // CHL-73: RGB only with a float.
+    assert!(
+        line(
+            &mut e,
+            &format!("operandi.rig.userChannelAdd item:{a} name:tint type:angle mode:rgb")
+        )
+        .is_err()
+    );
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelAdd item:{a} name:tint type:float mode:rgb"),
+    );
+    let place = |e: &Editor| {
+        e.scene
+            .animation
+            .rig
+            .user
+            .iter()
+            .map(|u| u.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = place(&e);
+    // CHL-76: retype keeps name and place, in one undo step.
+    let steps = e.history.undo.len();
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelEdit item:{a} name:spin type:distance"),
+    );
+    assert_eq!(e.history.undo.len(), steps + 1);
+    assert_eq!(place(&e), before);
+    assert_eq!(e.scene.animation.rig.user[0].ty, rig::UserType::Distance);
+    // Strings can't change, colours stay floats.
+    assert!(
+        line(
+            &mut e,
+            &format!("operandi.rig.userChannelEdit item:{a} name:note type:float")
+        )
+        .is_err()
+    );
+    assert!(
+        line(
+            &mut e,
+            &format!("operandi.rig.userChannelEdit item:{a} name:tint type:angle")
+        )
+        .is_err()
+    );
+    // CHL-75: remove the minimum, then undo brings it back.
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelEdit item:{a} name:spin removeMin:true"),
+    );
+    assert_eq!(e.scene.animation.rig.user[0].min, None);
+    assert_eq!(e.scene.animation.rig.user[0].max, Some(10.));
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.animation.rig.user[0].min, Some(-10.));
+    // Saved and reopened.
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(back.animation.rig, e.scene.animation.rig);
+}
+
+/// Shader Tree layers carry their own user channels (Properties > User
+/// Channels): keyable, evaluated, saved, and refused for a missing layer.
+#[test]
+fn shader_layers_hold_user_channels() {
+    let mut e = Editor::default();
+    item(&mut e);
+    let id = e
+        .scene
+        .shader_tree
+        .nodes
+        .last()
+        .expect("a default layer")
+        .id;
+    let key = layer_channels::key_item(id);
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelAdd item:{key} name:boost type:float"),
+    );
+    assert!(animation::keyable_channels(&e.scene, key).contains(&"boost".to_string()));
+    ok(
+        &mut e,
+        &format!("operandi.key.add channel:layer:{id}:boost frame:0 value:0"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.key.add channel:layer:{id}:boost frame:10 value:5"),
+    );
+    ok(&mut e, "operandi.time.set frame:10");
+    assert!((shown(&e, key, "boost") - 5.).abs() < 1e-9);
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(back.animation.rig, e.scene.animation.rig);
+    let missing = layer_channels::key_item(id + 10_000);
+    assert!(
+        line(
+            &mut e,
+            &format!("operandi.rig.userChannelAdd item:{missing} name:x type:float"),
+        )
+        .is_err()
+    );
+}
+
+/// RS-T10: a Shader Tree layer's Tags tab: `item.channel tag:<type>` on a
+/// layer sets, reads and (empty) removes a tag, one undo step, saved.
+#[test]
+fn shader_layers_hold_tags() {
+    let mut e = Editor::default();
+    item(&mut e);
+    let id = e
+        .scene
+        .shader_tree
+        .nodes
+        .last()
+        .expect("a default layer")
+        .id;
+    let steps = e.history.undo.len();
+    ok(
+        &mut e,
+        &format!("item.channel name:{{tag:Comment}} value:{{hello}} layer:{id}"),
+    );
+    assert_eq!(e.history.undo.len(), steps + 1);
+    let tags = e.scene.shader_tree.get(id).unwrap().extras.tags().to_vec();
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].value, "hello");
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(
+        back.shader_tree.get(id).unwrap().extras.tags(),
+        tags.as_slice()
+    );
+    ok(
+        &mut e,
+        &format!("item.channel name:{{tag:Comment}} value:{{}} layer:{id}"),
+    );
+    assert!(e.scene.shader_tree.get(id).unwrap().extras.tags.is_none());
+    assert!(
+        line(
+            &mut e,
+            &format!(
+                "item.channel name:{{tag:Comment}} value:{{x}} layer:{}",
+                id + 10_000
+            )
+        )
+        .is_err()
+    );
+}
+
+/// RS-T10: the Render item holds user channels under its own key
+/// (`layer_channels::RENDER_ITEM_KEY`, layer 0): keyable and saved.
+#[test]
+fn the_render_item_holds_user_channels() {
+    let mut e = Editor::default();
+    let key = layer_channels::RENDER_ITEM_KEY;
+    ok(
+        &mut e,
+        &format!("operandi.rig.userChannelAdd item:{key} name:look type:float"),
+    );
+    assert!(animation::keyable_channels(&e.scene, key).contains(&"look".to_string()));
+    ok(
+        &mut e,
+        "operandi.key.add channel:layer:0:look frame:0 value:0",
+    );
+    ok(
+        &mut e,
+        "operandi.key.add channel:layer:0:look frame:10 value:2",
+    );
+    ok(&mut e, "operandi.time.set frame:10");
+    assert!((shown(&e, key, "look") - 2.).abs() < 1e-9);
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(back.animation.rig, e.scene.animation.rig);
+}

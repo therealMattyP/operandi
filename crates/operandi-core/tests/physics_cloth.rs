@@ -373,3 +373,76 @@ fn cloth_saves_reopens_and_keeps_its_cache() {
     assert_eq!(shown(&opened, sheet), simulated);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Method VBD with its passes: set by command, shown by the query, checked,
+/// and a VBD sheet still drapes over a collider.
+#[test]
+fn a_vbd_sheet_drapes_over_a_collider() {
+    let mut e = Editor::default();
+    let block = add_box(&mut e, dvec3(0., 0.25, 0.), dvec3(0.5, 0.5, 0.5));
+    ok(
+        &mut e,
+        &format!("operandi.physics.makeCollider item:{block}"),
+    );
+    let sheet = add_sheet(&mut e, dvec3(0., 0.8, 0.), false);
+    ok(&mut e, &format!("operandi.physics.cloth.make item:{sheet}"));
+    ok(
+        &mut e,
+        &format!("operandi.physics.cloth.set item:{sheet} attr:method value:vbd"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.physics.cloth.set item:{sheet} attr:passes value:6"),
+    );
+    assert!(
+        err(
+            &mut e,
+            &format!("operandi.physics.cloth.set item:{sheet} attr:passes value:0")
+        )
+        .contains("Passes")
+    );
+    assert!(
+        err(
+            &mut e,
+            &format!("operandi.physics.cloth.set item:{sheet} attr:method value:fem")
+        )
+        .contains("vbd")
+    );
+    let q = answer(&mut e, "operandi.physics.query");
+    assert_eq!(q["cloths"][0]["method"], "vbd");
+    // Saved as version 153; an older file holding it is refused.
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 153);
+    assert_eq!(
+        persistence::decode(&bytes)
+            .unwrap()
+            .item(sheet)
+            .unwrap()
+            .cloth(),
+        e.scene.item(sheet).unwrap().cloth()
+    );
+    doc["version"] = 125.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("153"));
+    assert_eq!(q["cloths"][0]["passes"], 6);
+    ok(&mut e, "operandi.physics.simulate frame:36");
+    for f in [12, 24, 36] {
+        go_to(&mut e, f);
+        let world = e.scene.world_matrix(sheet).unwrap();
+        let points: Vec<DVec3> = shown(&e, sheet)
+            .iter()
+            .map(|p| world.transform_point3(*p))
+            .collect();
+        let middle = points[(N * N / 2) as usize];
+        assert!(
+            middle.y > 0.5 && middle.y < 0.6 && middle.x.abs() < 0.05,
+            "frame {f}: on the box {middle:?}"
+        );
+    }
+    // Undo goes back to XPBD.
+    e.dispatch(Command::Undo).unwrap();
+    e.dispatch(Command::Undo).unwrap();
+    let c = e.scene.item(sheet).unwrap().cloth().unwrap().clone();
+    assert_eq!(c.method, operandi_core::physics_cloth::ClothMethod::Xpbd);
+}

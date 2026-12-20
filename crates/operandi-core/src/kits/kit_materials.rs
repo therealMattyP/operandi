@@ -35,6 +35,9 @@ pub struct KitMaterialKind {
     /// The stand-in Diffuse Color (linear RGB) Cycles and the 3D view show.
     pub color: [f64; 3],
     pub fields: Vec<MeshOpField>,
+    /// A node kind's output port type (#1412, `nodes/kit_links.rs`):
+    /// its layers are Folders that don't shade.
+    pub output: Option<String>,
 }
 
 impl KitMaterialKind {
@@ -47,6 +50,7 @@ impl KitMaterialKind {
             version: decl.version,
             color: decl.color,
             fields: decl.fields.clone(),
+            output: decl.output.clone(),
         }
     }
 
@@ -110,13 +114,19 @@ pub fn layer_kit(tree: &ShaderTree, id: NodeId) -> Option<&KitItem> {
 
 /// Add a layer of kit kind `kind` as Add Layer places a Material relative
 /// to `selected`: a Material in the kind's stand-in colour, named after
-/// the kind, holding its default values. Returns its id.
+/// the kind, holding its default values. A node kind (#1412) is a Folder
+/// instead, which doesn't shade. Returns its id.
 pub fn add(
     tree: &mut ShaderTree,
     kind: &KitMaterialKind,
     selected: Option<NodeId>,
 ) -> Result<NodeId> {
-    let id = tree.add(NewLayer::Material, selected)?;
+    let new = if kind.output.is_some() {
+        NewLayer::Folder
+    } else {
+        NewLayer::Material
+    };
+    let id = tree.add(new, selected)?;
     let mut node = tree.get(id).cloned().ok_or("Missing layer")?;
     node.name = tree.unique_name(&kind.label);
     if let NodeKind::Material(m) = &mut node.kind {
@@ -216,6 +226,10 @@ pub fn snapshot(tree: &ShaderTree) -> Value {
                 "values": full_values(data),
                 "enabled": node.layer.enable,
                 "opacity": node.layer.opacity,
+                // #1412: a node kind's layer, and the kit nodes wired
+                // into this layer's ports (field key to layer id).
+                "node": tree.is_kit_node(node.id),
+                "links": tree.kit_links(node.id),
             }),
         );
     }
@@ -230,6 +244,7 @@ pub fn topmost(tree: &ShaderTree, ctx: &crate::shader_eval::Context) -> Option<N
         .map(|(n, _)| n)
         .find(|n| {
             n.extras.kit.is_some()
+                && matches!(n.kind, NodeKind::Material(_))
                 && n.layer.enable
                 && ancestors_enabled(tree, n)
                 && tree.layer_applies(n.id, ctx)
@@ -247,6 +262,23 @@ impl ShaderTree {
 
     pub fn kit_layers_snapshot(&self) -> Value {
         snapshot(self)
+    }
+
+    /// Kit layer `id`'s loaded kind (#1412: the board asks the tree, so
+    /// `nodes` doesn't name the kits area). `Err` says why there is none.
+    pub fn kit_layer_kind(&self, id: NodeId) -> std::result::Result<KitMaterialKind, String> {
+        let node = self.get(id).ok_or("That layer no longer exists")?;
+        let data = node
+            .extras
+            .kit
+            .as_deref()
+            .ok_or_else(|| format!("{} isn't a kit layer", node.name))?;
+        kind(&data.kind).ok_or_else(|| data.needs_text())
+    }
+
+    /// Every turned-on kit's material kinds, for the board's Add list.
+    pub fn kit_kinds() -> Vec<KitMaterialKind> {
+        kit_material_kinds()
     }
 }
 

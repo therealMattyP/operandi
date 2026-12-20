@@ -128,3 +128,73 @@ fn check_fast_tests_the_workspace_for_fixture_changes() {
     let docs = check_fast_scope("docs/PROGRESS.md");
     assert!(docs.contains("fmt was the only check"), "{docs}");
 }
+
+/// merge-check.sh's plan in its locked re-run (the run that does the work),
+/// given what the first run exported. Uses this checkout and a fake specs
+/// folder, and stops before building (OPERANDI_MERGE_CHECK_PLAN).
+fn merge_check_locked_plan(vars: &[(&str, &str)]) -> String {
+    let dir = std::env::temp_dir().join(format!(
+        "operandi-merge-check-plan-{}-{}",
+        std::process::id(),
+        vars.iter().map(|(_, v)| v.len()).sum::<usize>()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("specifications")).unwrap();
+    let mut cmd = Command::new("sh");
+    cmd.arg(repo_root().join("scripts/merge-check.sh"))
+        .env("OPERANDI_MERGE_CHECK_LOCKED", "1")
+        .env("OPERANDI_MERGE_CHECK_DIR", "here")
+        .env("OPERANDI_MERGE_CHECK_PLAN", "1")
+        .env("OPERANDI_SPECS", &dir)
+        .env_remove("OPERANDI_MERGE_CHECK_QUICK")
+        .env_remove("OPERANDI_MERGE_CHECK_SCOPE")
+        // A merge check runs this test with these set for its own train
+        // (OPERANDI_MERGE_CHECK_COMMIT names a branch this checkout may not
+        // have), so the inner run must not inherit them.
+        .env_remove("OPERANDI_MERGE_CHECK_COMMIT")
+        .env_remove("OPERANDI_MERGE_CHECK_TRAIN")
+        .env_remove("OPERANDI_MERGE_CHECK_ALL")
+        .env_remove("OPERANDI_MERGE_CHECK_FORCE")
+        .env_remove("OPERANDI_MERGE_CHECK_MAX");
+    for (key, value) in vars {
+        cmd.env(key, value);
+    }
+    let out = cmd.output().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{text}");
+    text
+}
+
+/// The locked re-run must use the quick flag and test scope the first run
+/// worked out (they reach it only through the environment), and leave the
+/// app's Cycles/USD features out when the app isn't being tested.
+#[test]
+fn merge_check_locked_run_keeps_the_first_runs_scope() {
+    let scoped = merge_check_locked_plan(&[(
+        "OPERANDI_MERGE_CHECK_SCOPE",
+        "-p operandi-app -p operandi-usd",
+    )]);
+    assert!(
+        scoped.contains("quick=0 scope=-p operandi-app -p operandi-usd "),
+        "{scoped}"
+    );
+    let no_app =
+        merge_check_locked_plan(&[("OPERANDI_MERGE_CHECK_SCOPE", "-p operandi-preset-convert")]);
+    assert!(
+        no_app.contains("scope=-p operandi-preset-convert features=none"),
+        "{no_app}"
+    );
+    let quick = merge_check_locked_plan(&[
+        ("OPERANDI_MERGE_CHECK_QUICK", "1"),
+        ("OPERANDI_MERGE_CHECK_SCOPE", "-p operandi-app"),
+    ]);
+    assert!(quick.contains("quick=1 "), "{quick}");
+    assert!(quick.contains("features=none"), "{quick}");
+    let default = merge_check_locked_plan(&[]);
+    assert!(default.contains("quick=0 scope=--workspace "), "{default}");
+}

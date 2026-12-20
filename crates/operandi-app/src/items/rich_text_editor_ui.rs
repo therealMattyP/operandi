@@ -136,66 +136,7 @@ impl Operandi {
                     !json,
                     "A TypeOp JSON document carries its own formatting",
                 );
-                ui.horizontal(|ui| {
-                    let bold = egui::Button::new(egui::RichText::new("B").strong());
-                    if ui
-                        .gated(why, bold)
-                        .on_hover_text("Bold: **text** (Cmd+B)")
-                        .clicked()
-                    {
-                        asked.wrap = Some(Wrap::Bold);
-                    }
-                    let italic = egui::Button::new(egui::RichText::new("I").italics());
-                    if ui
-                        .gated(why, italic)
-                        .on_hover_text("Italic: *text* (Cmd+I)")
-                        .clicked()
-                    {
-                        asked.wrap = Some(Wrap::Italic);
-                    }
-                    ui.separator();
-                    let level = markup::heading_level(&w.draft, w.selection.start);
-                    ui.gated_ui(why, |ui| {
-                        let names = ["Body", "Heading 1", "Heading 2", "Heading 3"];
-                        egui::ComboBox::from_id_salt("rich-text-heading")
-                            .selected_text(names[level])
-                            .width(96.)
-                            .show_ui(ui, |ui| {
-                                for (l, n) in names.iter().enumerate() {
-                                    if ui.selectable_label(l == level, *n).clicked() {
-                                        asked.heading = Some(l);
-                                    }
-                                }
-                            })
-                            .response
-                            .on_hover_text("The line's style: # Heading 1, ## 2, ### 3")
-                    });
-                    ui.separator();
-                    ui.gated_ui(why, |ui| {
-                        let field = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut w.material)
-                                    .desired_width(90.)
-                                    .hint_text("Material"),
-                            )
-                            .on_hover_text("The material name the Material button uses");
-                        crate::numeric_tab::register(ui, &field, Some(&w.material));
-                        let ok = !w.material.trim().is_empty();
-                        if ui
-                            .gated(
-                                crate::unavailable::unless(ok, "Type a material name first"),
-                                egui::Button::new("Material"),
-                            )
-                            .on_hover_text(
-                                "Give the selection this material: {mat:Name}text{/mat}; \
-                                 again to take it off",
-                            )
-                            .clicked()
-                        {
-                            asked.wrap = Some(Wrap::Material(w.material.trim().to_owned()));
-                        }
-                    });
-                });
+                format_toolbar(ui, &mut w, &mut asked, why);
                 ui.add_space(2.);
                 let footer = 28.;
                 let height = (ui.available_height() - footer).max(60.);
@@ -203,7 +144,7 @@ impl Operandi {
                     .max_height(height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        egui::TextEdit::multiline(&mut w.draft)
+                        crate::controls::field_edit::multiline(&mut w.draft)
                             .id(edit_id)
                             .font(egui::TextStyle::Monospace)
                             .desired_width(f32::INFINITY)
@@ -310,6 +251,76 @@ impl Operandi {
             self.text_editor = None;
         }
     }
+}
+
+/// The formatting row: Bold, Italic, the line's heading style and a
+/// material wrap (all greyed for a TypeOp JSON document).
+fn format_toolbar(
+    ui: &mut egui::Ui,
+    w: &mut TextEditorWindow,
+    asked: &mut Asked,
+    why: Option<&'static str>,
+) {
+    ui.horizontal(|ui| {
+        let bold = egui::Button::new(egui::RichText::new("B").strong());
+        if ui
+            .gated(why, bold)
+            .on_hover_text("Bold: **text** (Cmd+B)")
+            .clicked()
+        {
+            asked.wrap = Some(Wrap::Bold);
+        }
+        let italic = egui::Button::new(egui::RichText::new("I").italics());
+        if ui
+            .gated(why, italic)
+            .on_hover_text("Italic: *text* (Cmd+I)")
+            .clicked()
+        {
+            asked.wrap = Some(Wrap::Italic);
+        }
+        ui.separator();
+        let level = markup::heading_level(&w.draft, w.selection.start);
+        ui.gated_ui(why, |ui| {
+            let names = ["Body", "Heading 1", "Heading 2", "Heading 3"];
+            ComboBox::from_id_salt("rich-text-heading")
+                .selected_text(names[level])
+                .width(96.)
+                .show_ui(ui, |ui| {
+                    for (l, n) in names.iter().enumerate() {
+                        if ui.selectable_label(l == level, *n).clicked() {
+                            asked.heading = Some(l);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("The line's style: # Heading 1, ## 2, ### 3")
+        });
+        ui.separator();
+        ui.gated_ui(why, |ui| {
+            let field = ui
+                .add(
+                    crate::controls::field_edit::singleline(&mut w.material)
+                        .desired_width(90.)
+                        .hint_text("Material"),
+                )
+                .on_hover_text("The material name the Material button uses");
+            crate::numeric_tab::register(ui, &field, Some(&w.material));
+            let ok = !w.material.trim().is_empty();
+            if ui
+                .gated(
+                    crate::unavailable::unless(ok, "Type a material name first"),
+                    egui::Button::new("Material"),
+                )
+                .on_hover_text(
+                    "Give the selection this material: {mat:Name}text{/mat}; \
+                     again to take it off",
+                )
+                .clicked()
+            {
+                asked.wrap = Some(Wrap::Material(w.material.trim().to_owned()));
+            }
+        });
+    });
 }
 
 /// The first line of `text`, for the Text row's preview.

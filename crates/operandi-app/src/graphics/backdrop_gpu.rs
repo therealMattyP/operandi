@@ -44,6 +44,9 @@ pub struct Frame {
     /// Original-compatible A5 (Perspective only): the pictures cover
     /// meshes, and only the grid in front of a picture draws over it.
     pub over_meshes: bool,
+    /// BD-72 Backdrop Overlay: the pictures draw after the meshes, wires
+    /// and grid, over everything but this frame's selection highlights.
+    pub overlay: bool,
 }
 
 struct Texture {
@@ -54,6 +57,7 @@ struct Texture {
 /// Bindings for one draw, made in `prepare` and used in the render pass.
 pub struct Prepared {
     pub over_meshes: bool,
+    pub overlay: bool,
     camera: wgpu::BindGroup,
     draws: Vec<(u64, bool, wgpu::Buffer, wgpu::BindGroup)>,
 }
@@ -349,6 +353,7 @@ impl Renderer {
             .collect();
         Some(Prepared {
             over_meshes: frame.over_meshes,
+            overlay: frame.overlay,
             camera,
             draws,
         })

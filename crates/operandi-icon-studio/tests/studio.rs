@@ -70,7 +70,7 @@ fn every_shared_material_is_picked_by_its_polygon_tag() {
 fn samples_fit_inside_the_icon_box_and_use_studio_tags() {
     for sample in Sample::ALL {
         let scene = icon_studio::sample_scene(sample).unwrap();
-        assert!(icon_studio::unknown_tags(&scene).is_empty());
+        assert!(icon_studio::unknown_tags(&scene, &scene).is_empty());
         let item = scene
             .items
             .iter()
@@ -197,13 +197,29 @@ fn parents_follow_their_items_and_an_empty_icon_is_an_error() {
 }
 
 #[test]
+fn draw_materials_are_resolved_against_the_render_studio() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/icon-studio");
+    let load = |file: &str| operandi_core::persistence::load(&folder.join(file)).unwrap();
+    let satin = load("satin-silver.opscene");
+    let standard = load("studio.opscene");
+    for name in ["pen", "curve"] {
+        let icon = load(&format!("icons/{name}.opscene"));
+        assert!(icon_studio::unknown_tags(&satin, &icon).is_empty());
+        assert!(!icon_studio::unknown_tags(&standard, &icon).is_empty());
+    }
+}
+
+#[test]
 fn unknown_tags_are_reported() {
     let mut icon = icon_studio::sample_scene(Sample::Cube).unwrap();
     let item = icon.items.last_mut().unwrap();
     let mut mesh = item.mesh.to_owned_value();
     mesh.faces[0].material = "Chrome".into();
     item.mesh = mesh.into();
-    assert_eq!(icon_studio::unknown_tags(&icon), vec!["Chrome".to_string()]);
+    assert_eq!(
+        icon_studio::unknown_tags(&icon_studio::studio_scene().unwrap(), &icon),
+        vec!["Chrome".to_string()]
+    );
 }
 
 #[test]

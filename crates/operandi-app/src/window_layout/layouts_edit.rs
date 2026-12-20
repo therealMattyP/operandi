@@ -199,6 +199,18 @@ impl crate::layouts::Layouts {
             .collect()
     }
 
+    /// The layouts the Ctrl+` pie shows (spec PIE-10): the starred ones,
+    /// in switcher order; every layout when none is starred.
+    pub fn pie_names(&self) -> Vec<String> {
+        let names = self.names();
+        let starred: Vec<String> = names
+            .iter()
+            .filter(|n| self.stars.contains(*n))
+            .cloned()
+            .collect();
+        if starred.is_empty() { names } else { starred }
+    }
+
     fn rename_everywhere(&mut self, old: &str, new: &str) {
         let swap = |n: &mut String| {
             if n == old {
@@ -1225,7 +1237,7 @@ impl Operandi {
     /// The Layouts pie (UIC-18): a slot per layout, in switcher order (the
     /// first eight).
     pub(crate) fn layouts_pie(&self) -> crate::pie_menu::Pie {
-        let names = self.layouts.shown_names();
+        let names = self.layouts.pie_names();
         let lines: Vec<(String, String)> = names
             .iter()
             .take(8)
@@ -1265,7 +1277,8 @@ impl Operandi {
                     Dialog::New { name, copy } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            ui.add(crate::controls::field_edit::singleline(name))
+                                .request_focus();
                         });
                         ui.checkbox(copy, "As Copy of Current Layout");
                         ok_allowed = !name.trim().is_empty();
@@ -1273,14 +1286,15 @@ impl Operandi {
                     Dialog::SaveAs { name } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            ui.add(crate::controls::field_edit::singleline(name))
+                                .request_focus();
                         });
                         ok_allowed = !name.trim().is_empty();
                     }
                     Dialog::Rename { name, opening, .. } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            let edit = ui.text_edit_singleline(name);
+                            let edit = ui.add(crate::controls::field_edit::singleline(name));
                             crate::numeric_tab::register(ui, &edit, Some(name));
                             crate::numeric_tab::focus_and_select_on_open(&edit, name, opening);
                         });
@@ -1292,11 +1306,11 @@ impl Operandi {
                     Dialog::SavePiece { name, category, .. } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            crate::controls::field_edit::add_singleline(ui, name).request_focus();
                         });
                         ui.horizontal(|ui| {
                             ui.label("Category");
-                            ui.text_edit_singleline(category);
+                            crate::controls::field_edit::add_singleline(ui, category);
                         });
                         ok_allowed = !name.trim().is_empty();
                     }

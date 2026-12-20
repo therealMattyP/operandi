@@ -35,9 +35,9 @@ pub(crate) struct GraphWindow {
     pub(crate) reveal: bool,
     /// Editing a Material Group's node view (node_edit_ui.rs).
     pub(crate) board: crate::node_edit_ui::BoardState,
-    /// The graph canvas's gesture between frames (node_graph_canvas.rs).
-    /// Its view stays `pan` and `zoom`, which the board shares, until the
-    /// board moves onto the canvas too (One Schematic step 3).
+    /// The canvas's gesture between frames, for the graph
+    /// (node_graph_canvas.rs) or the board (node_board_canvas.rs),
+    /// whichever the window shows. Their view is `pan` and `zoom`.
     pub(crate) canvas: crate::node_canvas::gesture::CanvasState,
 }
 
@@ -308,7 +308,17 @@ impl Operandi {
         }
     }
 
+    /// Opens graph `graph` (from `layer`) in the Schematic panel a
+    /// material entry point uses (`schematic_route_material`), revealed.
     pub(crate) fn open_graph_window(&mut self, graph: u64, layer: Option<NodeId>) {
+        self.schematic_route_material();
+        self.show_graph_level(graph, layer);
+        self.graph_window.reveal = true;
+    }
+
+    /// The current Schematic panel shows graph `graph` (from `layer`),
+    /// read only: a new graph starts with its own view.
+    pub(crate) fn show_graph_level(&mut self, graph: u64, layer: Option<NodeId>) {
         let w = &mut self.graph_window;
         if w.graph != Some(graph) || w.group.is_some() {
             w.selected = None;
@@ -319,12 +329,19 @@ impl Operandi {
         w.group = None;
         w.layer = layer;
         w.followed = self.shading.selected.last().copied();
-        w.reveal = true;
     }
 
-    /// Show as Nodes: Material Group `group`'s node view, in the Node View
-    /// panel.
+    /// Show as Nodes: Material Group `group`'s node view, in the Schematic
+    /// panel a material entry point uses (`schematic_route_material`),
+    /// revealed.
     pub(crate) fn open_group_nodes(&mut self, group: NodeId) {
+        self.schematic_route_material();
+        self.show_group_level(group);
+        self.graph_window.reveal = true;
+    }
+
+    /// The current Schematic panel shows Material Group `group`'s board.
+    pub(crate) fn show_group_level(&mut self, group: NodeId) {
         let w = &mut self.graph_window;
         if w.group != Some(group) {
             w.selected = None;
@@ -336,7 +353,6 @@ impl Operandi {
         w.layer = None;
         w.group_view = None;
         w.followed = self.shading.selected.last().copied();
-        w.reveal = true;
     }
 
     /// The group's graph as the window shows it, made again only after an
@@ -359,11 +375,13 @@ impl Operandi {
         Some(view)
     }
 
-    /// After the panels drew: bring the Node View to the front, docking it
-    /// under the views the first time (the dock tree is back in `views`).
+    /// After the panels drew: bring the panel a material entry point chose
+    /// to the front: the Node View, docking it under the views the first
+    /// time (the dock tree is back in `views`), the docked Schematic, or a
+    /// Schematic window.
     pub(crate) fn node_view_frame(&mut self) {
         if std::mem::take(&mut self.graph_window.reveal)
-            && let Err(e) = self.reveal_registry_panel(crate::panel_registry::PanelKind::NodeView)
+            && let Err(e) = self.schematic_reveal_chosen()
         {
             self.status = e.to_string();
         }
@@ -424,7 +442,10 @@ impl Operandi {
     /// The Node View panel's body (NM-15): drag to pan, scroll or pinch to
     /// zoom, click a node to see its values on the right.
     pub(crate) fn node_view_body(&mut self, ui: &mut Ui, _rect: Rect) {
-        self.node_view_follow_selection();
+        // One Schematic 5A: only while the panel's Follow selection is on.
+        if self.schematic_follows() {
+            self.node_view_follow_selection();
+        }
         // A Material Group edits as its layers and free nodes (node
         // editing); "As rendered" shows the read-only expanded form.
         if let Some(group) = self.graph_window.group
@@ -473,8 +494,9 @@ impl Operandi {
                 }
                 _ => None,
             });
+        let values_id = self.schematic_salt("node-graph-values");
         let w = &mut self.graph_window;
-        egui::SidePanel::right("node-graph-values")
+        egui::SidePanel::right(values_id)
             .default_width(220.)
             .resizable(true)
             .show_inside(ui, |ui| {
@@ -501,15 +523,17 @@ impl Operandi {
     /// The node view of Material Group `group`, editable (node editing).
     fn group_board_body(&mut self, ui: &mut Ui, group: NodeId) {
         let tree = self.editor.scene.shader_tree.clone();
-        let Some(board) = tree.board(group) else {
+        // The page's boxes: those taken off it (NG-201) show as stubs.
+        let Some(board) = tree.page_board(group) else {
             self.graph_window.group = None;
             empty_node_view(ui);
             return;
         };
         let name = tree.get(group).map_or(String::new(), |n| n.name.clone());
         let mut actions = Vec::new();
+        let values_id = self.schematic_salt("node-graph-values");
         let w = &mut self.graph_window;
-        egui::SidePanel::right("node-graph-values")
+        egui::SidePanel::right(values_id)
             .default_width(240.)
             .resizable(true)
             .show_inside(ui, |ui| {

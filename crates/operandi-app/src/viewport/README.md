@@ -35,7 +35,8 @@ The owner file `../viewport.rs` declares the files and shared helpers.
   5 mm step).
 - `pick.rs`, `pick_glyphs.rs`, `select_click.rs`, `lasso_select.rs`:
   picking and clicking.
-- `gesture.rs`, `nav_cursor.rs`: navigation gestures.
+- `gesture.rs`, `nav_cursor.rs`: navigation gestures and the pointer they
+  show (its orbit, pan and zoom shapes: `input_devices/nav_pointer.rs`).
 - `falloff_view.rs`, `falloff_screen_view.rs`, `falloff_drag.rs`:
   falloffs in the view.
 - `base_memo.rs`: values computed once per drag (`BaseMemo`).
@@ -56,5 +57,9 @@ view are tested from their own area (for example `tools/` and
   drawing caches, so its middle can't call `&mut self` methods. Code that
   must change a cache there takes just the parts it needs (`WorldFrame`);
   read-only code is a `&self` method.
+- `orbit_items.rs` shares the evaluated item list's placements, polyline
+  indexes, and resident, smooth and parked candidates between drawing passes.
+  Camera projection still runs per view. Rig pivots and simulated poses can
+  move items without changing the item-list stamp.
 - Dense meshes draw as boxes when their wireframe would be too heavy
   (`dense_box.rs`).

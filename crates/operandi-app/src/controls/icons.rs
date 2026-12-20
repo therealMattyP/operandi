@@ -7,6 +7,53 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Icon {
+    // Animate has separate art so shared tools keep their approved icons (UIC-22, UIC-23).
+    AnimateActionLocal,
+    AnimateActionWorld,
+    AnimateApplyKeys,
+    AnimateAutoKey,
+    AnimateAutoKeyAll,
+    AnimateAutoKeyAnimated,
+    AnimateAutoKeyOff,
+    AnimateBackdrop,
+    AnimateBakeKeys,
+    AnimateCamera,
+    AnimateDiscardKeys,
+    AnimateEnvironment,
+    AnimateFirstFrame,
+    AnimateGraphEditor,
+    AnimateIkFkSwitch,
+    AnimateKeyChannels,
+    AnimateKeyItems,
+    AnimateKeyPosition,
+    AnimateKeyRotation,
+    AnimateKeyScale,
+    AnimateKeyTransforms,
+    AnimateLastFrame,
+    AnimateLightArea,
+    AnimateLightCylinder,
+    AnimateLightDirectional,
+    AnimateLightDome,
+    AnimateLightPhotometric,
+    AnimateLightPortal,
+    AnimateLightSpot,
+    AnimateMatchGoal,
+    AnimateNextFrame,
+    AnimateNextKey,
+    AnimatePlay,
+    AnimatePlayblast,
+    AnimatePoseTool,
+    AnimatePreviousFrame,
+    AnimatePreviousKey,
+    AnimateRenderRange,
+    AnimateSetupPose,
+    AnimateSkeletonTool,
+    AnimateSnapOptions,
+    AnimateSnapping,
+    AnimateTimeRanges,
+    AnimateTimelineClock,
+    AnimateTreeLight,
+    AnimateTreeMesh,
     Cube,
     Sphere,
     Cylinder,
@@ -170,6 +217,7 @@ pub enum Icon {
     SolidSketch,
     // Topology Pen (TP-01)
     TopologyPen,
+    EditTopologyPen,
     RadialSweep,
     Clone,
     Array,
@@ -199,80 +247,81 @@ pub enum Icon {
     EyeMonoLight,
     EyeClosedMono,
     BoundingBoxEye,
+    // Brush > Vertex Map Tools (UIC-22, UIC-23).
+    BrushErase,
+    BrushLiveDeformers,
+    BrushPaint,
+    BrushScaleDown,
+    BrushSetValue,
+    BrushSmooth,
+    // Item list.
+    ListAreaLight,
+    ListBackdrop,
+    ListCamera,
+    ListCurveGenerator,
+    ListCylinderLight,
+    ListDirectionalLight,
+    ListDomeLight,
+    ListEffector,
+    ListFalloff,
+    ListGaussianSplats,
+    ListGroupLocator,
+    ListInstancer,
+    ListLocator,
+    ListMesh,
+    ListMeshInstance,
+    ListMeshLight,
+    ListMeshStack,
+    ListMuscle,
+    ListPhotometricLight,
+    ListPointLight,
+    ListPortal,
+    ListPushApart,
+    ListSpotLight,
+    ListSurfaceGenerator,
+    ListVdbVolume,
     DisclosureMono,
     MeshEditMono,
     // 3D painting (batch 20, Jason approved 2026-11-18): painting builds.
-    #[cfg(feature = "painting")]
     PaintAirbrush,
-    #[cfg(feature = "painting")]
     PaintPaintbrush,
-    #[cfg(feature = "painting")]
     PaintEraser,
-    #[cfg(feature = "painting")]
     PaintSmudge,
-    #[cfg(feature = "painting")]
     PaintBlur,
-    #[cfg(feature = "painting")]
     PaintSharpen,
-    #[cfg(feature = "painting")]
     PaintClone,
-    #[cfg(feature = "painting")]
     PaintLine,
-    #[cfg(feature = "painting")]
     PaintFill,
-    #[cfg(feature = "painting")]
     PaintLinearGradient,
-    #[cfg(feature = "painting")]
     PaintRadialGradient,
-    #[cfg(feature = "painting")]
     PaintLasso,
-    #[cfg(feature = "painting")]
     TipSmooth,
-    #[cfg(feature = "painting")]
     TipHard,
-    #[cfg(feature = "painting")]
     TipProcedural,
-    #[cfg(feature = "painting")]
     TipSphere,
-    #[cfg(feature = "painting")]
     TipTexture,
-    #[cfg(feature = "painting")]
     TipStamp,
-    #[cfg(feature = "painting")]
     TipText,
-    #[cfg(feature = "painting")]
     PaintNozzle,
-    #[cfg(feature = "painting")]
     PaintSavePreset,
-    #[cfg(feature = "painting")]
     InkImage,
-    #[cfg(feature = "painting")]
     InkParametric,
-    #[cfg(feature = "painting")]
     InkRandom,
-    #[cfg(feature = "painting")]
     InkProjection,
-    #[cfg(feature = "painting")]
     PaintTarget,
-    #[cfg(feature = "painting")]
     PsdLayers,
-    #[cfg(feature = "painting")]
     AddColorTexture,
-    #[cfg(feature = "painting")]
     AddMaskTexture,
-    #[cfg(feature = "painting")]
     AddDisplacementTexture,
-    #[cfg(feature = "painting")]
     ImageInvert,
-    #[cfg(feature = "painting")]
     ImageClear,
-    #[cfg(feature = "painting")]
     ImageSetResolution,
-    #[cfg(feature = "painting")]
     ImageExpandSeams,
-    #[cfg(feature = "painting")]
     ImageFlatten,
-    #[cfg(feature = "painting")]
+    /// Window zones' content strip: the Images panel (#1743).
+    ImagesPanel,
+    /// Window zones' content strip: the Preset Browser.
+    PresetBrowserPanel,
     LayoutPaint,
     // Duplicate tab path tools (batch 20, Jason approved 2026-11-17).
     CurveExtrudePath,
@@ -395,7 +444,28 @@ pub enum Icon {
     ChannelLinks,
     Schematic,
     BakeKeys,
+    SetupActionLocal,
+    SetupActionWorld,
+    SetupBackdrop,
+    SetupCamera,
+    SetupCompensation,
+    SetupEnvironment,
+    SetupHierarchy,
+    SetupItemMesh,
+    SetupLightArea,
+    SetupLightCylinder,
+    SetupLightDirectional,
+    SetupLightDome,
+    SetupLightPhotometric,
+    SetupLightPoint,
+    SetupLightPortal,
+    SetupLightSpot,
+    SetupMirrorOperation,
+    SetupParentGroupLocator,
     SetupPose,
+    SetupRigExtract,
+    SetupRigInsert,
+    SetupUnparent,
     SkeletonTool,
     SkinMesh,
     Muscle,
@@ -505,11 +575,19 @@ pub enum Icon {
     VectorDisplacement,
     Remesh,
     DuplicateTransform,
+    ArrayTransform,
+    BezierTransform,
+    BsplineTransform,
+    CurveTransform,
+    PenTransform,
+    RadialArrayTransform,
+    ScatterTransform,
     TackTool,
     SolidDrill,
     AxisDrill,
     CurveBoolean,
     AutoRetopology,
+    AutoSelect,
     RetopoSketch,
     RetopoEdgeLock,
     RetopoEdgeFlow,
@@ -525,6 +603,11 @@ pub enum Icon {
     BezierTangent,
     CurveColor,
     CurveWinding,
+    UvAlignDownOptions,
+    UvAlignLeftOptions,
+    UvAlignRightOptions,
+    UvAlignUpOptions,
+    UvStraighten,
     UvSeamDialog,
     UvSeamAdd,
     UvSeamClear,
@@ -577,6 +660,9 @@ pub enum Icon {
     SelectLess,
     SelectBoundary,
     SelectSymmetrical,
+    LassoPartial,
+    SelectThrough,
+    ShortestPathMode,
     SelectBetween,
     SelectShortestPath,
     SelectConditionalLoop,
@@ -599,10 +685,14 @@ pub enum Icon {
     CenterZ,
     CenterAll,
     VertexDropWeld,
+    VertexMakeFace,
     VertexMakePolygon,
+    VertexMergeTool,
+    VertexNew,
     VertexShow,
     VertexSplit,
     VertexSplitEdge,
+    VertexSplitPolygon,
     PolygonSplit,
     VertexSetPosition,
     VertexAlign,
@@ -613,8 +703,10 @@ pub enum Icon {
     VertexRemoveEdge,
     VertexReorderIndex,
     VertexSyncIndex,
+    EdgeBridge,
     EdgeGrowQuads,
     EdgeFillQuads,
+    EdgePosition,
     EdgeSetPosition,
     EdgeSplit,
     EdgeSpin,
@@ -636,6 +728,8 @@ pub enum Icon {
     PolyUnify,
     PolyQuadruple,
     PolyAlign,
+    PolyPen,
+    SmartInset,
     MergeInstance,
     TopologyMode,
     ConstrainBackground,
@@ -663,6 +757,65 @@ pub enum Icon {
     UvExport,
     /// UV tab: Peeler.
     UvPeeler,
+    /// Channels panel header (CHL-130): Load Animated Only.
+    ChannelsAnimatedOnly,
+    /// Channels panel header (CHL-130): Load Group Members.
+    ChannelsGroupMembers,
+    /// Channels panel header (CHL-130): Load Item Channels.
+    ChannelsItem,
+    /// Channels panel header (CHL-130): Load Selected.
+    ChannelsLoadSelected,
+    /// Channels panel header (CHL-130): Lock.
+    ChannelsLock,
+    /// Channels panel header (CHL-130): view options.
+    ChannelsOptions,
+    /// Channels panel header (CHL-130): search.
+    ChannelsSearch,
+    /// Channels panel header (CHL-130): search, row open (CHL-190).
+    ChannelsSearchOn,
+    /// Channels panel header (CHL-130): Load Transform Channels.
+    ChannelsTransform,
+    /// Channels panel Haul column (CHL-181..184): drag any way.
+    HaulDragAny,
+    /// Channels panel Haul column (CHL-181..184): sideways drag.
+    HaulDragSideways,
+    /// Channels panel Haul column (CHL-181..184): up-and-down drag.
+    HaulDragUpDown,
+    /// Channels panel Haul column (CHL-181..184): mouse, no button.
+    HaulMouse,
+    /// Channels panel Haul column (CHL-181..184): mouse, left button.
+    HaulMouseLeft,
+    /// Channels panel Haul column (CHL-181..184): mouse, middle button.
+    HaulMouseMiddle,
+    /// Channels panel Haul column (CHL-181..184): mouse, right button.
+    HaulMouseRight,
+    /// Mode bar: Center selection mode (nested with Pivot).
+    CenterMode,
+    DropAction,
+    MeshConstraint,
+    ModeMaterial,
+    ModePart,
+    /// Mode bar: Pivot selection mode (nested with Center).
+    PivotMode,
+    RenderPreview,
+    SelectItem,
+    /// Colour picker: the eyedropper button.
+    Eyedropper,
+    /// Preset browser subfolder tile.
+    PresetBrowserFolder,
+    /// Preset browser footer: the Folder Tiles layout toggle.
+    PresetBrowserFolderTiles,
+    /// Preset browser Folders layout: the "(parent)" tile's folder.
+    PresetBrowserParentFolder,
+    // The tool set buttons on the mode bar: flat single-tone glyphs tinted
+    // with the button's text colour (Jason, 2026-12-18).
+    ToolSetModel,
+    ToolSetUv,
+    ToolSetBrush,
+    ToolSetSetup,
+    ToolSetAnimation,
+    ToolSetWorkbench,
+    ToolSetGame,
 }
 /// One table: each icon's file in assets/icons (named as in the generator's
 /// output) and its embedded artwork. Add Loop uses the Loop Cut artwork;
@@ -674,7 +827,6 @@ macro_rules! icon_files {
     ) => {
         impl Icon {
             /// The icons drawn by the old generator, with an SVG.
-            #[cfg(test)]
             pub const ALL: &'static [Icon] = &[$($(#[$m])* Icon::$icon),*];
             /// New icons with rendered artwork only (icon studio), and their
             /// studio slugs. `rendered_icons::RENDERED` must list them.
@@ -688,7 +840,7 @@ macro_rules! icon_files {
                 }
             }
             /// The generator's SVG, if the icon has one.
-            fn svg(self) -> Option<&'static str> {
+            pub(crate) fn svg(self) -> Option<&'static str> {
                 match self {
                     $($(#[$m])* Icon::$icon => Some(include_str!(concat!("../../assets/icons/", $file))),)*
                     $(Icon::$ricon => None,)*
@@ -906,77 +1058,41 @@ icon_files! {
     EyeClosedMono => "eye-closed-mono.svg",
     DisclosureMono => "disclosure-mono.svg",
     MeshEditMono => "mesh-edit-mono.svg",
-    #[cfg(feature = "painting")]
     PaintAirbrush => "paint-airbrush.svg",
-    #[cfg(feature = "painting")]
     PaintPaintbrush => "paint-paintbrush.svg",
-    #[cfg(feature = "painting")]
     PaintEraser => "paint-eraser.svg",
-    #[cfg(feature = "painting")]
     PaintSmudge => "paint-smudge.svg",
-    #[cfg(feature = "painting")]
     PaintBlur => "paint-blur.svg",
-    #[cfg(feature = "painting")]
     PaintSharpen => "paint-sharpen.svg",
-    #[cfg(feature = "painting")]
     PaintClone => "paint-clone.svg",
-    #[cfg(feature = "painting")]
     PaintLine => "paint-line.svg",
-    #[cfg(feature = "painting")]
     PaintFill => "paint-fill.svg",
-    #[cfg(feature = "painting")]
     PaintLinearGradient => "paint-linear-gradient.svg",
-    #[cfg(feature = "painting")]
     PaintRadialGradient => "paint-radial-gradient.svg",
-    #[cfg(feature = "painting")]
     PaintLasso => "paint-lasso.svg",
-    #[cfg(feature = "painting")]
     TipSmooth => "tip-smooth.svg",
-    #[cfg(feature = "painting")]
     TipHard => "tip-hard.svg",
-    #[cfg(feature = "painting")]
     TipProcedural => "tip-procedural.svg",
-    #[cfg(feature = "painting")]
     TipSphere => "tip-sphere.svg",
-    #[cfg(feature = "painting")]
     TipTexture => "tip-texture.svg",
-    #[cfg(feature = "painting")]
     TipStamp => "tip-stamp.svg",
-    #[cfg(feature = "painting")]
     TipText => "tip-text.svg",
-    #[cfg(feature = "painting")]
     PaintNozzle => "paint-nozzle.svg",
-    #[cfg(feature = "painting")]
     PaintSavePreset => "paint-save-preset.svg",
-    #[cfg(feature = "painting")]
     InkImage => "ink-image.svg",
-    #[cfg(feature = "painting")]
     InkParametric => "ink-parametric.svg",
-    #[cfg(feature = "painting")]
     InkRandom => "ink-random.svg",
-    #[cfg(feature = "painting")]
     InkProjection => "ink-projection.svg",
-    #[cfg(feature = "painting")]
     PaintTarget => "paint-target.svg",
-    #[cfg(feature = "painting")]
     PsdLayers => "psd-layers.svg",
-    #[cfg(feature = "painting")]
     AddColorTexture => "add-color-texture.svg",
-    #[cfg(feature = "painting")]
     AddMaskTexture => "add-mask-texture.svg",
-    #[cfg(feature = "painting")]
     AddDisplacementTexture => "add-displacement-texture.svg",
-    #[cfg(feature = "painting")]
     ImageInvert => "image-invert.svg",
-    #[cfg(feature = "painting")]
     ImageClear => "image-clear.svg",
-    #[cfg(feature = "painting")]
     ImageSetResolution => "image-set-resolution.svg",
-    #[cfg(feature = "painting")]
     ImageExpandSeams => "image-expand-seams.svg",
-    #[cfg(feature = "painting")]
     ImageFlatten => "image-flatten.svg",
-    #[cfg(feature = "painting")]
     LayoutPaint => "layout-paint.svg",
     CurveExtrudePath => "curve-extrude.svg",
     BezierExtrude => "bezier-extrude.svg",
@@ -1013,8 +1129,94 @@ icon_files! {
     UvSew => "uv-sew.svg",
     UvMoveSew => "uv-move-sew.svg",
     UvSelectBorder => "uv-select-border.svg",
+    ToolSetModel => "tool-set-model.svg",
+    ToolSetUv => "tool-set-uv.svg",
+    ToolSetBrush => "tool-set-brush.svg",
+    ToolSetSetup => "tool-set-setup.svg",
+    ToolSetAnimation => "tool-set-animation.svg",
+    ToolSetWorkbench => "tool-set-workbench.svg",
+    ToolSetGame => "tool-set-game.svg",
     ; rendered only:
+    // Animate has separate art so shared tools keep their approved icons (UIC-22, UIC-23).
+    AnimateActionLocal => "animate-action-local",
+    AnimateActionWorld => "animate-action-world",
+    AnimateApplyKeys => "animate-apply-keys",
+    AnimateAutoKey => "animate-auto-key",
+    AnimateAutoKeyAll => "animate-auto-key-all",
+    AnimateAutoKeyAnimated => "animate-auto-key-animated",
+    AnimateAutoKeyOff => "animate-auto-key-off",
+    AnimateBackdrop => "animate-backdrop",
+    AnimateBakeKeys => "animate-bake-keys",
+    AnimateCamera => "animate-camera",
+    AnimateDiscardKeys => "animate-discard-keys",
+    AnimateEnvironment => "animate-environment",
+    AnimateFirstFrame => "animate-first-frame",
+    AnimateGraphEditor => "animate-graph-editor",
+    AnimateIkFkSwitch => "animate-ik-fk-switch",
+    AnimateKeyChannels => "animate-key-channels",
+    AnimateKeyItems => "animate-key-items",
+    AnimateKeyPosition => "animate-key-position",
+    AnimateKeyRotation => "animate-key-rotation",
+    AnimateKeyScale => "animate-key-scale",
+    AnimateKeyTransforms => "animate-key-transforms",
+    AnimateLastFrame => "animate-last-frame",
+    AnimateLightArea => "animate-light-area",
+    AnimateLightCylinder => "animate-light-cylinder",
+    AnimateLightDirectional => "animate-light-directional",
+    AnimateLightDome => "animate-light-dome",
+    AnimateLightPhotometric => "animate-light-photometric",
+    AnimateLightPortal => "animate-light-portal",
+    AnimateLightSpot => "animate-light-spot",
+    AnimateMatchGoal => "animate-match-goal",
+    AnimateNextFrame => "animate-next-frame",
+    AnimateNextKey => "animate-next-key",
+    AnimatePlay => "animate-play",
+    AnimatePlayblast => "animate-playblast",
+    AnimatePoseTool => "animate-pose-tool",
+    AnimatePreviousFrame => "animate-previous-frame",
+    AnimatePreviousKey => "animate-previous-key",
+    AnimateRenderRange => "animate-render-range",
+    AnimateSetupPose => "animate-setup-pose",
+    AnimateSkeletonTool => "animate-skeleton-tool",
+    AnimateSnapOptions => "animate-snap-options",
+    AnimateSnapping => "animate-snapping",
+    AnimateTimeRanges => "animate-time-ranges",
+    AnimateTimelineClock => "animate-timeline-clock",
+    AnimateTreeLight => "animate-tree-light",
+    AnimateTreeMesh => "animate-tree-mesh",
     BoundingBoxEye => "bounding-box-eye",
+    BrushErase => "brush-erase",
+    BrushLiveDeformers => "brush-live-deformers",
+    BrushPaint => "brush-paint",
+    BrushScaleDown => "brush-scale-down",
+    BrushSetValue => "brush-set-value",
+    BrushSmooth => "brush-smooth",
+    EditTopologyPen => "edit-topology-pen",
+    ListAreaLight => "item-list-area-light",
+    ListBackdrop => "item-list-backdrop",
+    ListCamera => "item-list-camera",
+    ListCurveGenerator => "item-list-curve-generator",
+    ListCylinderLight => "item-list-cylinder-light",
+    ListDirectionalLight => "item-list-directional-light",
+    ListDomeLight => "item-list-dome-light",
+    ListEffector => "item-list-effector",
+    ListFalloff => "item-list-falloff",
+    ListGaussianSplats => "item-list-gaussian-splats",
+    ListGroupLocator => "item-list-group-locator",
+    ListInstancer => "item-list-instancer",
+    ListLocator => "item-list-locator",
+    ListMesh => "item-list-mesh",
+    ListMeshInstance => "item-list-mesh-instance",
+    ListMeshLight => "item-list-mesh-light",
+    ListMeshStack => "item-list-mesh-stack",
+    ListMuscle => "item-list-muscle",
+    ListPhotometricLight => "item-list-photometric-light",
+    ListPointLight => "item-list-point-light",
+    ListPortal => "item-list-portal",
+    ListPushApart => "item-list-push-apart",
+    ListSpotLight => "item-list-spot-light",
+    ListSurfaceGenerator => "item-list-surface-generator",
+    ListVdbVolume => "item-list-vdb-volume",
     LinkCopy => "link-copy",
     LinkIndependent => "link-independent",
     LinkProportional => "link-proportional",
@@ -1054,6 +1256,8 @@ icon_files! {
     SpinVertexIndices => "spin-vertex-indices",
     Guides => "guides",
     TimelineClock => "timeline-clock",
+    ImagesPanel => "images-panel",
+    PresetBrowserPanel => "preset-browser-panel",
     FirstFrame => "first-frame",
     LastFrame => "last-frame",
     PreviousFrame => "previous-frame",
@@ -1097,7 +1301,28 @@ icon_files! {
     ChannelLinks => "channel-links",
     Schematic => "schematic",
     BakeKeys => "bake-keys",
+    SetupActionLocal => "setup-action-local",
+    SetupActionWorld => "setup-action-world",
+    SetupBackdrop => "setup-backdrop",
+    SetupCamera => "setup-camera",
+    SetupCompensation => "setup-compensation",
+    SetupEnvironment => "setup-environment",
+    SetupHierarchy => "setup-hierarchy",
+    SetupItemMesh => "setup-item-mesh",
+    SetupLightArea => "setup-light-area",
+    SetupLightCylinder => "setup-light-cylinder",
+    SetupLightDirectional => "setup-light-directional",
+    SetupLightDome => "setup-light-dome",
+    SetupLightPhotometric => "setup-light-photometric",
+    SetupLightPoint => "setup-light-point",
+    SetupLightPortal => "setup-light-portal",
+    SetupLightSpot => "setup-light-spot",
+    SetupMirrorOperation => "setup-mirror-operation",
+    SetupParentGroupLocator => "setup-parent-group-locator",
     SetupPose => "setup-pose",
+    SetupRigExtract => "setup-rig-extract",
+    SetupRigInsert => "setup-rig-insert",
+    SetupUnparent => "setup-unparent",
     SkeletonTool => "skeleton-tool",
     SkinMesh => "skin-mesh",
     Muscle => "muscle",
@@ -1207,11 +1432,19 @@ icon_files! {
     VectorDisplacement => "vector-displacement",
     Remesh => "remesh",
     DuplicateTransform => "duplicate-transform",
+    ArrayTransform => "array-transform",
+    BezierTransform => "bezier-transform",
+    BsplineTransform => "bspline-transform",
+    CurveTransform => "curve-transform",
+    PenTransform => "pen-transform",
+    RadialArrayTransform => "radial-array-transform",
+    ScatterTransform => "scatter-transform",
     TackTool => "tack-tool",
     SolidDrill => "solid-drill",
     AxisDrill => "axis-drill",
     CurveBoolean => "curve-boolean",
     AutoRetopology => "auto-retopology",
+    AutoSelect => "auto-select",
     RetopoSketch => "retopo-sketch",
     RetopoEdgeLock => "retopo-edge-lock",
     RetopoEdgeFlow => "retopo-edge-flow",
@@ -1227,6 +1460,11 @@ icon_files! {
     BezierTangent => "bezier-tangent",
     CurveColor => "curve-color",
     CurveWinding => "curve-winding",
+    UvAlignDownOptions => "uv-align-down-options",
+    UvAlignLeftOptions => "uv-align-left-options",
+    UvAlignRightOptions => "uv-align-right-options",
+    UvAlignUpOptions => "uv-align-up-options",
+    UvStraighten => "uv-straighten",
     UvSeamDialog => "uv-seam",
     UvSeamAdd => "uv-seam-add",
     UvSeamClear => "uv-seam-clear",
@@ -1277,6 +1515,9 @@ icon_files! {
     SelectLess => "select-less",
     SelectBoundary => "select-boundary",
     SelectSymmetrical => "select-symmetrical",
+    LassoPartial => "lasso-partial",
+    SelectThrough => "select-through",
+    ShortestPathMode => "shortest-path-mode",
     SelectBetween => "select-between",
     SelectShortestPath => "select-shortest-path",
     SelectConditionalLoop => "select-conditional-loop",
@@ -1299,10 +1540,14 @@ icon_files! {
     CenterZ => "center-z",
     CenterAll => "center-all",
     VertexDropWeld => "vertex-drop-weld",
+    VertexMakeFace => "vertex-make-face",
     VertexMakePolygon => "vertex-make-polygon",
+    VertexMergeTool => "vertex-merge-tool",
+    VertexNew => "vertex-new",
     VertexShow => "vertex-show",
     VertexSplit => "vertex-split",
     VertexSplitEdge => "vertex-split-edge",
+    VertexSplitPolygon => "vertex-split-polygon",
     PolygonSplit => "polygon-split",
     VertexSetPosition => "vertex-set-position",
     VertexAlign => "vertex-align",
@@ -1313,8 +1558,10 @@ icon_files! {
     VertexRemoveEdge => "vertex-remove-edge",
     VertexReorderIndex => "vertex-reorder-index",
     VertexSyncIndex => "vertex-sync-index",
+    EdgeBridge => "edge-bridge",
     EdgeGrowQuads => "edge-grow-quads",
     EdgeFillQuads => "edge-fill-quads",
+    EdgePosition => "edge-position",
     EdgeSetPosition => "edge-set-position",
     EdgeSplit => "edge-split",
     EdgeSpin => "edge-spin",
@@ -1336,6 +1583,8 @@ icon_files! {
     PolyUnify => "poly-unify",
     PolyQuadruple => "poly-quadruple",
     PolyAlign => "poly-align",
+    PolyPen => "poly-pen",
+    SmartInset => "poly-smart-inset",
     MergeInstance => "merge-instance",
     TopologyMode => "topology-mode",
     ConstrainBackground => "constrain-background",
@@ -1360,6 +1609,34 @@ icon_files! {
     PrimPlane => "prim-plane",
     UvExport => "uv-export",
     UvPeeler => "uv-peeler",
+    ChannelsAnimatedOnly => "channels-animated-only",
+    ChannelsGroupMembers => "channels-group-members",
+    ChannelsItem => "channels-item",
+    ChannelsLoadSelected => "channels-load-selected",
+    ChannelsLock => "channels-lock",
+    ChannelsOptions => "channels-options",
+    ChannelsSearch => "channels-search",
+    ChannelsSearchOn => "channels-search-on",
+    ChannelsTransform => "channels-transform",
+    HaulDragAny => "haul-drag-any",
+    HaulDragSideways => "haul-drag-sideways",
+    HaulDragUpDown => "haul-drag-updown",
+    HaulMouse => "haul-mouse",
+    HaulMouseLeft => "haul-mouse-left",
+    HaulMouseMiddle => "haul-mouse-middle",
+    HaulMouseRight => "haul-mouse-right",
+    CenterMode => "center-mode",
+    DropAction => "drop-action",
+    MeshConstraint => "mesh-constraint",
+    ModeMaterial => "mode-material",
+    ModePart => "mode-part",
+    PivotMode => "pivot-mode",
+    RenderPreview => "render-preview",
+    SelectItem => "select-item",
+    Eyedropper => "eyedropper",
+    PresetBrowserFolder => "preset-browser-folder",
+    PresetBrowserFolderTiles => "preset-browser-folder-tiles",
+    PresetBrowserParentFolder => "preset-browser-parent-folder",
 }
 
 fn rasterize(icon: Icon, pixels: u32) -> Result<ColorImage, String> {
@@ -1384,10 +1661,12 @@ fn rasterize(icon: Icon, pixels: u32) -> Result<ColorImage, String> {
     ))
 }
 
-type CacheKey = (Icon, u32, Option<crate::rendered_icons::IconSet>);
+/// Icon, pixels, outline set (rendered icons) and the icon pack's
+/// generation (icon_packs.rs), so choosing a pack redraws every icon.
+type CacheKey = (Icon, u32, Option<crate::rendered_icons::IconSet>, u64);
 
-/// Textures by icon, pixel size and, for rendered icons, outline set, each
-/// with the frame it was last drawn in.
+/// Textures by icon, pixel size, outline set and pack, each with the frame
+/// it was last drawn in.
 ///
 /// Trimming only drops textures no control drew this frame or last. It used
 /// to clear everything once 64 were held: a big scene's screen (the Items
@@ -1481,10 +1760,12 @@ pub fn snap_to_pixels(rect: Rect, pixels_per_point: f32) -> Rect {
 
 /// Shared texture source for painted glyphs and native egui icon+label controls.
 fn texture(ui: &Ui, icon: Icon, pixels: u32) -> Option<TextureHandle> {
-    // Rendered icons (rendered_icons.rs) come from the chosen outline set;
-    // the rest are the generator's SVGs.
+    // The chosen icon pack's picture first (icon_packs.rs); then rendered
+    // icons (rendered_icons.rs) from the outline set; the rest are the
+    // generator's SVGs.
     let set = crate::rendered_icons::slug(icon).map(|_| crate::rendered_icons::current_set());
-    let key = (icon, pixels, set);
+    let pack = crate::icon_packs::generation();
+    let key = (icon, pixels, set, pack);
     let id = Id::new("svg icon textures");
     let frame = ui.ctx().cumulative_frame_nr();
     let cached = ui
@@ -1493,8 +1774,8 @@ fn texture(ui: &Ui, icon: Icon, pixels: u32) -> Option<TextureHandle> {
     let texture = match cached {
         Some(texture) => texture,
         None => {
-            let image = match set
-                .and_then(|set| crate::rendered_icons::rasterize(icon, set, pixels))
+            let image = match crate::icon_packs::rasterize(icon, pixels)
+                .or_else(|| set.and_then(|set| crate::rendered_icons::rasterize(icon, set, pixels)))
                 .unwrap_or_else(|| rasterize(icon, pixels))
             {
                 Ok(image) => image,
@@ -1504,7 +1785,7 @@ fn texture(ui: &Ui, icon: Icon, pixels: u32) -> Option<TextureHandle> {
                 }
             };
             let texture = ui.ctx().load_texture(
-                format!("svg-icon/{icon:?}/{pixels}/{set:?}"),
+                format!("svg-icon/{icon:?}/{pixels}/{set:?}/{pack}"),
                 image,
                 TextureOptions::LINEAR,
             );
@@ -1516,6 +1797,41 @@ fn texture(ui: &Ui, icon: Icon, pixels: u32) -> Option<TextureHandle> {
         }
     };
     Some(texture)
+}
+
+/// `icon` as a `size`-point image for a toolkit button. Single-tone glyphs
+/// (the tool set buttons) pair it with `image_tint_follows_text_color`, so
+/// they take the button's text colour, selected or not.
+pub fn image(ui: &Ui, icon: Icon, size: f32) -> Option<Image<'static>> {
+    let pixels = (size * ui.ctx().pixels_per_point()).ceil().clamp(1., 256.) as u32;
+    texture(ui, icon, pixels).map(|t| Image::new((t.id(), vec2(size, size))))
+}
+
+/// Mode bar labels only. Other controls keep the platform standard.
+pub(crate) const MODE_BAR_LABEL_SIZE: f32 = 11.;
+
+/// UIC-22, UIC-23. Match the component buttons on the 22-point mode bar.
+/// Button::image_and_text would shrink the image to the font height.
+/// Use explicit atoms and remove the default vertical padding instead.
+pub(crate) fn mode_bar_button(
+    ui: &Ui,
+    icon: Icon,
+    label: impl Into<WidgetText>,
+) -> Button<'static> {
+    // Size every span together so Render keeps its dimmer shortcut.
+    let mut job = label
+        .into()
+        .into_layout_job(ui.style(), FontSelection::Default, Align::Center);
+    for span in &mut std::sync::Arc::make_mut(&mut job).sections {
+        span.format.font_id.size = MODE_BAR_LABEL_SIZE;
+    }
+    let label = WidgetText::LayoutJob(job);
+    let button = match image(ui, icon, 20.) {
+        Some(image) if label.text().is_empty() => Button::new(image),
+        Some(image) => Button::new((image, label)),
+        None => Button::new(label),
+    };
+    button.small().min_size(vec2(0., 22.))
 }
 
 /// Keep the toolkit's button/menu/focus/disabled behavior and original art colors.
@@ -1547,6 +1863,32 @@ pub fn disclosure(ui: &Ui, rect: Rect, openness: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mode_bar_keeps_twenty_point_icons_inside_the_existing_row() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let out = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                for (icon, label) in [(Icon::Falloff, "Falloff"), (Icon::TimelineClock, "")] {
+                    let response = ui.add(mode_bar_button(ui, icon, label));
+                    assert_eq!(response.rect.height(), 22.);
+                }
+            });
+        });
+        // Check the image rectangle before tessellation adds its antialias fringe.
+        let sizes: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(rect) if rect.brush.is_some() => Some(rect.rect.size()),
+                _ => None,
+            })
+            .collect();
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t)
+            if t.galley.text() == "Falloff" && t.galley.job.sections[0].format.font_id.size == 11.)));
+        assert_eq!(sizes, [vec2(20., 20.); 2]);
+    }
 
     /// A screen showing many icons (a big scene's Items list, the toolbox
     /// and the timeline) loads each icon once, then repaints without

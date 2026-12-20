@@ -310,14 +310,12 @@ impl Operandi {
         if !crate::anim_switch::enabled() {
             menus.retain(|m| m.id != "menu.animate");
         }
-        #[cfg(feature = "painting")]
         self.painting_menus(&mut menus, &item);
         // Kits that are on add the Kits menu (kit_ui.rs, KIT-4).
         self.kit_menus(&mut menus, &item);
         menus
     }
-    /// Whether File…Help (and Save/Undo/Redo beside them) live in the system
-    /// menu bar, so the window's top row leaves them out: the installed Mac
+    /// Whether File…Help live in the system menu bar, so the window's top row leaves them out: the installed Mac
     /// menu, or the offscreen QA harness standing in for it.
     pub(crate) fn menus_in_system_bar(&self) -> bool {
         self.menus_in_system_bar || native_menu::installed()
@@ -353,21 +351,9 @@ impl Operandi {
                         PopupCloseBehavior::CloseOnClickOutside
                     })
                     .show(|ui| {
-                        // Keep long menus below the bar so every title can
-                        // still receive pointer input in a short window.
-                        // UIC-10: wheel scrolling keeps commands reachable
-                        // without painting a scrollbar in the dropdown.
-                        let frame_height = Frame::popup(ui.style()).total_margin().sum().y;
-                        let available_height =
-                            ctx.content_rect().bottom() - response.rect.bottom() - frame_height;
-                        ScrollArea::vertical()
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                            )
-                            .max_height(available_height.max(0.0))
-                            .show(ui, |ui| {
-                                self.show_in_window_menu(ui, ctx, menu, drag_release)
-                            });
+                        dropdown_scroll(ui, response.rect.bottom(), |ui| {
+                            self.show_in_window_menu(ui, ctx, menu, drag_release)
+                        });
                     });
                 if dragging && !pointer.held && !release_on_title {
                     Popup::close_id(ctx, id);
@@ -504,6 +490,26 @@ impl Operandi {
             self.history.ui_source = source;
         }
     }
+}
+
+/// UIC-10: an in-window dropdown opens as tall as its entries, down to the
+/// window's bottom edge (as native menus do), and scrolls by wheel only when
+/// they don't fit, with no scrollbar painted. It stays below the bar so every
+/// title still takes pointer input in a short window.
+///
+/// The popup's first (sizing) frame offers its content only egui's default
+/// area height (400 points); a scroll area capped by that keeps the popup at
+/// that height for good, so long menus came down part way on Windows and
+/// Linux. Opening the room up to the window's bottom first fixes that.
+fn dropdown_scroll<R>(ui: &mut Ui, bar_bottom: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let frame_height = Frame::popup(ui.style()).total_margin().sum().y;
+    let room = (ui.ctx().content_rect().bottom() - bar_bottom - frame_height).max(0.0);
+    ui.set_max_height(room);
+    ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .max_height(room)
+        .show(ui, add)
+        .inner
 }
 
 #[cfg(test)]
@@ -721,7 +727,7 @@ mod tests {
     fn history_app() -> Operandi {
         let mut app = Operandi::empty();
         app.editor.scene = serde_json::from_str(include_str!(
-            "../../../../docs/i2/expectations/graphs/G0.json"
+            "../../../../fixtures/i2/expectations/graphs/G0.json"
         ))
         .unwrap();
         app.editor.synchronize_identities().unwrap();
@@ -868,7 +874,7 @@ mod tests {
         for tool in ["cone", "ellipsoid", "spike", "smooth shift", "thicken"] {
             let mut a = Operandi::empty();
             a.editor.scene = serde_json::from_str(include_str!(
-                "../../../../docs/i2/expectations/graphs/G0.json"
+                "../../../../fixtures/i2/expectations/graphs/G0.json"
             ))
             .unwrap();
             a.execute(tool);
@@ -883,7 +889,7 @@ mod tests {
     fn mode_availability_run_confirmation_still_precedes_refused_mode() {
         let mut a = Operandi::empty();
         a.editor.scene = serde_json::from_str(include_str!(
-            "../../../../docs/i2/expectations/graphs/G0.json"
+            "../../../../fixtures/i2/expectations/graphs/G0.json"
         ))
         .unwrap();
         a.activate(Tool::Move);
@@ -904,7 +910,7 @@ mod tests {
     fn mode_availability_native_readiness_checks_and_remapping() {
         let mut a = Operandi::empty();
         a.editor.scene = serde_json::from_str(include_str!(
-            "../../../../docs/i2/expectations/graphs/G0.json"
+            "../../../../fixtures/i2/expectations/graphs/G0.json"
         ))
         .unwrap();
         a.bindings.insert("Edges".into(), "Ctrl+2".into());
@@ -914,10 +920,9 @@ mod tests {
             assert!(item.enabled);
             assert_eq!(item.checked, mode == Mode::Polygon);
         }
-        assert_eq!(
-            find(&a, &ctx, mode_line(Mode::Edge)).title,
-            format!("Edges\t{}", crate::menu_chord_text::chord_text("Ctrl+2"))
-        );
+        // The mode entries show no shortcut (Jason, 2026-12-14), even
+        // remapped.
+        assert_eq!(find(&a, &ctx, mode_line(Mode::Edge)).title, "Edges");
         a.show_bindings = true;
         assert!(!find(&a, &ctx, mode_line(Mode::Edge)).enabled);
         a.show_bindings = false;
@@ -1068,5 +1073,48 @@ mod tests {
         a.menu_action(&ctx, line_action("transform.reset all"));
         // Already identity after the freeze: no step.
         assert_eq!(a.editor.history.undo.len(), 1);
+    }
+    /// A long in-window dropdown comes down to the window's bottom edge, not
+    /// egui's 400-point default area height; a short one stays its own size.
+    #[test]
+    fn dropdown_opens_to_window_bottom_and_short_ones_fit() {
+        fn popup_height(rows: usize) -> f32 {
+            let ctx = Context::default();
+            let input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(800.0, 1000.0),
+                )),
+                ..Default::default()
+            };
+            let mut height = 0.0;
+            for _ in 0..4 {
+                let _ = ctx.run(input(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let bar = ui.button("Menu");
+                        let id = bar.id.with("popup");
+                        let shown = egui::Popup::from_response(&bar)
+                            .id(id)
+                            .open(true)
+                            .show(|ui| {
+                                dropdown_scroll(ui, bar.rect.bottom(), |ui| {
+                                    for row in 0..rows {
+                                        let _ = ui.button(format!("Row {row}"));
+                                    }
+                                });
+                            });
+                        if let Some(r) = shown {
+                            height = r.response.rect.height();
+                        }
+                    });
+                });
+            }
+            height
+        }
+        let long = popup_height(200);
+        assert!(long > 900.0, "long dropdown only {long} tall");
+        assert!(long <= 1000.0, "long dropdown ran past the window: {long}");
+        let short = popup_height(3);
+        assert!(short < 150.0, "short dropdown padded to {short}");
     }
 }

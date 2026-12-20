@@ -43,21 +43,19 @@ pub(crate) fn forget_photometry(path: &str) {
     PHOTOMETRY.with(|cache| cache.borrow_mut().remove(path));
 }
 
-/// Cylinder light (LP-CY): its tube along local X — an end circle at each
-/// end and four lines along it.
+/// Cylinder light (LP-CY): its tube along local Z, centred on the item — an
+/// end circle at each end and four lines along it.
 pub(crate) fn cylinder_marks(world: glam::DMat4, light: &LightSettings) -> Vec<Mark> {
     let (r, h) = (light.radius.max(1e-4), light.length / 2.0);
     let p = |x: f64, y: f64, z: f64| world.transform_point3(DVec3::new(x, y, z));
-    // `ring` draws in local XY; turn it to the YZ plane at each end.
+    // `ring` draws in local XY, which is across the tube: one at each end.
     let mut out = Vec::new();
-    for x in [-h, h] {
-        let m = world
-            * glam::DMat4::from_translation(DVec3::new(x, 0.0, 0.0))
-            * glam::DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
+    for z in [-h, h] {
+        let m = world * glam::DMat4::from_translation(DVec3::new(0.0, 0.0, z));
         out.extend(ring(m, r, r, 0.0, 24, false));
     }
-    for (y, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-        out.push(Mark::Line([p(-h, y * r, z * r), p(h, y * r, z * r)]));
+    for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        out.push(Mark::Line([p(x * r, y * r, -h), p(x * r, y * r, h)]));
     }
     out
 }

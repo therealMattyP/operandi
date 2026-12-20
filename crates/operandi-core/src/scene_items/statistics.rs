@@ -256,7 +256,9 @@ impl MapKind {
             MapKind::Other => "Other",
         }
     }
-    fn word(self) -> &'static str {
+    /// The kind's word in rows (`vertices.map:uv:Texture`) and in
+    /// `MeshAttributes::map_order`.
+    pub fn word(self) -> &'static str {
         match self {
             MapKind::Weight => "weight",
             MapKind::Uv => "uv",
@@ -1571,14 +1573,7 @@ pub fn map_names(mesh: &Mesh) -> BTreeSet<(MapKind, String)> {
 
 /// Newell normal of a polygon (zero for a degenerate one).
 fn newell(mesh: &Mesh, vs: &[u32]) -> DVec3 {
-    let n = vs.len();
-    let mut sum = DVec3::ZERO;
-    for i in 0..n {
-        let p = mesh.vertices[vs[i] as usize];
-        let q = mesh.vertices[vs[(i + 1) % n] as usize];
-        sum += p.cross(q);
-    }
-    sum
+    crate::geometry::polygon_maths::cross_sum_indexed(&mesh.vertices, vs)
 }
 
 /// Every polygon's unit Newell normal (zero for lines and degenerate ones).

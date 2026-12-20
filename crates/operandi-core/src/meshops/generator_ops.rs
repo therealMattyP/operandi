@@ -32,7 +32,8 @@ fn check_scatter_count(count: u32) -> Result<()> {
 // ---- Scatter ----
 
 /// The direct Scatter Clone tool's generator (GO-02 starting values).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ScatterBox {
     /// Copies, the source included (GO-03).
     pub count: u32,
@@ -126,8 +127,9 @@ pub fn even_points(count: u32, flat: bool, seed: u64) -> Vec<DVec3> {
 }
 
 /// The Scatter op's generator (GO-10..13).
+/// Scatter Clone's values; the effector rows are flattened in, so unknown
+/// names aren't refused on load (edits still refuse them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ScatterOp {
     /// Copies, the source included.
     pub number: u32,
@@ -162,6 +164,10 @@ pub struct ScatterOp {
     pub flip: bool,
     pub merge: bool,
     pub dist: f64,
+    #[serde(flatten)]
+    pub effector: crate::meshops::meshop_clone_effector::EffectorRows,
+    #[serde(flatten)]
+    pub pivot: crate::meshops::meshop_clone_effector::PivotRow,
 }
 impl Default for ScatterOp {
     fn default() -> Self {
@@ -184,6 +190,8 @@ impl Default for ScatterOp {
             flip: false,
             merge: false,
             dist: 0.,
+            effector: Default::default(),
+            pivot: Default::default(),
         }
     }
 }
@@ -238,7 +246,10 @@ impl TypedOp for ScatterOp {
         if source.is_empty() || self.number <= 1 && !self.replace {
             return Ok(ctx.input.clone());
         }
+        self.pivot.check()?;
         let c = faces_centre(ctx.input, &source);
+        // Scale Pivot: each copy is sized about this point of the source.
+        let pivot = self.pivot.pivot(ctx.input, &source);
         let points = self.points()?;
         let base = DVec3::new(self.ang_p, self.ang_h, self.ang_b) * (180. / std::f64::consts::PI);
         let vary =
@@ -257,8 +268,11 @@ impl TypedOp for ScatterOp {
             placed.push(
                 DMat4::from_translation(at)
                     * DMat4::from_quat(turn)
-                    * DMat4::from_scale(DVec3::splat(s))
-                    * DMat4::from_translation(-c),
+                    * DMat4::from_translation(-c)
+                    * crate::meshops::meshop_clone_effector::about(
+                        pivot,
+                        DMat4::from_scale(DVec3::splat(s)),
+                    ),
             );
         }
         let copies = Copies {
@@ -276,6 +290,9 @@ impl TypedOp for ScatterOp {
             WeldAt::Original,
             self.dist,
         )?;
+        if self.effector.vertex_only {
+            return self.effector.points_only(r.mesh, r.new_faces);
+        }
         let mut out = r.mesh;
         let end = out.faces.len() as u32;
         ctx.tag(
@@ -482,16 +499,20 @@ pub struct RectangleResult {
     pub skipped: usize,
 }
 
-/// Grid coordinates for each point of a quad island, or `None` when it
-/// isn't one full rectangular grid.
-fn grid_of(mesh: &Mesh, faces: &[usize]) -> Option<BTreeMap<u32, (i64, i64)>> {
-    if faces.iter().any(|&f| mesh.faces[f].vertices.len() != 4) {
+/// Grid coordinates for each UV point of a quad island, or `None` when it
+/// isn't one full rectangular grid. `polys[k]` lists island polygon k's
+/// corners as UV point ids: a mesh point that a seam splits is two UV
+/// points, so an island cut open along a seam (a cylinder wall) is one
+/// flat grid, not a ring (Greg, 2026-12-17: Rectangle did nothing there).
+fn grid_of(polys: &[Vec<u32>]) -> Option<BTreeMap<u32, (i64, i64)>> {
+    if polys.iter().any(|p| p.len() != 4) {
         return None;
     }
+    let faces: Vec<usize> = (0..polys.len()).collect();
     let set: BTreeSet<usize> = faces.iter().copied().collect();
     let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-    for &f in faces {
-        let v = &mesh.faces[f].vertices;
+    for &f in &faces {
+        let v = &polys[f];
         for i in 0..4 {
             let (a, b) = (v[i], v[(i + 1) % 4]);
             by_edge.entry((a.min(b), a.max(b))).or_default().push(f);
@@ -499,14 +520,14 @@ fn grid_of(mesh: &Mesh, faces: &[usize]) -> Option<BTreeMap<u32, (i64, i64)>> {
     }
     let mut at: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
     let first = faces[0];
-    let v = &mesh.faces[first].vertices;
+    let v = &polys[first];
     for (k, c) in [(0, 0), (1, 0), (1, 1), (0, 1)].into_iter().enumerate() {
         at.insert(v[k], c);
     }
     let mut done = BTreeSet::from([first]);
     let mut queue = vec![first];
     while let Some(f) = queue.pop() {
-        let v = mesh.faces[f].vertices.clone();
+        let v = polys[f].clone();
         for i in 0..4 {
             let (a, b) = (v[i], v[(i + 1) % 4]);
             // The points before `a` and after `b` in this polygon.
@@ -515,7 +536,7 @@ fn grid_of(mesh: &Mesh, faces: &[usize]) -> Option<BTreeMap<u32, (i64, i64)>> {
                 if g == f || !set.contains(&g) || done.contains(&g) {
                     continue;
                 }
-                let w = &mesh.faces[g].vertices;
+                let w = &polys[g];
                 // Across the edge, each end's other neighbour sits one step
                 // further on, away from this polygon.
                 for (end, inner) in [(a, pa), (b, pb)] {
@@ -577,60 +598,14 @@ pub fn uv_rectangle(mesh: &Mesh, faces: &[u32], o: &RectangleOptions) -> Result<
         .filter(|&f| f < mesh.faces.len() && !mesh.is_polyline(f))
         .filter(|&f| rows[f].iter().all(Option::is_some))
         .collect();
-    // Islands: polygons joined by an edge whose two ends have the same UVs
-    // on both sides.
+    let islands = uv_islands(mesh, &rows, &wanted);
     let uv = |f: usize, c: usize| rows[f][c].unwrap_or_default();
-    let key = |p: DVec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
-    let mut corner_at: HashMap<(u32, usize), usize> = HashMap::new();
-    for &f in &wanted {
-        for (c, &v) in mesh.faces[f].vertices.iter().enumerate() {
-            corner_at.insert((v, f), c);
-        }
-    }
-    let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-    for &f in &wanted {
-        let v = &mesh.faces[f].vertices;
-        for i in 0..v.len() {
-            let (a, b) = (v[i], v[(i + 1) % v.len()]);
-            by_edge.entry((a.min(b), a.max(b))).or_default().push(f);
-        }
-    }
-    let mut island_of: HashMap<usize, usize> = HashMap::new();
-    let mut islands: Vec<Vec<usize>> = Vec::new();
-    for &f in &wanted {
-        if island_of.contains_key(&f) {
-            continue;
-        }
-        let id = islands.len();
-        let mut members = vec![f];
-        island_of.insert(f, id);
-        let mut i = 0;
-        while i < members.len() {
-            let g = members[i];
-            i += 1;
-            let v = mesh.faces[g].vertices.clone();
-            for k in 0..v.len() {
-                let (a, b) = (v[k], v[(k + 1) % v.len()]);
-                for &h in &by_edge[&(a.min(b), a.max(b))] {
-                    if island_of.contains_key(&h) {
-                        continue;
-                    }
-                    let same =
-                        |p: u32| key(uv(g, corner_at[&(p, g)])) == key(uv(h, corner_at[&(p, h)]));
-                    if same(a) && same(b) {
-                        island_of.insert(h, id);
-                        members.push(h);
-                    }
-                }
-            }
-        }
-        islands.push(members);
-    }
     let mut out = mesh.clone();
     let mut new_rows = rows.clone();
     let (mut straightened, mut skipped) = (0, 0);
     for island in &islands {
-        let Some(grid) = grid_of(mesh, island) else {
+        let (polys, point_of) = uv_points(mesh, island, &uv);
+        let Some(grid) = grid_of(&polys) else {
             skipped += 1;
             continue;
         };
@@ -644,7 +619,7 @@ pub fn uv_rectangle(mesh: &Mesh, faces: &[u32], o: &RectangleOptions) -> Result<
             grid.values().map(|c| c.1).max().unwrap(),
         );
         let spot: HashMap<(i64, i64), u32> = grid.iter().map(|(&v, &c)| (c, v)).collect();
-        let p = |c: (i64, i64)| mesh.vertices[spot[&c] as usize];
+        let p = |c: (i64, i64)| mesh.vertices[point_of[spot[&c] as usize] as usize];
         let mut widths: Vec<f64> = (lo_i..hi_i)
             .map(|i| {
                 (lo_j..=hi_j)
@@ -688,73 +663,15 @@ pub fn uv_rectangle(mesh: &Mesh, faces: &[u32], o: &RectangleOptions) -> Result<
         // Corners of the island: (point, target grid spot, old UV).
         let corners: Vec<(usize, usize, DVec2, DVec2)> = island
             .iter()
-            .flat_map(|&f| {
+            .zip(&polys)
+            .flat_map(|(&f, ids)| {
                 let grid = &grid;
-                mesh.faces[f]
-                    .vertices
-                    .iter()
+                ids.iter()
                     .enumerate()
-                    .map(move |(c, v)| (f, c, target(grid[v]), uv(f, c)))
+                    .map(move |(c, id)| (f, c, target(grid[id]), uv(f, c)))
             })
             .collect();
-        // The best turn (and mirror) from the grid to the old UVs.
-        let n = corners.len() as f64;
-        let (gm, um) = corners.iter().fold((DVec2::ZERO, DVec2::ZERO), |a, c| {
-            (a.0 + c.2 / n, a.1 + c.3 / n)
-        });
-        let (mut sxx, mut sxy, mut syx, mut syy) = (0., 0., 0., 0.);
-        for c in &corners {
-            let (g, u) = (c.2 - gm, c.3 - um);
-            sxx += g.x * u.x;
-            sxy += g.x * u.y;
-            syx += g.y * u.x;
-            syy += g.y * u.y;
-        }
-        let mirrored = sxx * syy - sxy * syx < 0.;
-        let flip_y = |g: DVec2| if mirrored { DVec2::new(g.x, -g.y) } else { g };
-        let (a, b) = if mirrored {
-            (sxx - syy, sxy + syx)
-        } else {
-            (sxx + syy, sxy - syx)
-        };
-        let angle = if o.orient { 0. } else { b.atan2(a) };
-        let rot = DMat3::from_angle(angle);
-        // Keep the island's total UV area (GO-24, GO-Q1).
-        // Corners are listed polygon by polygon, in order.
-        let starts: Vec<(usize, usize)> = island
-            .iter()
-            .scan(0, |at, &f| {
-                let m = mesh.faces[f].vertices.len();
-                let start = *at;
-                *at += m;
-                Some((start, m))
-            })
-            .collect();
-        let area = |pts: &dyn Fn(usize) -> DVec2| -> f64 {
-            starts
-                .iter()
-                .map(|&(start, m)| {
-                    (0..m)
-                        .map(|c| pts(start + c).perp_dot(pts(start + (c + 1) % m)))
-                        .sum::<f64>()
-                        .abs()
-                        / 2.
-                })
-                .sum()
-        };
-        let old_area = area(&|k| corners[k].3);
-        let grid_area = area(&|k| corners[k].2);
-        let scale = if grid_area > 0. && old_area > 0. {
-            (old_area / grid_area).sqrt()
-        } else {
-            1.
-        };
-        let place = |g: DVec2| rot.transform_vector2(flip_y(g)) * scale;
-        // The island's first corner stays where it was.
-        let anchor = corners[0].3 - place(corners[0].2);
-        for &(f, c, g, _) in &corners {
-            new_rows[f][c] = Some(anchor + place(g));
-        }
+        place_island(mesh, island, &corners, o, &mut new_rows);
         straightened += 1;
     }
     out.uv_maps.insert(o.map.clone(), new_rows);
@@ -771,6 +688,158 @@ pub fn uv_rectangle(mesh: &Mesh, faces: &[u32], o: &RectangleOptions) -> Result<
         straightened,
         skipped,
     })
+}
+
+/// An island's corners as UV point ids (a mesh point plus its UV, so the
+/// two sides of a seam are different points), and each id's mesh point.
+fn uv_points(
+    mesh: &Mesh,
+    island: &[usize],
+    uv: &dyn Fn(usize, usize) -> DVec2,
+) -> (Vec<Vec<u32>>, Vec<u32>) {
+    let key = |p: DVec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+    let mut ids: HashMap<(u32, (i64, i64)), u32> = HashMap::new();
+    let mut point_of: Vec<u32> = Vec::new();
+    let polys = island
+        .iter()
+        .map(|&f| {
+            let v = &mesh.faces[f].vertices;
+            (0..v.len())
+                .map(|c| {
+                    *ids.entry((v[c], key(uv(f, c)))).or_insert_with(|| {
+                        point_of.push(v[c]);
+                        point_of.len() as u32 - 1
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    (polys, point_of)
+}
+
+/// GO-20: the UV islands among `wanted`: polygons joined by an edge whose
+/// two ends have the same UVs on both sides.
+fn uv_islands(mesh: &Mesh, rows: &[Vec<Option<DVec2>>], wanted: &[usize]) -> Vec<Vec<usize>> {
+    // Islands: polygons joined by an edge whose two ends have the same UVs
+    // on both sides.
+    let uv = |f: usize, c: usize| rows[f][c].unwrap_or_default();
+    let key = |p: DVec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+    let mut corner_at: HashMap<(u32, usize), usize> = HashMap::new();
+    for &f in wanted {
+        for (c, &v) in mesh.faces[f].vertices.iter().enumerate() {
+            corner_at.insert((v, f), c);
+        }
+    }
+    let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for &f in wanted {
+        let v = &mesh.faces[f].vertices;
+        for i in 0..v.len() {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            by_edge.entry((a.min(b), a.max(b))).or_default().push(f);
+        }
+    }
+    let mut island_of: HashMap<usize, usize> = HashMap::new();
+    let mut islands: Vec<Vec<usize>> = Vec::new();
+    for &f in wanted {
+        if island_of.contains_key(&f) {
+            continue;
+        }
+        let id = islands.len();
+        let mut members = vec![f];
+        island_of.insert(f, id);
+        let mut i = 0;
+        while i < members.len() {
+            let g = members[i];
+            i += 1;
+            let v = mesh.faces[g].vertices.clone();
+            for k in 0..v.len() {
+                let (a, b) = (v[k], v[(k + 1) % v.len()]);
+                for &h in &by_edge[&(a.min(b), a.max(b))] {
+                    if island_of.contains_key(&h) {
+                        continue;
+                    }
+                    let same =
+                        |p: u32| key(uv(g, corner_at[&(p, g)])) == key(uv(h, corner_at[&(p, h)]));
+                    if same(a) && same(b) {
+                        island_of.insert(h, id);
+                        members.push(h);
+                    }
+                }
+            }
+        }
+        islands.push(members);
+    }
+    islands
+}
+
+/// GO-21..24: move one island's corners onto its grid targets, turned (and
+/// mirrored) to best fit the old UVs and scaled to keep their area. Each
+/// corner is (polygon, corner, grid target, old UV), polygon by polygon.
+fn place_island(
+    mesh: &Mesh,
+    island: &[usize],
+    corners: &[(usize, usize, DVec2, DVec2)],
+    o: &RectangleOptions,
+    new_rows: &mut [Vec<Option<DVec2>>],
+) {
+    // The best turn (and mirror) from the grid to the old UVs.
+    let n = corners.len() as f64;
+    let (gm, um) = corners.iter().fold((DVec2::ZERO, DVec2::ZERO), |a, c| {
+        (a.0 + c.2 / n, a.1 + c.3 / n)
+    });
+    let (mut sxx, mut sxy, mut syx, mut syy) = (0_f64, 0_f64, 0_f64, 0_f64);
+    for c in corners {
+        let (g, u) = (c.2 - gm, c.3 - um);
+        sxx += g.x * u.x;
+        sxy += g.x * u.y;
+        syx += g.y * u.x;
+        syy += g.y * u.y;
+    }
+    let mirrored = sxx * syy - sxy * syx < 0.;
+    let flip_y = |g: DVec2| if mirrored { DVec2::new(g.x, -g.y) } else { g };
+    let (a, b) = if mirrored {
+        (sxx - syy, sxy + syx)
+    } else {
+        (sxx + syy, sxy - syx)
+    };
+    let angle = if o.orient { 0. } else { b.atan2(a) };
+    let rot = DMat3::from_angle(angle);
+    // Keep the island's total UV area (GO-24, GO-Q1).
+    // Corners are listed polygon by polygon, in order.
+    let starts: Vec<(usize, usize)> = island
+        .iter()
+        .scan(0, |at, &f| {
+            let m = mesh.faces[f].vertices.len();
+            let start = *at;
+            *at += m;
+            Some((start, m))
+        })
+        .collect();
+    let area = |pts: &dyn Fn(usize) -> DVec2| -> f64 {
+        starts
+            .iter()
+            .map(|&(start, m)| {
+                (0..m)
+                    .map(|c| pts(start + c).perp_dot(pts(start + (c + 1) % m)))
+                    .sum::<f64>()
+                    .abs()
+                    / 2.
+            })
+            .sum()
+    };
+    let old_area = area(&|k| corners[k].3);
+    let grid_area = area(&|k| corners[k].2);
+    let scale = if grid_area > 0. && old_area > 0. {
+        (old_area / grid_area).sqrt()
+    } else {
+        1.
+    };
+    let place = |g: DVec2| rot.transform_vector2(flip_y(g)) * scale;
+    // The island's first corner stays where it was.
+    let anchor = corners[0].3 - place(corners[0].2);
+    for &(f, c, g, _) in corners {
+        new_rows[f][c] = Some(anchor + place(g));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1368,11 +1437,11 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                     angle("varyB", "Vary Rotation Z"),
                     field("scale", "Scale", FieldKind::Percent),
                     field("varyS", "Vary Scale", FieldKind::Percent),
-                    check("replace", "Replace Source"),
-                    check("flip", "Invert Polygons"),
-                    check("merge", "Merge Vertices"),
-                    dist("dist", "Distance"),
-                ],
+                ]
+                .into_iter()
+                .chain(crate::mesh_stack_builtin::effector_fields())
+                .chain([crate::meshops::meshop_clone_effector::pivot_field()])
+                .collect(),
             )
             .with_groups(CLONE_GROUP),
         ),
@@ -1450,7 +1519,8 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
 
 /// The Scatter Clone tool's settings (GO-01: the Scatter generator plus the
 /// Clone effector).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ScatterTool {
     pub generator: ScatterBox,
     pub copies: Copies,

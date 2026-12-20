@@ -143,6 +143,7 @@ class:
 | `operandi.help.navigation` | help | View > Navigation Help |
 | `operandi.window.diagnostics` / `.frameTime` (`on:`) | debug | Window > Diagnostics / Frame Time |
 | `operandi.mcp.bridge` (`on:`) | debug | Window > MCP Bridge |
+| `operandi.mcp.copySetup` | debug | Window > Copy MCP Setup |
 | `operandi.window.size` (`size:`) | view | Window > Compact / Standard |
 
 Two came from the name map: `viewport.split` (View > Split View) and

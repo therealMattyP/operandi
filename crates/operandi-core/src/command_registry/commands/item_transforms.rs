@@ -335,6 +335,21 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("clip.addStill", Shading, "Loads a picture file as a scene image entry only (what dropping a picture outside a 3D view does, BD-60).")
         .args(&[arg("filename", ArgType::Path, N)])
         .undo(),
+    script("operandi.clip.rename", Shading, "Renames a scene image (Images list, MIT-39); layers still named after it follow. Refused when another image has the name.")
+        .args(&[arg("image", TEXT, N), arg("name", TEXT, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.rename image:{uv-grid} name:{Checker}"),
+    script("operandi.clip.delete", Shading, "Deletes a scene image (Images list, MIT-42); layers, Backdrops and camera backgrounds that showed it keep their settings and show no image.")
+        .args(&[arg("image", TEXT, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.delete image:{uv-grid}"),
+    script("operandi.clip.replace", Shading, "Points a scene image at another file (Images list, MIT-41): every user of the old image shows the new one, settings kept.")
+        .args(&[arg("image", TEXT, N), arg("filename", ArgType::Path, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.replace image:{uv-grid} filename:{/path/brick.png}"),
     script("operandi.shader.tree", Shading, "Reads the Shader Tree's layers as JSON, top row first: id (layer), parent, depth, name, type, enable, library; a Material Group its tag_type and tag, a kit's material its kit kind.")
         .on_editor(
             "Read the Shader Tree as JSON: layers [{layer, parent, depth, name, type, enable, library, tag_type and tag (Material Groups), kit (a kit's material kind)}], top row first. The ids work with layer: arguments (operandi.shader.create, operandi.shader.addGroup, item.channel, mask.setPTag).",

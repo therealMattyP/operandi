@@ -671,6 +671,80 @@ mod tests {
         assert_eq!(d.values.number("count"), 2.);
     }
 
+    /// Jason 2026-12-11: dragging the value box itself scrubs it like the
+    /// arrows; a click without movement opens it for typing (UIC-51).
+    #[test]
+    fn dragging_a_number_box_scrubs_and_a_click_opens_it() {
+        let ctx = context();
+        let rows = vec![Row::number("count", "Count", Unit::Count, 3.)];
+        let mut d = Dialog::with_defaults("Test", rows);
+        frame(&ctx, &mut d, vec![]);
+        let (_, nodes) = frame(&ctx, &mut d, vec![]);
+        let arrows = rect(find(&nodes, Role::Slider, "Count arrows"));
+        let at = Pos2::new(arrows.left() - 20., arrows.center().y);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &mut d, vec![Event::PointerMoved(at)]);
+        frame(&ctx, &mut d, vec![button(at, true)]);
+        let mut x = at.x;
+        for _ in 0..10 {
+            x += 10.;
+            frame(&ctx, &mut d, vec![Event::PointerMoved(Pos2::new(x, at.y))]);
+        }
+        frame(&ctx, &mut d, vec![button(Pos2::new(x, at.y), false)]);
+        assert!(d.values.number("count") > 3., "the drag raised the value");
+        let after = d.values.number("count");
+        click(&ctx, &mut d, at);
+        frame(&ctx, &mut d, vec![]);
+        assert_eq!(d.values.number("count"), after, "a click changes nothing");
+        assert!(
+            ctx.memory(|m| m.focused().is_some()),
+            "a click opens the box for typing"
+        );
+    }
+
+    /// Field sweep 2026-12-14 (Set Position): a dialog that opens with its
+    /// number field ready for typing still scrubs from the arrows, the
+    /// field shows the new value, and Return keeps it.
+    #[test]
+    fn dragging_the_arrows_of_a_focused_field_scrubs_it() {
+        let ctx = context();
+        let rows = vec![Row::number("count", "Count", Unit::Count, 3.)];
+        let mut d = Dialog::with_defaults("Test", rows).focus("count");
+        frame(&ctx, &mut d, vec![]);
+        let (_, nodes) = frame(&ctx, &mut d, vec![]);
+        assert!(ctx.memory(|m| m.focused().is_some()), "opens for typing");
+        let arrows = rect(find(&nodes, Role::Slider, "Count arrows"));
+        let at = arrows.center();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &mut d, vec![Event::PointerMoved(at)]);
+        frame(&ctx, &mut d, vec![button(at, true)]);
+        let mut x = at.x;
+        for _ in 0..10 {
+            x += 10.;
+            frame(&ctx, &mut d, vec![Event::PointerMoved(Pos2::new(x, at.y))]);
+        }
+        frame(&ctx, &mut d, vec![button(Pos2::new(x, at.y), false)]);
+        let after = d.values.number("count");
+        assert!(after > 3., "the drag raised the value");
+        frame(&ctx, &mut d, vec![]);
+        frame(&ctx, &mut d, vec![key(Key::Enter)]);
+        assert_eq!(
+            d.values.number("count"),
+            after,
+            "Return keeps the dragged value"
+        );
+    }
+
     #[test]
     fn while_typing_return_commits_the_field_then_is_ok() {
         // UIC-85.

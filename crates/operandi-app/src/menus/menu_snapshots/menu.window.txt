@@ -9,12 +9,15 @@
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -23,9 +26,10 @@
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -40,12 +44,15 @@ Standard
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -54,9 +61,10 @@ Standard
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -71,12 +79,15 @@ Standard
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -85,9 +96,10 @@ Standard
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -102,12 +114,15 @@ Standard
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -116,9 +131,10 @@ Standard
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -133,12 +149,15 @@ Standard
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -147,9 +166,10 @@ Standard
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -164,12 +184,15 @@ Standard
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -178,9 +201,10 @@ Standard
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard
@@ -195,12 +219,15 @@ Standard
   [x] Groups (greyed: Finish the open dialog, menu or drag first)
   [x] Properties (greyed: Finish the open dialog, menu or drag first)
   [x] Mesh Stack (greyed: Finish the open dialog, menu or drag first)
+  Images (greyed: Finish the open dialog, menu or drag first)
   UV Maps (greyed: Finish the open dialog, menu or drag first)
   Vertex Maps (greyed: Finish the open dialog, menu or drag first)
+  Channels (greyed: Finish the open dialog, menu or drag first)
   Preset Browser (greyed: Finish the open dialog, menu or drag first)
   Command History (greyed: Finish the open dialog, menu or drag first)
   Vertex Normal Tools (greyed: Finish the open dialog, menu or drag first)
   Statistics (greyed: Finish the open dialog, menu or drag first)
+  Tool Presets (greyed: Finish the open dialog, menu or drag first)
   Import Structure (greyed: Finish the open dialog, menu or drag first)
   Render Passes (greyed: Finish the open dialog, menu or drag first)
   Tool Properties (greyed: Finish the open dialog, menu or drag first)
@@ -209,9 +236,10 @@ Standard
   Preview (greyed: Finish the open dialog, menu or drag first)
   Render (greyed: Finish the open dialog, menu or drag first)
 ---
-Diagnostics… (greyed: Finish the open dialog, menu or drag first)
+Diagnostics (greyed: Finish the open dialog, menu or drag first)
 Frame Time (greyed: Finish the open dialog, menu or drag first)
 MCP Bridge (greyed: Finish the open dialog, menu or drag first)
+Copy MCP Setup (greyed: Finish the open dialog, menu or drag first)
 ---
 Compact (greyed: Finish the open dialog, menu or drag first)
 Standard (greyed: Finish the open dialog, menu or drag first)
@@ -226,12 +254,15 @@ Standard (greyed: Finish the open dialog, menu or drag first)
   [x] Groups
   [x] Properties
   [x] Mesh Stack
+  Images
   UV Maps
   Vertex Maps
+  Channels
   Preset Browser
   Command History
   Vertex Normal Tools
   Statistics
+  Tool Presets
   Import Structure
   Render Passes
   Tool Properties
@@ -240,9 +271,10 @@ Standard (greyed: Finish the open dialog, menu or drag first)
   Preview
   Render
 ---
-Diagnostics…
+Diagnostics
 Frame Time
 MCP Bridge
+Copy MCP Setup
 ---
 Compact
 Standard

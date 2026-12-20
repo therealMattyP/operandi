@@ -80,6 +80,20 @@ impl Operandi {
     pub(crate) fn pick_component(&self, p: Pos2, r: Rect) -> Option<(u64, Component)> {
         self.pick_component_on(p, r, &self.pick_surface())
     }
+    /// The item whose frame marker or glyph lies under `p`.
+    pub(super) fn glyph_at(&self, p: Pos2, r: Rect) -> Option<u64> {
+        let mode = self.editor.scene.selection.mode;
+        if mode.edits_item_frame()
+            && let Some(id) = self.pick_item_frame_marker(p, r)
+        {
+            return Some(id);
+        }
+        // #130: a camera, light or locator glyph under the pointer is
+        // picked first in Item mode; glyphs draw over the meshes.
+        mode.is_item_selection()
+            .then(|| self.pick_glyph(p, r))
+            .flatten()
+    }
     pub(super) fn pick_component_on(
         &self,
         p: Pos2,
@@ -87,16 +101,7 @@ impl Operandi {
         surface: &picking::Surface,
     ) -> Option<(u64, Component)> {
         let mode = self.editor.scene.selection.mode;
-        if mode.edits_item_frame()
-            && let Some(id) = self.pick_item_frame_marker(p, r)
-        {
-            return Some((id, Component::Item));
-        }
-        // #130: a camera, light or locator glyph under the pointer is
-        // picked first in Item mode; glyphs draw over the meshes.
-        if mode.is_item_selection()
-            && let Some(id) = self.pick_glyph(p, r)
-        {
+        if let Some(id) = self.glyph_at(p, r) {
             return Some((id, Component::Item));
         }
         if mode == Mode::Polygon || mode.is_item_selection() {
@@ -202,8 +207,22 @@ impl Operandi {
         // Points pick where they show: on the smooth surface.
         let shown = self.shown_points(item);
         let point = |v: u32| matrix.transform_point3(shown[v as usize]);
+        // #1505, HID-03: hidden points and edges aren't drawn, so they
+        // don't light up or pick; what shares their place stays reachable.
+        let protection = (!item.elements.hidden.is_empty())
+            .then(|| operandi_core::Protection::of(&item.mesh, &item.elements))
+            .flatten();
+        let point_hidden = |v: u32| {
+            protection
+                .as_ref()
+                .is_some_and(|p| p.vertex_hidden.get(v as usize).copied().unwrap_or(false))
+        };
+        let edge_hidden = |a: u32, b: u32| protection.as_ref().is_some_and(|p| p.edge_hidden(a, b));
         if mode == Mode::Vertex {
             for v in 0..item.mesh.vertices.len() as u32 {
+                if point_hidden(v) {
+                    continue;
+                }
                 let world = point(v);
                 if let Some((q, _)) = projector.project(world)
                     && reach.contains(q)
@@ -227,6 +246,34 @@ impl Operandi {
             if let Some(surface) = self.subdivision_cache.smooth(item) {
                 for ((a, b), (wa, wb)) in surface.all_edge_paths() {
                     on_surface.insert((a, b));
+                    if edge_hidden(a, b) {
+                        continue;
+                    }
+                    let (wa, wb) = (matrix.transform_point3(wa), matrix.transform_point3(wb));
+                    if let (Some((qa, za)), Some((qb, zb))) =
+                        (projector.project(wa), projector.project(wb))
+                        && Rect::from_two_pos(qa, qb).intersects(reach)
+                    {
+                        out.edges
+                            .push((item.id, a, b, [(qa, za), (qb, zb)], [wa, wb]));
+                    }
+                }
+            }
+            // #1442: a smooth curve's edges pick along the drawn curve
+            // (CDE-14); a Bezier handle span picks nowhere.
+            let on_curve = crate::view::curve_edges::curve_edge_pieces(&item.mesh, |_| true);
+            for (&(a, b), piece) in &on_curve {
+                on_surface.insert((a, b));
+                if edge_hidden(a, b) {
+                    continue;
+                }
+                let operandi_core::curve_edge_pieces::EdgePiece::Curve(points) = piece else {
+                    if matches!(piece, operandi_core::curve_edge_pieces::EdgePiece::Straight) {
+                        on_surface.remove(&(a, b));
+                    }
+                    continue;
+                };
+                for (wa, wb) in crate::view::curve_edges::piece_segments(points) {
                     let (wa, wb) = (matrix.transform_point3(wa), matrix.transform_point3(wb));
                     if let (Some((qa, za)), Some((qb, zb))) =
                         (projector.project(wa), projector.project(wb))
@@ -238,7 +285,7 @@ impl Operandi {
                 }
             }
             for &(a, b) in edges.iter() {
-                if on_surface.contains(&(a.min(b), a.max(b))) {
+                if on_surface.contains(&(a.min(b), a.max(b))) || edge_hidden(a, b) {
                     continue;
                 }
                 if let (Some((qa, za)), Some((qb, zb))) =

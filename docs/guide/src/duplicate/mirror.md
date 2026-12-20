@@ -3,6 +3,8 @@
 
 **Mirror** makes a mirror copy across a plane.
 
+With a fixed work plane, **Axis**, **Center** and **Free Rotation** use the work plane's coordinates. Choose **Y** with **Angle** and **Center** at zero to mirror across the work plane itself. With the automatic work plane, Mirror uses world coordinates.
+
 ![A 1 m cube mirrored across a plane at X 1.25 m](../images/mirror.png)
 
 ## How to use
@@ -15,6 +17,13 @@
 4. Press **Q**, or click **Drop Tool**, to keep the copies. **Cancel** takes
    them back.
 
+## Handles
+
+| Handle | Drag it to |
+|---|---|
+| **Cube** at the plane's corner | Slide the plane along its facing. |
+| **Cross** at the plane's top edge | Turn the plane about its hinge (**Angle**). |
+
 ## Properties
 
 | Name | What it does | Default |
@@ -23,7 +32,7 @@
 | **Angle** | Turns the plane about its centre. | 0° |
 | **Mode** | **Axis** sets the plane from **Axis**; **Free Rotation** lets you type its direction. | Axis |
 | **Center** | Where the plane passes. | 0 m |
-| **Snap to World Axis** | Keeps the plane square to the world axes while you drag it. | On |
+| **Snap to World Axis** | With snapping on, the **Center** handle snaps the mirror plane through the work plane's centre or the world origin. | On |
 | **Replace Source** | Removes the original; a copy takes its place. | Off |
 | **Invert Polygons** | Turns the copies' normals the other way. | Off |
 | **Merge Vertices**, **Distance** | Welds copy points that land within **Distance** of another point. | Off, 0 m |

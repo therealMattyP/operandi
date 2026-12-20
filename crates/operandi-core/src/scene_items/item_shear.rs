@@ -194,7 +194,10 @@ pub fn baked_into_points(scene: &crate::Scene) -> (crate::Scene, Vec<String>) {
             .items
             .iter()
             .filter(|c| c.parent == Some(id))
-            .filter_map(|c| Some((c.id, from_matrix(b * c.transform.matrix(), &c.transform)?)))
+            .filter_map(|c| {
+                let placed = c.primaries_for_placement(b * c.placement_matrix()).ok()?;
+                Some((c.id, from_matrix(placed, &c.transform)?))
+            })
             .collect();
         if let Some(item) = out.item_mut(id) {
             item.mesh = baked.into();

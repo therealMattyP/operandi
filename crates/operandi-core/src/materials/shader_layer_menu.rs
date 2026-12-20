@@ -35,8 +35,27 @@ pub struct LayerExtras {
     /// kit's stand-in look. Native version 89.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<Box<crate::kit_item::KitItem>>,
+    /// The layer's Tags tab (RS-T10): the same tag rows as an item's
+    /// (CP-T01..03). Native version 126. Boxed and `None` when there are
+    /// none, so every layer stays small (`ShaderTreeEdit` holds a node).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Box<Vec<crate::item_extras::ItemTag>>>,
 }
 impl LayerExtras {
+    /// The layer's tags (RS-T10).
+    pub fn tags(&self) -> &[crate::item_extras::ItemTag] {
+        self.tags.as_deref().map_or(&[], Vec::as_slice)
+    }
+    /// Runs `edit` on the layer's tags, leaving `None` when none are left.
+    pub fn edit_tags<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Vec<crate::item_extras::ItemTag>) -> T,
+    ) -> T {
+        let mut tags = self.tags.take().map(|b| *b).unwrap_or_default();
+        let out = edit(&mut tags);
+        self.tags = (!tags.is_empty()).then(|| Box::new(tags));
+        out
+    }
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }

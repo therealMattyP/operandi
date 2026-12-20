@@ -201,6 +201,10 @@ impl Default for Overlays {
 /// Bumped when the overlay defaults change, so a file saved under the old
 /// all-off defaults picks up the new ones once.
 const OVERLAY_REVISION: u8 = 1;
+/// Bumped when Use OS Color Picker's default changed to on (Jason
+/// 2026-12-16, #1513), so a file saved under the old default picks it up
+/// once.
+const OS_COLOR_REVISION: u8 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -239,9 +243,14 @@ pub struct DefaultsPreferences {
     /// Default Scene: a scene file every new scene (and launch) starts
     /// from. Empty: none (measured).
     pub default_scene: String,
-    /// Use OS Color Picker: colour swatches open the system picker.
-    /// Measured: off.
+    /// Use OS Color Picker: colour swatches open the system picker (macOS
+    /// and Windows). On by default (Jason 2026-12-16, #1513; the measured
+    /// default was off: an approved departure).
     pub os_color_picker: bool,
+    /// Which Use OS Color Picker default this file has seen
+    /// (`OS_COLOR_REVISION`); a file without the field reads as 0.
+    #[serde(default = "pre_revision_overlays")]
+    pub os_color_revision: u8,
     /// Delete's "only one mesh item" question: ask, or always answer Yes
     /// or No (`InTheFuture`).
     pub last_mesh_delete: InTheFuture,
@@ -270,7 +279,8 @@ impl Default for DefaultsPreferences {
             texture_map: operandi_core::PRIMITIVE_UV_MAP.into(),
             index_style: Default::default(),
             default_scene: String::new(),
-            os_color_picker: false,
+            os_color_picker: true,
+            os_color_revision: OS_COLOR_REVISION,
             last_mesh_delete: InTheFuture::Ask,
         }
     }
@@ -352,6 +362,10 @@ impl crate::prefs_file::PrefsFile for DefaultsPreferences {
             self.overlays.polygon_count = true;
             self.overlays.grid_size = true;
             self.overlay_revision = OVERLAY_REVISION;
+        }
+        if self.os_color_revision < OS_COLOR_REVISION {
+            self.os_color_picker = true;
+            self.os_color_revision = OS_COLOR_REVISION;
         }
         self
     }
@@ -474,34 +488,18 @@ impl crate::Operandi {
     /// the views draw (MO-01). The graphics memory watch counts the same way
     /// (PREF-Q21, Jason 2026-11-13: triangles).
     pub(crate) fn drawn_triangles(&self) -> u64 {
-        self.drawn_triangles_where(|_| true)
+        let shown = self.memory_display();
+        let scene = shown.as_ref().unwrap_or(&self.editor.scene);
+        self.resident_cache
+            .triangle_total(scene, self.editor.revision)
     }
     /// [`Self::drawn_triangles`] for the items `count` picks: the
     /// Statistics panel's Drawn (GPU) Active and Background rows read the
     /// same count (statistics_ui.rs).
     pub(crate) fn drawn_triangles_where(&self, count: impl Fn(u64) -> bool) -> u64 {
-        // Items with a Mesh Stack draw their result; that scene is only built
-        // when some item has a stack.
-        let shown = self
-            .editor
-            .scene
-            .items
-            .iter()
-            .any(|i| i.mesh_stack.is_some())
-            .then(|| self.editor.evaluated_display())
-            .flatten();
+        let shown = self.memory_display();
         let scene = shown.as_ref().unwrap_or(&self.editor.scene);
-        // The views' own test (viewport.rs): the eye, and Display Visible
-        // No or a hiding parent (CP-D01; empty in the common case).
-        let display_hidden = scene.display_hidden();
-        scene
-            .items
-            .iter()
-            .filter(|i| i.visible && !display_hidden.contains(&i.id) && count(i.id))
-            // Items not on the card are counted once per mesh change
-            // (gpu_scene.rs `triangles`), not every frame.
-            .map(|i| self.resident_cache.triangles(i).0)
-            .sum()
+        self.resident_cache.visible_triangles(scene, count)
     }
     /// The readout lines the 3D views show, top to bottom.
     pub(crate) fn overlay_lines(&self, r: Rect) -> Vec<String> {
@@ -729,9 +727,29 @@ impl crate::Operandi {
         rows::note(
             ui,
             "Used at launch and for each new scene; Last Selected starts with what that \
-             mode used last. Not built yet: Auto Activate and Select Through (tools have \
-             no per-tool switch for them).",
+             mode used last. Not built yet: Auto Activate (tools have no per-tool \
+             switch for it). Select Through is one switch: the Select Through command.",
         );
+        // TLM-15 (Jason OK 2026-12-14): tools remember their last values
+        // across restarts, so one button forgets them all. UIC-116: a panel
+        // button on its own row; greyed, never hidden (UIC-117).
+        let remembered = self.tools_remember_anything();
+        let mut reset = false;
+        ui.gated_ui(
+            crate::unavailable::unless(remembered, "No tool remembers anything yet"),
+            |ui| {
+                reset = rows::button(ui, "Reset All Tool Settings")
+                    .on_hover_text(
+                        "Every tool forgets the values it last used and starts from its \
+                         factory settings. To reset one tool, pick it and press Ctrl+D",
+                    )
+                    .clicked();
+            },
+        );
+        if reset {
+            self.reset_all_tool_settings();
+        }
+        let d = &mut self.defaults_preferences;
         rows::section(ui, "Polygon Tags", false, |ui| {
             rows::text_d(
                 ui,
@@ -892,7 +910,7 @@ impl crate::Operandi {
                 "Use OS Color Picker",
                 &mut d.os_color_picker,
                 dd.os_color_picker,
-                "Colour swatches open the system colour panel",
+                "Colour fields open the system color picker (Mac and Windows); off opens Operandi's own",
             );
         });
         // UIC-116: a panel button on its own row. Greyed, never hidden
@@ -1144,6 +1162,26 @@ mod tests {
         };
         p.save(&path).unwrap();
         assert_eq!(DefaultsPreferences::load(&path), p);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #1513: Use OS Color Picker is on by default; a file saved under the
+    /// old off default turns it on once, and a later "off" sticks.
+    #[test]
+    fn os_color_picker_is_on_by_default_once() {
+        assert!(DefaultsPreferences::default().os_color_picker);
+        let dir = std::env::temp_dir().join(format!("operandi-os-color-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("defaults-preferences.json");
+        fs::write(&path, br#"{"version":1,"os_color_picker":false}"#).unwrap();
+        let mut old = DefaultsPreferences::load(&path);
+        assert!(old.os_color_picker, "the old default upgrades to on");
+        old.os_color_picker = false;
+        old.save(&path).unwrap();
+        assert!(
+            !DefaultsPreferences::load(&path).os_color_picker,
+            "off sticks"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

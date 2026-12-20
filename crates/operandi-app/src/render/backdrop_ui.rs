@@ -4,8 +4,6 @@
 //! in the core (operandi_core::backdrop); drawing in backdrop_gpu.rs.
 //!
 //! Provisional choices the spec leaves open, kept easy to change:
-//! - BD-Q01: a click in a viewport never picks a Backdrop; select it in the
-//!   Items list. Clicks pass through to meshes.
 //! - BD-Q08: Backdrop Size takes a width and height from two fields on the
 //!   panel; Backdrop Size Keep Aspect takes the width.
 //! - BD-Q12: every control change, image load and Auto Fit is one undo step.
@@ -144,7 +142,7 @@ impl Images {
     }
 }
 
-/// Read a PNG or JPEG file: the picture for display (scaled down past
+/// Read an image file: the picture for display (scaled down past
 /// `MAX_SIDE`) and the file's own pixel size.
 pub(crate) fn decode(path: &std::path::Path) -> std::result::Result<(Pixels, (u32, u32)), String> {
     let name = path.display();
@@ -154,7 +152,7 @@ pub(crate) fn decode(path: &std::path::Path) -> std::result::Result<(Pixels, (u3
     let image = crate::image_decode::reader(path)
         .map_err(|e| format!("Can't read {name}: {e}"))?
         .decode()
-        .map_err(|e| format!("Can't read {name} as a PNG or JPEG picture: {e}"))?;
+        .map_err(|e| format!("Can't read {name}: {e}"))?;
     let size = (image.width(), image.height());
     if size.0 == 0 || size.1 == 0 {
         return Err(format!("{name} has no pixels"));
@@ -278,6 +276,54 @@ fn placeholder_dots([tl, tr, _, bl]: [DVec3; 4]) -> Vec<DVec3> {
 }
 
 impl Operandi {
+    /// A Backdrop under an Item mode click that missed the other items.
+    pub(crate) fn pick_backdrop(&self, p: Pos2, r: Rect) -> Option<u64> {
+        use crate::camera::{TRIANGLE_HIT_LEAST, triangle_hit_over};
+
+        let scene = &self.editor.scene;
+        if scene.selection.mode != Mode::Item || !self.display.settings.drawing.backdrops {
+            return None;
+        }
+        let kind = view_kind(self.camera.view);
+        let camera_frame = self.camera_frame_corners(r, 1., 1.);
+        let (origin, direction) = self.camera.ray(p, r);
+        scene
+            .items
+            .iter()
+            .filter_map(|item| {
+                let backdrop = item.backdrop.as_ref()?;
+                if !scene.shows(item) || !item.is_viewport_selectable() {
+                    return None;
+                }
+                let [tl, tr, br, bl] = if backdrop.drawn_in(kind) {
+                    shown_corners(scene, item.id)?
+                } else if backdrop.projection == Projection::Camera {
+                    let corners = camera_frame?;
+                    let image = scene.image(backdrop.image?)?;
+                    if !matches!(
+                        self.backdrop_images.entries.get(&image.path),
+                        Some(Entry::Ready(_))
+                    ) {
+                        return None;
+                    }
+                    corners
+                } else {
+                    return None;
+                };
+                // Backdrop rectangles draw on both sides.
+                let hit = |a, b, c| {
+                    triangle_hit_over(origin, direction, a, b, c, TRIANGLE_HIT_LEAST)
+                        .or_else(|| {
+                            triangle_hit_over(origin, direction, a, c, b, TRIANGLE_HIT_LEAST)
+                        })
+                        .is_some_and(|t| self.camera.project(origin + direction * t, r).is_some())
+                };
+                (hit(tl, tr, br) || hit(tl, br, bl)).then_some(item.id)
+            })
+            // BD-11b: the earliest Backdrop draws on top.
+            .min()
+    }
+
     /// The Backdrops the current view draws, back to front: the first
     /// created is drawn last, on top where they overlap (BD-11b).
     /// Also returns the corners of Backdrops shown as placeholders: no
@@ -287,14 +333,18 @@ impl Operandi {
         r: Rect,
     ) -> (crate::backdrop_gpu::Frame, Vec<Placeholder>) {
         let kind = view_kind(self.camera.view);
+        let overlay = self.display.settings.drawing.backdrop_overlay;
         let mut frame = crate::backdrop_gpu::Frame {
             camera: crate::gpu_scene::camera_uniform(&self.camera, r, false),
             items: Vec::new(),
-            over_meshes: pictures_over_meshes(
-                kind,
-                self.camera.through,
-                crate::original_compatible::is_original(PERSPECTIVE_OVER),
-            ),
+            // Backdrop Overlay (BD-72) already draws them over everything.
+            over_meshes: !overlay
+                && pictures_over_meshes(
+                    kind,
+                    self.camera.through,
+                    crate::original_compatible::is_original(PERSPECTIVE_OVER),
+                ),
+            overlay,
         };
         let mut placeholders = Vec::new();
         // CP-V26: a camera's Background Image goes under every Backdrop.
@@ -759,7 +809,7 @@ impl Operandi {
                     crate::option_row::label(ui, "Projection Type");
                     crate::option_row::fill(ui, |ui| {
                         let mut p = b.projection;
-                        egui::ComboBox::from_id_salt(("backdrop-projection", id))
+                        ComboBox::from_id_salt(("backdrop-projection", id))
                             .selected_text(p.label())
                             .show_ui(ui, |ui| {
                                 for option in Projection::ALL {
@@ -1317,6 +1367,65 @@ mod tests {
         a.run(Command::Visibility(id));
         assert!(a.backdrop_frame(r).0.items.is_empty());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn item_mode_click_selects_a_visible_backdrop() {
+        let mut a = Operandi::empty();
+        a.create_backdrop();
+        let id = a.editor.scene.selection.item.unwrap();
+        a.run(Command::Mode(Mode::Item));
+        a.run(Command::ClearSelection);
+        a.camera.view = View::Front;
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let p = a.camera.project(DVec3::ZERO, r).unwrap().0;
+        assert!(a.select_at(p, r, Modifiers::NONE));
+        assert_eq!(a.editor.scene.selected_items(), [id]);
+        assert!(!a.select_at(r.min, r, Modifiers::NONE));
+
+        let path = temp("pick-front.png");
+        write_png(&path, 128, 64);
+        a.backdrop_image_chosen(id, path.clone());
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(a.backdrop_frame(r).0.items.len(), 1);
+        assert!(a.select_at(p, r, Modifiers::NONE));
+        assert_eq!(a.editor.scene.selected_items(), [id]);
+
+        a.display.settings.drawing.backdrops = false;
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        assert!(a.editor.scene.selected_items().is_empty());
+        a.display.settings.drawing.backdrops = true;
+        a.camera.view = View::Top;
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        a.camera.view = View::Front;
+        a.run(Command::Mode(Mode::Polygon));
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+        a.run(Command::Mode(Mode::Item));
+        a.run(Command::Visibility(id));
+        assert!(!a.select_at(p, r, Modifiers::NONE));
+    }
+
+    #[test]
+    fn backdrop_overlay_is_per_view_and_off_by_default() {
+        // BD-70..75, AC-1/AC-3: the view's switch reaches the card's frame
+        // for that view only, and replaces the A5 depth trick.
+        let mut a = Operandi::empty();
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        assert!(!a.display.settings.drawing.backdrop_overlay);
+        assert!(!a.backdrop_frame(r).0.overlay);
+        a.display.settings.drawing.backdrop_overlay = true;
+        a.camera.view = View::Perspective;
+        let frame = a.backdrop_frame(r).0;
+        assert!(frame.overlay);
+        assert!(!frame.over_meshes);
+        // Saved views from before the switch read it as off.
+        let mut saved = serde_json::to_value(crate::view_display::Settings::default()).unwrap();
+        saved["drawing"]
+            .as_object_mut()
+            .unwrap()
+            .remove("backdrop_overlay");
+        let old: crate::view_display::Settings = serde_json::from_value(saved).unwrap();
+        assert!(!old.drawing.backdrop_overlay);
     }
 
     #[test]

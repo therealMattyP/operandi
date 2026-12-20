@@ -18,8 +18,16 @@
   {i: value for i in range(len(mesh.points))}`.
 - **UVs belong to polygon corners.** `mesh.uvs["uv"][poly][corner]`, one
   `(u, v)` per corner in the polygon's point order.
-- **Inputs are in this item's space** already; don't apply their
-  transforms again.
+- **Inputs are in this item's space** already (the item the op sits on,
+  not the input's own); don't apply their transforms again. They carry
+  parts, kinds, UVs and vertex maps too, so `inputs[0].copy()` keeps them.
+- **Lines don't render.** Line and curve polygons (`kind="line"`,
+  `"curve"` ...) show in the viewport but a render draws only surfaces.
+  For something visible in a render, build a thin strip or tube of faces
+  along the line.
+- **Presets and inputs.** `pymeshop_set_code` with `preset` loads a
+  shipped example instead of `code`; a call with only `inputs` (no code or
+  preset) is valid too and just relinks the op's input items.
 - **Falloffs fade point moves for you.** Use `mesh.falloff` only for other
   things (maps, counts); moving points by it yourself fades them twice.
 - **No files, no os, no getattr.** The sandbox refuses them; compute

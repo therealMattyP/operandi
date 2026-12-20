@@ -1,0 +1,60 @@
+Operandi kit SDK licence
+========================
+
+Operandi itself is GPL-3.0-or-later (LICENSE), with an extra permission
+for kits (KIT-EXCEPTION). The kit SDK, the files kit authors read, copy
+and build against, is under the MIT licence below instead, so a kit made
+from it can use any licence, open or closed, free or paid.
+
+The SDK is these paths (whole folders include everything inside them):
+
+  crates/operandi-kit-api/          the API 4 C/C++ headers
+                                    (include/operandi_kit_v4.h, .hpp) and
+                                    the shared Rust types behind them
+  crates/operandi-python/src/operandi.py
+                                    the Python `operandi` module's
+                                    public face, which kits import
+  examples/kits/                    example kits, meant to be copied
+  fixtures/kit-api/                 small native kits and hosts that
+                                    test the C interface
+  fixtures/kits/reference_demo/     a hand-written sample kit for
+                                    operandi.kit.check
+  scripts/package-kit.sh            packs a kit folder into a .opkit
+  docs/KITS.md                      kit developer overview
+  docs/guide/src/kits/              the "Making kits" guide pages
+  docs/guide/src/scripting/         the scripting and Python reference
+                                    pages, including their code samples
+
+Everything else in this repository keeps its own licence (GPL-3.0-or-later
+unless the file or folder says otherwise). In particular the code that
+loads and runs kits (crates/operandi-kit-worker/, the Rust parts of
+crates/operandi-python/, crates/operandi-core/src/kits/ and the app's kit
+screens) stays GPL; KIT-EXCEPTION covers how kits may use it.
+
+Contributions to the paths above come in under the MIT licence below
+(see CONTRIBUTING.md, "How your contribution is licensed").
+
+---------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 the Operandi contributors (see AUTHORS.md and the
+project's Git history)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

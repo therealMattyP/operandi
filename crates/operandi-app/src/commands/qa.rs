@@ -1362,7 +1362,7 @@ pub fn offscreen(environment: app_environment::AppEnvironment) -> Result<()> {
         Default::default(),
     ))
     .map_err(|e| e.to_string())?;
-    crate::gpu_backend::watch_device_lost(&state.device);
+    crate::graphics::gpu_reset::watch(&state.device, None);
     let mut app = Operandi::with_environment(environment);
     let ctx = Context::default();
     start_like_the_app(&mut app, &ctx, &state, shot.zoom);

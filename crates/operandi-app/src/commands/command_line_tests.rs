@@ -532,7 +532,7 @@ fn acceptance_reset_and_lifecycle_shared_routes() {
     for phase in [0, 1, 2, 3] {
         let mut a = Operandi::empty();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/i2/expectations/graphs/G0.json");
+            .join("../../fixtures/i2/expectations/graphs/G0.json");
         a.editor.scene = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         a.saved = a.editor.scene.clone();
         a.run(Command::Activate(Tool::Extrude));

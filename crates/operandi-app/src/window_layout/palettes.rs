@@ -7,6 +7,13 @@
 //!   panel header's Float entry and `layout.window hash:<id>` all run
 //!   [`Operandi::toggle_palette`]. Each palette exists once; opening an
 //!   open one brings it forward.
+//! - **Jason's correction, 2026-12-12 (#1191): picking a panel from the menu
+//!   opens a new floating instance even when it is already docked or in a
+//!   tab.** Panel palettes (Groups, Shading ...) always did; Toolbox, Items
+//!   and Properties now do too (side_copies.rs): the docked panel stays and
+//!   an extra floating copy opens. A side panel already floating (its Float
+//!   entry) is still just toggled. This replaces "each palette exists once"
+//!   for the menu path.
 //! - LAY-51 / UIC-73: each palette opens at its file's size the first
 //!   time, then where it was left (palettes.json in the data folder).
 //! - LAY-52: palettes, and since LAY-Q2's answer every floating (torn-off)
@@ -109,6 +116,10 @@ pub(crate) struct Palettes {
     /// Open palettes (side-panel and panel palettes; view palettes and the
     /// Preset Browser answer from their own state).
     pub open: BTreeSet<String>,
+    /// Side-panel palettes (Toolbox, Items, Properties) opened from the
+    /// Windows/Palettes menu while the panel is docked: an extra floating
+    /// copy, the docked panel stays (Jason, 2026-12-12, #1191). Not saved.
+    pub copies: BTreeSet<String>,
     pub places: BTreeMap<String, Place>,
     /// Toggle Palettes hid them (LAY-53).
     pub hidden: bool,
@@ -188,6 +199,7 @@ impl Default for Palettes {
         Self {
             list: Self::read(SHIPPED, None),
             open: BTreeSet::new(),
+            copies: BTreeSet::new(),
             places: BTreeMap::new(),
             hidden: false,
             views: BTreeMap::new(),
@@ -449,6 +461,10 @@ impl Operandi {
 
     /// LAY-50: the one toggle every way of opening a palette runs.
     pub(crate) fn toggle_palette(&mut self, hash: &str) {
+        if self.side_copy_applies(hash) {
+            self.set_side_copy(hash, !self.palettes.copies.contains(hash));
+            return;
+        }
         let open = self.palette_open(hash);
         // Hidden: the toggle shows them again rather than closing one the
         // user can't see (provisional, LAY-Q61).
@@ -511,7 +527,7 @@ impl Operandi {
             .palettes
             .list
             .iter()
-            .any(|p| self.palette_open(&p.hash));
+            .any(|p| self.palette_shown(&p.hash));
         if !any && !self.palettes.hidden {
             self.status = "No palettes are open".into();
             return;
@@ -548,6 +564,10 @@ impl Operandi {
                     return self.set_palette_open(hash, true);
                 }
                 self.toggle_palette(hash);
+                Ok(())
+            }
+            Some(open) if self.side_copy_applies(hash) => {
+                self.set_side_copy(hash, open);
                 Ok(())
             }
             Some(open) => self.set_palette_open(hash, open),

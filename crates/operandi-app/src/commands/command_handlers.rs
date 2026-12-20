@@ -204,6 +204,7 @@ fn answers(r: &mut Commands) {
     selection_answers(r);
     deform_answers(r);
     toggle_answers(r);
+    crate::rigging::acs3_rig_clay_ui::answers(r);
     r.answer("operandi.view3d.advancedDetail", |a, call| {
         use crate::view::advanced_view::Detail;
         let current = a.display.settings.drawing.advanced.detail;
@@ -374,6 +375,12 @@ fn toggle_answers(r: &mut Commands) {
         CommandState::lit(a.selection_preferences.shortest_path_mode)
     })
     .unwrap_or_else(|e| panic!("{e}"));
+    r.answer("Select Through", |a, _| {
+        CommandState::lit(a.selection_preferences.select_through)
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    r.answer("componentMode.autoSelect", |a, _| a.auto_select_state())
+        .unwrap_or_else(|e| panic!("{e}"));
     // Quick Align and Ground Align light while their mode is on.
     for name in ["Quick Align", "Ground Align"] {
         r.answer(name, |a, c| {
@@ -840,8 +847,14 @@ fn build() -> Commands {
     crate::commands::default_key_commands::register(&mut r);
     crate::commands::work_plane_commands::register(&mut r);
     super::center_pivot_commands::register(&mut r);
+    super::mcp_setup::register(&mut r);
     crate::render::cycles_view::register(&mut r);
     crate::items::replicator_ui::register(&mut r);
+    // The Preset Browser's layout (presets/preset_browser_ui/folders.rs).
+    on_words(&mut r, &["operandi.pbview.layout"], |a, c| {
+        a.browser_layout_command(c.rest)
+    });
+    mdd_commands(&mut r);
     on_words(&mut r, &["operandi.item.gpuUnload"], |a, c| {
         a.gpu_unload_command(c.rest)
     });
@@ -852,16 +865,77 @@ fn build() -> Commands {
         a.apply_panel_preset_line(c.line)
     });
     tables(&mut r);
+    tool_preset_lines(&mut r);
     workbench(&mut r);
     form_editor(&mut r);
     menu_commands(&mut r);
     menu_answers(&mut r);
+    schematic_panels(&mut r);
     texture_tools(&mut r);
     answers(&mut r);
     kit_downloads_and_libraries(&mut r);
-    #[cfg(feature = "painting")]
     crate::painting::register(&mut r);
     r
+}
+
+/// File menu state for the MDD point-cache commands (files/mdd_ui.rs).
+fn mdd_commands(r: &mut Commands) {
+    for name in crate::files::mdd_ui::COMMANDS {
+        r.answer(name, |app, _| {
+            CommandState::unless(
+                app.editor
+                    .scene
+                    .active()
+                    .is_none_or(|item| !item.is_mesh())
+                    .then_some("Select a mesh for MDD"),
+            )
+        })
+        .unwrap_or_else(|error| panic!("{error}"));
+    }
+}
+
+/// The unified Schematic's panels (`nodes/schematic_editor.rs`, One
+/// Schematic step 5A).
+fn schematic_panels(r: &mut Commands) {
+    on_words(r, &["operandi.graph.arrangeSafeZone"], |a, c| {
+        a.graph_arrange_safe_zone_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.centerView"], |a, c| {
+        a.graph_center_view_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.followSelection"], |a, c| {
+        a.schematic_follow_command(c.rest)
+    });
+    on(r, &["operandi.graph.levelUp"], |a, _| {
+        a.schematic_level_up()
+    });
+    on_words(r, &["operandi.graph.minimap"], |a, c| {
+        a.graph_minimap_command(c.rest)
+    });
+    on(r, &["operandi.graph.newWindow"], |a, _| {
+        a.schematic_new_window()
+    });
+    on_words(r, &["operandi.graph.display"], |a, c| {
+        a.graph_display_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.openLevel"], |a, c| {
+        a.schematic_open_level_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.orientation"], |a, c| {
+        a.graph_orientation_command(c.rest)
+    });
+    on(r, &["operandi.graph.panels"], |a, _| {
+        a.status = a.schematic_panels_text()
+    });
+    on(r, &["operandi.graph.pinSelection"], |a, _| {
+        a.graph_pin_selection_command()
+    });
+    on_words(r, &["operandi.graph.portLinks"], |a, c| {
+        a.graph_port_links_command(c.rest)
+    });
+    on_words(r, &["operandi.graph.tool"], |a, c| {
+        a.graph_tool_command(c.rest)
+    });
 }
 
 /// Keys from scripts (`operandi.key.*`, key_commands.rs, IM-38).
@@ -1004,7 +1078,7 @@ fn menu_answers(r: &mut Commands) {
                     .and_then(|b| b[0].map(str::to_owned))
             })
             .unwrap_or_default();
-        CommandState::lit(a.palette_open(&hash))
+        CommandState::lit(a.palette_shown(&hash))
     })
     .unwrap_or_else(|e| panic!("{e}"));
 }
@@ -1045,6 +1119,25 @@ fn lasso_style(rest: &str) -> Option<lasso::Style> {
 
 /// Sets a flag from an `on:` argument, or toggles it, quietly as the menu
 /// entries did; a bad `on:` says so.
+/// `operandi.view.hydra [on:] [renderer:]`: draw the active view live
+/// with a kit renderer (Storm unless `renderer:` names another); bare
+/// toggles that renderer.
+fn view_hydra(a: &mut Operandi, c: &Call<'_>) {
+    match on_word(c.rest) {
+        Ok(on) => {
+            let id = named_word(c.rest, "renderer", usize::MAX)
+                .unwrap_or_else(|| crate::storm_view::RENDERER.to_owned());
+            let drawn_by_it = a.live_renderer_of(a.active_view) == Some(id.as_str());
+            if on.unwrap_or(!drawn_by_it) {
+                a.set_live_renderer(&id);
+            } else {
+                a.stop_live_renderer();
+            }
+        }
+        Err(e) => a.status = e,
+    }
+}
+
 fn set_flag(a: &mut Operandi, rest: &str, flag: fn(&mut Operandi) -> &mut bool) {
     match on_word(rest) {
         Ok(on) => {
@@ -1183,13 +1276,7 @@ fn menu_commands(r: &mut Commands) {
     on_words(r, &["operandi.lasso.within"], |a, c| {
         set_flag(a, c.rest, |a| &mut a.lasso_within)
     });
-    on_words(r, &["operandi.view.hydra"], |a, c| match on_word(c.rest) {
-        Ok(on) => {
-            let now = on.unwrap_or(!a.storm_on(a.active_view));
-            a.set_storm(now);
-        }
-        Err(e) => a.status = e,
-    });
+    on_words(r, &["operandi.view.hydra"], view_hydra);
     on_words(r, &["operandi.view.showLocked"], |a, c| {
         set_flag(a, c.rest, |a| &mut a.show_locked)
     });
@@ -1394,7 +1481,7 @@ fn handle_style_named(rest: &str) -> Option<crate::handle_preferences::HandleDet
 fn view_answers(r: &mut Commands) {
     let lit: [(&str, StateHandler); 7] = [
         ("operandi.view.hydra", |a, _| {
-            if crate::storm_view::available().is_some() {
+            if !crate::storm_view::live_renderers().is_empty() {
                 CommandState::lit(a.storm_on(a.active_view))
             } else {
                 CommandState::unless(Some(
@@ -1423,7 +1510,7 @@ fn view_answers(r: &mut Commands) {
         ("operandi.mcp.bridge", |a, _| CommandState {
             unavailable: crate::unavailable::unless(
                 crate::mcp::McpState::available(),
-                "The MCP bridge needs macOS or Linux",
+                "The MCP bridge needs macOS, Linux or Windows 10 (1803) or later",
             )
             .map(str::to_owned),
             on: a.mcp.is_on(),
@@ -1619,9 +1706,7 @@ fn tool_phrases(r: &mut Commands) {
     });
     on(r, &["solid sketch"], |a, _| a.start_solid_sketch(true));
     on(r, &["bridge"], |a, _| a.run(Command::ArmBridge));
-    on(r, &["polygon reduction"], |a, _| {
-        a.run(Command::ArmReduction)
-    });
+    on(r, &["polygon reduction"], |a, _| a.start_reduction());
     on(r, &["bridge reset"], |a, _| a.run(Command::ResetBridge));
     on(r, &["tool properties"], |a, _| {
         a.tool_properties_open = true;
@@ -1647,6 +1732,7 @@ fn tool_phrases(r: &mut Commands) {
     on(r, &["add point"], |a, _| {
         a.toggle_edge_click(edge_panel::EdgeClick::AddPoint)
     });
+    crate::anim::channel_haul_ui::register(r);
     on(r, &["spike"], |a, _| a.run(Command::ArmSpike));
     on(r, &["spike reset"], |a, _| a.run(Command::ResetSpike));
     // MN-05.3: with no tool active the key does nothing (the menu entry is
@@ -1869,6 +1955,9 @@ fn history_and_view_phrases(r: &mut Commands) {
         a.display.settings.active.overlay = view_display::Overlay::Colored;
     });
     on(r, &["toggle x-ray"], |a, _| a.toggle_xray());
+    on(r, &[viewport_properties::TOGGLE_ORBIT_SELECTED], |a, _| {
+        a.view3d_canonical(viewport_properties::TOGGLE_ORBIT_SELECTED_LINE);
+    });
     on(r, &["vertices"], |a, _| a.run(Command::Mode(Mode::Vertex)));
     on(r, &["edges"], |a, _| a.run(Command::Mode(Mode::Edge)));
     on(r, &["polygons"], |a, _| a.run(Command::Mode(Mode::Polygon)));
@@ -1928,10 +2017,9 @@ fn selection_phrases(r: &mut Commands) {
     on(r, &["add previous loop"], |a, _| {
         a.run(Command::Selection(SelectionOperation::AddPreviousLoop))
     });
-    on(r, &["select through"], |a, _| {
-        a.status =
-            "Select Through is unavailable. Middle-drag the lasso to include hidden components."
-                .into();
+    on(r, &["select through"], |a, _| a.toggle_select_through());
+    on_words(r, &["componentMode.autoSelect"], |a, c| {
+        a.auto_select_line(c.rest)
     });
     on(r, &["close loop"], |a, _| {
         a.run(Command::Selection(SelectionOperation::CloseLoop))
@@ -2082,7 +2170,11 @@ fn subdivision_and_item_phrases(r: &mut Commands) {
     crate::rigging::bind_map_dialog_ui::register(r);
     crate::influence_dialog_ui::register(r);
     crate::python_ui::register(r);
+    crate::painting_ui::pie_brushes::register(r);
     crate::pie_forms::register(r);
+    on_words(r, &[crate::tools::pie_tool_option::COMMAND], |a, c| {
+        a.pie_tool_option_command(c.rest)
+    });
     crate::panel_popover::register(r);
     crate::window_pie::register(r);
     crate::form_icons::register(r);
@@ -2364,6 +2456,19 @@ fn snapping_and_view_phrases(r: &mut Commands) {
                 a.activate_snap_preset(preset);
             }
         },
+    );
+}
+
+/// The Tool Presets panel's lines (tool_presets_panel.rs, #1409).
+fn tool_preset_lines(r: &mut Commands) {
+    on_words(
+        r,
+        &[
+            "operandi.toolPreset.duplicate",
+            "operandi.toolPreset.save",
+            "operandi.toolPreset.delete",
+        ],
+        |a, c| a.tool_preset_command(&c.entry.name.to_ascii_lowercase(), c.rest),
     );
 }
 

@@ -349,7 +349,8 @@ impl Editor {
         // Rule 4.2.2: each direct child's channels become B * C.
         let mut children = Vec::new();
         for child in self.scene.items.iter().filter(|c| c.parent == Some(id)) {
-            let next = if DMat3::from_mat4(b) == DMat3::IDENTITY {
+            let next = if DMat3::from_mat4(b) == DMat3::IDENTITY && child.transform_stack.is_none()
+            {
                 // A pure move: only the child's position changes, exactly.
                 let mut c = child.transform.clone();
                 c.translation = b.transform_point3(c.translation);
@@ -357,7 +358,9 @@ impl Editor {
             } else {
                 // The plain channels where they hold it; a lean the baked
                 // part leaves goes into the child's shear (item_shear.rs).
-                let m = b * child.transform.matrix();
+                let m = child
+                    .primaries_for_placement(b * child.placement_matrix())
+                    .map_err(|e| format!("{name}: {} {e}, Freeze skipped", child.name))?;
                 decompose(m, &child.transform)
                     .or_else(|| crate::item_shear::from_matrix(m, &child.transform))
                     .ok_or_else(|| {

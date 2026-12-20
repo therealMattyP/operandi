@@ -279,7 +279,7 @@ fn stabilization_baseline() {
 #[ignore = "opt-in bounded I2 CPU history baseline"]
 fn stabilization_i2_baseline() {
     let source: Scene = serde_json::from_str(include_str!(
-        "../../../../docs/i2/expectations/graphs/G0.json"
+        "../../../../fixtures/i2/expectations/graphs/G0.json"
     ))
     .unwrap();
     for depth in [0, 10, 100] {
@@ -333,12 +333,7 @@ fn stabilization_i2_baseline() {
 #[test]
 #[ignore = "opt-in PERF-BOX-100 generated plane CPU benchmark"]
 fn perf_box_100_plane() {
-    let mut app = Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-        None,
-        None,
-        Vec::new(),
-        env!("CARGO_MANIFEST_DIR"),
-    ));
+    let mut app = Operandi::empty();
     app.editor.scene.new_mesh().unwrap();
     app.editor.scene.active_mut().unwrap().mesh = operandi_core::primitive::segmented_cube(
         DVec3::ZERO,
@@ -385,12 +380,7 @@ fn perf_box_100_local_snapshot_replay() {
     let path = std::env::var_os("OPERANDI_LOCAL_REPLAY").expect("local recovery path");
     let bytes = std::fs::read(path).unwrap();
     let original = persistence::decode(&bytes).unwrap();
-    let mut app = Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-        None,
-        None,
-        Vec::new(),
-        env!("CARGO_MANIFEST_DIR"),
-    ));
+    let mut app = Operandi::empty();
     app.editor.scene = original.clone();
     app.editor.synchronize_identities().unwrap();
     assert_eq!(
@@ -1400,7 +1390,8 @@ fn tool_frames_subdivided() {
             o.half_y = 0.001953125;
         }),
         (Tool::AxisSlice, Mode::Polygon, |p, k| {
-            p.slice.axis_slice.offset.x = 7.8125e-05 * k
+            p.slice.axis_slice.offset.x = 7.8125e-05 * k;
+            p.slice.axis_slice.started = true;
         }),
         // Duplicate tools: the drag moves the placer; only copy points move.
         (Tool::Mirror, Mode::Polygon, |p, k| {
@@ -1866,4 +1857,91 @@ fn camera_view_navigation() {
     }
     println!("camera view: {}", a.camera.through);
     run(&mut a, "camera");
+}
+
+#[test]
+#[ignore = "opt-in whole-frame timing of a sculpt stroke on a big mesh"]
+fn sculpt_stroke_frames_large() {
+    // A Push stroke across a big plain mesh with real pointer events:
+    // press, every drag frame (core stroke + viewport update + draw) and
+    // the release (the undo step). OPERANDI_SCULPT_PROBE_N sets the grid
+    // size (default 1000 = 1M quads). With a graphics device the frames
+    // include the GPU upload.
+    let n = std::env::var("OPERANDI_SCULPT_PROBE_N")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1000u32);
+    let gpu = headless_gpu();
+    println!("graphics device: {}", gpu.is_some());
+    let device = gpu.as_ref().map(|s| s.device.clone());
+    let mut a = Operandi::empty();
+    if let Some(state) = gpu {
+        a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+    }
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh = wavy_grid(n).into();
+    a.force_resident = true;
+    a.camera.view = crate::camera::View::Front;
+    a.frame(false);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1440., 900.);
+    let frame = |a: &mut Operandi, events: Vec<Event>| -> f64 {
+        let t = Instant::now();
+        black_box(crate::tests::draw(a, &ctx, size, events));
+        if let Some(d) = &device {
+            let _ = d.poll(egui_wgpu::wgpu::PollType::wait_indefinitely());
+        }
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    let first = frame(&mut a, vec![]);
+    let idle = frame(&mut a, vec![]);
+    a.activate_sculpt(operandi_core::SculptBrush::Push);
+    a.sculpt
+        .settings
+        .brush_mut(operandi_core::SculptBrush::Push)
+        .tip
+        .size = 60.;
+    frame(&mut a, vec![]);
+    let start = a
+        .camera
+        .project(DVec3::ZERO, a.viewport_rect)
+        .map(|(p, _)| p)
+        .unwrap();
+    let at = |k: f32| start + vec2(-120. + k * 3., (k * 0.2).sin() * 20.);
+    frame(&mut a, vec![Event::PointerMoved(at(0.))]);
+    let press = frame(
+        &mut a,
+        vec![crate::tests::pointer(at(0.), true, Modifiers::NONE)],
+    );
+    println!(
+        "stroke started: {}, status: {}",
+        a.sculpt.stroke.is_some(),
+        a.status
+    );
+    let mut times = Vec::new();
+    let frames: usize = std::env::var("OPERANDI_SCULPT_PROBE_FRAMES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(80);
+    let step = 80. / frames as f32;
+    for k in 1..=frames {
+        times.push(frame(
+            &mut a,
+            vec![Event::PointerMoved(at(k as f32 * step))],
+        ));
+    }
+    let release = frame(
+        &mut a,
+        vec![crate::tests::pointer(at(80.), false, Modifiers::NONE)],
+    );
+    let after = frame(&mut a, vec![]);
+    times.sort_by(f64::total_cmp);
+    println!(
+        "sculpt {n}x{n}: first frame {first:.0} ms, idle {idle:.1} ms | press {press:.1} ms | drag median {:.1} ms, p90 {:.1} ms, max {:.1} ms | release {release:.1} ms, next {after:.1} ms | undo step: {:?}",
+        times[times.len() / 2],
+        times[times.len() * 9 / 10],
+        times[times.len() - 1],
+        a.editor.history.undo.last().map(|c| c.label.clone()),
+    );
 }

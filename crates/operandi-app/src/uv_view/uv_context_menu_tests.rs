@@ -113,7 +113,24 @@ fn uv_context_menu_distinguishes_click_from_lasso() {
 
 #[test]
 fn uv_context_menu_runs_the_clicked_command() {
+    for tool in [
+        None,
+        Some(Tool::Move),
+        Some(Tool::Rotate),
+        Some(Tool::Tweak),
+        Some(Tool::EdgeSlide),
+    ] {
+        uv_context_menu_runs_rotate(tool);
+    }
+}
+
+/// UVT-340, UIC-307: the menu's edits also run with a UV tool on (they
+/// were refused while any tool was active), and the tool stays on.
+fn uv_context_menu_runs_rotate(tool: Option<Tool>) {
     let mut app = seam_app();
+    if let Some(tool) = tool {
+        app.run(Command::Activate(tool));
+    }
     app.toggle_uv_view();
     let ctx = warm(&mut app);
     ctx.enable_accesskit();
@@ -184,6 +201,16 @@ fn uv_context_menu_runs_the_clicked_command() {
     let record = app.history.log.records.back().unwrap();
     assert_eq!(record.line, "operandi.uv.rotatePolygons");
     assert_eq!(record.source, operandi_core::Source::Menu);
+    assert_eq!(
+        app.editor.session.live.as_ref().map(|l| l.tool),
+        tool,
+        "{}",
+        app.status
+    );
+    if tool.is_some() {
+        // The first Undo closes the tool, as everywhere.
+        app.run(Command::Undo);
+    }
     app.run(Command::Undo);
     assert_eq!(uv_rows(&app.editor.scene), before);
 }

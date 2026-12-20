@@ -182,6 +182,13 @@ pub(crate) fn register(r: &mut Commands) {
     });
     // MSS-Q11: Ctrl+G over the Mesh Stack panel.
     on(r, &["group stack rows"], |a, _| a.group_picked_stack_rows());
+    // CHL-65: I and O over the Channels panel.
+    on(r, &["select input items"], |a, _| {
+        a.execute("operandi.channel.selectItems direction:input")
+    });
+    on(r, &["select output items"], |a, _| {
+        a.execute("operandi.channel.selectItems direction:output")
+    });
     on(r, &["select item channels"], |a, _| {
         a.select_item_channels()
     });

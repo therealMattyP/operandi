@@ -8,7 +8,7 @@
 use crate::meshop_curve_deform_common::followed;
 use crate::meshop_deformer_common::FOLDER;
 use crate::meshop_spline_deformer::{SplineDeformerOp, along, fields};
-use crate::meshop_types::{OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{OpContext, OpDef, Typed, TypedOp};
 use crate::{CurveKind, Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -40,14 +40,13 @@ impl TypedOp for BezierDeformerOp {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<BezierDeformerOp>::new(
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(
+        Typed::<BezierDeformerOp>::new(
             BEZIER_DEFORMER_ID,
             "Bezier Deformer",
             FOLDER,
             true,
             fields(),
-        ))],
-        SelElement::Point,
-    )
+        ),
+    )])
 }

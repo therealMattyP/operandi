@@ -39,20 +39,19 @@ fn open(a: &Operandi, zone: Zone) -> bool {
 }
 
 #[test]
-fn the_toggles_sit_at_the_top_bars_right_end_in_zone_order() {
+fn the_toggles_sit_at_the_mode_bars_right_end_in_zone_order() {
     let (a, _ctx) = app();
-    let logo = a.layouts.logo_rect.expect("the top bar drew");
+    // Jason, 2026-12-17: the top bar is gone; the toggles end the mode bar.
+    let bar = a.layouts.mode_bar_rect.expect("the mode bar drew");
+    let (_, first) = a.layouts.tool_set_rects[0];
     let rects: Vec<Rect> = ORDER.iter().map(|z| a.window_pie.toggles[z]).collect();
     for pair in rects.windows(2) {
         assert!(pair[0].right() <= pair[1].left(), "{rects:?}");
     }
     for r in &rects {
-        assert!(r.left() > logo.right());
+        assert!(r.left() > first.right());
         assert!(r.right() <= SIZE.x);
-        assert!(
-            (r.center().y - logo.center().y).abs() < 2.,
-            "{r:?} {logo:?}"
-        );
+        assert!(bar.y_range().contains(r.center().y), "{r:?} {bar:?}");
     }
     // The last one ends near the window's right edge.
     assert!(SIZE.x - rects[2].right() < 24., "{rects:?}");
@@ -229,4 +228,140 @@ fn the_toggles_need_no_undo_step() {
             .map(|l| l.to_string()),
         history
     );
+}
+
+/// Press and release keypad (or main-row) `digit` with `modifiers`.
+fn digit_press(a: &mut Operandi, ctx: &Context, digit: u8, keypad: bool, modifiers: Modifiers) {
+    let key = Key::from_name(&digit.to_string()).unwrap();
+    for pressed in [true, false] {
+        a.native_numbers = vec![native::NumberKey {
+            digit,
+            keypad,
+            pressed,
+        }];
+        let event = Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        draw(a, ctx, SIZE, vec![event]);
+    }
+    frames(a, ctx, 2);
+}
+
+/// Jason 2026-12-15: Cmd+keypad 4 / 2 / 6 (Ctrl off macOS) show and hide
+/// the Left, Lower and Right zones like their buttons; the main row's
+/// Cmd+4/2/6 keep their own jobs, and the tooltip names the key (UIC-04).
+#[test]
+fn cmd_keypad_4_2_6_toggle_the_left_lower_and_right_zones() {
+    use crate::input_devices::key_dispatch::KeyPress;
+    let (mut a, ctx) = app();
+    let cmd = input::chord("Cmd+Numpad4").unwrap().0;
+    for (zone, digit) in [(Zone::Left, 4), (Zone::Lower, 2), (Zone::Right, 6)] {
+        // The main row's key (a pie off macOS) never runs the zone line.
+        let scope = a.key_scope(&ctx);
+        let main_row = KeyPress {
+            key: Key::from_name(&digit.to_string()).unwrap(),
+            modifiers: cmd,
+            digit: true,
+            location: Some(false),
+        };
+        let commands = a.key_event_commands(&scope, main_row);
+        assert!(!commands.contains(&zone.line()), "{zone:?}: {commands:?}");
+        let was = open(&a, zone);
+        digit_press(&mut a, &ctx, digit, true, cmd);
+        assert_eq!(open(&a, zone), !was, "{zone:?}: {}", a.status);
+        digit_press(&mut a, &ctx, digit, true, cmd);
+        assert_eq!(open(&a, zone), was, "{zone:?}: {}", a.status);
+    }
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    a.input_preferences.options.tooltip_delay = 0.;
+    let tip = tooltip_text(&mut a, &ctx, Zone::Left);
+    assert!(tip.contains(&input::display_chord("Cmd+Numpad4")), "{tip}");
+}
+
+fn secondary(at: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Where a menu entry reading `name` was painted this frame (the popup
+/// paints last).
+fn entry_at(out: &egui::FullOutput, name: &str) -> Option<Pos2> {
+    out.shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == name => Some(t.visual_bounding_rect().center()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_right_click_on_a_toggle_lists_what_its_zone_shows_and_a_pick_opens_it() {
+    // #1454: the zone's content is picked from outside the zone (UIC-25).
+    let (mut a, ctx) = app();
+    let zone = Zone::Lower;
+    let was = open(&a, zone);
+    let at = a.window_pie.toggles[&zone].center();
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    draw(&mut a, &ctx, SIZE, vec![secondary(at, true)]);
+    draw(&mut a, &ctx, SIZE, vec![secondary(at, false)]);
+    let out = draw(&mut a, &ctx, SIZE, vec![]);
+    // A right-click doesn't toggle the zone.
+    assert_eq!(open(&a, zone), was);
+    assert!(egui::Popup::is_id_open(
+        &ctx,
+        Id::new(("zone-toggle-list", zone.word()))
+    ));
+    assert!(entry_at(&out, "All Panels").is_some());
+    let pick = entry_at(&out, "Mesh Stack").expect("the quick contents are listed");
+    click_at(&mut a, &ctx, pick);
+    let line = format!("{ZONE} zone:lower show:{{Mesh Stack}}");
+    assert!(a.line_state(&line).unwrap().on, "{}", a.status);
+}
+
+#[test]
+fn holding_a_zone_toggle_opens_its_panel_list() {
+    let (mut a, ctx) = app();
+    let zone = Zone::Lower;
+    let was = open(&a, zone);
+    let at = a.window_pie.toggles[&zone].center();
+    let popup = Id::new(("zone-toggle-list", zone.word()));
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    let start = ctx.input(|i| i.time) + 0.1;
+    let mut frame = |time, events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                time: Some(time),
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                a.begin_input(ctx);
+                a.compose(ctx);
+                a.finish_keyboard_input(ctx);
+            },
+        )
+    };
+
+    frame(start, vec![pointer(at, true)]);
+    assert!(!egui::Popup::is_id_open(&ctx, popup));
+    frame(start + 1., vec![]);
+    assert!(egui::Popup::is_id_open(&ctx, popup), "hold opens the list");
+    let out = frame(start + 1.1, vec![pointer(at, false)]);
+    assert!(
+        egui::Popup::is_id_open(&ctx, popup),
+        "release keeps the list open"
+    );
+    assert!(entry_at(&out, "All Panels").is_some());
+    assert_eq!(open(&a, zone), was);
 }

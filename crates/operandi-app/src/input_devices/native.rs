@@ -93,6 +93,7 @@ mod mac {
                 }
             }
             record_tablet(event, kind);
+            activate_on_click(event, kind);
             if let Some(original) = ORIGINAL_EVENT.get() {
                 original(app, selector, event);
             }
@@ -193,6 +194,56 @@ mod mac {
                     pos,
                 });
             }
+        }
+    }
+    /// A press inside one of our windows while another app is still
+    /// active makes Operandi the active app and that window the key window,
+    /// so the keys typed next (Q to drop the tool) come here.
+    ///
+    /// macOS normally does this itself, but with some pen tablet drivers a
+    /// pen press reaches the window (the tool draws) while the other app
+    /// keeps the keyboard. Command held is the macOS "click in the
+    /// background" gesture and is left alone.
+    ///
+    /// # Safety
+    /// Main thread, inside sendEvent:, with a live `event` of type `kind`.
+    unsafe fn activate_on_click(event: &NSEvent, kind: NSEventType) {
+        use objc2_app_kit::NSEventModifierFlags;
+        let press = [
+            NSEventType::LeftMouseDown,
+            NSEventType::RightMouseDown,
+            NSEventType::OtherMouseDown,
+        ]
+        .contains(&kind);
+        if !press {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: main thread; mouse-down events carry a window (or none)
+        // and modifier flags; isActive, activateIgnoringOtherApps: and
+        // makeKeyWindow are plain main-thread AppKit calls.
+        unsafe {
+            if event
+                .modifierFlags()
+                .contains(NSEventModifierFlags::NSEventModifierFlagCommand)
+            {
+                return;
+            }
+            let Some(window) = event.window(mtm) else {
+                return;
+            };
+            let app = NSApplication::sharedApplication(mtm);
+            if app.isActive() {
+                return;
+            }
+            // activateIgnoringOtherApps: is deprecated from macOS 14 but
+            // still activates on every version we ship; sent by name so the
+            // deprecation doesn't fail the build.
+            let _: () =
+                objc2::msg_send![&*app, activateIgnoringOtherApps: objc2::runtime::Bool::YES];
+            window.makeKeyWindow();
         }
     }
     pub fn take_keypad_enters() -> usize {

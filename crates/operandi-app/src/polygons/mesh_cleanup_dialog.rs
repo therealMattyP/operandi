@@ -1,6 +1,9 @@
 //! Mesh Cleanup options dialog and `mesh.cleanup` (mesh-cleanup-2026-11-05):
 //! all twelve options run through one core command.
 use crate::*;
+use operandi_core::CleanupOption;
+
+const TITLE: &str = "Mesh Cleanup";
 
 const LABELS: [&str; 12] = [
     "Remove Floating Vertices",
@@ -115,6 +118,100 @@ fn rows(flags: &[bool; 12]) -> Vec<form::Row> {
         })
         .collect()
 }
+
+fn cleanup_summary(counts: [usize; 12]) -> String {
+    use CleanupOption::*;
+    let repairs = [
+        (
+            FloatingVertices,
+            "Floating Vertices",
+            "floating vertex",
+            "floating vertices",
+            "removed",
+        ),
+        (
+            OnePointPolygons,
+            "One Point Polygons",
+            "one point polygon",
+            "one point polygons",
+            "removed",
+        ),
+        (
+            TwoPointPolygons,
+            "Two Points Polygons",
+            "two point polygon",
+            "two point polygons",
+            "removed",
+        ),
+        (
+            DuplicatePoints,
+            "Duplicate Points in Polygon",
+            "duplicate point",
+            "duplicate points",
+            "removed",
+        ),
+        (
+            Colinear,
+            "Colinear Vertices",
+            "colinear vertex",
+            "colinear vertices",
+            "removed",
+        ),
+        (
+            FaceNormals,
+            "Face Normal Vectors",
+            "face normal vector",
+            "face normal vectors",
+            "fixed",
+        ),
+        (
+            MergeVertices,
+            "Merge Vertices",
+            "vertex",
+            "vertices",
+            "merged",
+        ),
+        (
+            MergeDiscoUvs,
+            "Merge Disco Values",
+            "disco value",
+            "disco values",
+            "merged",
+        ),
+        (
+            UnifyPolygons,
+            "Unify Polygons",
+            "polygon",
+            "polygons",
+            "removed",
+        ),
+        (
+            RemoveDiscoWeights,
+            "Remove Disco Weights",
+            "disco weight",
+            "disco weights",
+            "removed",
+        ),
+        (FixGaps, "Fix Gaps", "gap", "gaps", "fixed"),
+    ];
+    let mut changed = repairs
+        .iter()
+        .filter(|&&(option, ..)| counts[option as usize] != 0);
+    let Some(&(option, _, singular, plural, verb)) = changed.next() else {
+        return "No elements to clean.".into();
+    };
+    if changed.next().is_none() {
+        let count = counts[option as usize];
+        let noun = if count == 1 { singular } else { plural };
+        return format!("{count} {noun} {verb}.");
+    }
+    repairs
+        .iter()
+        .map(|&(option, label, ..)| format!("{label} = {}", counts[option as usize]))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl Operandi {
     pub(crate) fn open_mesh_cleanup(&mut self) {
         if self.has_modal() {
@@ -126,25 +223,30 @@ impl Operandi {
                 let rows = rows(&self.cleanup_options.flags);
                 self.mesh_cleanup = Some(CleanupDialog {
                     target,
-                    form: self.form_dialog("Mesh Cleanup", rows),
+                    form: self.form_dialog(TITLE, rows),
                 })
             }
             Err(error) => self.status = error,
         }
     }
-    fn execute_mesh_cleanup(
-        &mut self,
-        options: &CleanupOptions,
-        target: Option<CleanupTarget>,
-        _explicit: bool,
-    ) {
-        if options.flags.iter().all(|f| !f) {
+    fn execute_mesh_cleanup(&mut self, flags: [bool; 12], target: Option<CleanupTarget>) {
+        let interactive = target.is_some();
+        if flags.iter().all(|f| !f) {
             self.status = "No Mesh Cleanup operations selected".into();
-        } else {
-            self.run(Command::MeshCleanup {
-                flags: options.flags,
-                target,
-            });
+            if interactive {
+                self.mesh_cleanup_notice = Some(cleanup_summary([0; 12]));
+            }
+            return;
+        }
+        if interactive {
+            self.editor.mesh_cleanup_counts = Some([0; 12]);
+        }
+        let succeeded = self.run_ok(Command::MeshCleanup { flags, target });
+        if interactive
+            && let Some(counts) = self.editor.mesh_cleanup_counts.take()
+            && succeeded
+        {
+            self.mesh_cleanup_notice = Some(cleanup_summary(counts));
         }
     }
     pub(crate) fn mesh_cleanup_command(&mut self, args: &[String]) {
@@ -159,11 +261,18 @@ impl Operandi {
             return;
         }
         match CleanupOptions::explicit(args) {
-            Ok(options) => self.execute_mesh_cleanup(&options, None, true),
+            Ok(options) => self.execute_mesh_cleanup(options.flags, None),
             Err(error) => self.status = error,
         }
     }
     pub(crate) fn mesh_cleanup_dialog(&mut self, ctx: &Context) {
+        if let Some(message) = &self.mesh_cleanup_notice {
+            // UIC-97/98: the result uses the shared OK-only notice.
+            if self.show_notice(ctx, TITLE, &format!("ℹ  {message}")) != form::Outcome::Open {
+                self.mesh_cleanup_notice = None;
+            }
+            return;
+        }
         let Some(mut dialog) = self.mesh_cleanup.take() else {
             return;
         };
@@ -188,8 +297,8 @@ impl Operandi {
                         self.status = format!("Mesh Cleanup options could not be saved: {error}");
                     }
                 }
-                let options = self.cleanup_options.clone();
-                self.execute_mesh_cleanup(&options, Some(dialog.target), false);
+                self.execute_mesh_cleanup(flags, Some(dialog.target));
+                ctx.request_repaint();
             }
             _ => self.mesh_cleanup = Some(dialog),
         }
@@ -232,20 +341,34 @@ mod callback_tests {
     const SIZE: Vec2 = vec2(1440., 900.);
     const CLEAN_COMMAND: &str = "mesh.cleanup floatingVertex:true onePointPolygon:false twoPointPolygon:false dupPointPolygon:false colinear:false faceNormal:false mergeVertex:false mergeDisco:false unifyPolygon:false forceUnify:false removeDiscoWeight:false fixGaps:false";
 
-    // Unlike Operandi::empty(), this constructor neither creates a test root
-    // nor loads/saves profile state. draw() invokes compose, not App::update.
     fn app() -> Operandi {
-        Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-            None,
-            None,
-            Vec::new(),
-            env!("CARGO_MANIFEST_DIR"),
-        ))
+        Operandi::empty()
     }
     fn context() -> Context {
         let ctx = Context::default();
         theme::install(&ctx);
         ctx
+    }
+    #[test]
+    fn callback_apps_isolate_saved_window_zones() {
+        use crate::window_pie::Zone;
+
+        let mut saved = app();
+        let mut fresh = app();
+        let saved_root = saved.environment.paths().data_root();
+        assert_ne!(saved_root, fresh.environment.paths().data_root());
+        std::fs::write(
+            saved_root.join("window-zones.json"),
+            r#"{"layouts":{"Model":{"right":{"open":true,"content":{"panel":"mesh_ops"}},"lower":{"open":true,"content":{"panel":"schematic"}}}}}"#,
+        )
+        .unwrap();
+
+        draw(&mut saved, &context(), SIZE, vec![]);
+        draw(&mut fresh, &context(), SIZE, vec![]);
+        for zone in [Zone::Right, Zone::Lower] {
+            assert!(saved.zone_open(zone));
+            assert!(!fresh.zone_open(zone));
+        }
     }
     fn click(a: &mut Operandi, ctx: &Context, pos: Pos2) {
         draw(
@@ -506,6 +629,47 @@ mod callback_tests {
     }
 
     #[test]
+    fn mesh_cleanup_reports_repairs_after_dialog_ok() {
+        let detailed = "Floating Vertices = 1\nOne Point Polygons = 0\nTwo Points Polygons = 0\n\
+                        Duplicate Points in Polygon = 0\nColinear Vertices = 0\n\
+                        Face Normal Vectors = 0\nMerge Vertices = 0\nMerge Disco Values = 0\n\
+                        Unify Polygons = 1\nRemove Disco Weights = 0\nFix Gaps = 0";
+        for (loose, duplicate, expected) in [
+            (false, false, "No elements to clean."),
+            (true, false, "1 floating vertex removed."),
+            (true, true, detailed),
+        ] {
+            let mut a = cleanup_fixture();
+            let mesh = &mut a.editor.scene.active_mut().unwrap().mesh;
+            if !loose {
+                mesh.vertices.pop();
+            }
+            if duplicate {
+                let mut face = mesh.faces[0].clone();
+                face.vertices.reverse();
+                mesh.faces.push(face);
+            }
+            a.editor.synchronize_identities().unwrap();
+            let ctx = context();
+            a.execute("mesh.cleanup");
+            draw(&mut a, &ctx, SIZE, vec![]);
+            draw(&mut a, &ctx, SIZE, vec![key(Key::Enter)]);
+            assert_eq!(a.open_dialog(), Some("Mesh Cleanup result"));
+            let output = draw(&mut a, &ctx, SIZE, vec![]);
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains(expected))
+            }), "missing results for loose={loose}, duplicate={duplicate}");
+            let mesh = &a.editor.scene.active().unwrap().mesh;
+            assert_eq!((mesh.vertices.len(), mesh.faces.len()), (4, 1));
+            assert_eq!(a.editor.history.undo.len(), usize::from(loose || duplicate));
+            let cleaned = a.editor.clone();
+            draw(&mut a, &ctx, SIZE, vec![key(Key::Enter)]);
+            assert!(a.open_dialog().is_none());
+            assert!(a.editor == cleaned);
+        }
+    }
+
+    #[test]
     fn cleanup_menu_dialog_return_and_explicit_callback_match_literal_scene() {
         for route in ["menu", "callable"] {
             let mut a = cleanup_fixture();
@@ -522,8 +686,13 @@ mod callback_tests {
                 draw(&mut a, &ctx, SIZE, vec![]);
                 draw(&mut a, &ctx, SIZE, vec![key(Key::Enter)]);
                 assert!(a.mesh_cleanup.is_none());
+                assert_eq!(a.open_dialog(), Some("Mesh Cleanup result"));
+                draw(&mut a, &ctx, SIZE, vec![]);
+                draw(&mut a, &ctx, SIZE, vec![key(Key::Enter)]);
+                assert!(a.open_dialog().is_none());
             } else {
                 a.execute(CLEAN_COMMAND);
+                assert!(a.open_dialog().is_none());
             }
             assert_eq!(a.editor.scene, expected, "{route}: {}", a.status);
             assert_eq!(a.editor.history.undo.len(), 1);
@@ -800,6 +969,7 @@ mod callback_tests {
                     name: result.active().unwrap().name.clone(),
                     visible: true,
                     transform: Default::default(),
+                    transform_stack: None,
                     mesh: Mesh::default().into(),
                     parent: None,
                     source_id: None,

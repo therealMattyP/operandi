@@ -432,7 +432,10 @@ impl Widget for DragValue<'_> {
         use crate::scrub::HANDLE_WIDTH;
         // UIC-118: the selected items disagree; typing or dragging writes
         // one value to all of them.
-        let mixed = crate::value_display::take_mixed();
+        // MLE-Q2: over several Shader Tree layers a "(mixed)" field is
+        // typed only until dragging it is measured.
+        let (mixed, layers) = crate::value_display::take_mixed_layers();
+        let typed_only = mixed && layers;
         let size = ui.spacing().interact_size;
         // #269: wide enough for the value as egui shows it, so the text
         // never runs under the arrows (UIC-53) when the box's minimum
@@ -449,7 +452,12 @@ impl Widget for DragValue<'_> {
         let labels = crate::range_labels::shown(lo, hi)
             .filter(|_| self.ranged)
             .map(|limits| (limits, self.limit_text(lo), self.limit_text(hi)));
-        let inner = if mixed {
+        let inner = if typed_only {
+            self.inner
+                .custom_formatter(|_, _| crate::value_display::MIXED.to_owned())
+                .suffix("")
+                .speed(0.)
+        } else if mixed {
             self.inner
                 .custom_formatter(|_, _| crate::value_display::MIXED.to_owned())
                 .suffix("")
@@ -476,11 +484,14 @@ impl Widget for DragValue<'_> {
             response.flags.remove(egui::response::Flags::CHANGED);
         }
         register(ui, &response, None);
+        if typed_only {
+            note_typed_mixed(ui, &response);
+        }
         // The arrows: drag sideways to change the value. Shift is coarser;
         // Option or the physical Ctrl key finer (F1: Ctrl is never Cmd here).
         let key = format!("{:?}", response.id);
         let drag = crate::scrub::handle(ui, arrows, &key, false);
-        if drag.dragged() {
+        if drag.dragged() && !typed_only {
             let dx = f64::from(drag.drag_delta().x);
             let m = ui.input(|i| i.modifiers);
             let step = if m.shift {
@@ -507,7 +518,7 @@ impl Widget for DragValue<'_> {
         // UIC-53 (the handle's tooltip): a click on the right half steps
         // up, on the left half down; whole numbers by one, other values by
         // ten drag steps, ten times that with Shift.
-        if drag.clicked() {
+        if drag.clicked() && !typed_only {
             let up = drag
                 .interact_pointer_pos()
                 .is_none_or(|p| p.x >= arrows.center().x);
@@ -528,6 +539,7 @@ impl Widget for DragValue<'_> {
         if drag.drag_started() || drag.drag_stopped() {
             ui.ctx().request_repaint();
         }
+        fold_drag_steps(ui, &response, &drag);
         // Min/max labels (an approved change to UIC-90) under the box,
         // with room taken for them in whatever holds it.
         if let Some((limits, lo_text, hi_text)) = labels {
@@ -544,6 +556,56 @@ impl Widget for DragValue<'_> {
         }
         response | drag.with_new_rect(arrows)
     }
+}
+
+/// MLE-05: typing over a "(mixed)" field and accepting it sets every
+/// layer, even to the value the first one already has. Only text typed
+/// counts: Enter on the untouched "(mixed)" changes nothing.
+fn note_typed_mixed(ui: &Ui, response: &Response) {
+    let key = response.id.with("mixed-typed");
+    let typed = ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Text(_)
+                    | egui::Event::Paste(_)
+                    | egui::Event::Key {
+                        key: Key::Backspace | Key::Delete,
+                        pressed: true,
+                        ..
+                    }
+            )
+        })
+    });
+    if response.has_focus() && typed {
+        ui.data_mut(|d| d.insert_temp(key, true));
+    }
+    if response.lost_focus() {
+        let typed = ui.data_mut(|d| d.remove_temp::<bool>(key)).unwrap_or(false);
+        if typed && accepted(response) {
+            crate::value_display::note_mixed_commit();
+        }
+    }
+}
+
+/// One drag of a number field (its box or its arrows) is one undo step:
+/// panels run a command per changed frame, and each was its own step, so
+/// Undo after a drag took back only its last few points (physics force and
+/// emitter settings; field sweep, 2026-12-14). The drag's gesture lives
+/// with the field while it lasts.
+fn fold_drag_steps(ui: &Ui, value: &Response, arrows: &Response) {
+    let dragging = value.dragged() || arrows.dragged();
+    let key = value.id.with("drag-gesture");
+    if !dragging {
+        if value.drag_stopped() || arrows.drag_stopped() {
+            ui.ctx().data_mut(|d| d.remove::<u64>(key));
+        }
+        return;
+    }
+    let gesture = ui
+        .ctx()
+        .data_mut(|d| *d.get_temp_mut_or_insert_with(key, crate::colour_field::next_gesture));
+    crate::colour_field::note_frame_gesture(gesture);
 }
 
 #[cfg(test)]
@@ -565,7 +627,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let edit = ui.text_edit_singleline(&mut name);
+                        let edit = ui.add(crate::controls::field_edit::singleline(&mut name));
                         focus_and_select_on_open(&edit, &name, &mut opening);
                         id = edit.id;
                     });
@@ -750,6 +812,48 @@ mod tests {
         }
     }
 
+    /// Field sweep 2026-12-14: a drag over many frames is one undo
+    /// gesture (the app folds the commands each frame runs into it); the
+    /// next drag is another.
+    #[test]
+    fn one_drag_is_one_undo_gesture() {
+        let mut b = OneBox::new();
+        let at = b.ctx.read_response(b.id).unwrap().rect.center();
+        let drag = |b: &mut OneBox| {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            b.frame(vec![Event::PointerMoved(at), button(at, true)]);
+            let mut seen = Vec::new();
+            for step in 1..=4 {
+                crate::colour_field::begin_frame();
+                let to = at + vec2(10. * step as f32, 0.);
+                b.frame(vec![Event::PointerMoved(to)]);
+                seen.push(crate::colour_field::frame_gesture());
+            }
+            b.frame(vec![button(at + vec2(40., 0.), false)]);
+            seen
+        };
+        let first = drag(&mut b);
+        assert!(b.value > 1., "the drag changed the value");
+        let gesture = first
+            .last()
+            .copied()
+            .flatten()
+            .expect("a gesture while dragging");
+        assert!(
+            first.iter().skip(1).all(|g| *g == Some(gesture)),
+            "{first:?}"
+        );
+        let second = drag(&mut b);
+        assert_ne!(second.last().copied().flatten(), Some(gesture));
+        // Leave no gesture behind for the next test on this thread.
+        crate::colour_field::begin_frame();
+    }
+
     #[test]
     fn typing_changes_nothing_until_enter() {
         let mut b = OneBox::new();
@@ -822,7 +926,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            let r = ui.text_edit_singleline(&mut text);
+                            let r = ui.add(crate::controls::field_edit::singleline(&mut text));
                             if n == 0 {
                                 r.request_focus();
                             }
@@ -894,6 +998,7 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 if name == "numeric_tab.rs"
+                    || name == "field_edit.rs"
                     || name.ends_with("_tests.rs")
                     || name == "tests.rs"
                     || path.extension().is_none_or(|e| e != "rs")
@@ -904,7 +1009,9 @@ mod tests {
                 let lines: Vec<&str> = source.lines().collect();
                 for (at, line) in lines.iter().enumerate() {
                     if !(line.contains("TextEdit::singleline(")
-                        || line.contains("TextEdit::multiline("))
+                        || line.contains("TextEdit::multiline(")
+                        || line.contains("field_edit::singleline(")
+                        || line.contains("field_edit::multiline("))
                     {
                         continue;
                     }

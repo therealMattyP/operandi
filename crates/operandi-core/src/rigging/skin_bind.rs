@@ -144,10 +144,17 @@ pub fn bones(scene: &Scene, item: u64, root: u64, segments: bool) -> Result<Vec<
         let w = scene.world_matrix(j).unwrap_or(DMat4::IDENTITY);
         into.transform_point3(w.w_axis.truncate())
     };
+    let excluded = scene
+        .character_rig_of(root)
+        .map_or_else(Vec::new, super::acs3_muscle_joint::non_deforming);
     let mut out = Vec::new();
     let mut todo = vec![root];
     while let Some(j) = todo.pop() {
         let kids = crate::skeleton::children(scene, j);
+        todo.extend(kids.iter().rev().copied());
+        if excluded.contains(&j) {
+            continue;
+        }
         out.push(Bone {
             joint: j,
             at: at(j),
@@ -157,7 +164,6 @@ pub fn bones(scene: &Scene, item: u64, root: u64, segments: bool) -> Result<Vec<
                 Vec::new()
             },
         });
-        todo.extend(kids.into_iter().rev());
     }
     Ok(out)
 }
@@ -884,6 +890,8 @@ pub fn insert_skin(scene: &mut Scene, m: u64, values: &SkinValues) -> Result<()>
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         },
     );
     Ok(())

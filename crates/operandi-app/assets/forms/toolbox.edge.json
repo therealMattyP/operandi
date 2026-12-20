@@ -20,7 +20,7 @@
     {
       "command": "Bridge",
       "label": "Bridge",
-      "icon": "bridge",
+      "icon": "edge-bridge",
       "noShortcut": true,
       "tooltip": "Bridge · join two selected border edge chains with polygons · tool.set edge.bridge on{binding}"
     },
@@ -51,9 +51,6 @@
       "command": "Edge Weight"
     },
     {
-      "space": 4
-    },
-    {
       "heading": "Commands",
       "id": "Edge Commands"
     },
@@ -69,7 +66,7 @@
     },
     {
       "command": "Set Position",
-      "compactIcon": "edge-set-position",
+      "compactIcon": "edge-position",
       "label": "Set Position...",
       "tooltip": "Set Position... · vert.set{binding}"
     },

@@ -147,27 +147,16 @@ pub fn surface_hit(scene: &Scene, id: u64, ray: Ray) -> Option<(DVec3, DVec3)> {
 
 /// Möller–Trumbore; the distance along `dir` (unit) of a hit in front of
 /// `origin`, either side of the triangle.
-fn ray_triangle(origin: DVec3, dir: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let e1 = b - a;
-    let e2 = c - a;
-    let p = dir.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-14 {
-        return None;
-    }
-    let inv = 1. / det;
-    let s = origin - a;
-    let u = s.dot(p) * inv;
-    if !(-1e-12..=1. + 1e-12).contains(&u) {
-        return None;
-    }
-    let q = s.cross(e1);
-    let v = dir.dot(q) * inv;
-    if v < -1e-12 || u + v > 1. + 1e-12 {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
-    (t > 1e-9).then_some(t)
+/// A drop lands on a triangle edge too, not between two triangles.
+const DROP_TOLERANCE: crate::geometry::polygon_maths::RayTriangleTolerance =
+    crate::geometry::polygon_maths::RayTriangleTolerance {
+        parallel: 1e-14,
+        edge: 1e-12,
+        near: 1e-9,
+    };
+
+fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+    crate::geometry::polygon_maths::ray_triangle(o, d, [a, b, c], DROP_TOLERANCE)
 }
 
 fn exists(scene: &Scene, id: u64) -> Result<()> {
@@ -245,6 +234,8 @@ impl Scene {
             }
         }
         let index = self.item_index(id).ok_or_else(|| format!("No item {id}"))?;
+        // Added stack entries stay as they are: the channels make the rest.
+        local = self.items[index].primaries_for_placement(local)?;
         let old = self.items[index].transform.clone();
         let tolerance = 1e-9
             * local

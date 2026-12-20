@@ -16,7 +16,7 @@ use crate::unavailable::Gate;
 use eframe::egui::{self, Response, Ui};
 use operandi_core::Command;
 use operandi_core::post_effects::{
-    self, Bloom, Glare, LENGTH_RANGE, MAX_INTENSITY, MAX_THRESHOLD, PostEffects, RADIUS_RANGE,
+    self, Bloom, Glare, INTENSITY_LIMIT, LENGTH_RANGE, MAX_THRESHOLD, PostEffects, RADIUS_RANGE,
     STREAK_CHOICES,
 };
 use std::time::{Duration, Instant};
@@ -288,7 +288,7 @@ fn bloom_section(ui: &mut Ui, b: &mut Bloom, d: &Bloom, note: &mut impl FnMut(Re
                     "Intensity",
                     &mut b.intensity,
                     d.intensity,
-                    0.0..=MAX_INTENSITY,
+                    0.0..=INTENSITY_LIMIT,
                     "How much of the light over the threshold spreads into the glow",
                     note,
                 );
@@ -344,7 +344,7 @@ fn glare_section(ui: &mut Ui, g: &mut Glare, d: &Glare, note: &mut impl FnMut(Re
                     "Intensity",
                     &mut g.intensity,
                     d.intensity,
-                    0.0..=MAX_INTENSITY,
+                    0.0..=INTENSITY_LIMIT,
                     "How much of the light over the threshold goes into the streaks",
                     note,
                 );

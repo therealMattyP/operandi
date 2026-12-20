@@ -6,23 +6,19 @@
   "controls": [
     {
       "command": "Vertices",
-      "label": "Vertices",
-      "shortcut": "Vertices"
+      "label": "Vertices"
     },
     {
       "command": "Edges",
-      "label": "Edges",
-      "shortcut": "Edges"
+      "label": "Edges"
     },
     {
       "command": "Polygons",
-      "label": "Polygons",
-      "shortcut": "Polygons"
+      "label": "Polygons"
     },
     {
       "command": "Items",
-      "label": "Items",
-      "shortcut": "Items"
+      "label": "Items"
     },
     {
       "command": "Center",

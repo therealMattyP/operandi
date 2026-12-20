@@ -58,8 +58,7 @@ pub const SPINE_STRETCH: &str = "StretchAmount";
 pub const SHOW_CONTROLLERS: &str = "IndControllersVisible";
 /// How far a limb's IK/FK blend steps (1: IK only at 100%, as ACS3 starts).
 pub const AUTO_STEPPED: &str = "AutoSteppedBlending";
-/// The Base panel's Cycle Mode (ACS3 carries it for root motion; nothing in
-/// the Biped reads it).
+/// The Base panel's Cycle Mode drives the root-motion counter transform.
 pub const CYCLE_MODE: &str = "CycleMode";
 
 /// Whether `role` is a panel controller.
@@ -154,6 +153,7 @@ pub fn channels(module: &str) -> Vec<Channel> {
             out.push(links::percent(aim::AUTO_STRETCH, "Auto Stretch Amount", 0.));
         }
         "base" => out.push(links::boolean(CYCLE_MODE, "Cycle Mode", false)),
+        "retargeting" => out.extend(crate::rigging::acs3_retarget_skeleton::panel_channels()),
         _ => {
             out.push(isolate::channel());
             out.push(links::boolean(SHOW_CONTROLLERS, "Show Controllers", true));
@@ -168,7 +168,7 @@ pub fn panel(rig: &CharacterRig, module: &str, side: Side) -> Option<u64> {
 }
 
 /// Makes or moves panel `role`.
-fn place(
+pub(crate) fn place(
     scene: &mut Scene,
     rig: &CharacterRig,
     role: &str,
@@ -356,6 +356,16 @@ pub fn build(scene: &mut Scene, root: u64) -> Result<()> {
         let p = at(scene, main) - right * (0.25 * size);
         add(scene, "base", c, main, p)?;
     }
+    // ---- the Retarget Biped's Retargeting panel (on the Base, to the
+    // character's left of the Root).
+    let retargets = rig
+        .module_instances()
+        .iter()
+        .any(|m| m.kind == crate::rigging::acs3_modules::BIPED_RETARGET);
+    if let (true, Some(main)) = (retargets, base.or_else(|| rig.controller("root.C.main"))) {
+        let p = at(scene, main) + right * (0.25 * size);
+        add(scene, "retargeting", c, main, p)?;
+    }
     // ---- the eyes (above them, on the head) and each shoulder (above it).
     if let (Some(hc), Some(ej)) = (rig.controller("head.C.base"), rig.joint("eyes.C.base")) {
         add(scene, "eyes", c, hc, at(scene, ej) + up * (0.05 * size))?;
@@ -369,7 +379,11 @@ pub fn build(scene: &mut Scene, root: u64) -> Result<()> {
     }
 
     let c = scene.character_rig_mut(root).expect("checked");
-    c.controllers.retain(|p| !is_role(&p.role));
+    c.controllers.retain(|p| {
+        !is_role(&p.role)
+            || crate::rigging::acs3_eyelids::owns_panel(&p.role)
+            || crate::rigging::acs3_muscle_joint::owns_panel(&rig, &p.role)
+    });
     c.controllers.extend(made);
     let rig = c.clone();
     isolate::build(scene, root, &rig, &tag)

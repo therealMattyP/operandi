@@ -126,7 +126,7 @@
           "kind": "Directional",
           "render": "Default",
           "dissolve": 0.0,
-          "intensity": 2.54,
+          "intensity": 3.0,
           "shadow": "RayTraced",
           "visible_to_camera": false,
           "spread_angle": 0.05235987755982989,
@@ -206,7 +206,7 @@
         "source_id": null,
         "source_display_name": null,
         "environment": {
-          "intensity": 1.0,
+          "intensity": 1.33,
           "visible_to_camera": true,
           "visible_to_indirect": true,
           "visible_to_reflection": true,
@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0518480337,
+            1.0518480337,
+            1.0518480337
           ],
           "zxy": false
         },
@@ -307,193 +307,443 @@
           },
           "vertices": [
             [
-              -0.5,
-              -0.04,
-              -0.5
+              0.3394131751820088,
+              -0.42373638046950834,
+              0.5184243279071952
             ],
             [
-              0.12,
-              -0.04,
-              -0.5
+              0.6034983369200939,
+              -0.15408595653436669,
+              -0.2915574267058379
             ],
             [
-              0.12,
-              0.04,
-              -0.5
+              -0.1674908039161572,
+              0.07704297826718334,
+              0.011520348809029173
             ],
             [
-              -0.5,
-              0.04,
-              -0.5
+              -0.43157596565424217,
+              -0.19260744566795837,
+              0.8215021034220622
             ],
             [
-              -0.5,
-              -0.04,
-              0.5
+              0.30250542613282705,
+              -0.5691638735932132,
+              0.4815165788580134
             ],
             [
-              0.12,
-              -0.04,
-              0.5
+              0.5665905878709121,
+              -0.29951344965807153,
+              -0.32846517575501977
             ],
             [
-              0.12,
-              0.04,
-              0.5
+              -0.20439855296533893,
+              -0.06838451485652158,
+              -0.025387400240152583
             ],
             [
-              -0.5,
-              0.04,
-              0.5
+              -0.468483714703424,
+              -0.33803493879166324,
+              0.7845943543728804
             ],
             [
-              0.12,
-              -0.04,
-              -0.5
+              0.6034983369200939,
+              -0.15408595653436669,
+              -0.2915574267058379
             ],
             [
-              0.5,
-              -0.04,
-              -0.5
+              0.6460353414265432,
+              -0.019260744566795836,
+              -0.6070427276497612
             ],
             [
-              0.5,
-              0.04,
-              -0.5
+              -0.03544822304711463,
+              0.21186819023475417,
+              -0.39347052849748737
             ],
             [
-              0.12,
-              0.04,
-              -0.5
+              -0.1674908039161572,
+              0.07704297826718334,
+              0.011520348809029173
             ],
             [
-              0.12,
-              -0.04,
-              0.5
+              0.5665905878709121,
+              -0.29951344965807153,
+              -0.32846517575501977
             ],
             [
-              0.5,
-              -0.04,
-              0.5
+              0.6091275923773614,
+              -0.1646882376905007,
+              -0.643950476698943
             ],
             [
-              0.5,
-              0.04,
-              0.5
+              -0.07235597209629642,
+              0.06644069711104925,
+              -0.43037827754666913
             ],
             [
-              0.12,
-              0.04,
-              0.5
+              -0.20439855296533893,
+              -0.06838451485652158,
+              -0.025387400240152583
             ],
             [
-              0.12,
-              0.09,
-              -0.5
+              -0.07954780814322825,
+              0.11566930802231397,
+              0.13949145520436945
             ],
             [
-              0.09648858990830107,
-              0.08236067977499789,
-              -0.5
+              0.6914413326930229,
+              -0.11545962677923607,
+              -0.16358632031049772
             ],
             [
-              0.08195773934819385,
-              0.0623606797749979,
-              -0.5
+              0.6617173352952106,
+              -0.04655029214145162,
+              -0.27336653895313245
             ],
             [
-              0.08195773934819385,
-              0.03763932022500211,
-              -0.5
+              -0.10927180554104046,
+              0.18457864266009838,
+              0.029711236561734536
             ],
             [
-              0.09648858990830106,
-              0.017639320225002107,
-              -0.5
+              -0.09929358438299202,
+              0.045539364890807274,
+              0.1197456789646057
             ],
             [
-              0.12,
-              0.010000000000000002,
-              -0.5
+              0.671695556453259,
+              -0.18558956991074266,
+              -0.1833320965502615
             ],
             [
-              0.14351141009169893,
-              0.017639320225002107,
-              -0.5
+              0.6419715590554468,
+              -0.11668023527295823,
+              -0.29311231519289627
             ],
             [
-              0.15804226065180615,
-              0.037639320225002104,
-              -0.5
+              -0.12901758178080422,
+              0.1144486995285917,
+              0.009965460321970763
             ],
             [
-              0.15804226065180615,
-              0.062360679774997894,
-              -0.5
+              0.12294390143414281,
+              0.36428357085665586,
+              -0.12514260997951648
             ],
             [
-              0.14351141009169893,
-              0.08236067977499789,
-              -0.5
+              0.24311640913642457,
+              0.49433487813310534,
+              -0.5085988333351541
             ],
             [
-              0.12,
-              0.09,
-              0.5
+              0.3667660211053138,
+              0.4219950074533765,
+              -0.48579924505143485
             ],
             [
-              0.09648858990830107,
-              0.08236067977499789,
-              0.5
+              0.2518245855392321,
+              0.6449603622881571,
+              -0.8222423308118859
             ],
             [
-              0.08195773934819385,
-              0.0623606797749979,
-              0.5
+              -0.04991623292683378,
+              0.6657704620727367,
+              -0.5626307343362964
             ],
             [
-              0.08195773934819385,
-              0.03763932022500211,
-              0.5
+              0.0737333790420554,
+              0.5934305913930078,
+              -0.5398311460525773
             ],
             [
-              0.09648858990830106,
-              0.017639320225002107,
-              0.5
+              -0.0464391286602263,
+              0.4633792841165584,
+              -0.15637492269693976
             ],
             [
-              0.12,
-              0.010000000000000002,
-              0.5
+              0.09718192720214959,
+              0.2842617245874011,
+              -0.1509045842115097
             ],
             [
-              0.14351141009169893,
-              0.017639320225002107,
-              0.5
+              0.21735443490443135,
+              0.4143130318638506,
+              -0.5343608075671472
             ],
             [
-              0.15804226065180615,
-              0.037639320225002104,
-              0.5
+              0.3410040468733206,
+              0.3419731611841218,
+              -0.5115612192834281
             ],
             [
-              0.15804226065180615,
-              0.062360679774997894,
-              0.5
+              0.22606261130723887,
+              0.5649385160189023,
+              -0.8480043050438792
             ],
             [
-              0.14351141009169893,
-              0.08236067977499789,
-              0.5
+              -0.07567820715882698,
+              0.5857486158034819,
+              -0.5883927085682896
+            ],
+            [
+              0.047971404810062256,
+              0.513408745123753,
+              -0.5655931202845703
+            ],
+            [
+              -0.0722011028922195,
+              0.38335743784730364,
+              -0.18213689692893292
+            ],
+            [
+              0.33985168714521513,
+              -0.42329786850630224,
+              0.5188628398704015
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              0.5651015414412562,
+              -0.1547557639040009,
+              -0.25003985875094487
+            ],
+            [
+              0.3203227357680102,
+              -0.4046929746344956,
+              0.5007269212014087
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              -0.16705229195295096,
+              0.07748149023038958,
+              0.011958860772235421
+            ],
+            [
+              -0.14752334057574595,
+              0.05887659635858293,
+              0.030094779441228243
+            ],
+            [
+              0.5651015414412562,
+              -0.1547557639040009,
+              -0.25003985875094487
+            ],
+            [
+              -0.16705229195295096,
+              0.07748149023038958,
+              0.011958860772235421
+            ],
+            [
+              -0.4311374536910357,
+              -0.19216893370475222,
+              0.8219406153852684
+            ],
+            [
+              -0.39230214624899196,
+              -0.1910606143719117,
+              0.7808615593935817
+            ],
+            [
+              -0.14752334057574595,
+              0.05887659635858293,
+              0.030094779441228243
+            ],
+            [
+              -0.4311374536910357,
+              -0.19216893370475222,
+              0.8219406153852684
+            ],
+            [
+              0.33985168714521513,
+              -0.42329786850630224,
+              0.5188628398704015
+            ],
+            [
+              0.3203227357680102,
+              -0.4046929746344956,
+              0.5007269212014087
+            ],
+            [
+              -0.39230214624899196,
+              -0.1910606143719117,
+              0.7808615593935817
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              0.33985168714521513,
+              -0.42329786850630224,
+              0.5188628398704015
+            ],
+            [
+              0.32687984684013976,
+              -0.4744107720392249,
+              0.5058909995653261
+            ],
+            [
+              0.5909650085782248,
+              -0.20476034810408308,
+              -0.30409075504770694
+            ],
+            [
+              0.33985168714521513,
+              -0.42329786850630224,
+              0.5188628398704015
+            ],
+            [
+              -0.4311374536910357,
+              -0.19216893370475222,
+              0.8219406153852684
+            ],
+            [
+              -0.44366480312103435,
+              -0.24153041117284912,
+              0.8094132659552697
+            ],
+            [
+              0.3273243377152166,
+              -0.47265934597439924,
+              0.5063354904404029
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              0.6464738533897493,
+              -0.018822232603589586,
+              -0.6066042156865549
+            ],
+            [
+              0.6168071152744122,
+              -0.02129927584096468,
+              -0.5719228017403641
+            ],
+            [
+              0.5812226679873362,
+              -0.13408767511580055,
+              -0.3080027116554053
+            ],
+            [
+              0.6464738533897493,
+              -0.018822232603589586,
+              -0.6066042156865549
+            ],
+            [
+              -0.035009711083908435,
+              0.21230670219796047,
+              -0.39303201653428116
+            ],
+            [
+              -0.015890352866405767,
+              0.19328358350644884,
+              -0.37363982513875704
+            ],
+            [
+              0.6168071152744122,
+              -0.02129927584096468,
+              -0.5719228017403641
+            ],
+            [
+              -0.035009711083908435,
+              0.21230670219796047,
+              -0.39303201653428116
+            ],
+            [
+              -0.16705229195295096,
+              0.07748149023038958,
+              0.011958860772235421
+            ],
+            [
+              -0.12821698451090707,
+              0.07858980956323007,
+              -0.029120195219451316
+            ],
+            [
+              -0.015890352866405767,
+              0.19328358350644884,
+              -0.37363982513875704
+            ],
+            [
+              -0.16705229195295096,
+              0.07748149023038958,
+              0.011958860772235421
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              0.5812226679873362,
+              -0.13408767511580055,
+              -0.3080027116554053
+            ],
+            [
+              -0.12821698451090707,
+              0.07858980956323007,
+              -0.029120195219451316
+            ],
+            [
+              0.6464738533897493,
+              -0.018822232603589586,
+              -0.6066042156865549
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              0.5890482640518071,
+              -0.2123128908252352,
+              -0.3060074995741246
+            ],
+            [
+              0.6315852685582563,
+              -0.07748767885766442,
+              -0.6214928005180478
+            ],
+            [
+              0.6039368488833001,
+              -0.15364744457116045,
+              -0.2911189147426316
+            ],
+            [
+              -0.16705229195295096,
+              0.07748149023038958,
+              0.011958860772235421
+            ],
+            [
+              -0.17957964138294946,
+              0.028120012762292652,
+              -0.0005684886577631168
+            ],
+            [
+              0.5914094994533016,
+              -0.2030089220392574,
+              -0.30364626417263013
             ]
           ],
           "faces": [
             {
               "vertices": [
                 0,
-                3,
+                1,
                 2,
-                1
+                3
               ],
               "uv": null,
               "material": "Clay",
@@ -503,8 +753,47 @@
             },
             {
               "vertices": [
-                4,
+                7,
+                6,
                 5,
+                4
+              ],
+              "uv": null,
+              "material": "Clay",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                1,
+                0,
+                4,
+                5
+              ],
+              "uv": null,
+              "material": "Clay",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                2,
+                1,
+                5,
+                6
+              ],
+              "uv": null,
+              "material": "Clay",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                3,
+                2,
                 6,
                 7
               ],
@@ -517,34 +806,8 @@
             {
               "vertices": [
                 0,
-                4,
+                3,
                 7,
-                3
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                1,
-                2,
-                6,
-                5
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                0,
-                1,
-                5,
                 4
               ],
               "uv": null,
@@ -555,78 +818,52 @@
             },
             {
               "vertices": [
-                3,
-                7,
-                6,
-                2
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
                 8,
-                11,
+                9,
                 10,
-                9
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                12,
-                13,
-                14,
-                15
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                8,
-                12,
-                15,
                 11
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                9,
-                10,
+                15,
                 14,
-                13
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                8,
-                9,
                 13,
                 12
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                9,
+                8,
+                12,
+                13
+              ],
+              "uv": null,
+              "material": "Mesh Ice",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                10,
+                9,
+                13,
+                14
+              ],
+              "uv": null,
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -634,12 +871,25 @@
             {
               "vertices": [
                 11,
-                15,
+                10,
                 14,
-                10
+                15
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                8,
+                11,
+                15,
+                12
+              ],
+              "uv": null,
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -648,8 +898,21 @@
               "vertices": [
                 16,
                 17,
-                27,
-                26
+                18,
+                19
+              ],
+              "uv": null,
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                23,
+                22,
+                21,
+                20
               ],
               "uv": null,
               "material": "Selected",
@@ -660,35 +923,9 @@
             {
               "vertices": [
                 17,
-                18,
-                28,
-                27
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                18,
-                19,
-                29,
-                28
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                19,
+                16,
                 20,
-                30,
-                29
+                21
               ],
               "uv": null,
               "material": "Selected",
@@ -698,116 +935,318 @@
             },
             {
               "vertices": [
-                20,
+                18,
+                17,
                 21,
-                31,
+                22
+              ],
+              "uv": null,
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                19,
+                18,
+                22,
+                23
+              ],
+              "uv": null,
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                16,
+                19,
+                23,
+                20
+              ],
+              "uv": null,
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                24,
+                25,
+                26,
+                27,
+                28,
+                29,
                 30
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                21,
-                22,
+                37,
+                36,
+                35,
+                34,
+                33,
                 32,
                 31
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                22,
-                23,
-                33,
+                25,
+                24,
+                31,
                 32
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                23,
-                24,
-                34,
+                26,
+                25,
+                32,
                 33
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                24,
-                25,
-                35,
+                27,
+                26,
+                33,
                 34
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                25,
-                16,
-                26,
-                35
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                25,
-                24,
-                23,
-                22,
-                21,
-                20,
-                19,
-                18,
-                17,
-                16
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                26,
-                27,
                 28,
-                29,
-                30,
-                31,
-                32,
-                33,
+                27,
                 34,
                 35
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Ivory",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                29,
+                28,
+                35,
+                36
+              ],
+              "uv": null,
+              "material": "Ivory",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                30,
+                29,
+                36,
+                37
+              ],
+              "uv": null,
+              "material": "Ivory",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                24,
+                30,
+                37,
+                31
+              ],
+              "uv": null,
+              "material": "Ivory",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                38,
+                39,
+                40,
+                41
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                42,
+                43,
+                44,
+                45
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                46,
+                47,
+                48,
+                49
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                50,
+                51,
+                52,
+                53
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                54,
+                55,
+                56,
+                57
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                58,
+                59,
+                60,
+                61
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                62,
+                63,
+                64,
+                65
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                66,
+                67,
+                68,
+                69
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                70,
+                71,
+                72,
+                73
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                74,
+                75,
+                76,
+                77
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                78,
+                79,
+                80,
+                81
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                82,
+                83,
+                84,
+                85
+              ],
+              "uv": null,
+              "material": "Ink",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -822,7 +1261,7 @@
     ],
     "next_id": 5,
     "selection": {
-      "item": 4,
+      "item": null,
       "mode": "Polygon",
       "vertices": [],
       "edges": [],
@@ -907,6 +1346,405 @@
               "visible_to_refraction": true,
               "alpha_type": "Opacity",
               "alpha_value": 1.0
+            }
+          }
+        },
+        {
+          "id": 23,
+          "parent": null,
+          "name": "Ivory",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Ivory"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 24,
+          "parent": 23,
+          "name": "Ivory Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.99,
+                0.9,
+                0.74
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 21,
+          "parent": null,
+          "name": "Mesh Ice",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Mesh Ice"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 22,
+          "parent": 21,
+          "name": "Mesh Ice Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.105,
+                0.46,
+                0.69
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 19,
+          "parent": null,
+          "name": "Curve Ice",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Curve Ice"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 20,
+          "parent": 19,
+          "name": "Curve Ice Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.105,
+                0.46,
+                0.69
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
             }
           }
         },
@@ -1856,20 +2694,20 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                0.7758222183174236,
-                0.8148465722161012,
-                0.8549926081242338
+                0.45,
+                0.5,
+                0.565
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.87,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
                 1.0,
                 1.0
               ],
-              "specular_amount": 0.5,
+              "specular_amount": 0.35,
               "fresnel": 1.0,
-              "roughness": 0.6,
+              "roughness": 0.46,
               "anisotropy": 0.0,
               "match_specular": true,
               "reflection_color": [
@@ -1882,7 +2720,7 @@
               "clearcoat_amount": 0.0,
               "clearcoat_roughness": 0.0,
               "clearcoat_bump": 1.0,
-              "metallic": 0.0,
+              "metallic": 0.08,
               "sheen": 0.0,
               "sheen_tint": 0.0,
               "specular_tint": 0.0,
@@ -1952,7 +2790,7 @@
           }
         }
       ],
-      "next_id": 19
+      "next_id": 25
     }
   }
 }

@@ -39,6 +39,16 @@ pub const MAX_SUBSTEPS: u32 = 64;
 /// The most pressure iterations a step may ask for.
 pub const MAX_PRESSURE_ITERATIONS: u32 = 10_000;
 
+/// What a description that names no step cap means: any number of steps
+/// up to the solver's limit, as before the cap.
+fn most_substeps() -> u32 {
+    MAX_SUBSTEPS
+}
+
+fn is_most_substeps(v: &u32) -> bool {
+    *v == MAX_SUBSTEPS
+}
+
 /// Where a source puts smoke, in its frame's space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -176,6 +186,12 @@ pub struct SmokeDesc {
     pub fire: Option<FireSettings>,
     /// Rigid bodies block the air (one way: smoke doesn't push them).
     pub collide: bool,
+    /// The domain has no far end: past its open sides the smoke goes on and
+    /// the boxes the solver works in follow it (`smoke_islands.rs`); closed
+    /// walls stay where they are. It stops growing where the box around
+    /// all the smoke would pass [`MAX_VOXELS`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub grow: bool,
     /// Which domain walls are closed (air can't pass), in the order −X,
     /// +X, −Y, +Y, −Z, +Z; the others are open (smoke leaves through them).
     #[serde(default, skip_serializing_if = "all_open")]
@@ -185,6 +201,11 @@ pub struct SmokeDesc {
     /// More steps when the air moves fast: a step moves nothing further
     /// than this many voxels (the CFL number); 0 keeps `substeps`.
     pub cfl: f32,
+    /// The most steps `cfl` may ask for in a frame, so fast air costs at
+    /// most this many pressure solves; past it a step moves further than
+    /// `cfl` voxels.
+    #[serde(default = "most_substeps", skip_serializing_if = "is_most_substeps")]
+    pub max_substeps: u32,
     /// The pressure solve stops after this many iterations, or once its
     /// residual is below `pressure_tolerance` of where it started.
     pub pressure_iterations: u32,
@@ -215,14 +236,33 @@ impl SmokeDesc {
             vorticity: 0.3,
             fire: None,
             collide: true,
+            grow: false,
             closed_walls: [false; 6],
             substeps: 1,
             cfl: 2.0,
+            max_substeps: MAX_SUBSTEPS,
             pressure_iterations: 200,
             pressure_tolerance: 1.0e-4,
             output_velocity: false,
             advection: SmokeAdvection::MacCormack,
         }
+    }
+
+    /// The lattice the solver counts voxels on: the domain's own, or for a
+    /// domain that grows one that reaches [`GROW_REACH`] voxels further on
+    /// every open side (the domain's voxels stay where they are). Nothing
+    /// is kept for the voxels, so its size costs nothing.
+    pub(crate) fn lattice(&self) -> Option<crate::smoke_advect::Dims> {
+        let dims = self.dims()?;
+        Some(reaching(
+            crate::smoke_advect::Dims {
+                n: dims,
+                dx: self.voxel_size,
+                origin: self.domain_min,
+            },
+            self.closed_walls,
+            if self.grow { GROW_REACH } else { 0 },
+        ))
     }
 
     /// Voxels along x, y and z, or `None` when the domain is empty, the
@@ -248,6 +288,30 @@ impl SmokeDesc {
         }
         (total <= MAX_VOXELS).then_some(dims)
     }
+}
+
+/// How many voxels past an open side a growing domain may reach: far
+/// enough not to matter (over 100 m at 5 cm), near enough that positions
+/// counted from the far corner stay exact to a thousandth of a voxel.
+pub(crate) const GROW_REACH: usize = 2048;
+
+/// Grid `d` with `reach` more voxels on every side that isn't `closed`.
+pub(crate) fn reaching(
+    d: crate::smoke_advect::Dims,
+    closed: [bool; 6],
+    reach: usize,
+) -> crate::smoke_advect::Dims {
+    let mut out = d;
+    for a in 0..3 {
+        if !closed[2 * a] {
+            out.n[a] += reach;
+            out.origin[a] -= reach as f32 * d.dx;
+        }
+        if !closed[2 * a + 1] {
+            out.n[a] += reach;
+        }
+    }
+    out
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -432,6 +496,11 @@ pub(crate) fn validate_smoke(s: &SmokeDesc, pose_ok: impl Fn(&Pose) -> bool) -> 
     }
     if s.substeps == 0 || s.substeps > MAX_SUBSTEPS {
         return bad(format!("smoke {id}: substeps are 1 to {MAX_SUBSTEPS}"));
+    }
+    if s.max_substeps < s.substeps || s.max_substeps > MAX_SUBSTEPS {
+        return bad(format!(
+            "smoke {id}: max substeps are substeps to {MAX_SUBSTEPS}"
+        ));
     }
     if s.pressure_iterations == 0 || s.pressure_iterations > MAX_PRESSURE_ITERATIONS {
         return bad(format!(

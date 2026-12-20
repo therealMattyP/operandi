@@ -67,7 +67,7 @@ impl Operandi {
     pub(crate) fn uv_map_field(&mut self, ui: &mut Ui) {
         let (maps, current) = match self.editor.scene.active() {
             Some(i) => (
-                i.mesh.uv_maps.keys().cloned().collect::<Vec<_>>(),
+                operandi_core::vertex_map_order::ordered_uv_maps(&i.mesh),
                 operandi_core::uv_maps::current_map(&i.mesh),
             ),
             None => (Vec::new(), None),
@@ -75,7 +75,7 @@ impl Operandi {
         let mut pick = None;
         ui.horizontal(|ui| {
             ui.label("Map");
-            egui::ComboBox::from_id_salt("uv-tab-map")
+            ComboBox::from_id_salt("uv-tab-map")
                 .width(ui.available_width() - 4.)
                 .selected_text(current.as_deref().unwrap_or("(none)"))
                 .show_ui(ui, |ui| {

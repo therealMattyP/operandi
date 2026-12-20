@@ -2715,6 +2715,7 @@ impl crate::Editor {
 /// (VTO-T04).
 pub enum VertexMergePreset {}
 impl crate::PresetKey for VertexMergePreset {
+    const NAME: &str = "VertexMergePreset";
     type Value = Option<f64>;
 }
 

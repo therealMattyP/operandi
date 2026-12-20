@@ -167,6 +167,8 @@ fn the_selection_menu_keeps_its_order() {
         "Select Conditional Loop",
         "Grow / Shrink",
         "Boundary Edges",
+        "Select Loop",
+        "Select Ring",
     ];
     let menu = SelKind::menu();
     let got: Vec<&str> = menu.iter().map(|(l, _)| *l).collect();

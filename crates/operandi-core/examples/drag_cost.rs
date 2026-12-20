@@ -54,7 +54,7 @@ fn grid(n: usize) -> Mesh {
 }
 fn editor(grid_size: usize, history: usize, edit_grid: bool) -> Editor {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let fixture = std::fs::read(root.join("docs/i2/expectations/graphs/G0.json")).unwrap();
+    let fixture = std::fs::read(root.join("fixtures/i2/expectations/graphs/G0.json")).unwrap();
     let mut scene: Scene = serde_json::from_slice(&fixture).unwrap();
     if edit_grid {
         scene.items[0].mesh = grid(grid_size).into();

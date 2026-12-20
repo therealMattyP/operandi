@@ -7,7 +7,9 @@
 //! defaults are provisional (PHYS-Q15).
 use crate::unavailable::Gate;
 use crate::*;
-use operandi_core::physics_cloth::{ClothEdit, ClothSettings, MAX_SUBSTEPS, pinned_points};
+use operandi_core::physics_cloth::{
+    ClothEdit, ClothMethod, ClothSettings, MAX_PASSES, MAX_SUBSTEPS, pinned_points,
+};
 use operandi_core::physics_cloth_commands::ClothCommand;
 use operandi_core::physics_commands::PhysicsCommand;
 
@@ -15,6 +17,7 @@ use operandi_core::physics_commands::PhysicsCommand;
 pub(crate) const CLOTH_TAB: &str = "Cloth";
 
 const COLLIDE_OFF: &str = "Switch Collide on first";
+const XPBD_HAS_NO_PASSES: &str = "Only VBD sweeps more than once per substep";
 
 impl Operandi {
     /// The Cloth tab (UIC-100..124 rows).
@@ -121,7 +124,8 @@ fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, range: (f64, f6
     });
 }
 
-/// Enable, Solver, Mass, Gravity Scale, Damping, Substeps.
+/// Enable, Solver, Mass, Gravity Scale, Damping, Substeps, Method,
+/// Passes.
 fn cloth_rows(ui: &mut Ui, id: u64, next: &mut ClothSettings, solvers: &[(Option<u64>, String)]) {
     crate::option_row::check(ui, "Enable", &mut next.enabled)
         .on_hover_text("Off leaves the mesh as it is without simulating it");
@@ -162,6 +166,42 @@ fn cloth_rows(ui: &mut Ui, id: u64, next: &mut ClothSettings, solvers: &[(Option
         "",
     );
     next.substeps = steps.round() as u32;
+    method_rows(ui, id, next);
+}
+
+/// Method, and Passes (greyed with XPBD, UIC-92).
+fn method_rows(ui: &mut Ui, id: u64, next: &mut ClothSettings) {
+    let methods: Vec<(ClothMethod, &str)> = ClothMethod::ALL
+        .into_iter()
+        .map(|m| (m, m.label()))
+        .collect();
+    crate::option_row::choice(
+        ui,
+        &format!("cloth-method-{id}"),
+        "Method",
+        &mut next.method,
+        &methods,
+    )
+    .response
+    .on_hover_text(
+        "XPBD: fast; stiff cloth needs many substeps. VBD: a few sweeps per substep keep \
+         stiff cloth stiff at fewer substeps",
+    );
+    ui.gated_ui(
+        (next.method != ClothMethod::Vbd).then_some(XPBD_HAS_NO_PASSES),
+        |ui| {
+            let mut passes = f64::from(next.passes);
+            number(
+                ui,
+                "Passes",
+                &mut passes,
+                0.2,
+                (1.0, f64::from(MAX_PASSES)),
+                "",
+            );
+            next.passes = passes.round() as u32;
+        },
+    );
 }
 
 /// Stretch, Bend, Strain Limit, Tethers, Pressure, Keep Shape, Mass per
@@ -252,6 +292,8 @@ fn cloth_change(old: &ClothSettings, new: &ClothSettings) -> Option<ClothEdit> {
             .then_some(ClothEdit::GravityScale(new.gravity_scale)),
         (old.damping != new.damping).then_some(ClothEdit::Damping(new.damping)),
         (old.substeps != new.substeps).then_some(ClothEdit::Substeps(new.substeps)),
+        (old.method != new.method).then_some(ClothEdit::Method(new.method)),
+        (old.passes != new.passes).then_some(ClothEdit::Passes(new.passes)),
         (old.stretch != new.stretch).then_some(ClothEdit::Stretch(new.stretch)),
         (old.bend != new.bend).then_some(ClothEdit::Bend(new.bend)),
         (old.strain_limit != new.strain_limit).then_some(ClothEdit::StrainLimit(new.strain_limit)),

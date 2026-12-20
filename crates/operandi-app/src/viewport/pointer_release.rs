@@ -62,6 +62,11 @@ impl Operandi {
             ui.ctx().request_repaint();
             return;
         }
+        if let input::GestureKind::CenterGrip(drag) = g.kind {
+            self.end_center_grip(drag, pos, r);
+            ui.ctx().request_repaint();
+            return;
+        }
         if let input::GestureKind::CenterDrag { height_from } = g.kind {
             self.center_drag_move(height_from, pos, r);
             self.end_center_drag();
@@ -139,6 +144,16 @@ impl Operandi {
             self.gesture_move(&g, pos, r);
         }
         ui.ctx().request_repaint();
+        // PF-11a: a still left click with Radial Align sets its centre.
+        if let input::GestureKind::Handle(axis, _, Tool::RadialAlign) = g.kind
+            && is_off_handle(axis)
+            && button == PointerButton::Primary
+            && g.modifiers.is_none()
+            && g.start.distance(pos) < click_finish::CLICK_SLOP
+            && g.start.distance(g.last) < click_finish::CLICK_SLOP
+        {
+            self.radial_align_click(g.start, r);
+        }
         // UIC-78: a plain click (no drag) finishes a numeric
         // session that waits for Apply.
         if let input::GestureKind::Numeric(drag) = &g.kind
@@ -153,7 +168,7 @@ impl Operandi {
             self.utility_release(drag, pos, r);
         }
         if let input::GestureKind::Slice(drag) = &g.kind {
-            self.slice_release(drag);
+            self.slice_release(drag, pos, r);
         }
         if let input::GestureKind::Duplicate(drag) = &g.kind {
             self.path_tool_release(drag, r);
@@ -169,6 +184,11 @@ impl Operandi {
         }
         if matches!(g.kind, input::GestureKind::Select) {
             self.run(Command::EndSelection { cancel: false });
+            if self.last_component_press.is_some() && self.select_press_hit {
+                self.finish_polygon_click();
+            } else {
+                self.polygon_click_seeds = None;
+            }
             // #55: an item press let go over the Items list
             // drops the selected items there. #82: only a
             // press that landed on an item; one on empty
@@ -195,7 +215,11 @@ impl Operandi {
                 // transform after the frame's initial history sample.
                 self.record_tool_values(true);
             }
-            self.run(Command::CommitTransformStep);
+            if tool.transforms_items() {
+                self.run(Command::CommitViewportTransformStep);
+            } else {
+                self.run(Command::CommitTransformStep);
+            }
         }
         if matches!(g.kind, input::GestureKind::Handle(..)) {
             self.release_drag_readout(ui.ctx().input(|i| i.time));
@@ -220,9 +244,7 @@ impl Operandi {
         // SC-90: one stroke, one undo step.
         match g.kind {
             input::GestureKind::Sculpt => self.finish_sculpt_stroke(),
-            #[cfg(feature = "painting")]
             input::GestureKind::Paint => self.finish_paint_stroke(),
-            #[cfg(feature = "painting")]
             input::GestureKind::PaintSize { .. } => self.paint_size_release(),
             input::GestureKind::SculptSize { .. } => self.sculpt_adjust_release(true, g.start, pos),
             input::GestureKind::SculptStrength { .. } => {
@@ -232,6 +254,87 @@ impl Operandi {
                 self.falloff_steps_release(layer, start, g.start, pos)
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{live_fields::LiveFields, tool_form::ToolFields};
+
+    #[test]
+    fn transform_fields_keep_editable_values_after_mouse_up() {
+        for mode in [Mode::Polygon, Mode::Item] {
+            let mut app = crate::tests::box_app();
+            app.run(Command::Mode(mode));
+            let mut expected = app.editor.clone();
+            app.activate(Tool::Scale);
+            let original = app.editor.scene.clone();
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+            let start = rect.center();
+            let end = start + vec2(80., 0.);
+            app.hold_pointer();
+            let kind = app.free_transform_drag(Tool::Scale);
+            let gesture = input::Navigation {
+                kind,
+                start,
+                last: end,
+                modifiers: Modifiers::NONE,
+                button: PointerButton::Primary,
+            };
+            app.gesture_move(&gesture, end, rect);
+            let preview = app.editor.scene.clone();
+            let dragged = LiveFields::params(&app).unwrap().params.delta;
+            assert_ne!(dragged, DVec3::ONE);
+            assert_ne!(preview, original);
+
+            app.navigation = Some(gesture);
+            let _ = Context::default().run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.pointer_released(ui, rect, end, PointerButton::Primary);
+                });
+            });
+            assert_eq!(app.editor.scene, preview);
+            let mut fields = LiveFields::params(&app).unwrap();
+            assert_eq!(fields.params.delta, dragged);
+
+            if mode == Mode::Item {
+                let mut invalid = fields.clone();
+                invalid.params.delta = DVec3::ZERO;
+                assert!(LiveFields::publish(&mut app, invalid).is_err());
+                assert_eq!(app.editor.scene, preview);
+                assert_eq!(LiveFields::params(&app).unwrap().params.delta, dragged);
+            }
+            fields.params.delta = DVec3::splat(2.);
+            LiveFields::publish(&mut app, fields).unwrap();
+            expected.dispatch(Command::Activate(Tool::Scale)).unwrap();
+            expected
+                .dispatch(Command::Preview(Parameters {
+                    delta: DVec3::splat(2.),
+                    ..expected.session.live.as_ref().unwrap().params.clone()
+                }))
+                .unwrap();
+            assert_eq!(app.editor.scene, expected.scene);
+            assert_eq!(
+                LiveFields::params(&app).unwrap().params.delta,
+                DVec3::splat(2.)
+            );
+            assert_eq!(
+                app.editor.session.live.as_ref().unwrap().params.delta,
+                DVec3::ONE
+            );
+            app.editor.dispatch(Command::Undo).unwrap();
+            assert_eq!(app.editor.scene, preview);
+            assert_eq!(LiveFields::params(&app).unwrap().params.delta, dragged);
+            app.editor.dispatch(Command::Redo).unwrap();
+            assert_eq!(app.editor.scene, expected.scene);
+            app.editor.dispatch(Command::ResetToolAttributes).unwrap();
+            assert_eq!(LiveFields::params(&app).unwrap().params.delta, DVec3::ONE);
+            app.editor.dispatch(Command::Undo).unwrap();
+            app.editor.dispatch(Command::Drop).unwrap();
+            assert!(LiveFields::params(&app).is_none());
+            assert_eq!(app.editor.scene, expected.scene);
         }
     }
 }

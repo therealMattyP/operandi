@@ -144,7 +144,7 @@ fn ops_saved_before_the_stretch_load_as_the_whole_path() {
     assert_eq!(back, op);
     assert_eq!((back.start, back.end, back.slide), (0., 1., 0.));
     // Align to Normal and Curves came later still: off and all curves.
-    for key in ["alignNormal", "curves"] {
+    for key in ["orient", "curves"] {
         saved.as_object_mut().unwrap().remove(key);
     }
     let back: PathOp = serde_json::from_value(saved).unwrap();

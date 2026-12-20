@@ -1543,3 +1543,119 @@ fn active_scale_falloff_undo_restores_the_matching_mesh() {
         after_mesh.vertices
     );
 }
+
+/// PF-01: with points selected, the falloff tints only the points the
+/// tool moves; with none selected (or in Item mode), every point; a
+/// reaching layer (Soft Selection) adds the points it gives weight.
+#[test]
+fn falloff_tints_only_the_points_the_tool_moves() {
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Vertex));
+    a.run(Command::SpatialFalloff(Some(Falloff::Radial(
+        RadialFalloff::default(),
+    ))));
+    let id = a.editor.scene.active().unwrap().id;
+    let n = a.editor.scene.active().unwrap().mesh.vertices.len();
+    let acting = |a: &Operandi| {
+        a.editor
+            .active_falloff()
+            .unwrap()
+            .acting_points(&a.editor.scene, id)
+    };
+    // Nothing selected: the whole mesh.
+    assert_eq!(acting(&a), Some(vec![true; n]));
+    a.editor.scene.selection.vertices = vec![0].into();
+    let on = acting(&a).unwrap();
+    assert!(on[0]);
+    assert_eq!(on.iter().filter(|&&f| f).count(), 1, "{on:?}");
+    // A Soft Selection layer moves the points it reaches too.
+    a.run(Command::AddedFalloffs(vec![(
+        Falloff::SoftSelection(SoftSelectionFalloff {
+            radius: 1e6,
+            ..SoftSelectionFalloff::default()
+        }),
+        MixMode::Multiply,
+    )]));
+    assert!(acting(&a).unwrap().iter().filter(|&&f| f).count() > 1);
+    // Item mode: every point counts.
+    a.run(Command::Mode(Mode::Item));
+    assert_eq!(acting(&a), None);
+}
+
+/// FS-01: the falloff shows as the weight tint on the active mesh's
+/// surface (green no influence, red full), not as point dots: the
+/// geometry carries each corner's weight, the views turn the tint on, and
+/// unselected points (PF-01) and Show Falloffs off show nothing.
+#[test]
+fn falloff_shows_as_surface_shading() {
+    use crate::gpu_scene::{Tint, Tints};
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Vertex));
+    a.run(Command::SpatialFalloff(Some(Falloff::Linear(
+        LinearFalloff::default(),
+    ))));
+    let id = a.editor.scene.active().unwrap().id;
+    let tint = a.falloff_tint().expect("a falloff tint");
+    assert_eq!(tint.item, id);
+    let n = a.editor.scene.active().unwrap().mesh.vertices.len();
+    assert_eq!(tint.weights.len(), n);
+    assert!(tint.weights.iter().any(|&w| w > 0.), "{:?}", tint.weights);
+    // The geometry carries the weights as the tint; the views show it.
+    let shown = a.view_tints();
+    assert!(shown.falloff.is_some() && shown.weights.is_none());
+    crate::gpu_scene::set_tints(shown);
+    assert!(crate::gpu_scene::falloff_tinted());
+    let fill = crate::gpu_scene::fill_for_tests(a.editor.scene.active().unwrap());
+    crate::gpu_scene::set_tints(Tints::default());
+    assert!(fill.iter().all(|v| v.tint.weight[3] == 255));
+    let max = Tint::weight(tint.weights.iter().copied().fold(0., f32::max) as f64);
+    assert!(fill.iter().any(|v| v.tint.weight == max));
+    // Another item's geometry doesn't carry it.
+    let mut other = a.editor.scene.active().unwrap().clone();
+    other.id = id + 1_000;
+    crate::gpu_scene::set_tints(a.view_tints());
+    let fill = crate::gpu_scene::fill_for_tests(&other);
+    crate::gpu_scene::set_tints(Tints::default());
+    assert!(fill.iter().all(|v| v.tint.weight[3] == 0));
+    // FS-02: dots only where nothing is filled: none on a shaded box,
+    // every point in a wireframe view, and points on no polygon.
+    let mesh = a.editor.scene.active().unwrap().mesh.clone();
+    assert!(a.falloff_dots(&mesh).iter().all(|&d| !d));
+    let mut loose = (*mesh).clone();
+    loose.vertices.push(DVec3::ZERO);
+    assert!(*a.falloff_dots(&loose).last().unwrap());
+    a.display
+        .set_style(crate::view_display::Style::Wireframe, false);
+    assert!(a.falloff_dots(&mesh).iter().all(|&d| d));
+    // PF-01: with one point selected, only it can weigh anything.
+    a.editor.scene.selection.vertices = vec![0].into();
+    let tint = a.falloff_tint().unwrap();
+    assert!(tint.weights[1..].iter().all(|&w| w == 0.));
+    // FO-06 Show Falloffs off: no shading.
+    a.show_falloffs = false;
+    assert!(a.falloff_tint().is_none());
+    assert!(a.view_tints().falloff.is_none());
+}
+
+/// PF-07: the Falloff menu's types end with Coplanar; Invert isn't one of
+/// them, and choosing it stacks an Invert layer on the falloff in use.
+#[test]
+fn invert_is_not_a_falloff_type_and_stacks_on_the_current_one() {
+    let mut a = box_app();
+    let labels: Vec<&str> = a.falloff_types().iter().map(|(f, _)| f.label()).collect();
+    assert_eq!(labels.last(), Some(&"Coplanar"));
+    assert!(!labels.contains(&"Invert"), "{labels:?}");
+    a.run(Command::SpatialFalloff(Some(Falloff::Radial(
+        RadialFalloff::default(),
+    ))));
+    a.stack_invert_falloff();
+    assert!(matches!(a.editor.spatial_falloff, Some(Falloff::Radial(_))));
+    assert!(
+        matches!(
+            a.editor.added_falloffs.as_slice(),
+            [(Falloff::Invert, MixMode::Multiply)]
+        ),
+        "{:?}",
+        a.editor.added_falloffs
+    );
+}

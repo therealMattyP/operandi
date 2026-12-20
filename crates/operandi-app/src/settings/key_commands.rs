@@ -55,6 +55,7 @@ fn bind_args(args: &[Option<String>]) -> Result<Binding, String> {
         "view" => Panel::View,
         "itemsList" => Panel::ItemsList,
         "meshStack" => Panel::MeshStack,
+        "channelsList" => Panel::ChannelsList,
         _ => Panel::Any,
     };
     if let Some(modes) = args[3].as_deref() {

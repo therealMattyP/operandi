@@ -569,7 +569,8 @@ fn operation_names_suffix_clashes_and_shared_selection_keeps_its_type() {
     .unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 100);
+    // A new Surface Generator carries Max Points (#1168), which needs 120.
+    assert_eq!(doc["version"], 120);
     assert_eq!(persistence::decode(&bytes).unwrap(), e.scene);
 }
 

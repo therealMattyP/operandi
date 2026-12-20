@@ -66,10 +66,18 @@ void set_error(char *error, size_t error_len, const std::string &message)
  * pale. Data maps (roughness, metal, heights, normals) stay as numbers;
  * float pictures (EXR, HDR, PFM) are already linear; every other picture
  * (JPEG, PNG, 16-bit TIFF...) is sRGB-encoded and decoded to linear. */
-ustring picture_colorspace(const char *path, const bool data)
+ustring picture_colorspace(const char *path, const uint32_t space)
 {
-  if (data) {
-    return u_colorspace_data;
+  /* A Colorspace other than Default (RP-02) wins over the file type. */
+  switch (space) {
+    case OC_IMAGE_SPACE_DATA:
+      return u_colorspace_data;
+    case OC_IMAGE_SPACE_SRGB:
+      return u_colorspace_srgb;
+    case OC_IMAGE_SPACE_LINEAR:
+      return u_colorspace_scene_linear;
+    default:
+      break;
   }
   std::string ext = path != nullptr ? path : "";
   const size_t dot = ext.find_last_of('.');
@@ -1432,7 +1440,8 @@ Shader *build_surface(Scene *scene, const OcSurface &src, const OcSettings &s)
                                  filter == OC_FILTER_BICUBIC ? INTERPOLATION_CUBIC :
                                                                INTERPOLATION_LINEAR);
           tex->set_colorspace(picture_colorspace(
-              src.images[e.image], src.image_raw != nullptr && src.image_raw[e.image] != 0));
+              src.images[e.image],
+              src.image_raw != nullptr ? src.image_raw[e.image] : OC_IMAGE_SPACE_COLOUR));
           if (src.image_extensions != nullptr && src.image_extensions[e.image] <= OC_TILE_MIRROR) {
             tex->set_extension(ExtensionType(src.image_extensions[e.image]));
           }
@@ -2562,7 +2571,7 @@ ShaderOutput *environment_stack(ShaderGraph *graph, const OcEnvironment &env)
       }
       EnvironmentTextureNode *tex = graph->create_node<EnvironmentTextureNode>();
       tex->set_filename(ustring(l.image != nullptr ? l.image : ""));
-      tex->set_colorspace(picture_colorspace(l.image, false));
+      tex->set_colorspace(picture_colorspace(l.image, OC_IMAGE_SPACE_COLOUR));
       tex->set_projection(l.kind == 2 ? NODE_ENVIRONMENT_MIRROR_BALL :
                                         NODE_ENVIRONMENT_EQUIRECTANGULAR);
       graph->connect(xyz->output("Vector"), tex->input("Vector"));
@@ -3057,7 +3066,7 @@ void sync_lights(Kept &kept, Scene *scene, const OcSettings &s)
           for (uint32_t k = 0; k < l.layer_count; k++) {
             ImageTextureNode *tex = ies_graph->create_node<ImageTextureNode>();
             tex->set_filename(ustring(l.layer_images[k] ? l.layer_images[k] : ""));
-            tex->set_colorspace(picture_colorspace(l.layer_images[k], false));
+            tex->set_colorspace(picture_colorspace(l.layer_images[k], OC_IMAGE_SPACE_COLOUR));
             tex->set_extension(EXTENSION_CLIP);
             ies_graph->connect(uv->output("Vector"), tex->input("Vector"));
             MixColorNode *mix = ies_graph->create_node<MixColorNode>();
@@ -3513,8 +3522,57 @@ bool better_gpu(const DeviceInfo &a, const DeviceInfo &b)
   return rank(a, ta) > rank(b, tb);
 }
 
-/* The device s.use_gpu asks for (OC_DEVICE_*): the best graphics card
- * that is present, allowed and hasn't failed this run, otherwise the CPU. */
+/* The graphics cards s.use_gpu allows: working driver, not failed this run,
+ * and under Auto not built into the processor. */
+vector<DeviceInfo> allowed_gpus(const OcSettings &s)
+{
+  vector<DeviceInfo> allowed;
+  if (s.use_gpu == OC_DEVICE_CPU || gpu_failed) {
+    return allowed;
+  }
+  const vector<DeviceInfo> gpus = Device::available_devices(DEVICE_MASK_METAL | DEVICE_MASK_CUDA |
+                                                            DEVICE_MASK_OPTIX | DEVICE_MASK_HIP |
+                                                            DEVICE_MASK_ONEAPI);
+  for (const DeviceInfo &gpu : gpus) {
+    /* Cycles also enumerates devices with an incompatible driver for its device list. */
+    if (!gpu.meets_driver_requirement) {
+      continue;
+    }
+    /* Auto leaves built-in cards to the CPU; Graphics Card takes them. */
+    if (s.use_gpu == OC_DEVICE_AUTO && traits_of(gpu).integrated) {
+      continue;
+    }
+    allowed.push_back(gpu);
+  }
+  return allowed;
+}
+
+/* What the render window shows for several cards: "2 x NVIDIA GeForce RTX
+ * 4090 (OptiX)" when they match, otherwise their names joined with " + ". */
+std::string cards_description(const vector<DeviceInfo> &cards)
+{
+  bool same = true;
+  for (const DeviceInfo &card : cards) {
+    same &= card.description == cards.front().description;
+  }
+  if (same) {
+    return std::to_string(cards.size()) + " x " + cards.front().description;
+  }
+  std::string joined;
+  for (const DeviceInfo &card : cards) {
+    joined += (joined.empty() ? "" : " + ") + card.description;
+  }
+  return joined;
+}
+
+/* The device s.use_gpu asks for (OC_DEVICE_*): the best graphics card that
+ * is present, allowed and hasn't failed this run, otherwise the CPU. Unless
+ * s.single_gpu, every other allowed card of the best card's kind (OptiX,
+ * CUDA, HIP...) joins it and Cycles splits each picture between them. Only
+ * one kind at a time, as Blender does: the same NVIDIA card is listed once
+ * for CUDA and once for OptiX, and a card without OptiX would hold the
+ * others back to CUDA. The CPU never joins: it slows a graphics card down
+ * more often than it helps. */
 DeviceInfo pick_device(const OcSettings &s)
 {
   /* Cycles must know where its GPU kernels (shipped precompiled, or
@@ -3526,30 +3584,52 @@ DeviceInfo pick_device(const OcSettings &s)
   if (s.resource_path != nullptr && s.resource_path[0] != '\0') {
     path_init(s.resource_path);
   }
-  if (s.use_gpu != OC_DEVICE_CPU && !gpu_failed) {
-    const vector<DeviceInfo> gpus = Device::available_devices(DEVICE_MASK_METAL | DEVICE_MASK_CUDA |
-                                                              DEVICE_MASK_OPTIX | DEVICE_MASK_HIP |
-                                                              DEVICE_MASK_ONEAPI);
-    const DeviceInfo *best = nullptr;
+  const vector<DeviceInfo> gpus = allowed_gpus(s);
+  const DeviceInfo *best = nullptr;
+  for (const DeviceInfo &gpu : gpus) {
+    if (best == nullptr || better_gpu(gpu, *best)) {
+      best = &gpu;
+    }
+  }
+  if (best != nullptr) {
+    vector<DeviceInfo> cards = {*best};
     for (const DeviceInfo &gpu : gpus) {
-      /* Cycles also enumerates devices with an incompatible driver for its device list. */
-      if (!gpu.meets_driver_requirement) {
-        continue;
-      }
-      /* Auto leaves built-in cards to the CPU; Graphics Card takes them. */
-      if (s.use_gpu == OC_DEVICE_AUTO && traits_of(gpu).integrated) {
-        continue;
-      }
-      if (best == nullptr || better_gpu(gpu, *best)) {
-        best = &gpu;
+      if (!s.single_gpu && &gpu != best && gpu.type == best->type) {
+        cards.push_back(gpu);
       }
     }
-    if (best != nullptr) {
+    if (cards.size() == 1) {
       return *best;
     }
+    DeviceInfo multi = Device::get_multi_device(cards, int(s.threads), true);
+    /* Every card keeps its own full copy of the scene. When the driver says
+     * two cards can read each other's memory, Cycles would otherwise store
+     * each texture and buffer on only one of them and have the other read
+     * it across the PCIe slot: slower, and on two GeForce cards without a
+     * bridge it crashed bigger (tiled) renders (tester, 2x RTX 5080,
+     * Windows, 2026-12-13). Blender also keeps this off unless the user
+     * asks for it ("Distribute memory across devices"). */
+    multi.has_peer_memory = false;
+    multi.description = cards_description(cards);
+    return multi;
   }
   const vector<DeviceInfo> cpus = Device::available_devices(DEVICE_MASK_CPU);
   return cpus.empty() ? DeviceInfo() : cpus.front();
+}
+
+/* The device ids on_device reports: the card's own, or for several cards
+ * each card's id joined with "|" (Cycles' own combined id runs them
+ * together with nothing between). */
+std::string reported_device_ids(const DeviceInfo &device)
+{
+  if (device.multi_devices.empty()) {
+    return device.id;
+  }
+  std::string ids;
+  for (const DeviceInfo &card : device.multi_devices) {
+    ids += (ids.empty() ? "" : "|") + card.id;
+  }
+  return ids;
 }
 
 /* The render device when it can denoise itself, otherwise the CPU: a GPU
@@ -3661,6 +3741,11 @@ int render(OcSession &state,
     }
   }
   session_params.time_limit = s.time_limit > 0.0f ? double(s.time_limit) : 0.0;
+  /* RS-C54: the Render item's Performance tab. */
+  session_params.use_auto_tile = s.use_tiling != 0;
+  if (s.tile_size > 0) {
+    session_params.tile_size = int(s.tile_size);
+  }
 
   SceneParams scene_params;
   scene_params.shadingsystem = SHADINGSYSTEM_SVM;
@@ -3738,11 +3823,35 @@ int render(OcSession &state,
       integrator->set_max_bounce(limit(s.max_bounces, "max_bounce"));
       integrator->set_transparent_max_bounce(
           limit(s.max_transparent_bounces, "transparent_max_bounce"));
+      integrator->set_max_volume_bounce(limit(s.max_volume_bounces, "max_volume_bounce"));
     }
+    /* RS-C list: the Render item's Cycles-only rows. Set every render so a
+     * kept session forgets an earlier render's values. */
+    integrator->set_adaptive_min_samples(int(s.min_samples));
+    integrator->set_seed(int(s.seed));
+    integrator->set_sample_clamp_direct(s.sample_clamp_direct > 0.0f ? s.sample_clamp_direct :
+                                                                       0.0f);
+    integrator->set_use_light_tree(s.light_tree != 0);
+    integrator->set_light_sampling_threshold(s.light_threshold > 0.0f ? s.light_threshold : 0.0f);
+    integrator->set_filter_glossy(s.filter_glossy > 0.0f ? s.filter_glossy : 0.0f);
+    integrator->set_use_guiding(s.path_guiding != 0);
+    integrator->set_use_surface_guiding(s.surface_guiding != 0);
+    integrator->set_use_volume_guiding(s.volume_guiding != 0);
+    integrator->set_guiding_training_samples(
+        s.guiding_training_samples > 0 ? int(s.guiding_training_samples) : 128);
+    integrator->set_volume_step_rate(s.volume_step_rate > 0.0f ? s.volume_step_rate : 1.0f);
+    integrator->set_volume_max_steps(s.volume_max_steps > 0 ? int(s.volume_max_steps) : 1024);
     integrator->set_sample_clamp_indirect(s.sample_clamp_indirect > 0.0f ? s.sample_clamp_indirect
                                                                          : 0.0f);
     integrator->set_caustics_reflective(s.caustics_reflective != 0);
     integrator->set_caustics_refractive(s.caustics_refractive != 0);
+    {
+      /* RS-S05: the Render item's Antialiasing Filter (OC_FILTER_*). */
+      static const FilterType filters[] = {FILTER_BOX, FILTER_GAUSSIAN, FILTER_BLACKMAN_HARRIS};
+      const uint32_t kind = s.pixel_filter < 3 ? s.pixel_filter : uint32_t(OC_FILTER_GAUSSIAN);
+      scene->film->set_filter_type(filters[kind]);
+      scene->film->set_filter_width(s.filter_width > 0.0f ? s.filter_width : 1.5f);
+    }
     integrator->set_use_adaptive_sampling(s.adaptive_threshold > 0.0f);
     if (s.adaptive_threshold > 0.0f) {
       integrator->set_adaptive_threshold(s.adaptive_threshold);
@@ -3907,11 +4016,12 @@ int render(OcSession &state,
     scene->before_scene_upload = [&]() {
       uint64_t registry_id = 0;
 #if defined(__APPLE__)
-      if (device.type == DEVICE_METAL) {
+      if (device.type == DEVICE_METAL && device.multi_devices.empty()) {
         registry_id = operandi_metal_registry_id(device.num);
       }
 #endif
-      control->on_device(control->user, device.description.c_str(), device.id.c_str(), registry_id,
+      control->on_device(control->user, device.description.c_str(),
+                         reported_device_ids(device).c_str(), registry_id,
                          estimated_card_peak(meshes, mesh_count, s, rw, rh));
     };
   }

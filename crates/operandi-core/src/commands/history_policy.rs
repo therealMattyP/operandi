@@ -386,6 +386,7 @@ pub(crate) fn task_label(task: crate::ActiveTask) -> &'static str {
         crate::ActiveTask::Spike => "Spike",
         crate::ActiveTask::Bridge => "Bridge",
         crate::ActiveTask::Reduction => "Polygon Reduction",
+        crate::ActiveTask::ChannelHaul => "Channel Haul",
         crate::ActiveTask::Pen => "Pen",
         crate::ActiveTask::SolidSketch => "Solid Sketch",
     }

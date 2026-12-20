@@ -271,16 +271,17 @@ impl Ambient {
 
 /// Moves fields that share their nodes (all cell-centred, or all on the
 /// faces of one axis) with the air for `dt` seconds, MacCormack-corrected
-/// and clamped. `size` and `offset` say where the nodes are; `ambient`,
-/// for cell-centred amounts (smoke, heat, fuel), which sides clean air
-/// comes in through (velocity just carries on past every side).
+/// and clamped. `size` and `offset` say where the nodes are; `ambient`
+/// which sides clean, still air comes in through. The velocity needs it
+/// too: air drawn in with the edge's own speed feeds the flow that draws
+/// it in, and a small domain blows up.
 pub(crate) fn advect(
     fields: &[&[f32]],
     size: [usize; 3],
     offset: [f32; 3],
     vel: &Velocity,
     dt: f32,
-    ambient: Option<Ambient>,
+    ambient: Ambient,
 ) -> Vec<Vec<f32>> {
     let count = size[0] * size[1] * size[2];
     let node = |n: usize| {
@@ -308,9 +309,10 @@ pub(crate) fn advect(
             // Forward: the plain semi-Lagrangian step, with the range it read.
             let forward = par_map(count, |n| {
                 let back = traces[n].0;
-                match ambient {
-                    Some(a) if a.outside(vel.d.n, back) => (0.0, 0.0, 0.0),
-                    _ => sample_range(&field, back),
+                if ambient.outside(vel.d.n, back) {
+                    (0.0, 0.0, 0.0)
+                } else {
+                    sample_range(&field, back)
                 }
             });
             let values: Vec<f32> = forward.iter().map(|f| f.0).collect();

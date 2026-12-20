@@ -86,16 +86,16 @@ fn remap_focus_modal_and_bad_command() {
     assert_eq!(a.editor.scene, before);
     a.execute("help poly.quadruple");
     assert!(a.status.contains("two opposing rows"));
-    a.bindings.insert("Quadruple".into(), "C".into());
+    a.bindings.insert("Quadruple".into(), "F12".into());
     c.memory_mut(|m| m.request_focus(Id::new("command-entry")));
-    frame(&mut a, &c, vec![key(Key::C), Event::Text("c".into())]);
+    frame(&mut a, &c, vec![key(Key::F12), Event::Text("c".into())]);
     assert_eq!(a.editor.scene, before);
     c.memory_mut(|m| m.surrender_focus(Id::new("command-entry")));
     frame(
         &mut a,
         &c,
         vec![Event::Key {
-            key: Key::C,
+            key: Key::F12,
             physical_key: None,
             pressed: false,
             repeat: false,
@@ -107,7 +107,7 @@ fn remap_focus_modal_and_bad_command() {
     assert_eq!(a.editor.scene, before);
     a.show_bindings = false;
     let p = a.viewport_rect.center();
-    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
     assert_eq!(a.editor.scene, expected(&before));
 }
 
@@ -121,7 +121,7 @@ fn persisted_quadruple_remap_is_displayed_and_dispatches() {
     let path = dir.join(format!("quadruple-{}.json", std::process::id()));
     let mut map = input::default_bindings();
     assert_eq!(map["Quadruple"], "");
-    map.insert("Quadruple".into(), "C".into());
+    map.insert("Quadruple".into(), "F12".into());
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -163,23 +163,23 @@ fn persisted_quadruple_remap_is_displayed_and_dispatches() {
     assert!(labels.iter().any(|n| {
         n.role() == Role::Button
             && n.label()
-                .is_some_and(|s| s.contains("Quadruple") && s.contains("[C]"))
+                .is_some_and(|s| s.contains("Quadruple") && s.contains("[F12]"))
     }));
     assert!(labels.iter().any(|n| {
         n.label().or(n.value()).is_some_and(|s| {
-            s.contains("Quadruple") && s.contains("[C]") && !s.contains("poly.quadruple")
+            s.contains("Quadruple") && s.contains("[F12]") && !s.contains("poly.quadruple")
         })
     }));
     assert_eq!(a.editor.scene, before);
     ctx.memory_mut(|m| m.request_focus(Id::new("command-entry")));
-    frame(&mut a, &ctx, vec![key(Key::C), Event::Text("c".into())]);
+    frame(&mut a, &ctx, vec![key(Key::F12), Event::Text("c".into())]);
     assert_eq!(a.editor.scene, before);
     ctx.memory_mut(|m| m.surrender_focus(Id::new("command-entry")));
     frame(
         &mut a,
         &ctx,
         vec![Event::Key {
-            key: Key::C,
+            key: Key::F12,
             physical_key: None,
             pressed: false,
             repeat: false,
@@ -187,7 +187,7 @@ fn persisted_quadruple_remap_is_displayed_and_dispatches() {
         }],
     );
     let p = a.viewport_rect.center();
-    frame(&mut a, &ctx, vec![Event::PointerMoved(p), key(Key::C)]);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(p), key(Key::F12)]);
     assert_eq!(a.editor.scene, expected(&before));
     std::fs::remove_file(path).unwrap();
 }

@@ -1,12 +1,13 @@
 //! Advanced settings through the command, layout, and offscreen drawing paths.
 use crate::view::advanced_view::{
-    Anisotropic, CurvatureDisplay, CurvatureMode, Detail, DisplayOverride, Dither, Lighting,
-    MsaaSamples, Options, ScreenReflections, ShadowCascades, ShadowResolution, SurfaceAa,
+    Anisotropic, ColorSpace, CurvatureDisplay, CurvatureMode, Detail, DisplayOverride, Dither,
+    Lighting, MsaaSamples, Options, ScreenReflections, ShadowCascades, ShadowResolution, SurfaceAa,
     WireframeAa,
 };
 use crate::view_display::Style;
 use crate::*;
 
+mod colour_space;
 mod lighting;
 mod progressive_dof;
 mod raster_aa;
@@ -34,6 +35,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("advancedAreaLightSamples", "8"),
     ("advancedShadowFilter", "false"),
     ("advancedDither", "Off"),
+    ("advancedColorSpace", "Linear"),
     ("advancedAnisotropic", "{GPU Max}"),
     ("advancedDisplay", "{Without Wireframe and Widgets}"),
 ];
@@ -73,12 +75,19 @@ fn advanced_options_roundtrip_the_layout_and_keep_older_views() {
         rough_reflections: true,
         screen_reflections: ScreenReflections::Blurry,
         dither: Dither::Off,
+        color_space: ColorSpace::Linear,
         anisotropic: Anisotropic::GpuMax,
         display_override: DisplayOverride::NoWidgets,
         curvature_display: CurvatureDisplay::Material,
         curvature_mode: CurvatureMode::Geometric,
         curvature_intensity: 75,
         occlusion: Default::default(),
+        // New views start on the Simple preset, which sets these.
+        simple: crate::view::advanced_view::SimpleLevels {
+            ambient: crate::view::advanced_view::SIMPLE_DEFAULT_LOOK.0,
+            key: crate::view::advanced_view::SIMPLE_DEFAULT_LOOK.1,
+            smooth: true,
+        },
     };
     assert_eq!(app.display.settings.drawing.advanced, expected);
     set(&mut app, "advancedShadowResolution", "99");
@@ -154,6 +163,7 @@ fn advanced_presets_update_only_the_advanced_settings_of_the_view() {
             shadow_cascades: ShadowCascades::X2,
             surface_aa: SurfaceAa::Off,
             wireframe_aa: WireframeAa::Full,
+            color_space: ColorSpace::Ocio,
             ..Options::default()
         }
     );
@@ -244,7 +254,11 @@ fn advanced_shader_options_reach_independent_uniform_fields() {
         ..Default::default()
     });
     let defaults = look.advanced_uniform();
-    assert_eq!(defaults, [2., 1., 1., 1., 1., 1., 16., 0.]);
+    // Colour code 2: a new view is OCIO (VCM-01).
+    assert_eq!(
+        defaults,
+        [2., 1., 1., 1., 1., 1., 16., 0., 2., 0.72, 0.28, 0.]
+    );
     for (index, edit) in [
         (
             0,
@@ -414,6 +428,7 @@ fn add_test_maps(app: &mut Operandi) {
         path: path.to_string_lossy().into_owned(),
         width: 64,
         height: 64,
+        colorspace: Default::default(),
     });
     let tree = &mut scene.shader_tree;
     let base = tree.material_for_tag("Default").unwrap();

@@ -2,6 +2,8 @@
 use super::{COLORS, ColorId};
 use eframe::egui::Color32;
 
+mod viewport_schemes;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Preset {
     Steel,
@@ -12,10 +14,12 @@ pub(crate) enum Preset {
     Charcoal,
     Midnight,
     NoneMoreBlack,
+    HazyGray,
+    Pewter,
 }
 
 impl Preset {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Steel,
         Self::SlateBlue,
         Self::Fog,
@@ -24,6 +28,8 @@ impl Preset {
         Self::Charcoal,
         Self::Midnight,
         Self::NoneMoreBlack,
+        Self::HazyGray,
+        Self::Pewter,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -36,12 +42,14 @@ impl Preset {
             Self::Charcoal => "Charcoal",
             Self::Midnight => "Midnight",
             Self::NoneMoreBlack => "None More Black",
+            Self::HazyGray => "Hazy Gray",
+            Self::Pewter => "Pewter",
         }
     }
 
     fn color(self, id: ColorId) -> Option<Color32> {
         match self {
-            Self::ClassicGrey => (!id.follows_accent_by_default()
+            Self::ClassicGrey => (!id.follows_another_by_default()
                 || matches!(id, ColorId::Selection | ColorId::SelectionFill))
             .then_some(id.entry().classic_default),
             Self::Steel => steel_color(id),
@@ -51,6 +59,19 @@ impl Preset {
             Self::Charcoal => CHARCOAL.color(id),
             Self::Midnight => MIDNIGHT.color(id),
             Self::NoneMoreBlack => NONE_MORE_BLACK.color(id),
+            // View-only schemes: everything else keeps its default.
+            Self::HazyGray => viewport_schemes::HAZY_GRAY.color(id),
+            Self::Pewter => viewport_schemes::PEWTER.color(id),
+        }
+    }
+
+    /// How many colours a view-only scheme sets (tests).
+    #[cfg(test)]
+    pub(crate) fn viewport_scheme_len(self) -> Option<usize> {
+        match self {
+            Self::HazyGray => Some(viewport_schemes::len(&viewport_schemes::HAZY_GRAY)),
+            Self::Pewter => Some(viewport_schemes::len(&viewport_schemes::PEWTER)),
+            _ => None,
         }
     }
 

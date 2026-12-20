@@ -12,14 +12,15 @@ use glam::{DMat4, DVec3};
 use std::collections::BTreeSet;
 
 /// Slice Mode: a count of cuts per axis, or a spacing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AxisSliceMode {
     #[default]
     Number,
     Size,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AxisSlice {
     pub mode: AxisSliceMode,
     /// Cuts per axis inside the box (Number mode); 0 = none on that axis.
@@ -31,6 +32,10 @@ pub struct AxisSlice {
     /// Hold Slice: pause cutting while adjusting values (the planes are
     /// still drawn).
     pub hold: bool,
+    /// The tool was clicked or dragged in the viewport this session. Until
+    /// then it cuts nothing, even with a remembered Number or after a
+    /// Number edit (#1694, AXR-01/05/07). Cleared with the session.
+    pub started: bool,
 }
 impl Default for AxisSlice {
     fn default() -> Self {
@@ -40,13 +45,15 @@ impl Default for AxisSlice {
             size: DVec3::ONE,
             offset: DVec3::ZERO,
             hold: false,
+            started: false,
         }
     }
 }
 
 /// Most cuts on one axis (Size mode on a tiny spacing would otherwise make
-/// millions).
-pub const AXIS_SLICE_MAX_CUTS: usize = 1000;
+/// millions of planes). Memory is guarded separately: the slice stops when
+/// the mesh would pass the mesh size limit.
+pub const AXIS_SLICE_MAX_CUTS: usize = 100_000;
 
 /// The cut positions on each world axis for a box `min`..`max` (spec v1).
 /// Number (AX-13): N cuts spaced s = L / (N + 1), at min + k·s + Offset
@@ -191,6 +198,9 @@ pub fn axis_slice_geometry(
             let ((mesh, new_edges, new_pieces), _) =
                 plane_cut(&out, local_origin, normal, along, 0., true, &considered)?;
             out = mesh;
+            if out.faces.len() > crate::MAX_MESH_ELEMENTS {
+                return Err("Axis Slice would make the mesh too large".into());
+            }
             considered.extend(before..out.faces.len());
             edges.extend(new_edges);
             pieces.extend(new_pieces);

@@ -174,3 +174,46 @@ fn an_edited_value_becomes_the_bodys_own() {
     );
     assert_eq!(physics_continua_ui::continuum_change(&old, &old), None);
 }
+
+/// A selected material body shows the box it is simulated in, down to the
+/// collider under it, not only the box its Domain rows spell out.
+#[test]
+fn the_shown_domain_is_the_simulated_one() {
+    let (mut a, ctx, block) = app_with_sand();
+    a.run_command_line("operandi.physics.continuum.set attr:grow value:off");
+    let domain = |a: &Operandi| {
+        let item = a.editor.scene.item(block).unwrap();
+        a.material_domain(item).unwrap()
+    };
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let ([lo, hi], simulated) = domain(&a);
+    assert!(simulated);
+    let close = |a: DVec3, b: DVec3| a.distance(b) < 1e-5;
+    assert!(close(lo, DVec3::new(-0.5, 0.5, -0.5)), "{lo}");
+    assert!(close(hi, DVec3::new(0.5, 1.5, 0.5)), "{hi}");
+    // A collider on the ground: the box reaches down to it.
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::new(0., -0.1, 0.), DVec3::new(4., 0.2, 4.))
+            .unwrap()
+            .into();
+    a.run_command_line("operandi.physics.makeCollider");
+    a.editor.scene.select_item(Some(block));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let ([lo, _], simulated) = domain(&a);
+    assert!(simulated && lo.y < 0.01, "the box reaches the ground: {lo}");
+}
+
+/// With Grow on the shown box follows the material down.
+#[test]
+fn a_growing_domain_shows_around_the_material() {
+    let (mut a, _, block) = app_with_sand();
+    a.run_command_line("operandi.physics.simulate frame:20");
+    let t = a.editor.scene.time.rate.tick_of(20);
+    a.editor.set_current_time(t, false).unwrap();
+    let item = a.editor.scene.item(block).unwrap();
+    let ([lo, hi], simulated) = a.material_domain(item).unwrap();
+    assert!(simulated);
+    assert!(hi.y < 0.0, "it fell past its first box: {lo} to {hi}");
+    assert!((hi - lo).max_element() < 0.6, "only around the sand");
+}

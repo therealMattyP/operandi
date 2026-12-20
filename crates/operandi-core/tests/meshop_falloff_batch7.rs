@@ -2,7 +2,7 @@
 //! meshop_tool_chain.rs). A falloff is an item linked into an op's Tool
 //! Chain and shapes only the ops it is linked to. (This file held the
 //! retired stack-wide Falloff step's tests, batch 7.)
-use crate::mesh_stack_tools::{add, add_falloff, cube, ok, with_base};
+use crate::mesh_stack_tools::{add, add_effector, add_falloff, cube, ok, with_base};
 use glam::DVec3;
 use operandi_core::mesh_stack::OpStatus;
 use operandi_core::mesh_stack_editor::OpRef;
@@ -311,6 +311,8 @@ fn an_old_falloff_step_opens_as_a_linked_falloff_item() {
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         },
     );
     let bytes = persistence::encode(&e.scene).unwrap();
@@ -399,14 +401,18 @@ fn bevel_and_smooth_shift_follow_their_falloff() {
     }
 }
 
-/// MSF-07/08: the 50 listed op types and the 14 deformers have a
+/// MSF-07/08: the 50 listed op types and the 12 deformers (Vortex and
+/// Weight Influence retired, DI-06/08) have a
 /// Falloffs slot, the list is sorted
 /// and names real ops; the Symmetry and Set Work Plane steps have none.
 #[test]
 fn the_falloffs_slot_list_is_the_specs() {
     use operandi_core::meshop_tool_chain::{FALLOFF_OPS, takes_falloff};
-    // The spec's 64, plus TypeOp's Rich Text and Text Modifier.
-    assert_eq!(FALLOFF_OPS.len(), 66);
+    // The spec's 64 less the two retired deformers, plus TypeOp's Rich
+    // Text and Text Modifier, plus Thicken and Primitive Slice (G4, MFP-12),
+    // plus the nine clone-family ops (MFP-12, G4), plus Grow, Jitter, Remap
+    // and Smooth Weight (meshops-full-pass 2026-12-16).
+    assert_eq!(FALLOFF_OPS.len(), 79);
     assert!(FALLOFF_OPS.windows(2).all(|w| w[0] < w[1]), "sorted");
     for id in FALLOFF_OPS {
         assert!(meshop_types::op_def(id).is_some(), "{id} is an op");
@@ -427,7 +433,7 @@ fn the_falloffs_slot_list_is_the_specs() {
 fn a_deformers_falloff_weights_its_move_times_strength() {
     let c = cube();
     let (mut e, id) = with_base(c.clone());
-    let op = add(
+    let op = add_effector(
         &mut e,
         id,
         "deform.transform.item",

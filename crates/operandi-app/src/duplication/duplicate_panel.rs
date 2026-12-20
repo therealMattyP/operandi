@@ -128,21 +128,21 @@ fn duplicate_hint(tool: Tool, placed: bool) -> &'static str {
     match (tool, placed) {
         (Tool::Mirror, false) => "Click in the view (or Apply) to mirror across the plane.",
         (Tool::Mirror, true) => {
-            "Drag the centre grip to slide the plane, the edge cube to turn it about its hinge. Drop (Space) keeps it."
+            "Drag the centre cube to slide the plane, the cross at its top edge to turn it about its hinge. Drop (Space) keeps it."
         }
         (Tool::Lathe | Tool::RadialArray, false) => {
             "Click in the view to put the axis there (or Apply to use Center)."
         }
         (Tool::Lathe | Tool::RadialArray, true) => {
-            "Drag the arc's end cubes for the angles, an axis cube to tilt it, the axis to move it. Right-drag changes Count (Radial Array). Click away to move the axis there."
+            "Drag the angle grips for Start and End, the axis end to tilt it, the centre cube or the axis to move it. Right-drag changes Count (Radial Array). Click away to move the axis there."
         }
         (Tool::ScatterClone, false) => "Click in the view (or Apply) to scatter the copies.",
         (Tool::ScatterClone, true) => {
-            "Change Count, Range or Seed: the copies follow. Drop (Space) keeps them."
+            "Drag an axis cross to change that Range, the centre grip to move the scatter; Count and Seed are in the panel. Drop (Space) keeps them."
         }
         (Tool::Clone, false) => "Press and drag in the view: the first copy follows the pointer.",
         (Tool::Clone, true) => {
-            "Drag the arrow's grip to change the step; right-drag left/right for more or fewer copies. Click away to clone again."
+            "Drag an axis arrow to change that part of the step, the cube to move it freely, or drag anywhere else to nudge it; right-drag left/right for more or fewer copies."
         }
         (Tool::Array, false) => "Click in the view: the copies sit side by side.",
         (Tool::Array, true) => {
@@ -215,7 +215,7 @@ fn mirror_rows(p: &Parameters) -> Vec<tf::Item<Parameters>> {
                 m.up = up;
             },
         )
-        .tip("The plane's facing direction: X mirrors across the Y-Z plane"),
+        .tip("The plane's facing direction along a fixed work plane axis or a world axis"),
     )
     .field(
         num(
@@ -287,7 +287,7 @@ fn mirror_snap_rows() -> Vec<tf::Item<Parameters>> {
             |p| p.duplicate.mirror.snap_world_axis,
             |p, on| p.duplicate.mirror.snap_world_axis = on,
         )
-        .tip("With snapping on (X), the centre grip snaps the plane onto the world origin"),
+        .tip("With snapping on (X), the centre grip snaps the plane through the fixed work plane's centre or the world origin"),
     );
     to_items(f)
 }

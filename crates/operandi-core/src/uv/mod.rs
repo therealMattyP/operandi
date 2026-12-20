@@ -19,5 +19,6 @@ pub mod uv_pipe;
 pub mod uv_project;
 pub mod uv_relax;
 pub mod uv_seams;
+pub mod uv_straighten;
 pub mod uv_symmetry;
 pub mod uv_tools;

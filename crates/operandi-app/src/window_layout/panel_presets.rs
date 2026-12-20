@@ -58,7 +58,7 @@ impl Operandi {
             return None;
         }
         let first = *self.property_tabs().first()?;
-        let area = if self.shading_tab() && !self.shading_light_selected() {
+        let area = if self.shader_properties_active() {
             "Shading"
         } else {
             "Item"
@@ -278,7 +278,7 @@ impl Operandi {
             "Preset name, then Enter"
         };
         let response = ui.add(
-            TextEdit::singleline(name)
+            crate::controls::field_edit::singleline(name)
                 .hint_text(hint)
                 .id_salt("panel-preset-name")
                 .desired_width(170.),
@@ -371,7 +371,7 @@ impl Operandi {
     /// (new, selected tabs …), (rename), (delete).
     fn panel_all_tabs_menu(&mut self, ui: &mut Ui, kind: &str, label: &str, tabs: &[String]) {
         let find = ui.add(
-            TextEdit::singleline(&mut self.value_presets.panel.find)
+            crate::controls::field_edit::singleline(&mut self.value_presets.panel.find)
                 .hint_text("Find")
                 .id_salt("panel-preset-find")
                 .desired_width(170.),

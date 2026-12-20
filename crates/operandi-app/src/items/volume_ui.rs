@@ -155,26 +155,13 @@ impl Operandi {
         let mut browse = false;
         let mut reload = false;
         crate::form::rows::section(ui, "File", true, |ui| {
-            crate::option_row::field_row(ui, "VDB File", |ui| {
-                // A typed path is a draft until the field is left, so the
-                // file isn't read once per keystroke.
-                let draft_id = ui.make_persistent_id(("vdb-file-draft", item.id));
-                let mut draft: String = ui
-                    .data(|d| d.get_temp(draft_id))
-                    .unwrap_or_else(|| current.file.clone());
-                let r = ui.add(TextEdit::singleline(&mut draft).hint_text("a .vdb file"));
-                crate::numeric_tab::register(ui, &r, Some(draft.as_str()));
-                self.text_editors.insert(r.id);
-                if r.has_focus() {
-                    ui.data_mut(|d| d.insert_temp(draft_id, draft));
-                } else {
-                    if r.lost_focus() {
-                        next.file = draft;
-                    }
-                    ui.data_mut(|d| d.remove::<String>(draft_id));
-                }
-                r.on_hover_text("The OpenVDB file to show (it stays where it is)")
-            });
+            vdb_file_row(
+                ui,
+                item.id,
+                &current.file,
+                &mut next,
+                &mut self.text_editors,
+            );
             if crate::option_row::button(ui, "Browse...")
                 .on_hover_text("Pick a .vdb file")
                 .clicked()
@@ -301,167 +288,8 @@ impl Operandi {
                 });
             });
         });
-        crate::form::rows::section(ui, "Placement", true, |ui| {
-            number(
-                ui,
-                "Unit Scale",
-                &mut next.unit_scale,
-                1e-6..=1e6,
-                0.01,
-                "",
-                4,
-                "Multiplies the file's own size: 0.01 turns centimetres into metres",
-            );
-            crate::option_row::check(ui, "Center", &mut next.center)
-                .on_hover_text("Put the volume's centre at the item's origin");
-            let orders: Vec<(AxisOrder, &str)> = AxisOrder::ALL
-                .iter()
-                .zip(AxisOrder::NAMES)
-                .map(|(a, n)| (*a, *n))
-                .collect();
-            crate::option_row::choice(
-                ui,
-                "vdb-axis-order",
-                "Axis Order",
-                &mut next.axis_order,
-                &orders,
-            )
-            .response
-            .on_hover_text(
-                "Which file axis becomes the item's X, Y and Z (exporters disagree about up)",
-            );
-        });
-        crate::form::rows::section(ui, "Quality", true, |ui| {
-            ui.horizontal(|ui| {
-                crate::option_row::label(ui, "Ray Steps");
-                crate::option_row::fill(ui, |ui| {
-                    ui.add(
-                        crate::numeric_tab::DragValue::new(&mut next.steps)
-                            .range(8..=operandi_core::volume::MAX_STEPS)
-                            .speed(2.),
-                    )
-                    .on_hover_text(
-                        "Most samples along a ray: 192 is a good start, 96 for fluid scrubbing",
-                    );
-                });
-            });
-            number(
-                ui,
-                "Step Scale",
-                &mut next.step_scale,
-                0.05..=100.0,
-                0.01,
-                " vox",
-                2,
-                "Sample spacing in voxels: larger is faster and coarser",
-            );
-            crate::option_row::check(ui, "Jitter", &mut next.jitter)
-                .on_hover_text("Offset each ray's start a little, which hides banding");
-        });
-        crate::form::rows::section(ui, "Smoke", true, |ui| {
-            number(
-                ui,
-                "Density Scale",
-                &mut next.density,
-                0.0..=1e4,
-                0.01,
-                "",
-                3,
-                "The first control for smoke that is too thin or too solid",
-            );
-            percent(
-                ui,
-                "Opacity",
-                &mut next.opacity,
-                "How much of what is behind the volume it hides",
-            );
-            colour(ui, "Smoke Color", &mut next.smoke_color);
-            number(
-                ui,
-                "Self Shadow",
-                &mut next.shadow,
-                0.0..=100.0,
-                0.01,
-                "",
-                2,
-                "Self-shadowing strength; 0 turns the shadow rays off",
-            );
-            ui.horizontal(|ui| {
-                crate::option_row::label(ui, "Shadow Steps");
-                crate::option_row::fill(ui, |ui| {
-                    ui.add(
-                        crate::numeric_tab::DragValue::new(&mut next.shadow_steps)
-                            .range(0..=operandi_core::volume::MAX_SHADOW_STEPS)
-                            .speed(0.2),
-                    )
-                    .on_hover_text("Samples along each shadow ray");
-                });
-            });
-            number(
-                ui,
-                "Shadow Reach",
-                &mut next.shadow_reach,
-                0.0..=1e4,
-                0.1,
-                " vox",
-                1,
-                "How far a shadow ray reaches, in voxels: larger is softer",
-            );
-        });
-        crate::form::rows::section(ui, "Light", true, |ui| {
-            let mut dir = DVec3::from_array(next.light_dir);
-            crate::option_row::vector(
-                ui,
-                "Light Direction",
-                &["X", "Y", "Z"],
-                "Toward the light, in the item's own space",
-                |ui, k| {
-                    ui.add(
-                        crate::numeric_tab::DragValue::new(&mut dir[k])
-                            .speed(0.01)
-                            .range(-1.0..=1.0),
-                    );
-                },
-            );
-            next.light_dir = dir.to_array();
-            colour(ui, "Light Color", &mut next.light_color);
-            percent(
-                ui,
-                "Ambient",
-                &mut next.ambient,
-                "Light every voxel gets, shadowed or not",
-            );
-        });
-        crate::form::rows::section(ui, "Fire", true, |ui| {
-            number(
-                ui,
-                "Emission",
-                &mut next.emission,
-                0.0..=1e4,
-                0.01,
-                "",
-                3,
-                "Fire brightness; needs a temperature grid",
-            );
-            percent(
-                ui,
-                "Temp Min",
-                &mut next.temp_min,
-                "Where in the file's hot range fire starts: usually the control that makes fire look right",
-            );
-            percent(
-                ui,
-                "Temp Max",
-                &mut next.temp_max,
-                "Where in the file's hot range fire is hottest",
-            );
-            percent(
-                ui,
-                "Blackbody",
-                &mut next.blackbody,
-                "0 % a flat flame colour, 100 % the blackbody ramp",
-            );
-        });
+        volume_placement_sections(ui, &mut next);
+        volume_shading_sections(ui, &mut next);
         let mut make_proxy = false;
         crate::form::rows::section(ui, "Deform", true, |ui| {
             crate::form::rows::note(
@@ -502,28 +330,7 @@ impl Operandi {
                 crate::form::rows::note(ui, "Deforming the volume...");
             }
         });
-        crate::form::rows::section(ui, "Output", true, |ui| {
-            number(
-                ui,
-                "Exposure",
-                &mut next.exposure,
-                0.0..=100.0,
-                0.01,
-                "",
-                2,
-                "Brightens or darkens the volume's light",
-            );
-            number(
-                ui,
-                "Gamma",
-                &mut next.gamma,
-                0.1..=10.0,
-                0.01,
-                "",
-                2,
-                "Above 1 lifts the dim parts of the volume, below 1 deepens them",
-            );
-        });
+        volume_output_section(ui, &mut next);
         if browse {
             self.request_volume_file(item.id);
         }
@@ -550,6 +357,232 @@ impl Operandi {
             });
         }
     }
+}
+
+/// The Placement and Quality sections.
+fn volume_placement_sections(ui: &mut Ui, next: &mut Volume) {
+    crate::form::rows::section(ui, "Placement", true, |ui| {
+        number(
+            ui,
+            "Unit Scale",
+            &mut next.unit_scale,
+            1e-6..=1e6,
+            0.01,
+            "",
+            4,
+            "Multiplies the file's own size: 0.01 turns centimetres into metres",
+        );
+        crate::option_row::check(ui, "Center", &mut next.center)
+            .on_hover_text("Put the volume's centre at the item's origin");
+        let orders: Vec<(AxisOrder, &str)> = AxisOrder::ALL
+            .iter()
+            .zip(AxisOrder::NAMES)
+            .map(|(a, n)| (*a, *n))
+            .collect();
+        crate::option_row::choice(
+            ui,
+            "vdb-axis-order",
+            "Axis Order",
+            &mut next.axis_order,
+            &orders,
+        )
+        .response
+        .on_hover_text(
+            "Which file axis becomes the item's X, Y and Z (exporters disagree about up)",
+        );
+    });
+    crate::form::rows::section(ui, "Quality", true, |ui| {
+        ui.horizontal(|ui| {
+            crate::option_row::label(ui, "Ray Steps");
+            crate::option_row::fill(ui, |ui| {
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut next.steps)
+                        .range(8..=operandi_core::volume::MAX_STEPS)
+                        .speed(2.),
+                )
+                .on_hover_text(
+                    "Most samples along a ray: 192 is a good start, 96 for fluid scrubbing",
+                );
+            });
+        });
+        number(
+            ui,
+            "Step Scale",
+            &mut next.step_scale,
+            0.05..=100.0,
+            0.01,
+            " vox",
+            2,
+            "Sample spacing in voxels: larger is faster and coarser",
+        );
+        crate::option_row::check(ui, "Jitter", &mut next.jitter)
+            .on_hover_text("Offset each ray's start a little, which hides banding");
+    });
+}
+
+/// The Smoke, Light and Fire sections: how the volume is shaded.
+fn volume_shading_sections(ui: &mut Ui, next: &mut Volume) {
+    crate::form::rows::section(ui, "Smoke", true, |ui| {
+        number(
+            ui,
+            "Density Scale",
+            &mut next.density,
+            0.0..=1e4,
+            0.01,
+            "",
+            3,
+            "The first control for smoke that is too thin or too solid",
+        );
+        percent(
+            ui,
+            "Opacity",
+            &mut next.opacity,
+            "How much of what is behind the volume it hides",
+        );
+        colour(ui, "Smoke Color", &mut next.smoke_color);
+        number(
+            ui,
+            "Self Shadow",
+            &mut next.shadow,
+            0.0..=100.0,
+            0.01,
+            "",
+            2,
+            "Self-shadowing strength; 0 turns the shadow rays off",
+        );
+        ui.horizontal(|ui| {
+            crate::option_row::label(ui, "Shadow Steps");
+            crate::option_row::fill(ui, |ui| {
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut next.shadow_steps)
+                        .range(0..=operandi_core::volume::MAX_SHADOW_STEPS)
+                        .speed(0.2),
+                )
+                .on_hover_text("Samples along each shadow ray");
+            });
+        });
+        number(
+            ui,
+            "Shadow Reach",
+            &mut next.shadow_reach,
+            0.0..=1e4,
+            0.1,
+            " vox",
+            1,
+            "How far a shadow ray reaches, in voxels: larger is softer",
+        );
+    });
+    crate::form::rows::section(ui, "Light", true, |ui| {
+        let mut dir = DVec3::from_array(next.light_dir);
+        crate::option_row::vector(
+            ui,
+            "Light Direction",
+            &["X", "Y", "Z"],
+            "Toward the light, in the item's own space",
+            |ui, k| {
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut dir[k])
+                        .speed(0.01)
+                        .range(-1.0..=1.0),
+                );
+            },
+        );
+        next.light_dir = dir.to_array();
+        colour(ui, "Light Color", &mut next.light_color);
+        percent(
+            ui,
+            "Ambient",
+            &mut next.ambient,
+            "Light every voxel gets, shadowed or not",
+        );
+    });
+    crate::form::rows::section(ui, "Fire", true, |ui| {
+        number(
+            ui,
+            "Emission",
+            &mut next.emission,
+            0.0..=1e4,
+            0.01,
+            "",
+            3,
+            "Fire brightness; needs a temperature grid",
+        );
+        percent(
+            ui,
+            "Temp Min",
+            &mut next.temp_min,
+            "Where in the file's hot range fire starts: usually the control that makes fire look right",
+        );
+        percent(
+            ui,
+            "Temp Max",
+            &mut next.temp_max,
+            "Where in the file's hot range fire is hottest",
+        );
+        percent(
+            ui,
+            "Blackbody",
+            &mut next.blackbody,
+            "0 % a flat flame colour, 100 % the blackbody ramp",
+        );
+    });
+}
+
+/// The VDB File row: a typed path is a draft until the field is left.
+fn vdb_file_row(
+    ui: &mut Ui,
+    item_id: u64,
+    current_file: &str,
+    next: &mut Volume,
+    text_editors: &mut std::collections::HashSet<egui::Id>,
+) {
+    crate::option_row::field_row(ui, "VDB File", |ui| {
+        // A typed path is a draft until the field is left, so the
+        // file isn't read once per keystroke.
+        let draft_id = ui.make_persistent_id(("vdb-file-draft", item_id));
+        let mut draft: String = ui
+            .data(|d| d.get_temp(draft_id))
+            .unwrap_or_else(|| current_file.to_owned());
+        let r =
+            ui.add(crate::controls::field_edit::singleline(&mut draft).hint_text("a .vdb file"));
+        crate::numeric_tab::register(ui, &r, Some(draft.as_str()));
+        text_editors.insert(r.id);
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(draft_id, draft));
+        } else {
+            if r.lost_focus() {
+                next.file = draft;
+            }
+            ui.data_mut(|d| d.remove::<String>(draft_id));
+        }
+        r.on_hover_text("The OpenVDB file to show (it stays where it is)")
+    });
+}
+
+/// The Output section.
+fn volume_output_section(ui: &mut Ui, next: &mut Volume) {
+    crate::form::rows::section(ui, "Output", true, |ui| {
+        number(
+            ui,
+            "Exposure",
+            &mut next.exposure,
+            0.0..=100.0,
+            0.01,
+            "",
+            2,
+            "Brightens or darkens the volume's light",
+        );
+        number(
+            ui,
+            "Gamma",
+            &mut next.gamma,
+            0.1..=10.0,
+            0.01,
+            "",
+            2,
+            "Above 1 lifts the dim parts of the volume, below 1 deepens them",
+        );
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

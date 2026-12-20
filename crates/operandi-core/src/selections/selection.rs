@@ -59,6 +59,63 @@ impl SelectionOperation {
         }
     }
 }
+/// The spans of the curve or polyline element `edge` lies on, in curve
+/// order, or `None` when no polyline element has that span (the edge
+/// belongs to ordinary polygons only, so Loop walks it instead).
+fn curve_spans_through(mesh: &crate::Mesh, edge: (u32, u32)) -> Option<Vec<(u32, u32)>> {
+    let element = (0..mesh.faces.len()).find(|&f| {
+        mesh.is_polyline(f)
+            && mesh
+                .element_spans(f)
+                .any(|(a, b)| (a.min(b), a.max(b)) == edge)
+    })?;
+    Some(
+        mesh.element_spans(element)
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect(),
+    )
+}
+
+/// The polygon walks can run on pieces disconnected from curves. Keep
+/// refusing picks on or connected to curves until mixed walks are supported.
+fn selection_supported_with_polylines(
+    mesh: &crate::Mesh,
+    selection: &crate::Selection,
+    operation: SelectionOperation,
+) -> bool {
+    use SelectionOperation::*;
+    if matches!(operation, All | Invert) {
+        return true;
+    }
+    if !matches!(operation, Connected | Loop | Grow | More) {
+        return false;
+    }
+    let picked = selection.points(mesh);
+    if picked.is_empty() {
+        return false;
+    }
+    let point_faces = mesh.point_faces();
+    let mut pending: Vec<usize> = (0..mesh.faces.len())
+        .filter(|&f| mesh.is_polyline(f))
+        .collect();
+    let mut visited_faces = vec![false; mesh.faces.len()];
+    let mut visited_points = vec![false; mesh.vertices.len()];
+    while let Some(f) = pending.pop() {
+        if std::mem::replace(&mut visited_faces[f], true) {
+            continue;
+        }
+        for &v in &mesh.faces[f].vertices {
+            if picked.contains(&v) {
+                return false;
+            }
+            if !std::mem::replace(&mut visited_points[v as usize], true) {
+                pending.extend(point_faces.of(v).iter().map(|&f| f as usize));
+            }
+        }
+    }
+    true
+}
+
 impl Scene {
     /// Edge-mode double-click: select `edge` of `item` plus its edge loop.
     /// With `add` the loop joins the existing edge selection (kept first,
@@ -81,6 +138,20 @@ impl Scene {
         // Validates the edge and makes `item` active (clearing another
         // item's components) exactly as an ordinary click would.
         self.select_component(item, crate::Component::Edge(edge.0, edge.1), !add, false)?;
+        // #1444: a span of a curve or polyline selects its whole element.
+        if let Some(spans) = self
+            .item(item)
+            .and_then(|i| curve_spans_through(&i.mesh, edge))
+        {
+            let grew = spans.iter().any(|&e| e != edge);
+            let selected = &mut self.selection.edges;
+            let mut seen: std::collections::HashSet<(u32, u32)> =
+                selected.iter().copied().collect();
+            let mut merged = selected.to_vec();
+            merged.extend(spans.into_iter().filter(|e| seen.insert(*e)));
+            *selected = merged.into();
+            return Ok(grew);
+        }
         let kept = std::mem::replace(&mut self.selection.edges, vec![edge].into());
         if self.selection_operation(SelectionOperation::Loop).is_err() {
             self.selection.edges = kept;
@@ -140,10 +211,7 @@ impl Scene {
         }
         let mesh = &item.mesh;
         if mesh.has_polylines()
-            && !matches!(
-                operation,
-                SelectionOperation::All | SelectionOperation::Invert
-            )
+            && !selection_supported_with_polylines(mesh, &self.selection, operation)
         {
             return Err("This selection command doesn't work on polylines yet; click components or use Select All or Invert".into());
         }
@@ -287,7 +355,7 @@ impl Scene {
                 return Err("Select a loop first (Loop), then Next or Previous Loop".into());
             }
             Mode::Polygon => (mode, neighbour::polygons(mesh, ordered, next)?),
-            Mode::Edge => match neighbour::edges(mesh, edges[ordered[0]])? {
+            Mode::Edge => match neighbour::edges(mesh, edges[ordered[0]], next)? {
                 neighbour::EdgeStep::Border(border) => (
                     mode,
                     border
@@ -589,21 +657,46 @@ fn grow_or_shrink(p: &Picked, operation: SelectionOperation) -> Result<Picks> {
     })
 }
 
-/// Ring: the quad strip through one or two selected edges.
+/// Ring: the quad strip through each selected edge, joined (#1477; was one
+/// seed, or two in the same strip). The selection keeps its order with the
+/// new edges after it, as Edge Loop's several seeds do (Jason,
+/// 2026-11-06).
 fn ring(p: &Picked, incidence: &LoopIncidence) -> Result<Picks> {
     let (mode, selected) = (p.mode, &p.selected);
-    let faces = &incidence.faces;
-    let incident = |edge: usize| -> &[usize] { &incidence.edge_faces[edge] };
     if mode != Mode::Edge || selected.is_empty() {
         // Spec: SEL-U05
         return Err("Ring needs selected edges".into());
     }
-    if selected.len() > 2 {
-        return Err("Ring supports one seed or two seeds in the same regular quad strip".into());
+    let mut result: Vec<usize> = Vec::with_capacity(p.ordered.len());
+    let mut reached = vec![false; p.edges.len()];
+    for &edge in &p.ordered {
+        if !std::mem::replace(&mut reached[edge], true) {
+            result.push(edge);
+        }
     }
-    let first = *selected.first().ok_or("Select an edge")?;
-    let mut reached = BTreeSet::from([first]);
-    let mut pending = vec![first];
+    // A seed an earlier seed's ring already covered adds nothing new.
+    let mut walked_over = vec![false; p.edges.len()];
+    for &seed in &p.ordered {
+        if walked_over[seed] {
+            continue;
+        }
+        for edge in ring_of(incidence, seed)? {
+            walked_over[edge] = true;
+            if !std::mem::replace(&mut reached[edge], true) {
+                result.push(edge);
+            }
+        }
+    }
+    Ok((mode, result))
+}
+
+/// The quad strip through edge `seed`, in walk order.
+pub(crate) fn ring_of(incidence: &LoopIncidence, seed: usize) -> Result<Vec<usize>> {
+    let faces = &incidence.faces;
+    let incident = |edge: usize| -> &[usize] { &incidence.edge_faces[edge] };
+    let mut reached = BTreeSet::from([seed]);
+    let mut order = vec![seed];
+    let mut pending = vec![seed];
     while let Some(edge) = pending.pop() {
         // A ring stops where it reaches a non-quad, or an
         // edge shared by more than two polygons.
@@ -621,15 +714,12 @@ fn ring(p: &Picked, incidence: &LoopIncidence) -> Result<Picks> {
                 .ok_or("Invalid ring incidence")?;
             let next = faces[face][(index + 2) % 4];
             if reached.insert(next) {
+                order.push(next);
                 pending.push(next);
             }
         }
     }
-    if !selected.is_subset(&reached) {
-        // Spec: SEL-U05
-        return Err("The selected edges aren't in one quad strip; nothing changed".into());
-    }
-    Ok((mode, reached.into_iter().collect()))
+    Ok(order)
 }
 
 /// Edge Loop: the loop of each selected edge.
@@ -712,9 +802,8 @@ impl LoopWalk<'_> {
     // borders one n-gon (more than four sides, such as a
     // cylinder cap), the loop follows that n-gon's perimeter
     // through the point, and from then on only goes on
-    // around the same n-gon. Triangles are left out for now
-    // so triangle fans keep their pole behaviour (the
-    // existing fan test, SEL-058).
+    // around the same n-gon. Triangle fans use the opposite
+    // spoke rule instead of following a triangle perimeter.
     fn perimeter_step(
         &self,
         edge: usize,
@@ -757,6 +846,34 @@ impl LoopWalk<'_> {
         }
     }
 
+    /// #1772: in a closed triangle fan with an even number of spokes,
+    /// the opposite spoke continues a meridian through the pole. Follow
+    /// the fan's incidence, since vertex indices need not be in fan order.
+    fn opposite_triangle_spoke(&self, edge: usize, vertex: u32) -> Option<usize> {
+        let incidence = self.incidence;
+        let spokes = &incidence.vertex_edges[vertex as usize];
+        if spokes.len() <= 4 || !spokes.len().is_multiple_of(2) {
+            return None;
+        }
+        if !spokes.iter().all(|&e| {
+            let faces = &incidence.edge_faces[e];
+            faces.len() == 2
+                && faces[0] != faces[1]
+                && faces.iter().all(|&f| incidence.faces[f].len() == 3)
+        }) {
+            return None;
+        }
+        let mut current = edge;
+        let mut face = incidence.edge_faces[edge][0];
+        for _ in 0..spokes.len() / 2 {
+            current = incidence.faces[face].iter().copied().find(|&e| {
+                e != current && (self.edges[e].0 == vertex || self.edges[e].1 == vertex)
+            })?;
+            face = incidence.across(current, face)?;
+        }
+        Some(current)
+    }
+
     /// Walk one seed's loop. `None` means the walk met a point where the
     /// direction is ambiguous.
     fn walk(&self, seed: usize) -> Option<BTreeSet<usize>> {
@@ -790,12 +907,14 @@ impl LoopWalk<'_> {
                     continue;
                 }
                 if at_vertex.len() != 4 && !at_vertex.iter().any(|&e| incident(e).len() == 1) {
-                    // A pole or other non-four-edge point ends
-                    // the loop on this side (SEL-058: stop at
-                    // nonstandard junctions), unless the edge
-                    // runs around a non-quad polygon
-                    // (LOOP-NGON-01).
-                    if let Some((next, polygon)) = perimeter_step(edge, vertex, around)
+                    // Continue through a closed, even triangle fan
+                    // (#1772). Other poles keep the stopping rule
+                    // unless the loop follows an n-gon perimeter.
+                    if let Some(next) = self.opposite_triangle_spoke(edge, vertex) {
+                        if reached.insert(next) {
+                            pending.push((next, None));
+                        }
+                    } else if let Some((next, polygon)) = perimeter_step(edge, vertex, around)
                         && reached.insert(next)
                     {
                         pending.push((next, Some(polygon)));
@@ -1150,6 +1269,9 @@ impl LoopIncidence {
             .iter()
             .enumerate()
             .map(|(f, face)| {
+                if mesh.is_polyline(f) {
+                    return Vec::new();
+                }
                 face_edges(&face.vertices)
                     .iter()
                     .map(|edge| {

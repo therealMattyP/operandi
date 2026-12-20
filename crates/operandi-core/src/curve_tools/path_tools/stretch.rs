@@ -20,7 +20,8 @@ use crate::curves::CurveKind;
 use glam::DVec3;
 
 /// The stretch of the path the tool follows (EC-21).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PathStretch {
     /// Fraction of the path's length where the piece starts.
     pub start: f64,

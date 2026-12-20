@@ -256,7 +256,6 @@ impl Operandi {
                     row.badges.push(tree_list::Badge::Locked);
                 }
             }
-            #[cfg(feature = "painting")]
             if self.paint_target() == Some(node.id) {
                 row.badges.push(tree_list::Badge::PaintTarget);
                 row.tip
@@ -402,6 +401,7 @@ impl Operandi {
                 self.shading.selected = vec![layer];
                 self.shading.anchor = Some(layer);
                 self.shading.layer_tab = LayerTab::TextureLocator;
+                self.properties_tab = super::LOCATOR_TAB.into();
             }
             ShaderKey::Environment(id) => {
                 self.click_environment_row(id, how);
@@ -452,14 +452,15 @@ impl Operandi {
                 }
             }
             // Material editing item 6: a layer with an image shows it in
-            // the Image Viewer. Image layers are leaf rows, so this never
+            // the Image Preview (IP-01), not the Render window. Image layers are leaf rows, so this never
             // meets UIC-38; it isn't a rename either (UIC-39).
             TreeEvent::DoubleClick(ShaderKey::Layer(id))
                 if !self.editor.scene.shader_tree.has_children(id)
                     && self.layer_image_path(id).is_some() =>
             {
                 if let Some(path) = self.layer_image_path(id) {
-                    self.show_image_in_viewer(&path);
+                    let clip = self.editor.scene.shader_tree.layer_image(id);
+                    self.show_image_preview(&path, clip);
                 }
             }
             // UIC-38: a parent's double-click selects its children too.
@@ -651,7 +652,7 @@ impl Operandi {
     /// Where a drop lands in the tree (UIC-143): onto a Group/Folder or
     /// Render as its first child; between layers at that layer's level;
     /// below the last row at the end of Render.
-    fn shading_drop(&self, at: DropAt<ShaderKey>) -> Option<TreeDrop> {
+    pub(super) fn shading_drop(&self, at: DropAt<ShaderKey>) -> Option<TreeDrop> {
         let tree = &self.editor.scene.shader_tree;
         let place = |id: NodeId, after: bool| {
             let node = tree.get(id)?;

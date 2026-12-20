@@ -295,7 +295,10 @@ impl Operandi {
                     ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| env.lpe_label.clone()));
                 crate::form::rows::status(!env.lpe_label.is_empty());
                 let r = crate::option_row::row(ui, "Light Path Expression Label", |ui| {
-                    ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+                    ui.add(
+                        crate::controls::field_edit::singleline(&mut text)
+                            .desired_width(ui.available_width()),
+                    )
                 })
                 .inner
                 .on_hover_text("Saved with the scene; renders don't use it yet");
@@ -483,7 +486,10 @@ impl Operandi {
         let key = Id::new(("env-material-name", id));
         let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| name.to_owned()));
         let r = crate::option_row::row(ui, "Name", |ui| {
-            ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+            ui.add(
+                crate::controls::field_edit::singleline(&mut text)
+                    .desired_width(ui.available_width()),
+            )
         })
         .inner
         .on_hover_text("The layer's name; Enter renames it");
@@ -1120,7 +1126,10 @@ impl Operandi {
             let mut text: String =
                 ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| node.name.clone()));
             let r = crate::option_row::row(ui, "Name", |ui| {
-                ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+                ui.add(
+                    crate::controls::field_edit::singleline(&mut text)
+                        .desired_width(ui.available_width()),
+                )
             })
             .inner;
             self.text_editors.insert(r.id);

@@ -159,6 +159,16 @@ Unit**: 250000 m shows as **250 km**, 0.5 m as **50 cm**, 4.5 mm as
 Unit**. **English** already picks inches or feet by **Inch Scale
 Cutoff**.
 
+## Pen tablet
+
+On the **Input** page, the **Pen Tablet** section sets the **Pressure
+Curve**, the **Eraser End** and whether **Pressure Sets Brush Size**.
+
+Pen pressure works on macOS and Windows, and on Linux in an X11 session.
+On Windows the tablet driver's Windows Ink setting must be on. In a Linux
+Wayland session Operandi doesn't read the pen's pressure yet, so every
+stroke is at full pressure.
+
 ## 3D Mouse
 
 The **3D Mouse** page sets up a 3D mouse (a puck with a cap you push and
@@ -184,6 +194,56 @@ On Windows Operandi reads the device directly, so the 3D mouse maker's own
 settings app doesn't change how the view moves in Operandi. Use this page
 instead.
 
+## Color schemes
+
+**Display > Colors** lists every color you can change. The **Scheme** menu
+swaps in a whole set at once: **Steel** (the default), **Slate Blue**,
+**Fog**, **Classic Grey**, **Gradient Sky**, **Charcoal**, **Midnight** and
+**None More Black** recolor the whole interface. **Hazy Gray** gives every
+3D view (Perspective, Top/Front/Side and UV alike) a dark neutral grey
+background with a black grid, plus its own wire, selection, handle,
+rollover and topology colors, and pairs it with a classic interface:
+mid-grey panels and light blue-grey lists with black names. **Pewter**
+gives the views a lighter neutral grey background with the same classic
+interface. **Save to Scheme…**,
+**Export…** and **Import…** keep and share your own sets.
+
+To find one color quickly, type in the **Filter colors** field above the
+list. The list keeps only the colors whose name or section has every word
+you typed, in any order and ignoring capitals: `curves` finds **Curves**,
+`handles` shows the whole Handles section, and `fill sel` finds
+**Selection Fill**. Folded sections open while they hold a match. The **×**
+in the field (or deleting the text) brings the whole list back.
+**Reset Section** shows only while a section's every color is listed, so
+it never resets colors you can't see. The field starts empty each time
+Preferences opens.
+
+## Color Management
+
+At the top of the **Rendering** page, **Default OCIO Config** picks the
+color configuration new scenes start with. Each scene keeps its own
+choice when you save it, so changing the preference never changes a scene
+you already made.
+
+- **Standard (sRGB)** (the default): the usual sRGB look, the same
+  picture Operandi has always shown.
+- **ACES CG** and **ACES Studio**: the ACES configurations built into
+  Operandi. Nothing extra needs installing.
+- **Custom File...**: pick an OCIO configuration file (`.ocio` or
+  `.ocioz`) of your own.
+
+If the `OCIO` environment variable is set when Operandi starts, it wins
+over both the preference and the scene: the row is greyed out and says
+so. Today the configuration drives how **OCIO** views show color (see
+[View through OCIO](../interface/viewport-shading.md#view-through-ocio)).
+It doesn't change your renders or the color numbers you type: Cycles
+always renders in linear color, whichever configuration you pick.
+
+**Affect System Color Dialog** (on by default) decides which numbers the
+system color dialog (macOS Colors panel, Windows color dialog) shows. On,
+it shows the same display (sRGB) values as Operandi's color fields. Off,
+it shows the raw linear numbers Operandi stores.
+
 ## Render Device
 
 On the **Rendering** page, under **Final Rendering**. **Render Device**
@@ -205,6 +265,16 @@ card, then the card with the most processing units. On a Mac there is
 only one graphics card, so **Automatic** and **Graphics Card** both use
 it.
 
+**Use Every Graphics Card** (on by default) lets a computer with more
+than one graphics card split each render between them, which makes it
+faster. Cards join the best card only when they are the same kind:
+with two NVIDIA RTX cards both render, but an NVIDIA card and an AMD
+card don't mix, and the CPU never joins. Each card holds the whole
+scene, so the smallest card's memory is the limit. Turn it off to keep
+one card free, for example the one driving your screens. It is greyed
+out while **Render Device** is **CPU**. The Render window's **Device**
+statistics then read like "2 x NVIDIA GeForce RTX 4090 (OptiX)".
+
 If a graphics card fails partway (a driver too old, not enough memory),
 Cycles finishes on the CPU and stays there until you restart Operandi.
 The Render window's **Device** statistics show what rendered each
@@ -223,6 +293,9 @@ such kit that is on, this section has a **<name> Folder** row (**Arnold
 Folder**) showing where Operandi found it, with:
 
 - **Choose...**: pick the folder yourself (the one with `bin` in it).
+  The folder panel shows folders only, not files. Picking the folder the
+  library sits in (`bin` or `lib`) works too: Operandi uses the folder
+  above it.
 - **Automatic**: forget your choice and look in the usual install places
   again.
 - A note with the version found, or what's wrong ("wasn't found", "has
@@ -245,6 +318,65 @@ or a stack value. On a heavy stack, each completed result is shown and then
 Operandi evaluates the latest drag position. To wait until you release
 the pointer, enable **Preferences > Defaults > Mesh Items > Defer Mesh
 Stacks During Interaction**.
+
+## Tool drag feel
+
+**Display > Tool Handles > Tool Drags** sets how every drag that changes
+a number in the 3D view feels: a tool's drag away from its handles
+(Bevel, Edge Bevel, Extrude, Shift, Push ...), right and middle drags
+that haul a value, Channel Haul, and Spike, Bridge and Polygon
+Reduction drags. Nothing changes until the drag has moved a few pixels
+and picked its direction.
+
+- **Vertical Drag Boost** (1.75×): moving the mouse forward and back is
+  harder than left and right, so up/down travel counts this many times.
+  Set 1 for an even feel.
+- **Drag Slip Tolerance** (40 px) and **Drag Slip Angle** (20°): on
+  tools where left/right and up/down change two different values
+  (Bevel's Inset and Shift, Edge Bevel's Width and Mitering Offset), the
+  direction you start in is the main one. The other direction is
+  ignored while the pointer stays within 20° of the main direction, or
+  within 40 px near the start, so the drift of a long sweep no longer
+  adds Inset or a miter by accident; a real diagonal still changes both.
+  Set both to 0 to turn it off.
+
+## Forget the tools' settings
+
+Tools remember the settings you last used, across restarts (see [Tools
+remember their settings](tool-properties.md#tools-remember-their-settings)).
+**Preferences > Defaults > Tool Settings > Reset All Tool Settings** makes
+every tool forget them and start from its starting values again. The
+button is grey while no tool remembers anything. To reset only the tool
+you have picked, press **Ctrl+D**.
+
+## Icon packs
+
+An icon pack swaps Operandi's icons for pictures of your own. You can
+replace every icon or just a few. Any icon the pack doesn't include
+stays built-in.
+
+1. On **Defaults > UI**, press **New Pack from Built-in Icons**. Operandi
+   copies every built-in icon into a new pack called **My Icons** and
+   switches to it.
+2. Press **Open Icon Packs Folder** and open the **My Icons** folder.
+3. Edit or replace the pictures you want to change. Delete any you want
+   to keep built-in.
+4. Press **Reload Icon Pack** to see your changes.
+
+A pack is a folder inside the **Icon Packs** folder. Each picture is an
+SVG or a PNG file, named after the icon it replaces (for example
+`eye.svg` or `auto-key.png`). If a folder has both an SVG and a PNG for
+the same icon, the SVG is used. SVGs stay sharp at any size. PNGs are
+scaled to fit, so 128 × 128 pixels or bigger looks best. A picture that
+isn't square is fitted inside the square, not stretched.
+
+Use **Icon Pack** to switch between packs, or choose **Built-in** to go
+back to the standard icons. If a picture can't be read, its built-in
+icon is shown in its place. If you delete or rename the pack you are
+using, Operandi goes back to the built-in icons the next time it starts.
+Each icon has one picture in a pack, whichever colour scheme you use.
+Small one-colour icons, such as the arrows in lists, take on the
+interface's text colour, so draw those in white.
 
 ## Common tasks
 

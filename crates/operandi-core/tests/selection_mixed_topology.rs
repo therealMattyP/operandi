@@ -1,7 +1,7 @@
 //! Selection commands on meshes that aren't all quads: the default Globe
 //! sphere (24 sides, 12 segments, Y axis) has 240 quads and a fan of 24
-//! triangles at each pole. Grow and Shrink work anywhere; Loop and Ring walk
-//! the quads and stop at the triangles (provisional, SEL-Q-LOOP-01).
+//! triangles at each pole. Grow and Shrink work anywhere; edge loops can run
+//! through even triangle fans (#1772), while rings stop at triangles.
 use operandi_core::*;
 
 fn sphere() -> Editor {
@@ -148,6 +148,39 @@ fn polygon_loop_goes_around_the_sphere() {
 }
 
 #[test]
+fn double_click_selects_sphere_loop_through_triangle_poles() {
+    let mut e = sphere();
+    let m = mesh(&e);
+    // The two opposite meridians in the YZ plane form one closed loop.
+    let expected: Vec<_> = m
+        .edges()
+        .into_iter()
+        .filter(|&(a, b)| {
+            m.vertices[a as usize].x.abs() < 1e-9 && m.vertices[b as usize].x.abs() < 1e-9
+        })
+        .collect();
+    assert_eq!(expected.len(), 24);
+    let (a, b) = expected
+        .iter()
+        .copied()
+        .find(|&(a, b)| m.vertices[a as usize].z > 0.1 && m.vertices[b as usize].z > 0.1)
+        .unwrap();
+    let item = e.scene.selection.item.unwrap();
+    e.scene.selection.mode = Mode::Edge;
+    e.dispatch(Command::SelectEdgeLoop {
+        item,
+        a,
+        b,
+        add: false,
+    })
+    .unwrap();
+    assert_eq!(e.scene.selection.edges[0], (a, b));
+    let mut selected = e.scene.selection.edges.to_vec();
+    selected.sort_unstable();
+    assert_eq!(selected, expected);
+}
+
+#[test]
 fn edge_loop_and_ring_stop_at_the_poles() {
     let mut e = sphere();
     let m = mesh(&e);
@@ -168,10 +201,10 @@ fn edge_loop_and_ring_stop_at_the_poles() {
     e.scene.selection.edges = vec![around].into();
     run(&mut e, SelectionOperation::Loop);
     assert_eq!(e.scene.selection.edges.len(), 24);
-    // Loop along a meridian runs pole to pole and stops at the poles.
+    // Loop along a meridian continues through both even triangle fans.
     e.scene.selection.edges = vec![up].into();
     run(&mut e, SelectionOperation::Loop);
-    assert_eq!(e.scene.selection.edges.len(), 12);
+    assert_eq!(e.scene.selection.edges.len(), 24);
     // Ring across the meridian edges goes around the sphere.
     e.scene.selection.edges = vec![up].into();
     run(&mut e, SelectionOperation::Ring);
@@ -181,6 +214,25 @@ fn edge_loop_and_ring_stop_at_the_poles() {
     e.scene.selection.edges = vec![around].into();
     run(&mut e, SelectionOperation::Ring);
     assert_eq!(e.scene.selection.edges.len(), 11);
+
+    // An odd triangle fan has no opposite spoke. The original pole-to-pole
+    // stopping behavior still applies when there is no unambiguous continuation.
+    e.scene.active_mut().unwrap().mesh = ellipsoid_geometry(&EllipsoidParameters {
+        sides: 23,
+        ..Default::default()
+    })
+    .unwrap()
+    .into();
+    let m = mesh(&e);
+    let on_equator = |v: u32| m.vertices[v as usize].y.abs() < 1e-9;
+    let up = m
+        .edges()
+        .into_iter()
+        .find(|&(a, b)| on_equator(a) != on_equator(b))
+        .unwrap();
+    e.scene.selection.edges = vec![up].into();
+    run(&mut e, SelectionOperation::Loop);
+    assert_eq!(e.scene.selection.edges.len(), 12);
 }
 
 #[test]

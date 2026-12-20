@@ -9,6 +9,10 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("layer.mergeMeshes", Items, "Merges the selected meshes into one.")
         .aliases(&["Merge Meshes"])
         .spelled("Item Merge")
+        .headless(
+            "Merge the selected meshes (two or more; select.item mode:add picks more) into one, as Merge Meshes does; one undo step.",
+            &[],
+        )
         .undo(),
     script("layer.unmerge", Items, "Splits a mesh into its separate pieces.")
         .aliases(&["Unmerge Mesh"])

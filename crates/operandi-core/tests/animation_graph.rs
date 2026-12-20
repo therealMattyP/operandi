@@ -145,6 +145,26 @@ fn ge_check5_cycle_matches_the_last_key_to_the_first() {
 }
 
 #[test]
+fn cycle_turns_off_again_and_reports_its_state() {
+    // #1221: the Graph Editor lights Cycle from curve_cycle_on and sends
+    // on:false when it's lit.
+    let (mut e, id) = ball();
+    assert!(!e.curve_cycle_on(), "nothing selected: not on");
+    ok(&mut e, &format!("operandi.key.select keys:{id}:pos.Y@24"));
+    ok(&mut e, "operandi.key.setValue value:2.5");
+    assert!(!e.curve_cycle_on());
+    ok(&mut e, "operandi.curve.cycle on:true");
+    assert!(e.curve_cycle_on());
+    near(y_at(&e, id, 24.), 2.);
+    ok(&mut e, "operandi.curve.cycle on:false");
+    assert!(!e.curve_cycle_on());
+    near(y_at(&e, id, 24.), 2.5);
+    // Undo brings cycle back on.
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.curve_cycle_on());
+}
+
+#[test]
 fn ge_check6_shadow_copy_swap_swap_is_back() {
     let (mut e, id) = ball();
     let k = ChannelKey::new(id, "pos.Y");

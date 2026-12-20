@@ -16,7 +16,7 @@
 use crate::mesh_stack_builtin::{choice, count, distance};
 use crate::meshop_curve_deform_common::{CurvePath, followed, square_to};
 use crate::meshop_deformer_common::{FOLDER, axis_of, deform_points, strength};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{CurveKind, Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -111,14 +111,13 @@ pub(crate) fn fields() -> Vec<Field> {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<SplineDeformerOp>::new(
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(
+        Typed::<SplineDeformerOp>::new(
             SPLINE_DEFORMER_ID,
             "Spline Deformer",
             FOLDER,
             true,
             fields(),
-        ))],
-        SelElement::Point,
-    )
+        ),
+    )])
 }

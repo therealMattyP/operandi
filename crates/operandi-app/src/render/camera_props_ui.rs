@@ -560,8 +560,10 @@ impl Operandi {
             let mut keep = true;
             ui.horizontal(|ui| {
                 crate::option_row::label(ui, "Preset Name");
-                let r = ui
-                    .add(TextEdit::singleline(&mut name).desired_width(ui.available_width() - 90.));
+                let r = ui.add(
+                    crate::controls::field_edit::singleline(&mut name)
+                        .desired_width(ui.available_width() - 90.),
+                );
                 self.text_editors.insert(r.id);
                 crate::numeric_tab::register(ui, &r, Some(&name));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -1053,7 +1055,7 @@ impl Operandi {
             return None;
         }
         let scene = &self.editor.scene;
-        let id = crate::camera_light_ui::view_camera(scene)?;
+        let id = self.through_camera()?;
         let item = scene.item(id)?;
         let c = item.camera.as_ref()?;
         if !c.background.enable {
@@ -1067,10 +1069,9 @@ impl Operandi {
         }
         let pixels = pixels?;
         let [w, h] = c.render_size(scene.render.frame);
-        let picture = frame_rect_for(r, w as f32 / h.max(1) as f32);
         // Fit the image in the picture, keeping its shape, then Overscan.
         let image_aspect = f64::from(pixels.width) / f64::from(pixels.height.max(1));
-        let frame_aspect = f64::from(picture.width()) / f64::from(picture.height().max(1.));
+        let frame_aspect = f64::from(w) / f64::from(h.max(1));
         let (mut sx, mut sy) = if image_aspect > frame_aspect {
             (1.0, frame_aspect / image_aspect)
         } else {
@@ -1096,14 +1097,7 @@ impl Operandi {
     /// by `sx` × `sy` about its centre, on a plane in front of the view
     /// camera (nothing depth-tests against it). `None` outside a camera view.
     pub(crate) fn camera_frame_corners(&self, r: Rect, sx: f64, sy: f64) -> Option<[DVec3; 4]> {
-        if !self.camera.through {
-            return None;
-        }
-        let scene = &self.editor.scene;
-        let id = crate::camera_light_ui::view_camera(scene)?;
-        let c = scene.item(id)?.camera.as_ref()?;
-        let [w, h] = c.render_size(scene.render.frame);
-        let picture = frame_rect_for(r, w as f32 / h.max(1) as f32);
+        let picture = self.camera_view_picture(r)?;
         let centre = picture.center();
         let half = vec2(
             picture.width() * 0.5 * sx as f32,
@@ -1131,7 +1125,7 @@ impl Operandi {
             return;
         }
         let scene = &self.editor.scene;
-        let Some(id) = crate::camera_light_ui::view_camera(scene) else {
+        let Some(id) = self.through_camera() else {
             return;
         };
         let Some(c) = scene.item(id).and_then(|i| i.camera.as_ref()) else {
@@ -1142,7 +1136,9 @@ impl Operandi {
         };
         let [w, h] = c.render_size(scene.render.frame);
         let aspect = w as f32 / h.max(1) as f32;
-        let f = frame_rect_for(r, aspect);
+        let Some(f) = self.camera_view_picture(r) else {
+            return;
+        };
         let tilt = item_frame(scene, id).map_or(0.0, |fr| props::horizon_tilt(&fr));
         let at = |p: [f64; 2]| {
             pos2(

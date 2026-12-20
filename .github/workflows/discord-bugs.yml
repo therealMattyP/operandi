@@ -1,13 +1,20 @@
 # The Discord #bug-reports forum (scripts/discord-bugs.py does the work):
 #
 #   - every 15 minutes: new forum posts become GitHub issues, and the bot
-#     replies in each post with the link
+#     replies in each post with the link (GitHub's timer often skips for
+#     hours, so the maintainer's always-on machine also starts it by hand
+#     every 15 minutes; this schedule stays as a fallback)
 #   - when a bug is opened on GitHub, it gets a forum post; when an issue with
 #     a forum post closes, the bot says so there (fixed / duplicate / no fix)
 #   - Mondays 15:00 UTC: the Bug Hunter leaderboard (posts only when the repo
-#     variable LEADERBOARD_POST is "on"; otherwise it's printed in the log)
-#   - by hand from the Actions tab: any of the above, or "guide" to post the
-#     pinned "How to report a bug" note
+#     variable LEADERBOARD_POST is "on"; otherwise it's printed in the log).
+#     The maintainer's always-on machine starts it by hand ("leaderboard"
+#     mode); GitHub's own Monday timer ran up to a day late (2026-12-15)
+#   - each new report is sorted: Bug, Modo gap, or Idea (labels "bug",
+#     "modo gap", "enhancement"); while FEATURE_FREEZE isn't "off", ideas and
+#     Modo gaps outside modeling, UV and UI also get "post-freeze"
+#   - by hand from the Actions tab: any of the above, "sort" to sort the open
+#     issues once, or "guide" to post the pinned "How to report a bug" note
 #
 # Until the secrets and variables in docs/DISCORD_BUGS.md are set, every run
 # says "Not set up yet" and does nothing, so nothing fails in the meantime.
@@ -17,14 +24,12 @@ name: Discord bug reports
 run-name: >-
   Discord bugs: ${{ github.event_name == 'issues' && format('issue {0}', github.event.action)
   || github.event_name == 'pull_request' && 'self-test'
-  || github.event.schedule == '0 15 * * 1' && 'leaderboard'
   || github.event_name == 'workflow_dispatch' && inputs.mode
   || 'intake' }}
 
 on:
   schedule:
     - cron: "*/15 * * * *"
-    - cron: "0 15 * * 1"
   issues:
     types: [opened, labeled, closed]
   pull_request:
@@ -36,7 +41,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [intake, leaderboard, guide]
+        options: [intake, sort, attachments, leaderboard, guide]
         default: intake
       dry_run:
         description: Only print what would happen
@@ -70,6 +75,9 @@ jobs:
     if: github.repository == 'operandi3d/operandi' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write   # to copy Discord attachments into the discord-attachments release
+      issues: write
     env:
       GITHUB_TOKEN: ${{ github.token }}
       DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
@@ -79,9 +87,9 @@ jobs:
       BUG_AI_MODEL: ${{ vars.BUG_AI_MODEL }}
       LEADERBOARD_POST: ${{ vars.LEADERBOARD_POST }}
       LEADERBOARD_SKIP: ${{ vars.LEADERBOARD_SKIP }}
+      FEATURE_FREEZE: ${{ vars.FEATURE_FREEZE }}
       MODE: >-
         ${{ github.event_name == 'issues' && 'issue-event'
-        || github.event.schedule == '0 15 * * 1' && 'leaderboard'
         || github.event_name == 'workflow_dispatch' && inputs.mode
         || 'intake' }}
       DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
@@ -97,9 +105,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Only the intake step uses Claude, and only when the key is set.
+      # Claude sorts and tidies reports, only when the key is set.
       - name: Install the Anthropic SDK
-        if: env.MODE == 'intake' && env.ANTHROPIC_API_KEY != ''
+        if: contains(fromJSON('["intake","issue-event","sort"]'), env.MODE) && env.ANTHROPIC_API_KEY != ''
         run: python -m pip install --quiet anthropic
 
       - run: python scripts/discord-bugs.py "$MODE" $DRY

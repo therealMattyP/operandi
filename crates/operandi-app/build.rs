@@ -179,29 +179,24 @@ fn embed_rendered_icons() {
             (slug, icon)
         })
         .collect();
-    // Icon variants that exist only in painting builds: their entries are
-    // compiled only with that feature (scripts/check-no-painting.sh).
-    let painting_only = painting_only_icons();
-    let gate = |icon: &str| {
-        if painting_only.iter().any(|p| p == icon) {
-            "    #[cfg(feature = \"painting\")]\n"
-        } else {
-            ""
-        }
-    };
     let mut out = String::from(
         "/// The icons drawn from studio renders instead of their flat SVGs, with\n/// the slug each was rendered as (`tools/icon-studio/icons/<slug>.opscene`).\n/// The SVG stays as the fallback. Sorted by slug (icons.txt).\npub const RENDERED: &[(Icon, &str)] = &[\n",
     );
     for (slug, icon) in &entries {
-        out.push_str(gate(icon));
         out.push_str(&format!("    (Icon::{icon}, {slug:?}),\n"));
     }
-    out.push_str("];\n\nstatic FILES: &[(&str, &str, u32, &[u8])] = &[\n");
+    const LIST_PIXELS: [u32; 2] = [14, 28];
+    out.push_str(&format!(
+        "];\nconst LIST_PIXELS: [u32; 2] = {LIST_PIXELS:?};\n"
+    ));
+    out.push_str("\nstatic FILES: &[(&str, &str, u32, &[u8])] = &[\n");
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    for (slug, icon) in &entries {
+    for (slug, _) in &entries {
         for set in ["dark-outline", "light-outline"] {
-            for px in RENDERED_PIXELS {
-                out.push_str(gate(icon));
+            let list = LIST_PIXELS
+                .into_iter()
+                .filter(|_| slug.starts_with("item-list-"));
+            for px in RENDERED_PIXELS.into_iter().chain(list) {
                 out.push_str(&format!(
                     "    ({set:?}, {slug:?}, {px}, include_bytes!({:?})),\n",
                     format!("{root}/assets/rendered-icons/{set}/{slug}-{px}.png")
@@ -213,31 +208,4 @@ fn embed_rendered_icons() {
     let path =
         std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("rendered_icons_table.rs");
     std::fs::write(path, out).unwrap();
-}
-
-/// The `Icon` variants marked `#[cfg(feature = "painting")]` in
-/// src/controls/icons.rs (the attribute on the line before the variant).
-fn painting_only_icons() -> Vec<String> {
-    let path = "src/controls/icons.rs";
-    println!("cargo:rerun-if-changed={path}");
-    let text = std::fs::read_to_string(path).expect("src/controls/icons.rs");
-    let body = text
-        .split_once("pub enum Icon {")
-        .and_then(|(_, rest)| rest.split_once("\n}"))
-        .map_or("", |(body, _)| body);
-    let mut gated = false;
-    let mut out = Vec::new();
-    for line in body.lines().map(str::trim) {
-        if line == "#[cfg(feature = \"painting\")]" {
-            gated = true;
-        } else if line.is_empty() || line.starts_with("//") || line.starts_with("#[") {
-            continue;
-        } else {
-            if gated {
-                out.push(line.trim_end_matches(',').to_string());
-            }
-            gated = false;
-        }
-    }
-    out
 }

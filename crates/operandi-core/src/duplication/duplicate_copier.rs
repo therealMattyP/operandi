@@ -5,7 +5,7 @@
 //! the spots. No copier (the plain buttons) makes ordinary copies.
 
 /// A preset row's copier (`actor.copier` in factory-tool-presets.toml).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Copier {
     /// DX-30: new items that are instances of their source.

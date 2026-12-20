@@ -58,7 +58,9 @@ when it has a command: kit commands and Python run any command line.
 | Hydra render-delegate plug-ins | Yes | `[hydra]` | `kits/kit_hydra.rs` |
 | Item kinds | Yes | `[[item]]` | `kits/kit_items.rs` |
 | Shader Tree materials | Yes | `[[material]]` | `kits/kit_materials.rs` |
+| Material board nodes and port types | Yes | `[[material]]` | `nodes/kit_links.rs` |
 | Worker runtimes | Yes | `[runtime]` | `kits/kit_worker_package.rs` |
+| Channel drivers and Schematic channel modifiers | Yes | `[[channel_driver]]` | `kits/kit_driver_package.rs` |
 | API 4 worker callbacks | Planned | - | `kits/kit_contract.rs` |
 | File exporters | Planned | - | `interchange/mod.rs` |
 | Entries in Operandi's own menus, pies and toolbars | Planned | - | app `window_layout/form/command_form.rs` |
@@ -478,7 +480,9 @@ changes (once the pointer is let go), so the panel applies itself.
   row; one with an `icon` shows only the icon (its label is the tooltip),
   `on = "dotted.key"` draws it pressed while that key of `info` is true,
   and `pick = true` makes it a picking tool: while it is pressed a click
-  on the picture runs its line with `x y` (0..1). A `[[view.choice]]` is
+  on the picture runs its line with `x y` (0..1), and `with:shift`,
+  `with:command` or `with:shift+command` when those keys are held (a
+  command that reads them lists `with` in its args); Esc lets it go. A `[[view.choice]]` is
   a drop-down in the same row: `items` (`[label, value]`) or `file`, a
   JSON file the kit writes into its folders (`{"items": [{"label",
   "value"}], "current": value}`, or a list of `[label, value]` pairs);
@@ -490,10 +494,36 @@ changes (once the pointer is let go), so the panel applies itself.
   and the top row keeps only the buttons. The key `click` of `info`, when
   it holds one of the kit's own command lines (`<kit>.…`), makes the
   picture a button: a click on it runs that line (a renderer's stopped
-  picture: click to start).
+  picture: click to start). With `navigate = true` the picture is taken
+  to show what the active 3D view sees (a renderer that follows the
+  view, as the Octane bridge's Camera Follows 3D View does): the 3D
+  view's own navigation drags, by the user's navigation preset (Alt+drag
+  orbits, Alt+Shift+drag pans, Alt+Ctrl+drag zooms in the default one),
+  turn, move and zoom the active 3D view from the picture, and the
+  renderer follows; the picture itself doesn't pan for them. Camera
+  view moves its camera item when the drag ends, as in the 3D view.
+  Code: `operandi-app/src/kits/kit_view.rs` (`kit_view_navigation`).
+- **Shared frames.** `shared` names a file in the kit's folders that a
+  renderer writes each frame into in place (`shared_on`, a dotted key of
+  `info`, shows it only while true; otherwise, and while the file has no
+  frame, the view shows `image`). The view maps the file and samples
+  only the part on screen at the screen's pixels, so an 8K frame (133 MB)
+  costs about what a 1600 x 900 picture does; it polls for a new frame
+  every 33 ms. The file, little-endian: a 64-byte header (`OPKF`, version
+  1 as u32, the frame count `seq` as u64 at 8, the slot holding it as u32
+  at 16, each slot's pixel capacity in bytes as u64 at 24), then two
+  slots, each a 32-byte header (width, height and flags as u32 at 0, 4 and
+  8, flags bit 0 for rows stored bottom first; the slot's own `seq` as
+  u64 at 16) and up to its capacity of 8-bit RGBA pixels. The writer fills
+  the slot the header doesn't name, pixels then slot header, then names it
+  and counts `seq` up; it never shortens the file in place (a bigger frame
+  goes into a new file renamed over it). Code:
+  `operandi-app/src/kits/kit_shared_frame.rs`,
+  `operandi-files/src/shared.rs`.
 - **Stack views.** A `[[view]]` with `stack` (a JSON file in the kit's
   folders; `image` may then be left out) draws a layer stack in place of
-  the picture, like a compositor's: `tabs` (`id`, `label`) with the
+  the picture, like a compositor's: `tabs` (`id`, `label`, and a `menu`
+  for its right-click, run with the tab's id) with the
   shown `tab`, `columns` (`key`, `label`, `kind` check, label, choice or
   number, `width`, `choices`, `min`, `max`, `suffix`, `decimals`) and
   `rows`, top first (`id`, `depth`, `cells` by column key, a choice cell
@@ -515,7 +545,7 @@ changes (once the pointer is let go), so the panel applies itself.
   value:true|false`); a setting runs `action:set key value`. An entry of
   a choice row in `tabs` style (a renderer's pass row) can be dragged onto
   a stack of the same kit: it runs `action:drop value` with the row it
-  landed next to (`id`, `place above|below`), or none on the empty space; `no_drop` (`{value: reason}`) names values the stack refuses, and the reason shows while one is over it. U over the stack runs `action:reveal` (show or hide the values with keys).
+  landed next to (`id`, `place above|below`), or none on the empty space; `no_drop` (`{value: reason}`) names values the stack refuses, and the reason shows while one is over it. U over the stack runs `action:reveal` (show or hide the values with keys). A number being dragged runs `action:preview key value` about ten times a second (show it, keep nothing) and `action:set` once on release, so a drag is one undo step. A choice column with `whip = true` gets an "@" pick whip: dragging it onto another top-level row runs `action:whip id key to:{row}`.
 
     ```toml
     [[view]]

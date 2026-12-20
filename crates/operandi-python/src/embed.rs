@@ -382,7 +382,8 @@ fn _operandi(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// `call(kind, text)`: run, query, group_begin, group_end.
+/// `call(kind, text)`: run, query, group_begin, group_end, and bridge
+/// (`text` is the call's name, a space, then its arguments as JSON).
 #[pyfunction]
 fn call(py: Python<'_>, kind: &str, text: &str) -> PyResult<(bool, Option<String>)> {
     let request = match kind {
@@ -390,6 +391,7 @@ fn call(py: Python<'_>, kind: &str, text: &str) -> PyResult<(bool, Option<String
         "query" => Request::Query(text.into()),
         "group_begin" => Request::GroupBegin(text.into()),
         "group_end" => Request::GroupEnd,
+        "bridge" => bridge_request(text)?,
         other => {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "unknown call {other}"
@@ -397,6 +399,17 @@ fn call(py: Python<'_>, kind: &str, text: &str) -> PyResult<(bool, Option<String
         }
     };
     Ok(text_reply(call_host(py, request)?))
+}
+
+/// A `bridge` call's text: the name, a space, its arguments as a JSON object.
+fn bridge_request(text: &str) -> PyResult<Request> {
+    let (name, json) = text.split_once(' ').unwrap_or((text, "{}"));
+    match serde_json::from_str(json) {
+        Ok(serde_json::Value::Object(args)) => Ok(Request::Bridge(name.into(), args)),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{name}: arguments must be a JSON object"
+        ))),
+    }
 }
 
 /// print() output, sent to the host as it comes.
@@ -488,25 +501,39 @@ fn points_of(py: Python<'_>, points: &Bound<'_, PyAny>) -> PyResult<Vec<[f64; 3]
         .collect()
 }
 
+/// `data`: the per-polygon data as a JSON object (operandi.py encodes it).
 #[pyfunction]
-#[pyo3(signature = (points, polygons=None, item=None))]
+#[pyo3(signature = (points, polygons=None, item=None, data=None))]
 fn mesh_set(
     py: Python<'_>,
     points: &Bound<'_, PyAny>,
     polygons: Option<&Bound<'_, PyAny>>,
     item: Option<u64>,
+    data: Option<&str>,
 ) -> PyResult<(bool, Option<String>)> {
     let points = points_of(py, points)?;
     let polygons = polygons
         .filter(|p| !p.is_none())
         .map(|p| p.extract::<Vec<Vec<u32>>>())
         .transpose()?;
+    let data = match data {
+        None => serde_json::Map::new(),
+        Some(text) => match serde_json::from_str(text) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "mesh data is a dict of materials, parts, kinds, uvs ...",
+                ));
+            }
+        },
+    };
     let reply = call_host(
         py,
         Request::MeshSet {
             item,
             points,
             polygons,
+            data,
         },
     )?;
     Ok(text_reply(reply))

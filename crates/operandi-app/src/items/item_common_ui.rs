@@ -147,7 +147,7 @@ impl Operandi {
             crate::form::rows::status(!same_label || !first.display.label.is_empty());
             let response = crate::option_row::row(ui, "Label", |ui| {
                 ui.add(
-                    TextEdit::singleline(&mut text)
+                    crate::controls::field_edit::singleline(&mut text)
                         .desired_width(ui.available_width())
                         .hint_text(if same_label {
                             ""

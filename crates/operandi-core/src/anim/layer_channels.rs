@@ -24,6 +24,11 @@ use crate::{Command, Result, Scene};
 /// The tag on a [`ChannelKey`]'s `item` that marks a layer's channel.
 pub const LAYER_KEY: u64 = 1 << 52;
 
+/// The Render item's channel key owner: layer 0, which no Shader Tree
+/// node ever uses (`ShaderTree` validation refuses id 0). Only user
+/// channels live under it (RS-T10, the Render item's User Channels tab).
+pub const RENDER_ITEM_KEY: u64 = LAYER_KEY;
+
 /// The `item` of a layer `id`'s channel keys.
 pub fn key_item(id: NodeId) -> u64 {
     LAYER_KEY | id

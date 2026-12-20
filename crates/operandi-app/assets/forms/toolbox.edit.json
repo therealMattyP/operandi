@@ -39,9 +39,6 @@
       }
     },
     {
-      "space": 4
-    },
-    {
       "heading": "Slice",
       "id": "Edit Slice"
     },
@@ -250,7 +247,7 @@
     {
       "command": "Topology Pen",
       "label": "Topology Pen",
-      "icon": "element-move",
+      "icon": "edit-topology-pen",
       "tooltip": "Topology Pen{binding} · Drag an element to move it; Shift+drag an edge to pull out a new strip onto the background mesh · tool.set mesh.topology on"
     },
     {

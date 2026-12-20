@@ -15,6 +15,9 @@
 //!    synced so the rename itself is on disk.
 //! 4. On any error only our own temporary is removed; the destination is
 //!    as it was.
+pub mod digest;
+pub mod shared;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,14 +53,29 @@ fn temporary_beside(path: &Path) -> Result<PathBuf, String> {
 
 /// Writes `data` to `path` atomically (see the crate comment).
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    write_atomic_with(path, |temp| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(temp)
-            .map_err(|e| e.to_string())?;
-        file.write_all(data).map_err(|e| e.to_string())
-    })
+    write_atomic_into(path, |file| file.write_all(data).map_err(|e| e.to_string()))
+}
+
+/// `write_atomic` for a writer that streams into the file: `fill` writes
+/// into the temporary through the one handle that created it, which then
+/// also flushes it and (on Windows) renames it. Nothing opens the file a
+/// second time, so another program that opens a just-written file for a
+/// while (an antivirus scan, a sync tool) can't make the save fail with
+/// "Access is denied" (#1586). Prefer this to [`write_atomic_with`].
+pub fn write_atomic_into(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<(), String>,
+) -> Result<(), String> {
+    write_through_handle(path, fill, true)
+}
+
+/// [`write_atomic_into`] without waiting for the disk (see
+/// [`write_atomic_unsynced_with`] for when that is right).
+pub fn write_atomic_unsynced_into(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<(), String>,
+) -> Result<(), String> {
+    write_through_handle(path, fill, false)
 }
 
 /// `write_atomic` for a writer that fills the file itself, given its path
@@ -91,23 +109,8 @@ fn write_replacing(
     fill: impl FnOnce(&Path) -> Result<(), String>,
     synced: bool,
 ) -> Result<(), String> {
-    let temp = temporary_beside(path)?;
-    if REFUSE_NEXT.with(|r| r.replace(false)) {
-        return Err(format!(
-            "Cannot create a temporary file beside {}: refused for a test",
-            path.display()
-        ));
-    }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|e| {
-            format!(
-                "Cannot create a temporary file beside {}: {e}",
-                path.display()
-            )
-        })?;
+    let (temp, file) = create_temporary(path)?;
+    drop(file);
     let result = (|| {
         fill(&temp)?;
         // Opened for writing: Windows refuses to flush (FlushFileBuffers)
@@ -134,6 +137,135 @@ fn write_replacing(
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Creates the temporary beside `path` that no one else has, open for
+/// writing (and, on Windows, for renaming and deleting by its handle).
+fn create_temporary(path: &Path) -> Result<(PathBuf, File), String> {
+    let temp = temporary_beside(path)?;
+    if REFUSE_NEXT.with(|r| r.replace(false)) {
+        return Err(format!(
+            "Cannot create a temporary file beside {}: refused for a test",
+            path.display()
+        ));
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    windows_handle::allow_rename(&mut options);
+    let file = options.open(&temp).map_err(|e| {
+        format!(
+            "Cannot create a temporary file beside {}: {e}",
+            path.display()
+        )
+    })?;
+    Ok((temp, file))
+}
+
+/// The handle-only half of the one safe file writer (see
+/// [`write_atomic_into`]): fill, flush and rename all go through the
+/// handle that created the temporary.
+fn write_through_handle(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<(), String>,
+    synced: bool,
+) -> Result<(), String> {
+    let (temp, mut file) = create_temporary(path)?;
+    let written = fill(&mut file).and_then(|()| match synced {
+        true => retry_while_busy(|| file.sync_all())
+            .map_err(|e| format!("Cannot write {}: {e}", path.display())),
+        false => Ok(()),
+    });
+    let result = match written {
+        Ok(()) => replace_with(&temp, file, path),
+        Err(e) => {
+            drop(file);
+            Err(e)
+        }
+    };
+    match result {
+        Ok(()) => {
+            if synced {
+                sync_folder(path);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&temp);
+            Err(e)
+        }
+    }
+}
+
+/// Puts the written temporary `temp` (open as `file`) in `path`'s place.
+/// On Windows the rename goes through the handle, so it needs no new open
+/// of the file; where that isn't possible (an older Windows, a network
+/// share that refuses it) it falls back to an ordinary rename.
+fn replace_with(temp: &Path, file: File, path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    if windows_handle::rename(&file, path).is_ok() {
+        return Ok(());
+    }
+    drop(file);
+    retry_while_busy(|| fs::rename(temp, path))
+        .map_err(|e| format!("Cannot replace {}: {e}", path.display()))
+}
+
+/// Windows: renaming an open file through its own handle
+/// (`SetFileInformationByHandle` with `FileRenameInfo`).
+#[cfg(windows)]
+mod windows_handle {
+    use std::fs::{File, OpenOptions};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+    };
+
+    /// Opens with write access plus DELETE, which a rename by handle needs.
+    pub(super) fn allow_rename(options: &mut OpenOptions) {
+        options.access_mode(GENERIC_WRITE | DELETE);
+    }
+
+    /// Renames `file` to `path`, replacing a file already there.
+    pub(super) fn rename(file: &File, path: &Path) -> std::io::Result<()> {
+        let target = std::path::absolute(path)?;
+        let name: Vec<u16> = target.as_os_str().encode_wide().collect();
+        let name_bytes = name.len() * 2;
+        let header = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+        // One spare u16 for the terminating zero the structure carries,
+        // in u64s so the buffer is aligned for FILE_RENAME_INFO.
+        let size = header + name_bytes + 2;
+        let mut buffer = vec![0u64; size.div_ceil(8)];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: `buffer` is zeroed, aligned for FILE_RENAME_INFO and at
+        // least `size` bytes, so the header fields and `name_bytes` of name
+        // after `FileName` (plus its zero) lie inside it; the handle is
+        // `file`'s own, open with DELETE access, for the length of the call.
+        let done = unsafe {
+            (*info).Anonymous.ReplaceIfExists = true;
+            (*info).RootDirectory = std::ptr::null_mut();
+            (*info).FileNameLength = name_bytes as u32;
+            std::ptr::copy_nonoverlapping(
+                name.as_ptr(),
+                std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+                name.len(),
+            );
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileRenameInfo,
+                info.cast(),
+                size as u32,
+            )
+        };
+        if done == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 /// Waits between tries of a step another program has the file busy for:
@@ -382,6 +514,40 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(fs::read(&theirs).unwrap(), b"theirs");
         assert_eq!(leftovers(&dir), vec![".a.png.operandi-tmp".to_string()]);
+    }
+
+    /// #1586: a streamed write goes through the one handle that created
+    /// the temporary (no second open, which a scanner on Windows can
+    /// refuse) and still replaces the file whole or not at all.
+    #[test]
+    fn a_write_through_the_handle_replaces_the_file_or_leaves_it() {
+        let dir = folder("handle");
+        let path = dir.join("a.opscene");
+        fs::write(&path, b"old").unwrap();
+        write_atomic_into(&path, |file| {
+            file.write_all(b"new").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        let e = write_atomic_into(&path, |file| {
+            file.write_all(b"half").map_err(|e| e.to_string())?;
+            Err("called off".into())
+        })
+        .unwrap_err();
+        assert_eq!(e, "called off");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        write_atomic_unsynced_into(&path, |file| {
+            file.write_all(b"newer").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"newer");
+        let fresh = dir.join("first save.opscene");
+        write_atomic_into(&fresh, |file| {
+            file.write_all(b"first").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&fresh).unwrap(), b"first");
+        assert!(leftovers(&dir).is_empty());
     }
 
     #[test]

@@ -11,8 +11,10 @@
 //! - The Torus squares set its Radius X/Y/Z as the panel does (Modo's
 //!   convention, NPR-TOR-03): along the axis Height, across it Cross
 //!   Section with Hole Size kept.
-//! - Text, Arc and Teapot get the move arrows only; their sizes stay on
-//!   the panel (#42 for Arc and Teapot).
+//! - Text gets the move arrows only. Arc and Teapot (#42) have one size
+//!   each, so their squares all set that size: the Arc's sit on its circle
+//!   along the world axes in its plane (none when it lies at a slant), the
+//!   Teapot's on the box's sides across its up axis.
 //! - A flat base (no height yet) keeps its green height handle instead
 //!   (session_draw.rs).
 use crate::*;
@@ -56,10 +58,8 @@ impl Operandi {
             ShapeParameters::Torus(t) => shape(t.position, Some(t.radius()), true),
             ShapeParameters::Capsule(c) => shape(c.position, Some(c.radius), false),
             ShapeParameters::Text(t) => shape(t.position, None, false),
-            // #42: Arc and Teapot had no handles; their sizes are single
-            // numbers, so like Text they get the move arrows only.
-            ShapeParameters::Arc(arc) => shape(arc.center, None, false),
-            ShapeParameters::Teapot(t) => shape(t.position, None, false),
+            ShapeParameters::Arc(arc) => shape(arc.center, Some(arc_radius(arc)), true),
+            ShapeParameters::Teapot(t) => shape(t.position, Some(teapot_radius(t)), true),
             _ => None,
         }
     }
@@ -214,12 +214,53 @@ impl Operandi {
                     }
                 }
                 ShapeParameters::Text(t) => t.position = position,
-                ShapeParameters::Arc(arc) => arc.center = position,
-                ShapeParameters::Teapot(t) => t.position = position,
+                ShapeParameters::Arc(arc) => {
+                    arc.center = position;
+                    if let Some((_, value)) = radius {
+                        arc.radius = value;
+                    }
+                }
+                ShapeParameters::Teapot(t) => {
+                    t.position = position;
+                    if let Some((_, value)) = radius {
+                        t.size = value * 2.;
+                    }
+                }
                 _ => return,
             }
             self.run(Command::ConfigureShape(p));
         }
         self.clear_fields();
     }
+}
+
+/// A world axis counts as lying in an Arc's plane when the plane's normal
+/// leans this little towards it (cosine), so a square on it sits on the
+/// circle. Arcs drawn on a slant get no squares, only the move arrows.
+const ARC_AXIS_IN_PLANE: f64 = 1e-6;
+
+/// #42: the Arc's radius on each world axis in its plane, zero on the
+/// others (the squares skip zero axes).
+fn arc_radius(arc: &operandi_core::shapes::ArcParameters) -> DVec3 {
+    let normal = arc.normal.normalize_or_zero();
+    let mut out = DVec3::ZERO;
+    for axis in 0..3 {
+        if normal[axis].abs() <= ARC_AXIS_IN_PLANE {
+            out[axis] = arc.radius;
+        }
+    }
+    // A slanted arc has only one axis (or none) in its plane; a lone
+    // square would sit off the circle, so it gets none.
+    if out.cmpgt(DVec3::ZERO).bitmask().count_ones() < 2 {
+        return DVec3::ZERO;
+    }
+    out
+}
+
+/// #42: half the Teapot's size on the axes across its up axis (its size is
+/// the box's longest side, spout to handle).
+fn teapot_radius(t: &operandi_core::teapot::TeapotParameters) -> DVec3 {
+    let mut out = DVec3::splat(t.size * 0.5);
+    out[t.axis.min(2)] = 0.;
+    out
 }

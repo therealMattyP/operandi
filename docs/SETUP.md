@@ -198,14 +198,8 @@ Windows and Linux support for USD is planned but not built yet.
 
 ### 3D painting
 
-Painting is built in by default (since 2026-11-19), in dev, release and CI
-builds. To build without it:
-
-```bash
-cargo run --locked -p operandi-app --no-default-features
-```
-
-`scripts/check-no-painting.sh` checks that such a build has none of it.
+Painting is always built in (since 2026-12-11 there is no switch to leave
+it out), in dev, release and CI builds.
 
 ### Python scripting (on by default)
 
@@ -242,7 +236,7 @@ and put `development/python/python` on PATH for the development run.
 
 To build without Python at all, leave out the default features and name
 the ones you want, for example
-`cargo run --locked -p operandi-app --no-default-features --features painting,physics`.
+`cargo run --locked -p operandi-app --no-default-features --features physics`.
 
 ### Rigid-body physics (on by default)
 
@@ -272,7 +266,7 @@ scripts/bundle-dev.sh
 builds an optimized, double-clickable app with the incremental `qa`
 profile (a rebuild after a small change takes seconds) and prints where it
 put it. Add features with environment variables: `OPERANDI_CYCLES=1`
-(renderer), `OPERANDI_PAINTING=0` (leave painting out); USD is included on macOS when
+(renderer); USD is included on macOS when
 its library is built (`OPERANDI_USD=0` leaves it out).
 
 ## 6. Branches and worktrees

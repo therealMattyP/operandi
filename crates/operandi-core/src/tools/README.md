@@ -34,6 +34,11 @@ aren't modal.
 
 ## Gotchas
 
+- Tool memory is saved to disk: a new `PresetKey` needs a fixed `NAME`
+  and a line in `editor/tool_memory.rs`'s `read_every_key` (a test checks), and
+  its value type needs serde. Never rename a `NAME` or a `Tool` variant
+  lightly: saved values under the old name are forgotten.
+
 - A new tool needs a card, a line in `tests/tool_card.rs` and
   `tests/tool_list.rs`, and the app's speed and drag-undo guards. See
   [CODEMAP.md](../../../../docs/CODEMAP.md) "Adding a tool".

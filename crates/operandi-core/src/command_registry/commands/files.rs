@@ -43,6 +43,62 @@ pub(super) const COMMANDS: &[Entry] = &[
         ]).side_effect(),
     script("scene.close", Files, "Closes the current scene (asks first when it has unsaved changes).").side_effect(),
     script("scene.closeAll", Files, "Asks to close every open scene.").side_effect(),
+    super::lw_files::ENTRY,
+    script("operandi.mdd.attach", Files, "Attach an MDD point cache to a rest mesh as an undoable Mesh Stack row.")
+        .on_editor(
+            "Attach standard MDD in pivot-relative or absolute LWO coordinates, or explicitly attach a Layout MDDE world cache. The cache rest points must match the editable mesh in order.",
+            &[
+                jopt("filename", "string", "The existing MDD cache. Omit in the app to choose a file."),
+                jopt("item", "integer", "The mesh item. Defaults to the active item."),
+                jopt("offset", "number", "Delay playback by this many seconds. Defaults to zero."),
+                jopt("space", "string", "local (default), layout-object for absolute LWO coordinates, or layout-world for the Layout 2025.0.5 MD Multi-Baker Y-up MDDE variant."),
+                jopt("pivot", "[x, y, z]", "Source LWO layer pivot in XYZ file metres for layout-object or layout-world. Defaults to zero."),
+            ],
+            crate::meshops::meshop_mdd::run,
+        )
+        .args(&[
+            opt("filename", ArgType::Path, N, None),
+            opt("item", INT, N, None),
+            opt("offset", FLOAT, N, Some("0")),
+            opt("space", ArgType::Choice(&["local", "layout-object", "layout-world"]), N, Some("local")),
+            opt("pivot", ArgType::Text, N, None),
+        ])
+        .undo().operandi().example("operandi.mdd.attach filename:cache.mdd"),
+    script("operandi.mdd.relink", Files, "Locate a moved MDD cache or explicitly bind a replacement to the existing playback row.")
+        .on_editor(
+            "Relink the first Mesh Stack row to a byte-identical MDD cache. Use replace:true to bind a different cache that matches the original rest points in order.",
+            &[
+                jopt("filename", "string", "The existing MDD cache. Omit in the app to choose a file."),
+                jopt("item", "integer", "The mesh item. Defaults to the active item."),
+                jopt("replace", "boolean", "Allow a new cache revision. Defaults to false."),
+            ],
+            crate::meshops::meshop_mdd::run,
+        )
+        .args(&[opt("filename", ArgType::Path, N, None), opt("item", INT, N, None), opt("replace", BOOL, N, Some("false"))])
+        .undo().operandi().example("operandi.mdd.relink filename:moved.mdd"),
+    script("operandi.mdd.export", Files, "Bake one mesh's point motion through its Mesh Stack into a new MDD file.")
+        .on_editor(
+            "Bake the specified mesh at each scene frame. The destination must be a new MDD filename.",
+            &[
+                jopt("filename", "string", "The new MDD cache. Omit in the app to choose a file."),
+                jopt("item", "integer", "The mesh item. Defaults to the active item."),
+                jopt("first", "signed integer", "First frame, inclusive. Defaults to the frame containing the scene start."),
+                jopt("last", "signed integer", "Last frame, inclusive. Defaults to the frame containing the scene end."),
+                jopt("space", "string", "local (default) or layout-object for absolute LWO coordinates."),
+                jopt("pivot", "[x, y, z]", "Source LWO layer pivot in XYZ file metres for layout-object. Defaults to zero."),
+            ],
+            crate::meshops::meshop_mdd::run,
+        )
+        .args(&[
+            opt("filename", ArgType::Path, N, None),
+            opt("item", INT, N, None),
+            opt("first", INT, N, None),
+            opt("last", INT, N, None),
+            opt("space", ArgType::Choice(&["local", "layout-object"]), N, Some("local")),
+            opt("pivot", ArgType::Text, N, None),
+        ])
+        .side_effect().operandi().example("operandi.mdd.export filename:baked.mdd first:0 last:24"),
+    super::scene_import::ENTRY,
     // USD import (docs/BEHAVIOR-USD-IMPORT.md): Operandi's own name, a
     // placeholder until the registry thread rules on it.
     script("operandi.usd.import", Files, "Opens a USD file (.usd, .usda, .usdc, .usdz) as a new unsaved scene with these import options and shows the import report: upAxis file/y/z, units file/m/cm/mm/in/ft, materials materialx/preview/none, cameras, lights and graphs (the node graph sidecar, graphsFile or <name>_graphs.json beside it) true/false, payloads:false to leave payloads unloaded (each payload prim a box to load later). Without a filename opens the file panel, whose USD files ask the Import USD options.")
@@ -71,7 +127,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("into", ArgType::Choice(&["new", "current"]), N, Some("new")),
         ])
         .side_effect(),
-    script("scene.importReference", Files, "Adds a scene or model file's items (Operandi or Modo scene, OBJ, STL, glTF, GEO, PLY, FBX, 3MF, Alembic, USD, SVG as curves; picked by extension) to the current scene, selected, as one undo step; meshes/shaders/lights/environments/cameras:false leave those out. options:{...} gives a kit importer's option values as JSON (keys from its [[importer.option]] tables; the rest take their defaults). Without a filename opens the import panel. scene.open opens a file as its own scene.")
+    script("scene.importReference", Files, "Adds a scene or model file's items (Operandi or LXO scene, OBJ, STL, glTF, GEO, PLY, FBX, 3MF, Alembic, USD, SVG as curves; picked by extension) to the current scene, selected, as one undo step; meshes/shaders/lights/environments/cameras:false leave those out. options:{...} gives a kit importer's option values as JSON (keys from its [[importer.option]] tables; the rest take their defaults). Without a filename opens the import panel. scene.open opens a file as its own scene.")
         .args(&[
             opt("filename", ArgType::Path, N, None),
             opt("meshes", BOOL, N, Some("true")),
@@ -81,12 +137,36 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("cameras", BOOL, N, Some("true")),
             opt("options", ArgType::Json, N, None),
         ]).undo(),
-    script("reference.add", Files, "Adds a Reference item that links a file (USD, an Operandi scene, or any file Import reads) instead of copying it: the file's items show and render under it, and the scene saves only the path. One undo step. Without a filename opens the file panel.")
-        .args(&[opt("filename", ArgType::Path, N, None)])
+    script("reference.add", Files, "Adds a Reference item that links a file (USD, an Operandi scene, or any file Import reads) instead of copying it: the file's items show and render under it, and the scene saves only the path. It goes at the top of the scene, or under parent (an item id). One undo step. Without a filename opens the file panel.")
+        .headless(
+            "Add a Reference item linking a file (USD, an Operandi scene, or any file Import reads): its items show and render under it, read-only, and the scene saves only the path. It goes at the top of the scene, or under parent; the new item becomes the selection. One undo step.",
+            &[
+            jreq("filename", "string", "The file to link."),
+            jopt("parent", "integer", "The item to put it under; omit for the top of the scene."),
+        ],
+        )
+        .args(&[opt("filename", ArgType::Path, N, None), opt("parent", INT, N, None)])
         .undo()
         .operandi(),
-    script("reference.makeLocal", Files, "Turns the selected Reference item's linked items into ordinary items under it, as one undo step; the item stays as a Group Locator.").undo().operandi(),
-    script("reference.reload", Files, "Reads the selected Reference items' files again (every Reference item's when none is selected), to show changes made on disk. Not an undo step.").side_effect().operandi(),
+    script("reference.makeLocal", Files, "Turns a Reference item's linked items into ordinary items under it (item, else the selected Reference item), as one undo step; the item stays as a Group Locator.")
+        .headless(
+            "Make Local: a Reference item's linked items become ordinary items under it (item, else the selected Reference item); it stays as a Group Locator. One undo step.",
+            &[jopt("item", "integer", "The Reference item; omit for the selected one.")],
+        )
+        .args(&[opt("item", INT, N, None)])
+        .undo()
+        .operandi(),
+    script("reference.reload", Files, "Reads linked files again to show changes made on disk: one Reference item's (item), one file's (filename), else the selected Reference items', else every one's. Not an undo step.")
+        .headless(
+            "Read linked files again to show changes made on disk: one Reference item's (item), one file (filename), else the selected Reference items', else every one's. Not an undo step; scene_info's references say which files changed on disk.",
+            &[
+            jopt("item", "integer", "A Reference item whose file to read again."),
+            jopt("filename", "string", "A linked file to read again."),
+        ],
+        )
+        .args(&[opt("item", INT, N, None), opt("filename", ArgType::Path, N, None)])
+        .side_effect()
+        .operandi(),
     script("usd.exportOverrides", Files, "Writes only what changed since the scene's items were imported from USD, as a .usda override layer that sublayers the original files: moved, hidden, reshaped and re-materialled items as overrides, deleted ones deactivated, new ones defined. full:true writes imported meshes whose polygons changed in full. Without a filename opens the file panel.")
         .args(&[
             opt("filename", ArgType::Path, N, None),

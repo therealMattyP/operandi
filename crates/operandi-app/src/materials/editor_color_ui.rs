@@ -45,7 +45,7 @@ pub(crate) fn submenu(ui: &mut Ui, current: Option<EditorColor>) -> Option<Optio
 pub(crate) fn by_color_rows(ui: &mut Ui, id: &str, on: &mut bool, color: &mut Option<EditorColor>) {
     ui.horizontal(|ui| {
         ui.checkbox(on, "By Color");
-        egui::ComboBox::from_id_salt(id)
+        ComboBox::from_id_salt(id)
             .selected_text(EditorColor::label_of(*color))
             .show_ui(ui, |ui| {
                 for c in choices() {

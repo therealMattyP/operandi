@@ -69,11 +69,31 @@ fn polygon_next_and_previous_match_the_measured_grid() {
 }
 
 #[test]
+fn edge_previous_steps_the_other_way() {
+    // Jason 2026-12-12: Left (Previous) walks back the way Right came.
+    let x1 = vec![(1, 6), (6, 11), (11, 16), (16, 21)];
+    let x2 = vec![(2, 7), (7, 12), (12, 17), (17, 22)];
+    let x3 = vec![(3, 8), (8, 13), (13, 18), (18, 23)];
+    let mut e = grid4();
+    e.scene.selection.mode = Mode::Edge;
+    e.scene.selection.edges = x2.clone().into();
+    step(&mut e, false).unwrap();
+    assert_eq!(e.scene.selection.edges, x3);
+    step(&mut e, true).unwrap();
+    assert_eq!(e.scene.selection.edges, x2);
+    step(&mut e, true).unwrap();
+    assert_eq!(e.scene.selection.edges, x1);
+    step(&mut e, false).unwrap();
+    assert_eq!(e.scene.selection.edges, x2);
+}
+
+#[test]
 fn edge_next_and_previous_match_the_measured_grid() {
     let x2 = vec![(2, 7), (7, 12), (12, 17), (17, 22)];
     let x1 = vec![(1, 6), (6, 11), (11, 16), (16, 21)];
-    for next in [true, false] {
-        // SEL-B2-01: both directions go to X=1, then the whole border.
+    {
+        let next = true;
+        // Next goes to X=1, then the whole border.
         let mut e = grid4();
         e.scene.selection.mode = Mode::Edge;
         e.scene.selection.edges = x2.clone().into();

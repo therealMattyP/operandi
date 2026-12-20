@@ -1,8 +1,8 @@
 //! Right-drag Sides and Segments on the create tools that run their own
 //! numeric session (GitHub #13): Cone, Ellipsoid, Torus, Capsule, Arc and
 //! Tube, as Sphere and Cylinder already do through the drag layer (UIC-76).
-//! Sideways is Sides (Arc: Segments), up is Segments; right and up are
-//! more; the drag is one undo step.
+//! Sideways is Sides (Arc and Tube: Segments), up is Segments (Tube:
+//! Sides); right and up are more; the drag is one undo step.
 use crate::tests::draw;
 use crate::*;
 use operandi_core::haul::{self, Session, feel};

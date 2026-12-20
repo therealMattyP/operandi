@@ -21,9 +21,13 @@
 //!   triangles) and must not flip or flatten any remaining triangle.
 //! * Collapses run cheapest first until the polygon count reaches the
 //!   requested Number or no valid collapse remains (then `achieved` says so).
-//! * Corner maps (UVs, corner weights/colours/normals, typed corner records)
-//!   on the selected polygons are refused for now rather than guessed; point
-//!   records of removed points leave with them.
+//! * Corner maps (UVs, corner weights/colours/normals, typed corner maps,
+//!   UV record ids) follow the corners: every output corner copies one source
+//!   corner of the same point. A point whose corners disagree (it sits on a
+//!   UV seam or a hard normal edge) never moves, and a collapse onto a point
+//!   whose corners disagree across the collapsed edge is skipped, so no
+//!   corner value is ever invented or blended. Point records of removed
+//!   points leave with them.
 use crate::polygon_triple::triangulate_polygon;
 use crate::{Face, Mesh, MeshCrease, ReductionCorrespondence};
 use crate::{ReductionOutcome, Result};
@@ -100,8 +104,13 @@ impl Ord for Candidate {
     }
 }
 
+/// A source corner: (face, corner ordinal).
+type CornerRef = (usize, usize);
+
 struct Tri {
     v: [u32; 3],
+    /// The source corner whose corner data each point's corner carries.
+    corners: [CornerRef; 3],
     source: usize,
     alive: bool,
     /// Still exactly the source face's own corner cycle.
@@ -139,37 +148,6 @@ pub(crate) fn general_reduction_count(mesh: &Mesh, selected: &[u32]) -> Result<u
         if mesh.is_polyline(fi) || at.degenerate_faces.contains(&f) {
             return Err("Polygon Reduction supports surface polygons only".into());
         }
-        let corner_data = mesh.faces[fi].uv.is_some()
-            || mesh
-                .uv_maps
-                .values()
-                .any(|m| m[fi].iter().any(Option::is_some))
-            || at
-                .uv_records
-                .values()
-                .any(|m| m[fi].iter().any(Option::is_some))
-            || at
-                .corner_weights
-                .values()
-                .any(|m| m[fi].iter().any(Option::is_some))
-            || at
-                .corner_colors
-                .values()
-                .any(|m| m[fi].iter().any(Option::is_some))
-            || at
-                .corner_normals
-                .values()
-                .any(|m| m[fi].iter().any(|n| n.is_some()))
-            || at
-                .typed_maps
-                .values()
-                .any(|m| !m.corners.is_empty() && m.corners[fi].iter().any(Option::is_some));
-        if corner_data {
-            return Err(
-                "Polygon Reduction cannot yet remap UVs or corner maps on the selected polygons; nothing changed"
-                    .into(),
-            );
-        }
     }
     u32::try_from(mesh.faces.len()).map_err(|_| "Mesh face budget exceeded".into())
 }
@@ -186,10 +164,33 @@ pub(crate) fn reduce_general(
 ) -> Result<ReductionOutcome> {
     let source_count = general_reduction_count(mesh, selected)?;
     let set: BTreeSet<usize> = selected.iter().map(|&f| f as usize).collect();
-    let p = &mesh.vertices;
-    let n = p.len();
+    let tris = working_tris(mesh, &set);
+    let unselected = mesh.faces.len() - set.len();
+    let count = unselected + tris.len();
+    let mut work = Collapser::new(mesh, &set, tris, boundary_weight, material_weight);
+    let count = work.run(requested as usize, count);
 
-    // Working triangles of the selection, in source face order.
+    if count >= source_count as usize {
+        // Triangulation alone would not lower the count: leave the mesh.
+        let n = mesh.vertices.len();
+        return Ok(ReductionOutcome {
+            mesh: mesh.clone(),
+            correspondence: ReductionCorrespondence {
+                vertex_sources: (0..n as u32).collect(),
+                face_sources: (0..mesh.faces.len() as u32).map(Some).collect(),
+                retired_vertices: Vec::new(),
+                retired_faces: Vec::new(),
+            },
+            requested,
+            achieved: source_count,
+        });
+    }
+    build(mesh, &set, &work.tris, &work.removed, requested, count)
+}
+
+/// Working triangles of the selection, in source face order.
+fn working_tris(mesh: &Mesh, set: &BTreeSet<usize>) -> Vec<Tri> {
+    let p = &mesh.vertices;
     let mut tris: Vec<Tri> = Vec::new();
     for (fi, face) in mesh.faces.iter().enumerate() {
         if !set.contains(&fi) {
@@ -199,6 +200,7 @@ pub(crate) fn reduce_general(
         if vs.len() == 3 {
             tris.push(Tri {
                 v: [vs[0], vs[1], vs[2]],
+                corners: [(fi, 0), (fi, 1), (fi, 2)],
                 source: fi,
                 alive: true,
                 original: true,
@@ -211,45 +213,253 @@ pub(crate) fn reduce_general(
         for [a, b, c] in corners {
             tris.push(Tri {
                 v: [vs[a], vs[b], vs[c]],
+                corners: [(fi, a), (fi, b), (fi, c)],
                 source: fi,
                 alive: true,
                 original: false,
             });
         }
     }
-    let unselected = mesh.faces.len() - set.len();
-    let mut count = unselected + tris.len();
+    tris
+}
 
-    // Fixed points: used by unselected faces or nonmanifold working edges.
-    let mut fixed = vec![false; n];
-    for (fi, face) in mesh.faces.iter().enumerate() {
-        if !set.contains(&fi) {
-            for &v in &face.vertices {
-                fixed[v as usize] = true;
+/// The half-edge collapse state of one reduction.
+struct Collapser<'a> {
+    mesh: &'a Mesh,
+    p: &'a [DVec3],
+    /// The mesh has corner data to keep (`corner_key`).
+    corner_data: bool,
+    tris: Vec<Tri>,
+    /// Points used by unselected faces or nonmanifold working edges.
+    fixed: Vec<bool>,
+    /// Points on an open border of the working triangles.
+    boundary: Vec<bool>,
+    quadric: Vec<Quadric>,
+    /// Incident working triangles per point.
+    incident: Vec<BTreeSet<usize>>,
+    removed: Vec<bool>,
+    heap: BinaryHeap<Candidate>,
+}
+
+impl<'a> Collapser<'a> {
+    fn new(
+        mesh: &'a Mesh,
+        set: &BTreeSet<usize>,
+        tris: Vec<Tri>,
+        boundary_weight: f64,
+        material_weight: f64,
+    ) -> Self {
+        let p = &mesh.vertices[..];
+        let n = p.len();
+        // Fixed points: used by unselected faces or nonmanifold working edges.
+        let mut fixed = vec![false; n];
+        for (fi, face) in mesh.faces.iter().enumerate() {
+            if !set.contains(&fi) {
+                for &v in &face.vertices {
+                    fixed[v as usize] = true;
+                }
             }
         }
-    }
-    let mut edge_tris: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
-    for (ti, t) in tris.iter().enumerate() {
-        for i in 0..3 {
-            let (a, b) = (t.v[i], t.v[(i + 1) % 3]);
-            edge_tris.entry((a.min(b), a.max(b))).or_default().push(ti);
+        let mut edge_tris: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+        for (ti, t) in tris.iter().enumerate() {
+            for i in 0..3 {
+                let (a, b) = (t.v[i], t.v[(i + 1) % 3]);
+                edge_tris.entry((a.min(b), a.max(b))).or_default().push(ti);
+            }
         }
-    }
-    let mut boundary = vec![false; n];
-    for (&(a, b), ts) in &edge_tris {
-        if ts.len() > 2 {
-            fixed[a as usize] = true;
-            fixed[b as usize] = true;
-        } else if ts.len() == 1 {
-            boundary[a as usize] = true;
-            boundary[b as usize] = true;
+        let mut boundary = vec![false; n];
+        for (&(a, b), ts) in &edge_tris {
+            if ts.len() > 2 {
+                fixed[a as usize] = true;
+                fixed[b as usize] = true;
+            } else if ts.len() == 1 {
+                boundary[a as usize] = true;
+                boundary[b as usize] = true;
+            }
         }
+        let corner_data = has_corner_data(mesh);
+        if corner_data {
+            seam_points(mesh, &tris, &mut fixed);
+        }
+        let quadric = quadrics(mesh, &tris, &edge_tris, boundary_weight, material_weight);
+        let mut incident: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+        for (ti, t) in tris.iter().enumerate() {
+            for &v in &t.v {
+                incident[v as usize].insert(ti);
+            }
+        }
+        let mut work = Self {
+            mesh,
+            p,
+            corner_data,
+            tris,
+            fixed,
+            boundary,
+            quadric,
+            incident,
+            removed: vec![false; n],
+            heap: BinaryHeap::new(),
+        };
+        for &(a, b) in edge_tris.keys() {
+            work.push(a, b);
+            work.push(b, a);
+        }
+        work
     }
 
-    // Quadrics: face planes (area weighted) plus border constraint planes.
-    let mut quadric = vec![Quadric::default(); n];
-    for t in &tris {
+    fn neighbours(&self, v: u32) -> BTreeSet<u32> {
+        self.incident[v as usize]
+            .iter()
+            .flat_map(|&ti| self.tris[ti].v)
+            .filter(|&w| w != v)
+            .collect()
+    }
+
+    fn push(&mut self, u: u32, v: u32) {
+        let mut q = self.quadric[u as usize];
+        q.add(&self.quadric[v as usize]);
+        self.heap.push(Candidate {
+            cost: q.error(self.p[v as usize]),
+            from: u,
+            to: v,
+        });
+    }
+
+    /// Collapse cheapest first until `count` reaches `target` or no valid
+    /// collapse remains. Returns the final count.
+    fn run(&mut self, target: usize, mut count: usize) -> usize {
+        while count > target {
+            let Some(Candidate { from: u, to: v, .. }) = self.heap.pop() else {
+                break;
+            };
+            if let Some(shared) = self.valid_collapse(u, v, target, count) {
+                count -= shared.len();
+                self.collapse(u, v, &shared);
+            }
+        }
+        count
+    }
+
+    /// The working triangles a valid `u -> v` collapse removes, or `None`
+    /// when it would break a rule.
+    fn valid_collapse(&self, u: u32, v: u32, target: usize, count: usize) -> Option<Vec<usize>> {
+        let p = self.p;
+        if self.removed[u as usize] || self.removed[v as usize] || self.fixed[u as usize] {
+            return None;
+        }
+        let shared: Vec<usize> = self.incident[u as usize]
+            .intersection(&self.incident[v as usize])
+            .copied()
+            .collect();
+        if shared.is_empty() || shared.len() > 2 {
+            return None;
+        }
+        // Boundary points slide only along the boundary.
+        if self.boundary[u as usize] && shared.len() != 1 {
+            return None;
+        }
+        if !self.boundary[u as usize] && shared.len() == 1 {
+            return None;
+        }
+        // Link condition.
+        let opposite: BTreeSet<u32> = shared
+            .iter()
+            .flat_map(|&ti| self.tris[ti].v)
+            .filter(|&w| w != u && w != v)
+            .collect();
+        let common: BTreeSet<u32> = self
+            .neighbours(u)
+            .intersection(&self.neighbours(v))
+            .copied()
+            .collect();
+        if common != opposite {
+            return None;
+        }
+        // No flipped or flattened triangle.
+        let ok = self.incident[u as usize]
+            .iter()
+            .filter(|ti| !shared.contains(ti))
+            .all(|&ti| {
+                let before = normal(p, self.tris[ti].v);
+                let after = normal(p, self.tris[ti].v.map(|w| if w == u { v } else { w }));
+                after.length() > 1e-12 * before.length().max(f64::MIN_POSITIVE)
+                    && after.dot(before) > 0.
+            });
+        if !ok {
+            return None;
+        }
+        if count - shared.len() < target && count > target {
+            // Never overshoot: an interior collapse removes two triangles.
+            return None;
+        }
+        // The moved corners take `v`'s corner data from across the edge:
+        // only when both sides of it agree (no seam along the edge).
+        if self.corner_data {
+            let mut keys = shared
+                .iter()
+                .map(|&ti| corner_key(self.mesh, self.corner_of(ti, v)));
+            let first = keys.next()?;
+            if keys.any(|k| k != first) {
+                return None;
+            }
+        }
+        Some(shared)
+    }
+
+    /// The source corner triangle `ti` carries for its point `v`.
+    fn corner_of(&self, ti: usize, v: u32) -> CornerRef {
+        let t = &self.tris[ti];
+        let i = t.v.iter().position(|&w| w == v).unwrap_or(0);
+        t.corners[i]
+    }
+
+    /// Apply `u -> v`, removing the `shared` triangles.
+    fn collapse(&mut self, u: u32, v: u32, shared: &[usize]) {
+        let v_corner = self.corner_of(shared[0], v);
+        let moved: Vec<usize> = self.incident[u as usize]
+            .iter()
+            .copied()
+            .filter(|ti| !shared.contains(ti))
+            .collect();
+        for &ti in shared {
+            self.tris[ti].alive = false;
+            for w in self.tris[ti].v {
+                self.incident[w as usize].remove(&ti);
+            }
+        }
+        for &ti in &moved {
+            let t = &mut self.tris[ti];
+            for (w, corner) in t.v.iter_mut().zip(&mut t.corners) {
+                if *w == u {
+                    *w = v;
+                    *corner = v_corner;
+                }
+            }
+            self.tris[ti].original = false;
+            self.incident[v as usize].insert(ti);
+        }
+        self.incident[u as usize].clear();
+        self.removed[u as usize] = true;
+        let qu = self.quadric[u as usize];
+        self.quadric[v as usize].add(&qu);
+        for w in self.neighbours(v) {
+            self.push(w, v);
+            self.push(v, w);
+        }
+    }
+}
+
+/// Quadrics: face planes (area weighted) plus border constraint planes.
+fn quadrics(
+    mesh: &Mesh,
+    tris: &[Tri],
+    edge_tris: &BTreeMap<(u32, u32), Vec<usize>>,
+    boundary_weight: f64,
+    material_weight: f64,
+) -> Vec<Quadric> {
+    let p = &mesh.vertices;
+    let mut quadric = vec![Quadric::default(); p.len()];
+    for t in tris {
         let nn = normal(p, t.v);
         let area = nn.length();
         if area == 0. {
@@ -261,7 +471,7 @@ pub(crate) fn reduce_general(
             quadric[v as usize].add(&q);
         }
     }
-    for (&(a, b), ts) in &edge_tris {
+    for (&(a, b), ts) in edge_tris {
         let material_border = ts.len() == 2 && {
             let (x, y) = (
                 &mesh.faces[tris[ts[0]].source],
@@ -293,152 +503,18 @@ pub(crate) fn reduce_general(
         quadric[a as usize].add(&q);
         quadric[b as usize].add(&q);
     }
-
-    // Incident working triangles per point.
-    let mut incident: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-    for (ti, t) in tris.iter().enumerate() {
-        for &v in &t.v {
-            incident[v as usize].insert(ti);
-        }
-    }
-    let neighbours = |incident: &[BTreeSet<usize>], tris: &[Tri], v: u32| -> BTreeSet<u32> {
-        incident[v as usize]
-            .iter()
-            .flat_map(|&ti| tris[ti].v)
-            .filter(|&w| w != v)
-            .collect()
-    };
-    let mut removed = vec![false; n];
-    let mut heap = BinaryHeap::new();
-    let push = |heap: &mut BinaryHeap<Candidate>, quadric: &[Quadric], u: u32, v: u32| {
-        let mut q = quadric[u as usize];
-        q.add(&quadric[v as usize]);
-        heap.push(Candidate {
-            cost: q.error(p[v as usize]),
-            from: u,
-            to: v,
-        });
-    };
-    for &(a, b) in edge_tris.keys() {
-        push(&mut heap, &quadric, a, b);
-        push(&mut heap, &quadric, b, a);
-    }
-
-    let target = requested as usize;
-    while count > target {
-        let Some(Candidate { from: u, to: v, .. }) = heap.pop() else {
-            break;
-        };
-        if removed[u as usize] || removed[v as usize] || fixed[u as usize] {
-            continue;
-        }
-        let shared: Vec<usize> = incident[u as usize]
-            .intersection(&incident[v as usize])
-            .copied()
-            .collect();
-        if shared.is_empty() || shared.len() > 2 {
-            continue;
-        }
-        // Boundary points slide only along the boundary.
-        if boundary[u as usize] && shared.len() != 1 {
-            continue;
-        }
-        if !boundary[u as usize] && shared.len() == 1 {
-            continue;
-        }
-        // Link condition.
-        let opposite: BTreeSet<u32> = shared
-            .iter()
-            .flat_map(|&ti| tris[ti].v)
-            .filter(|&w| w != u && w != v)
-            .collect();
-        let common: BTreeSet<u32> = neighbours(&incident, &tris, u)
-            .intersection(&neighbours(&incident, &tris, v))
-            .copied()
-            .collect();
-        if common != opposite {
-            continue;
-        }
-        // No flipped or flattened triangle.
-        let moved: Vec<usize> = incident[u as usize]
-            .iter()
-            .copied()
-            .filter(|ti| !shared.contains(ti))
-            .collect();
-        let ok = moved.iter().all(|&ti| {
-            let before = normal(p, tris[ti].v);
-            let after = normal(p, tris[ti].v.map(|w| if w == u { v } else { w }));
-            after.length() > 1e-12 * before.length().max(f64::MIN_POSITIVE)
-                && after.dot(before) > 0.
-        });
-        if !ok {
-            continue;
-        }
-        if count - shared.len() < target && count > target {
-            // Never overshoot: an interior collapse removes two triangles.
-            continue;
-        }
-        // Apply u -> v.
-        for &ti in &shared {
-            tris[ti].alive = false;
-            for &w in &tris[ti].v {
-                incident[w as usize].remove(&ti);
-            }
-        }
-        for &ti in &moved {
-            for w in &mut tris[ti].v {
-                if *w == u {
-                    *w = v;
-                }
-            }
-            tris[ti].original = false;
-            incident[v as usize].insert(ti);
-        }
-        incident[u as usize].clear();
-        removed[u as usize] = true;
-        count -= shared.len();
-        let qu = quadric[u as usize];
-        quadric[v as usize].add(&qu);
-        for w in neighbours(&incident, &tris, v) {
-            push(&mut heap, &quadric, w, v);
-            push(&mut heap, &quadric, v, w);
-        }
-    }
-
-    if count >= source_count as usize {
-        // Triangulation alone would not lower the count: leave the mesh.
-        return Ok(ReductionOutcome {
-            mesh: mesh.clone(),
-            correspondence: ReductionCorrespondence {
-                vertex_sources: (0..n as u32).collect(),
-                face_sources: (0..mesh.faces.len() as u32).map(Some).collect(),
-                retired_vertices: Vec::new(),
-                retired_faces: Vec::new(),
-            },
-            requested,
-            achieved: source_count,
-        });
-    }
-    build(mesh, &set, &tris, &removed, requested, count)
+    quadric
 }
 
-/// A corner map's rows for `build`'s output polygons: its owner's row, or
-/// an unassigned one for a polygon of the reduced set.
-fn rows_for<R: crate::CornerRow<Corner: Default>>(
-    rows: &[R],
-    faces: &[Face],
-    owners: &[usize],
-    set: &BTreeSet<usize>,
-) -> Vec<R> {
-    faces
+/// A corner map's rows for `build`'s output polygons: an unselected
+/// polygon's own row, or a reduced triangle's three source corners.
+fn rows_for<R: crate::CornerRow>(rows: &[R], out: &OutputFaces) -> Vec<R> {
+    out.owners
         .iter()
-        .zip(owners)
-        .map(|(f, &o)| {
-            if set.contains(&o) {
-                R::absent(f.vertices.len())
-            } else {
-                rows[o].clone()
-            }
+        .zip(&out.corners)
+        .map(|(&o, corners)| match corners {
+            Some(cs) => cs.iter().map(|&(f, c)| rows[f][c].clone()).collect(),
+            None => rows[o].clone(),
         })
         .collect()
 }
@@ -472,37 +548,8 @@ fn build(
     let map =
         |v: u32| remap[v as usize].ok_or_else(|| "Reduction left a removed point".to_string());
 
-    // (output face, source face, unchanged?)
-    let mut faces: Vec<Face> = Vec::new();
-    let mut owners: Vec<usize> = Vec::new();
-    let mut face_sources: Vec<Option<u32>> = Vec::new();
-    let mut by_source: BTreeMap<usize, Vec<&Tri>> = BTreeMap::new();
-    for t in tris.iter().filter(|t| t.alive) {
-        by_source.entry(t.source).or_default().push(t);
-    }
-    for (fi, face) in mesh.faces.iter().enumerate() {
-        if !set.contains(&fi) {
-            let mut f = face.clone();
-            f.vertices = face
-                .vertices
-                .iter()
-                .map(|&v| map(v))
-                .collect::<Result<_>>()?;
-            faces.push(f);
-            owners.push(fi);
-            face_sources.push(Some(fi as u32));
-            continue;
-        }
-        for t in by_source.get(&fi).into_iter().flatten() {
-            let mut f = face.clone();
-            f.vertices = t.v.iter().map(|&v| map(v)).collect::<Result<_>>()?;
-            f.uv = None;
-            faces.push(f);
-            owners.push(fi);
-            face_sources.push(t.original.then_some(fi as u32));
-        }
-    }
-    let retained: BTreeSet<u32> = face_sources.iter().flatten().copied().collect();
+    let faces_out = output_faces(mesh, set, tris, &map)?;
+    let retained: BTreeSet<u32> = faces_out.face_sources.iter().flatten().copied().collect();
     let retired_faces: Vec<u32> = (0..mesh.faces.len() as u32)
         .filter(|f| !retained.contains(f))
         .collect();
@@ -512,100 +559,21 @@ fn build(
         .iter()
         .map(|&v| mesh.vertices[v as usize])
         .collect();
-    let corner_rows = |rows: &Vec<Vec<Option<glam::DVec2>>>| -> Vec<Vec<Option<glam::DVec2>>> {
-        faces
-            .iter()
-            .zip(&face_sources)
-            .map(|(f, s)| match s {
-                Some(src) if !set.contains(&(*src as usize)) => rows[*src as usize].clone(),
-                _ => vec![None; f.vertices.len()],
-            })
-            .collect()
-    };
     out.uv_maps = mesh
         .uv_maps
         .iter()
-        .map(|(k, rows)| (k.clone(), corner_rows(rows)))
+        .map(|(k, rows)| (k.clone(), rows_for(rows, &faces_out)))
         .collect();
-    let mut attrs = mesh.attributes.clone();
-    let at = &mut attrs;
-    let src = &mesh.attributes;
-    for (k, rows) in &src.uv_records {
-        at.uv_records
-            .insert(k.clone(), rows_for(rows, &faces, &owners, set));
-    }
-    for (k, rows) in &src.corner_weights {
-        at.corner_weights
-            .insert(k.clone(), rows_for(rows, &faces, &owners, set));
-    }
-    for (k, rows) in &src.corner_colors {
-        at.corner_colors
-            .insert(k.clone(), rows_for(rows, &faces, &owners, set));
-    }
-    for (k, rows) in &src.corner_normals {
-        at.corner_normals
-            .insert(k.clone(), rows_for(rows, &faces, &owners, set));
-    }
-    for (k, map) in &src.typed_maps {
-        let entry = at.typed_maps.get_mut(k).ok_or("Missing typed map")?;
-        if !map.corners.is_empty() {
-            entry.corners = rows_for(&map.corners, &faces, &owners, set);
-        }
-        entry.points = map
-            .points
-            .iter()
-            .filter_map(|(&v, x)| remap[v as usize].map(|w| (w, x.clone())))
-            .collect();
-    }
-    for (k, m) in &src.point_uvs {
-        at.point_uvs.insert(k.clone(), remap_points(m, &remap));
-    }
-    for (k, m) in &src.point_weights {
-        at.point_weights.insert(k.clone(), remap_points(m, &remap));
-    }
-    for (k, m) in &src.point_colors {
-        at.point_colors.insert(k.clone(), remap_points(m, &remap));
-    }
-    for (k, m) in &src.relative_morphs {
-        at.relative_morphs
-            .insert(k.clone(), remap_points(m, &remap));
-    }
-    for (k, s) in &src.vertex_sets {
-        at.vertex_sets.insert(
-            k.clone(),
-            s.iter().filter_map(|&v| remap[v as usize]).collect(),
-        );
-    }
-    at.edge_sets = crate::selection_sets::remap_edge_sets(&src.edge_sets, |v| remap[v as usize]);
-    for (k, s) in &src.polygon_sets {
-        at.polygon_sets.insert(
-            k.clone(),
-            owners
-                .iter()
-                .enumerate()
-                .filter(|(_, o)| s.contains(&(**o as u32)))
-                .map(|(i, _)| i as u32)
-                .collect(),
-        );
-    }
-    if !src.smoothing_labels.is_empty() {
-        at.smoothing_labels = owners
-            .iter()
-            .map(|&o| src.smoothing_labels[o].clone())
-            .collect();
-    }
-    if !src.representations.is_empty() {
-        at.representations = owners.iter().map(|&o| src.representations[o]).collect();
-    }
-    at.degenerate_faces = owners
-        .iter()
-        .enumerate()
-        .filter(|(_, o)| src.degenerate_faces.contains(&(**o as u32)) && !set.contains(o))
-        .map(|(i, _)| i as u32)
-        .collect();
+    let mut attrs = carry_attributes(mesh, set, &faces_out, &remap)?;
+    let OutputFaces {
+        faces,
+        face_sources,
+        ..
+    } = faces_out;
     out.faces = faces.into();
     let edges: BTreeSet<(u32, u32)> = out.edges().into_iter().collect();
-    at.creases = src
+    attrs.creases = mesh
+        .attributes
         .creases
         .iter()
         .filter_map(|c| {
@@ -634,4 +602,221 @@ fn build(
         requested,
         achieved: count as u32,
     })
+}
+
+/// The output polygons: unselected faces with renumbered points, then each
+/// selected face's surviving triangles. Returns the faces, each one's source
+/// face, and the source face of each unchanged one.
+fn output_faces(
+    mesh: &Mesh,
+    set: &BTreeSet<usize>,
+    tris: &[Tri],
+    map: &dyn Fn(u32) -> Result<u32>,
+) -> Result<OutputFaces> {
+    // (output face, source face, unchanged?)
+    let mut faces: Vec<Face> = Vec::new();
+    let mut owners: Vec<usize> = Vec::new();
+    let mut face_sources: Vec<Option<u32>> = Vec::new();
+    let mut corners: Vec<Option<[CornerRef; 3]>> = Vec::new();
+    let mut by_source: BTreeMap<usize, Vec<&Tri>> = BTreeMap::new();
+    for t in tris.iter().filter(|t| t.alive) {
+        by_source.entry(t.source).or_default().push(t);
+    }
+    for (fi, face) in mesh.faces.iter().enumerate() {
+        if !set.contains(&fi) {
+            let mut f = face.clone();
+            f.vertices = face
+                .vertices
+                .iter()
+                .map(|&v| map(v))
+                .collect::<Result<_>>()?;
+            faces.push(f);
+            owners.push(fi);
+            face_sources.push(Some(fi as u32));
+            corners.push(None);
+            continue;
+        }
+        for t in by_source.get(&fi).into_iter().flatten() {
+            let mut f = face.clone();
+            f.vertices = t.v.iter().map(|&v| map(v)).collect::<Result<_>>()?;
+            // Per-face UVs only where every source corner has them.
+            f.uv = t
+                .corners
+                .iter()
+                .map(|&(sf, c)| mesh.faces[sf].uv.as_ref().map(|uv| uv[c]))
+                .collect();
+            faces.push(f);
+            owners.push(fi);
+            face_sources.push(t.original.then_some(fi as u32));
+            corners.push(Some(t.corners));
+        }
+    }
+    Ok(OutputFaces {
+        faces,
+        owners,
+        face_sources,
+        corners,
+    })
+}
+
+/// `build`'s output polygons and where each came from.
+struct OutputFaces {
+    faces: Vec<Face>,
+    /// Each output face's source face.
+    owners: Vec<usize>,
+    /// The source face of each unchanged output face.
+    face_sources: Vec<Option<u32>>,
+    /// A reduced triangle's source corners; `None` for an unselected face.
+    corners: Vec<Option<[CornerRef; 3]>>,
+}
+
+/// Every attribute but the creases, carried to `build`'s output faces.
+fn carry_attributes(
+    mesh: &Mesh,
+    set: &BTreeSet<usize>,
+    out: &OutputFaces,
+    remap: &[Option<u32>],
+) -> Result<crate::Shared<crate::MeshAttributes>> {
+    let mut attrs = mesh.attributes.clone();
+    let at = &mut attrs;
+    let src = &mesh.attributes;
+    for (k, rows) in &src.uv_records {
+        at.uv_records.insert(k.clone(), rows_for(rows, out));
+    }
+    for (k, rows) in &src.corner_weights {
+        at.corner_weights.insert(k.clone(), rows_for(rows, out));
+    }
+    for (k, rows) in &src.corner_colors {
+        at.corner_colors.insert(k.clone(), rows_for(rows, out));
+    }
+    for (k, rows) in &src.corner_normals {
+        at.corner_normals.insert(k.clone(), rows_for(rows, out));
+    }
+    for (k, map) in &src.typed_maps {
+        let entry = at.typed_maps.get_mut(k).ok_or("Missing typed map")?;
+        if !map.corners.is_empty() {
+            entry.corners = rows_for(&map.corners, out);
+        }
+        entry.points = map
+            .points
+            .iter()
+            .filter_map(|(&v, x)| remap[v as usize].map(|w| (w, x.clone())))
+            .collect();
+    }
+    for (k, m) in &src.point_uvs {
+        at.point_uvs.insert(k.clone(), remap_points(m, remap));
+    }
+    for (k, m) in &src.point_weights {
+        at.point_weights.insert(k.clone(), remap_points(m, remap));
+    }
+    for (k, m) in &src.point_colors {
+        at.point_colors.insert(k.clone(), remap_points(m, remap));
+    }
+    for (k, m) in &src.relative_morphs {
+        at.relative_morphs.insert(k.clone(), remap_points(m, remap));
+    }
+    for (k, s) in &src.vertex_sets {
+        at.vertex_sets.insert(
+            k.clone(),
+            s.iter().filter_map(|&v| remap[v as usize]).collect(),
+        );
+    }
+    at.edge_sets = crate::selection_sets::remap_edge_sets(&src.edge_sets, |v| remap[v as usize]);
+    for (k, s) in &src.polygon_sets {
+        at.polygon_sets.insert(
+            k.clone(),
+            out.owners
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| s.contains(&(**o as u32)))
+                .map(|(i, _)| i as u32)
+                .collect(),
+        );
+    }
+    if !src.smoothing_labels.is_empty() {
+        at.smoothing_labels = out
+            .owners
+            .iter()
+            .map(|&o| src.smoothing_labels[o].clone())
+            .collect();
+    }
+    if !src.representations.is_empty() {
+        at.representations = out.owners.iter().map(|&o| src.representations[o]).collect();
+    }
+    at.degenerate_faces = out
+        .owners
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| src.degenerate_faces.contains(&(**o as u32)) && !set.contains(o))
+        .map(|(i, _)| i as u32)
+        .collect();
+    Ok(attrs)
+}
+
+/// Whether any polygon carries corner data `corner_key` compares.
+fn has_corner_data(mesh: &Mesh) -> bool {
+    let at = &mesh.attributes;
+    mesh.faces.iter().any(|f| f.uv.is_some())
+        || !mesh.uv_maps.is_empty()
+        || !at.corner_weights.is_empty()
+        || !at.corner_colors.is_empty()
+        || !at.corner_normals.is_empty()
+        || at.typed_maps.values().any(|m| !m.corners.is_empty())
+}
+
+/// Every corner value at one source corner, as exact bits, so two corners
+/// of a point compare equal only when nothing differs. UV record ids are
+/// identities, not values, and are left out.
+fn corner_key(mesh: &Mesh, (f, c): CornerRef) -> Vec<u64> {
+    const ABSENT: u64 = u64::MAX;
+    let at = &mesh.attributes;
+    let mut key = Vec::new();
+    let mut put = |x: Option<&[f64]>| match x {
+        Some(xs) => key.extend(xs.iter().map(|x| x.to_bits())),
+        None => key.push(ABSENT),
+    };
+    put(mesh.faces[f]
+        .uv
+        .as_ref()
+        .map(|uv| uv[c].to_array())
+        .as_ref()
+        .map(|a| &a[..]));
+    for rows in mesh.uv_maps.values() {
+        put(rows[f][c].map(|uv| uv.to_array()).as_ref().map(|a| &a[..]));
+    }
+    for rows in at.corner_weights.values() {
+        put(rows[f][c].as_ref().map(std::slice::from_ref));
+    }
+    for rows in at.corner_colors.values() {
+        put(rows[f][c].map(|x| x.to_array()).as_ref().map(|a| &a[..]));
+    }
+    for rows in at.corner_normals.values() {
+        let n = rows[f][c].get_f32().map(|n| n.map(f64::from));
+        put(n.as_ref().map(|a| &a[..]));
+    }
+    for map in at.typed_maps.values().filter(|m| !m.corners.is_empty()) {
+        put(map.corners[f][c].as_deref());
+    }
+    key
+}
+
+/// Fix every point whose corners on the working triangles disagree: it
+/// sits on a UV seam or a hard normal edge, so moving it would have to
+/// invent a corner value.
+fn seam_points(mesh: &Mesh, tris: &[Tri], fixed: &mut [bool]) {
+    let mut first: Vec<Option<Vec<u64>>> = vec![None; fixed.len()];
+    for t in tris {
+        for (&v, &corner) in t.v.iter().zip(&t.corners) {
+            let v = v as usize;
+            if fixed[v] {
+                continue;
+            }
+            let key = corner_key(mesh, corner);
+            match &first[v] {
+                None => first[v] = Some(key),
+                Some(k) if *k != key => fixed[v] = true,
+                Some(_) => {}
+            }
+        }
+    }
 }

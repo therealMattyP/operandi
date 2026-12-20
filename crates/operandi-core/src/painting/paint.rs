@@ -1,6 +1,5 @@
 //! 3D painting, stage 1 in the scene (PNT-01..39): paintable images, the
 //! texture layers made for them, the paint target and the image commands.
-//! Only built with the `painting` feature.
 //!
 //! - Pixels live in [`Scene::paint`] as reference-counted buffers keyed by
 //!   the scene image's id, so an undo step (two scene snapshots) costs a
@@ -394,6 +393,7 @@ impl Scene {
             path: String::new(),
             width: pixels.width,
             height: pixels.height,
+            colorspace: Default::default(),
         });
         self.paint.buffers.insert(id, Arc::new(pixels));
         Ok(id)
@@ -860,7 +860,7 @@ impl Editor {
             .or(candidate.selection.item)
             .and_then(|i| candidate.item(i))
             .filter(|i| i.is_mesh())
-            .and_then(|i| i.mesh.uv_maps.keys().next().cloned());
+            .and_then(|i| crate::scene_items::vertex_map_order::first_uv_map(&i.mesh));
         let mut next = candidate.next_id.max(self.next_item_id);
         let mut settings_l = crate::Scene::starting_locator(&TextureSource::ImageMap {
             image: None,

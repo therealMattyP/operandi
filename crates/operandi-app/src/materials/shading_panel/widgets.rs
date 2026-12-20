@@ -1,4 +1,5 @@
 //! Shading tab: shared widgets and helpers (icons, thumbnails, channel fields).
+use super::gang;
 use super::*;
 
 /// A layer's type icon (generator batch 19b, in place of letter badges).
@@ -20,54 +21,52 @@ pub(super) fn type_icon(node: &Node) -> crate::icons::Icon {
 /// for Noise the number of octaves and Flow Noise.
 pub(super) fn procedural_type_rows(ui: &mut Ui, p: &mut operandi_core::procedural::Procedural) {
     use operandi_core::procedural::{
-        CellularType, CheckerType, DotsType, GridType, MAX_OCTAVES, MAX_SOURCES, NoiseType, Pattern,
+        CellularType, CheckerType, DotsType, GridType, MAX_OCTAVES, MAX_SOURCES, Pattern,
     };
     match &mut p.pattern {
         Pattern::Checker { kind, .. } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Checker { kind, .. } => Some(kind),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Type", |ui| {
                 enum_combo(ui, "procedural-type", CheckerType::ALL, kind, |k| k.label());
             });
         }
         Pattern::Grid { kind, .. } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Grid { kind, .. } => Some(kind),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Type", |ui| {
                 enum_combo(ui, "procedural-type", GridType::ALL, kind, |k| k.label());
             });
         }
         Pattern::Dots { kind, .. } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Dots { kind, .. } => Some(kind),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Type", |ui| {
                 enum_combo(ui, "procedural-type", DotsType::ALL, kind, |k| k.label());
             });
         }
-        Pattern::Noise(n) => {
-            crate::option_row::field_row(ui, "Type", |ui| {
-                enum_combo(ui, "procedural-type", NoiseType::ALL, &mut n.kind, |k| {
-                    k.label()
-                });
-            });
-            ui.gated_ui(
-                crate::unavailable::unless(
-                    n.kind != NoiseType::Simple,
-                    "Simple noise has one frequency; choose another Type",
-                ),
-                |ui| {
-                    crate::option_row::field_row(ui, "Frequencies", |ui| {
-                        ui.add(
-                            crate::numeric_tab::DragValue::new(&mut n.frequencies)
-                                .range(1..=MAX_OCTAVES)
-                                .speed(0.05),
-                        );
-                    });
-                },
-            );
-            crate::option_row::check(ui, "Flow Noise", &mut n.flow);
-        }
+        Pattern::Noise(n) => noise_rows(ui, n),
         Pattern::Cellular {
             kind, frequencies, ..
         } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Cellular { kind, .. } => Some(kind),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Type", |ui| {
                 enum_combo(ui, "procedural-type", CellularType::ALL, kind, |k| {
                     k.label()
                 });
+            });
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Cellular { frequencies, .. } => Some(frequencies),
+                _ => None,
             });
             crate::option_row::field_row(ui, "Frequencies", |ui| {
                 ui.add(
@@ -78,6 +77,10 @@ pub(super) fn procedural_type_rows(ui: &mut Ui, p: &mut operandi_core::procedura
             });
         }
         Pattern::Ripples { sources, .. } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Ripples { sources, .. } => Some(sources),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Sources", |ui| {
                 ui.add(
                     crate::numeric_tab::DragValue::new(sources)
@@ -94,10 +97,18 @@ pub(super) fn procedural_type_rows(ui: &mut Ui, p: &mut operandi_core::procedura
             profile_gradient,
             ..
         } => {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Poisson { kind, .. } => Some(kind),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Type", |ui| {
                 enum_combo(ui, "procedural-type", CellularType::ALL, kind, |k| {
                     k.label()
                 });
+            });
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Poisson { level, .. } => Some(level),
+                _ => None,
             });
             crate::option_row::field_row(ui, "Level", |ui| {
                 ui.add(
@@ -106,6 +117,10 @@ pub(super) fn procedural_type_rows(ui: &mut Ui, p: &mut operandi_core::procedura
                         .speed(0.05),
                 );
             });
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Poisson { frequencies, .. } => Some(frequencies),
+                _ => None,
+            });
             crate::option_row::field_row(ui, "Frequencies", |ui| {
                 ui.add(
                     crate::numeric_tab::DragValue::new(frequencies)
@@ -113,10 +128,69 @@ pub(super) fn procedural_type_rows(ui: &mut Ui, p: &mut operandi_core::procedura
                         .speed(0.05),
                 );
             });
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Poisson { solid, .. } => Some(solid),
+                _ => None,
+            });
             crate::option_row::check(ui, "Solid 3D Cells", solid);
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Poisson {
+                    profile_gradient, ..
+                } => Some(profile_gradient),
+                _ => None,
+            });
             crate::option_row::check(ui, "Use Profile Gradient", profile_gradient);
         }
         Pattern::Wood { .. } | Pattern::Weave { .. } | Pattern::Gabor { .. } => {}
+    }
+}
+
+/// A Noise layer's Type, Frequencies and Flow Noise.
+fn noise_rows(ui: &mut Ui, n: &mut operandi_core::procedural::NoiseSettings) {
+    use operandi_core::procedural::{MAX_OCTAVES, NoiseType, Pattern};
+    gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+        Pattern::Noise(n) => Some(&mut n.kind),
+        _ => None,
+    });
+    crate::option_row::field_row(ui, "Type", |ui| {
+        enum_combo(ui, "procedural-type", NoiseType::ALL, &mut n.kind, |k| {
+            k.label()
+        });
+    });
+    ui.gated_ui(
+        crate::unavailable::unless(
+            n.kind != NoiseType::Simple,
+            "Simple noise has one frequency; choose another Type",
+        ),
+        |ui| {
+            gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+                Pattern::Noise(n) => Some(&mut n.frequencies),
+                _ => None,
+            });
+            crate::option_row::field_row(ui, "Frequencies", |ui| {
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut n.frequencies)
+                        .range(1..=MAX_OCTAVES)
+                        .speed(0.05),
+                );
+            });
+        },
+    );
+    gang::field::<Node, _>(|n| match procedural_pattern(n)? {
+        Pattern::Noise(n) => Some(&mut n.flow),
+        _ => None,
+    });
+    crate::option_row::check(ui, "Flow Noise", &mut n.flow);
+}
+
+/// A procedural texture layer's pattern.
+fn procedural_pattern(n: &mut Node) -> Option<&mut operandi_core::procedural::Pattern> {
+    match &mut n.kind {
+        NodeKind::Texture(t) => match &mut t.source {
+            operandi_core::shader_tree::TextureSource::Procedural(p) => Some(&mut p.pattern),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -212,6 +286,8 @@ pub(crate) fn rotation_order_row(ui: &mut Ui, id: &str, tr: &mut operandi_core::
     }
 }
 
+/// A dropdown over `all`. While "(mixed)" (UIC-118, MLE-04/06) it shows
+/// that, ticks nothing, and any pick sets every selected layer.
 pub(crate) fn enum_combo<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
@@ -219,11 +295,25 @@ pub(crate) fn enum_combo<T: Copy + PartialEq>(
     value: &mut T,
     label: impl Fn(T) -> &'static str,
 ) {
+    let (mixed, layers) = crate::value_display::take_mixed_layers();
+    let shown = if mixed {
+        crate::value_display::MIXED
+    } else {
+        label(*value)
+    };
     ComboBox::from_id_salt(id)
-        .selected_text(label(*value))
+        .selected_text(shown)
         .show_ui(ui, |ui| {
             for &v in all {
-                ui.selectable_value(value, v, label(v));
+                if ui
+                    .selectable_label(!mixed && *value == v, label(v))
+                    .clicked()
+                {
+                    *value = v;
+                    if mixed && layers {
+                        crate::value_display::note_mixed_commit();
+                    }
+                }
             }
         });
 }
@@ -249,6 +339,37 @@ pub(super) fn channel_value(c: &Channel<'_>) -> ChannelValue {
 
 /// Side of an image thumbnail in the Image list and field.
 pub(super) const THUMB: f32 = 24.;
+
+/// Side of the chosen image's preview under the Image field (#1743).
+pub(super) const PREVIEW: f32 = 96.;
+
+/// The chosen image's preview: a square in the field column, as wide as
+/// `PREVIEW` or the column if narrower, on a row of its own with no label.
+/// An empty square while the thumbnail decodes. Double-click shows the
+/// image in the Image Viewer (the caller acts on the response).
+pub(super) fn image_preview_row(
+    ui: &mut Ui,
+    thumb: Option<&egui::TextureHandle>,
+) -> egui::Response {
+    let (rects, _) = crate::form::rows::frame(ui, None, "");
+    let side = PREVIEW.min(rects.field.width()).max(THUMB);
+    let square = Rect::from_min_size(rects.field.left_top(), vec2(side, side));
+    // The row frame is one line tall; the square needs the rest.
+    ui.add_space((side - rects.row.height()).max(0.));
+    #[cfg(test)]
+    crate::ui_inventory::row_rect("Image Preview", square);
+    let response = ui
+        .interact(square, ui.id().with("shader-image-preview"), Sense::click())
+        .on_hover_text("Double-click to show the image in the Image Viewer");
+    match thumb {
+        Some(t) => paint_thumb(ui.painter(), square, t),
+        None => {
+            ui.painter()
+                .rect_filled(square, 2., ui.visuals().extreme_bg_color);
+        }
+    }
+    response
+}
 
 /// A picture fitted into `rect`, keeping its shape.
 pub(super) fn paint_thumb(painter: &egui::Painter, rect: Rect, texture: &egui::TextureHandle) {
@@ -474,7 +595,7 @@ pub(crate) fn channel_widget(ui: &mut Ui, channel: Channel<'_>) -> bool {
 /// reports the scene's images, as the Image Map rows show them. Names are
 /// Operandi's own (`<domain>.<verb>`): the reference name map has no entry
 /// for these (VIT-Q05).
-pub(crate) const IMAGE_COMMANDS: [(&str, &str); 3] = [
+pub(crate) const IMAGE_COMMANDS: [(&str, &str); 6] = [
     (
         "clip.addStill",
         "Help: clip.addStill [filename:]<file path> loads a picture as a scene image entry without showing it anywhere (what dropping a picture outside a 3D view does, BD-60). One undo step.",
@@ -482,6 +603,18 @@ pub(crate) const IMAGE_COMMANDS: [(&str, &str); 3] = [
     (
         "clip.reload",
         "Help: clip.reload [image name|file path|all] (old spelling image.reload; bare reloads all) reads the picture file again (Image Map layer menu > Reload Image) and updates the viewport. Changes no scene data, so there is nothing to undo.",
+    ),
+    (
+        "operandi.clip.delete",
+        "Help: operandi.clip.delete image:<image name> removes an image from the scene (Images panel > Delete). Layers, Backdrops and cameras that showed it keep their settings and show no image. One undo step.",
+    ),
+    (
+        "operandi.clip.rename",
+        "Help: operandi.clip.rename image:<image name> name:<new name> renames an image in the scene; its file keeps its own name (Images panel > Rename). Names stay unique. One undo step.",
+    ),
+    (
+        "operandi.clip.replace",
+        "Help: operandi.clip.replace image:<image name> filename:<file path> puts another picture file under everything that shows the image (Images panel > Replace…). Layers keep their settings; names made for the old picture follow the new one. One undo step.",
     ),
     (
         "image.list",

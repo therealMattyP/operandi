@@ -50,6 +50,8 @@ The pins are kept in a weight map called **Pin** (weight 1 is pinned), so you ca
 | **Gravity Scale** | How much of the solver's gravity pulls. |
 | **Damping** | How fast motion dies down. |
 | **Substeps** | Small steps per frame: more makes stiffer, steadier cloth and a slower simulation. |
+| **Method** | How each step works out the cloth. **XPBD**, the default, is fast; stiff cloth needs many substeps. **VBD** takes a few passes per step and keeps stiff cloth stiff with fewer substeps. Switching makes the cache out of date. |
+| **Passes** | With VBD: how many times each step goes over the cloth. More is stiffer and slower; 1 can let a folding cloth jitter. Greyed with XPBD. |
 | **Stretch** | How far the cloth gives when pulled; 0 doesn't stretch. |
 | **Bend** | How easily it folds; 0 is stiff like card, higher is soft like silk. |
 | **Strain Limit** | No edge grows past this share of its length (0.1: 10 % longer); 0 is no limit. |

@@ -197,6 +197,12 @@ fn random_stacks_and_edits(seeds: std::ops::RangeInclusive<u64>) {
             assert_eq!(ours.statuses, theirs.statuses, "seed {seed}");
             let direct =
                 evaluate_stack_within(b.mesh.shared(), b.mesh_stack.as_ref().unwrap(), LIMITS);
+            // Evaluated on its own, a stack can't see the other items its
+            // ops link (MeshBlend sources and the like); those ops say
+            // "Missing input" there, so that comparison means nothing.
+            if format!("{:?}", direct.statuses).contains("Missing input") {
+                continue;
+            }
             assert_eq!(
                 *direct.mesh, *ours.mesh,
                 "seed {seed}: cache = from scratch"

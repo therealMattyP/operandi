@@ -203,6 +203,16 @@ fn two_island_uv_view(mode: Mode) -> (Context, Operandi, Pos2) {
 
 const UV_SIZE: Vec2 = vec2(1440., 1000.);
 
+#[test]
+fn double_click_expands_selection_uv_islands() {
+    let (ctx, mut a, at) = two_island_uv_view(Mode::Polygon);
+    a.editor.scene.selection.faces = vec![0, 1].into();
+    for _ in 0..2 {
+        quick_click(&mut a, &ctx, UV_SIZE, at, Modifiers::NONE);
+    }
+    assert_eq!(a.editor.scene.selection.faces, vec![0, 1, 2, 3]);
+}
+
 /// #754: in a UV view a double-click on a point, edge or polygon selects
 /// its UV island (one more "Select Connected" undo step), not the 3D piece
 /// and not just the component under the pointer.

@@ -25,6 +25,40 @@ use std::collections::BTreeMap;
 /// The "add channel" port every item node has, both sides (RG-70).
 pub const ADD: &str = "+";
 
+/// A compact node's least height, in page units (NG-75: a header only).
+pub const COMPACT_H: f32 = 28.;
+/// A compact node is as wide as its name, within these, in page units
+/// (NG-91).
+const COMPACT_MIN_W: f32 = 80.;
+const COMPACT_MAX_W: f32 = 170.;
+/// About how wide a title character is at 13 units, and the room either
+/// side of the name, in page units.
+const TITLE_CHAR_W: f32 = 7.;
+const COMPACT_PAD: f32 = 14.;
+/// Space between a compact node's declared ports along its edge, in page
+/// units: room for a dot and a little air, so every port shows and can be
+/// grabbed (Sylvain, 2026-12-15).
+const COMPACT_PORT_STEP: f32 = 14.;
+
+/// A compact node's `[width, height]` (NG-75, NG-91). Its ports sit one
+/// step apart on the edges across the flow, and that side's length
+/// depends only on how many ports its busier edge shows, never below the
+/// design minimum (Sylvain, 2026-12-17): left to right, as wide as its
+/// name and as tall as its ports need; when the flow runs down
+/// (`vertical`), every node is the same height and as wide as its ports
+/// need (a longer name is cut with "…").
+pub fn compact_size(n: &Node, vertical: bool) -> [f32; 2] {
+    let name = (n.label.chars().count() as f32 * TITLE_CHAR_W + 2. * COMPACT_PAD)
+        .clamp(COMPACT_MIN_W, COMPACT_MAX_W);
+    let ports = n.inputs.len().max(n.outputs.len()) as f32;
+    let span = (ports + 1.) * COMPACT_PORT_STEP;
+    if vertical {
+        [span.max(COMPACT_MIN_W), COMPACT_H]
+    } else {
+        [name, span.max(COMPACT_H)]
+    }
+}
+
 /// Node sizes and spacing, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
@@ -40,6 +74,9 @@ pub struct Metrics {
     pub gap_y: f32,
     /// Between separate groups.
     pub group_gap: f32,
+    /// The widest gap left between two nodes in a column once they're
+    /// lined up with their neighbours (NG-212f); `None` leaves it open.
+    pub max_gap: Option<f32>,
 }
 
 impl Default for Metrics {
@@ -52,6 +89,7 @@ impl Default for Metrics {
             gap_x: 110.,
             gap_y: 14.,
             group_gap: 40.,
+            max_gap: None,
         }
     }
 }
@@ -67,11 +105,11 @@ impl Metrics {
             }
     }
 
-    /// Port rows: the longer port list, and on items one more for the
-    /// "add channel" port ([`ADD`], RG-70) after both lists.
+    /// Port rows: the longer port list. An item's "add channel" port
+    /// ([`ADD`], RG-70) has no row: its IN and OUT buttons show under the
+    /// node while the pointer is over it (Sylvain, 2026-12-16).
     pub fn rows(&self, n: &Node) -> usize {
-        let ports = n.inputs.len().max(n.outputs.len());
-        if n.piece { ports.max(1) } else { ports + 1 }
+        n.inputs.len().max(n.outputs.len()).max(1)
     }
 
     pub fn height(&self, n: &Node) -> f32 {
@@ -83,7 +121,11 @@ impl Metrics {
         let list = if output { &n.outputs } else { &n.inputs };
         let i = match list.iter().position(|p| p == port) {
             Some(i) => i,
-            None if port == ADD && !n.piece => self.rows(n) - 1,
+            // At the node's bottom edge; the canvas puts its buttons
+            // under it.
+            None if port == ADD && !n.piece => {
+                return Some(self.head(n) + self.rows(n) as f32 * self.row_h);
+            }
             None => return None,
         };
         Some(self.head(n) + (i as f32 + 0.5) * self.row_h)
@@ -135,6 +177,13 @@ struct Segment {
 
 /// The layout for every node in `s` (RG-70).
 pub fn layout(s: &Schematic, m: &Metrics) -> Layout {
+    layout_sized(s, m, &BTreeMap::new())
+}
+
+/// [`layout`], with some nodes given their own `[width, height]`: a
+/// group laid out as one block the size of its frame (NG-212c). Their
+/// wires join at the middle of their side, as a frame's ports do.
+pub fn layout_sized(s: &Schematic, m: &Metrics, sizes: &BTreeMap<String, [f32; 2]>) -> Layout {
     let index: BTreeMap<&str, usize> = s
         .nodes
         .iter()
@@ -156,11 +205,15 @@ pub fn layout(s: &Schematic, m: &Metrics) -> Layout {
             let i = list.iter().position(|p| p == port).unwrap_or(0);
             (i as f32 + 0.5) / (list.len().max(1) as f32)
         };
+        let port_y = |n: &Node, port: &str, output: bool| match sizes.get(&n.key) {
+            Some(size) => size[1] / 2.,
+            None => m.port_y(n, port, output).unwrap_or(m.head(n)),
+        };
         edges.push(Edge {
             from,
             to,
-            from_y: m.port_y(a, &w.from_port, true).unwrap_or(m.head(a)),
-            to_y: m.port_y(b, &w.to_port, false).unwrap_or(m.head(b)),
+            from_y: port_y(a, &w.from_port, true),
+            to_y: port_y(b, &w.to_port, false),
             from_rank: rank(a, &w.from_port, true),
             to_rank: rank(b, &w.to_port, false),
             wire,
@@ -169,7 +222,7 @@ pub fn layout(s: &Schematic, m: &Metrics) -> Layout {
     let mut out = Layout::default();
     let mut top = 0f32;
     for group in groups(s.nodes.len(), &edges) {
-        let bottom = layout_group(s, m, &edges, &group, top, &mut out);
+        let bottom = layout_group(s, (m, sizes), &edges, &group, top, &mut out);
         top = bottom + m.group_gap;
     }
     out
@@ -204,14 +257,81 @@ fn groups(n: usize, edges: &[Edge]) -> Vec<Vec<usize>> {
 /// Lays out one connected group with its top at `top`; returns its bottom.
 fn layout_group(
     s: &Schematic,
-    m: &Metrics,
+    (m, sizes): (&Metrics, &BTreeMap<String, [f32; 2]>),
     all_edges: &[Edge],
     group: &[usize],
     top: f32,
     out: &mut Layout,
 ) -> f32 {
+    let (edges, reversed) = flow_edges(all_edges, group);
+    let column = columns(group, &edges);
+    let columns_n = group.iter().map(|i| column[i]).max().unwrap_or(0) + 1;
+    let half_row = m.row_h * 0.5;
+    let lanes = lanes(group, &edges, &column, half_row);
+
+    // Order within columns.
+    let mut order: Vec<Vec<usize>> = vec![Vec::new(); columns_n];
+    for (k, &c) in lanes.slot_column.iter().enumerate() {
+        order[c].push(k);
+    }
+    order_columns(&mut order, &lanes.segments, lanes.slots.len());
+
+    // Heights.
+    let slots = &lanes.slots;
+    let height = |k: usize| match slots[k] {
+        Slot::Node(i) => sizes
+            .get(&s.nodes[i].key)
+            .map_or_else(|| m.height(&s.nodes[i]), |size| size[1]),
+        Slot::Bend { .. } => m.row_h,
+    };
+    let mut y = settle(&order, &lanes, m, &height);
+    if let Some(cap) = m.max_gap {
+        close_gaps(&order, &mut y, &height, cap);
+    }
+
+    // Write out, the group's top at `top`.
+    let min_y = y.iter().copied().fold(f32::MAX, f32::min);
+    let min_y = if min_y == f32::MAX { 0. } else { min_y };
+    let mut bottom = top;
+    let (widths, starts) = column_starts(s, (m, sizes), &lanes, columns_n);
+    let x = |c: usize| starts[c];
+    let mut bend_points: BTreeMap<usize, Vec<(usize, [f32; 2])>> = BTreeMap::new();
+    for (k, slot) in slots.iter().enumerate() {
+        let ty = y[k] - min_y + top;
+        bottom = bottom.max(ty + height(k));
+        match *slot {
+            Slot::Node(i) => {
+                out.positions
+                    .insert(s.nodes[i].key.clone(), [x(lanes.slot_column[k]), ty]);
+            }
+            Slot::Bend { edge, step } => {
+                let row = ty + half_row;
+                let e = &edges[edge];
+                let list = bend_points.entry(e.wire).or_default();
+                let c = lanes.slot_column[k];
+                list.push((step * 2, [x(c), row]));
+                list.push((step * 2 + 1, [x(c) + widths[c], row]));
+            }
+        }
+    }
+    for (k, e) in edges.iter().enumerate() {
+        let Some(mut list) = bend_points.remove(&e.wire) else {
+            continue;
+        };
+        list.sort_by_key(|p| p.0);
+        let mut points: Vec<[f32; 2]> = list.into_iter().map(|p| p.1).collect();
+        if reversed[k] {
+            points.reverse();
+        }
+        out.bends.insert(e.wire, points);
+    }
+    bottom
+}
+
+/// The group's edges, turned to point along the flow (loops broken), and
+/// which of them were turned round.
+fn flow_edges(all_edges: &[Edge], group: &[usize]) -> (Vec<Edge>, Vec<bool>) {
     let in_group: std::collections::BTreeSet<usize> = group.iter().copied().collect();
-    // Edges of this group, turned to point along the flow (loops broken).
     let mut edges: Vec<Edge> = all_edges
         .iter()
         .filter(|e| in_group.contains(&e.from))
@@ -231,16 +351,22 @@ fn layout_group(
             };
         }
     }
-    let column = columns(group, &edges);
-    let columns_n = group.iter().map(|i| column[i]).max().unwrap_or(0) + 1;
+    (edges, reversed)
+}
 
-    // Slots per column, and the segments between neighbouring columns.
+/// A group's slots (nodes, and a bend for each column a wire skips),
+/// each slot's column, and the wire pieces between neighbouring columns.
+struct Lanes {
+    slots: Vec<Slot>,
+    slot_column: Vec<usize>,
+    segments: Vec<Segment>,
+}
+
+fn lanes(group: &[usize], edges: &[Edge], column: &BTreeMap<usize, usize>, half_row: f32) -> Lanes {
     let mut slots: Vec<Slot> = group.iter().map(|&i| Slot::Node(i)).collect();
-    let mut slot_of: BTreeMap<usize, usize> =
-        group.iter().enumerate().map(|(s, &i)| (i, s)).collect();
+    let slot_of: BTreeMap<usize, usize> = group.iter().enumerate().map(|(s, &i)| (i, s)).collect();
     let mut slot_column: Vec<usize> = group.iter().map(|i| column[i]).collect();
     let mut segments: Vec<Segment> = Vec::new();
-    let half_row = m.row_h * 0.5;
     for (k, e) in edges.iter().enumerate() {
         let (c0, c1) = (column[&e.from], column[&e.to]);
         let mut prev = slot_of[&e.from];
@@ -273,22 +399,71 @@ fn layout_group(
             right_rank: e.to_rank,
         });
     }
-    slot_of.clear();
-
-    // Order within columns.
-    let mut order: Vec<Vec<usize>> = vec![Vec::new(); columns_n];
-    for (k, &c) in slot_column.iter().enumerate() {
-        order[c].push(k);
+    Lanes {
+        slots,
+        slot_column,
+        segments,
     }
-    order_columns(&mut order, &segments, slots.len());
+}
 
-    // Heights.
-    let height = |k: usize| match slots[k] {
-        Slot::Node(i) => m.height(&s.nodes[i]),
-        Slot::Bend { .. } => m.row_h,
-    };
+/// Each column's width (its widest node: a group's block is wider,
+/// NG-212c) and where it starts along the flow.
+fn column_starts(
+    s: &Schematic,
+    (m, sizes): (&Metrics, &BTreeMap<String, [f32; 2]>),
+    lanes: &Lanes,
+    columns_n: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut widths = vec![m.node_w; columns_n];
+    for (k, slot) in lanes.slots.iter().enumerate() {
+        if let Slot::Node(i) = *slot
+            && let Some(size) = sizes.get(&s.nodes[i].key)
+        {
+            let c = lanes.slot_column[k];
+            widths[c] = widths[c].max(size[0]);
+        }
+    }
+    let starts = widths
+        .iter()
+        .scan(0., |at, w| {
+            let here = *at;
+            *at += w + m.gap_x;
+            Some(here)
+        })
+        .collect();
+    (widths, starts)
+}
+
+/// Pulls nodes in each column up so no gap is wider than `cap` (NG-212f:
+/// lining nodes up never spreads them far apart).
+fn close_gaps(order: &[Vec<usize>], y: &mut [f32], height: &dyn Fn(usize) -> f32, cap: f32) {
+    for col in order {
+        let mut ks = col.clone();
+        ks.sort_by(|a, b| y[*a].total_cmp(&y[*b]));
+        for w in 1..ks.len() {
+            let (above, k) = (ks[w - 1], ks[w]);
+            let excess = y[k] - (y[above] + height(above)) - cap;
+            if excess > 0. {
+                for &later in &ks[w..] {
+                    y[later] -= excess;
+                }
+            }
+        }
+    }
+}
+
+/// Each slot's top within its column: stacked in `order`, then nudged
+/// level with what it connects to, sweeping the columns back and forth.
+fn settle(
+    order: &[Vec<usize>],
+    lanes: &Lanes,
+    m: &Metrics,
+    height: &dyn Fn(usize) -> f32,
+) -> Vec<f32> {
+    let (slots, segments) = (&lanes.slots, &lanes.segments);
+    let columns_n = order.len();
     let mut y = vec![0f32; slots.len()];
-    for col in &order {
+    for col in order {
         let mut at = 0.;
         for &k in col {
             y[k] = at;
@@ -319,7 +494,7 @@ fn layout_group(
             let pos: BTreeMap<usize, usize> =
                 order[c].iter().enumerate().map(|(p, &k)| (k, p)).collect();
             let mut sums: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
-            for sg in &segments {
+            for sg in segments {
                 if use_left && pos.contains_key(&sg.right) {
                     let e = sums.entry(sg.right).or_default();
                     e.0 += y[sg.left] + sg.left_y - sg.right_y;
@@ -343,43 +518,7 @@ fn layout_group(
             }
         }
     }
-
-    // Write out, the group's top at `top`.
-    let min_y = y.iter().copied().fold(f32::MAX, f32::min);
-    let min_y = if min_y == f32::MAX { 0. } else { min_y };
-    let mut bottom = top;
-    let x = |c: usize| c as f32 * (m.node_w + m.gap_x);
-    let mut bend_points: BTreeMap<usize, Vec<(usize, [f32; 2])>> = BTreeMap::new();
-    for (k, slot) in slots.iter().enumerate() {
-        let ty = y[k] - min_y + top;
-        bottom = bottom.max(ty + height(k));
-        match *slot {
-            Slot::Node(i) => {
-                out.positions
-                    .insert(s.nodes[i].key.clone(), [x(slot_column[k]), ty]);
-            }
-            Slot::Bend { edge, step } => {
-                let row = ty + half_row;
-                let e = &edges[edge];
-                let list = bend_points.entry(e.wire).or_default();
-                let c = slot_column[k];
-                list.push((step * 2, [x(c), row]));
-                list.push((step * 2 + 1, [x(c) + m.node_w, row]));
-            }
-        }
-    }
-    for (k, e) in edges.iter().enumerate() {
-        let Some(mut list) = bend_points.remove(&e.wire) else {
-            continue;
-        };
-        list.sort_by_key(|p| p.0);
-        let mut points: Vec<[f32; 2]> = list.into_iter().map(|p| p.1).collect();
-        if reversed[k] {
-            points.reverse();
-        }
-        out.bends.insert(e.wire, points);
-    }
-    bottom
+    y
 }
 
 /// Which edges to turn round so the group has no loops: the ones that

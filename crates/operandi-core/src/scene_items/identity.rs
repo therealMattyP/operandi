@@ -557,36 +557,6 @@ impl MeshIdentity {
         Ok(ids)
     }
 
-    /// ALN-B01: preserve vertex/face/edge identities while moving each listed
-    /// face's corner identities with the anchored reversal (`[a,b,c,d]` -> `[a,d,c,b]`).
-    pub(crate) fn anchored_reversed_faces(
-        &self,
-        source: &Mesh,
-        output: &Mesh,
-        faces: &BTreeSet<usize>,
-    ) -> Result<Self> {
-        self.validate(source)?;
-        if source.vertices != output.vertices
-            || source.faces.len() != output.faces.len()
-            || faces.iter().any(|&f| f >= source.faces.len())
-        {
-            return Err("Align identity topology mismatch".into());
-        }
-        let mut next = self.clone();
-        for (fi, f) in source.faces.iter().enumerate() {
-            let mut expected = f.vertices.clone();
-            if faces.contains(&fi) {
-                expected[1..].reverse();
-                next.corners[fi][1..].reverse();
-            }
-            if output.faces[fi].vertices != expected {
-                return Err("Align identity winding mismatch".into());
-            }
-            next.layout[fi] = expected;
-        }
-        next.validate(output)?;
-        Ok(next)
-    }
     /// Explicit Polygon Reduction correspondence (RED-003). Surviving points
     /// keep their identities and retired points drop out. An output face that
     /// is an unchanged source face keeps its face and corner identities; every
@@ -748,6 +718,65 @@ impl MeshIdentity {
         ids.edges.retain(|k, _| needed.contains(k));
         ids.validate(output)?;
         Ok(ids)
+    }
+}
+impl crate::LazyIdentity {
+    /// ALN-B01: preserve vertex/face/edge identities while moving each listed
+    /// face's corner identities with the anchored reversal (`[a,b,c,d]` -> `[a,d,c,b]`).
+    ///
+    /// `self` must pass against `source` (checked here, usually remembered
+    /// from the last command). The result is not checked against `output`
+    /// a second time: an anchored reversal keeps every point, polygon, edge
+    /// and logical identity and only reorders corners inside a polygon, so
+    /// once each polygon's corners match `output` (checked below) and
+    /// `output` itself is valid, everything `validate_layout` checks carries
+    /// over from `source`. On a million polygons that second check (and the
+    /// scene's check of the new identities after it) cost ~0.4 s per Flip.
+    pub(crate) fn anchored_reversed_faces(
+        &self,
+        source: &crate::MeshSlot,
+        output: &crate::MeshSlot,
+        faces: &BTreeSet<usize>,
+    ) -> Result<crate::Shared<MeshIdentity>> {
+        let (source, output) = (source.shared(), output.shared());
+        self.validate_shared(source)?;
+        output.validate()?;
+        if source.vertices != output.vertices
+            || source.faces.len() != output.faces.len()
+            || faces.iter().any(|&f| f >= source.faces.len())
+        {
+            return Err("Align identity topology mismatch".into());
+        }
+        let mut reversed = vec![false; source.faces.len()];
+        for &f in faces {
+            reversed[f] = true;
+        }
+        let mut next: MeshIdentity = (**self).clone();
+        for (fi, (f, out)) in source.faces.iter().zip(output.faces.iter()).enumerate() {
+            let (first, rest) = f.vertices.split_first().unzip();
+            let matches = if reversed[fi] {
+                out.vertices.len() == f.vertices.len()
+                    && out.vertices.first() == first
+                    && rest.is_none_or(|rest| out.vertices[1..].iter().eq(rest.iter().rev()))
+            } else {
+                out.vertices == f.vertices
+            };
+            if !matches {
+                return Err("Align identity winding mismatch".into());
+            }
+            if reversed[fi] {
+                next.corners[fi][1..].reverse();
+                next.layout[fi].clone_from(&out.vertices);
+            }
+        }
+        let next = crate::Shared::new(next);
+        next.record_checked_against(output);
+        // Debug builds (every test run) hold the shortcut against the full check.
+        debug_assert!(
+            next.validate_layout(output).is_ok(),
+            "anchored reversal left identities that don't pass"
+        );
+        Ok(next)
     }
 }
 impl crate::Shared<MeshIdentity> {

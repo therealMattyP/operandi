@@ -56,6 +56,11 @@ pub struct FalloffItem {
     /// bottom first; its `layers` are then unused. `None` for a falloff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Vec<ChainLink>>,
+    /// A Weight Map Falloff's settings (WMF-01..11,
+    /// meshop_weight_map_falloff.rs); its `layers` are then unused.
+    /// `None` for other falloffs. Native version 132.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_map: Option<crate::meshops::meshop_weight_map_falloff::WeightMapFalloff>,
 }
 
 /// The kinds of falloff an op's Tool Chain offers (Add Tool Chain).
@@ -151,10 +156,15 @@ impl FalloffKind {
 /// Symmetry and Set Work Plane steps take none (Operandi's own), nor does
 /// any op not listed (Booleans, drills, Merge Meshes, curve ops, ...).
 pub const FALLOFF_OPS: &[&str] = &[
+    // MFP-12/12a (G4): the clone family takes falloffs, which change
+    // nothing in its result ([`UNWEIGHED`]).
+    "array.clone.item",
     "chamfer.edit.item",
     "curve.circle.item",
+    "curve.clone.item",
     "curve.diamond.item",
     "curve.ellipse.item",
+    "curve.extrude.item",
     "curve.nsided.item",
     "curve.rectangle.item",
     "curve.star.item",
@@ -170,8 +180,6 @@ pub const FALLOFF_OPS: &[&str] = &[
     "deform.spline.item",
     "deform.transform.item",
     "deform.twist.item",
-    "deform.vortex.item",
-    "deform.weightInfluence.item",
     "deform.wrap.item",
     "detriangulate.meshop.item",
     "edge.bevel.item",
@@ -180,7 +188,10 @@ pub const FALLOFF_OPS: &[&str] = &[
     "edge.extrude.item",
     "edge.relax.item",
     "edge.slide.item",
+    "linear.clone.item",
     "meshcleanup.tool.item",
+    "mirror.clone.item",
+    "pen.clone.item",
     "pmodel.edge.subdivide",
     "poly.bevel.item",
     "poly.extrude.item",
@@ -190,17 +201,30 @@ pub const FALLOFF_OPS: &[&str] = &[
     "poly.reduct.item",
     "poly.smshift.item",
     "poly.spikey.item",
+    // G4 (MFP-12, meshops full pass 2026-12-16): Thicken is a Smooth Shift
+    // and weighs its shift the same way.
+    "poly.thicken.item",
     "poly.unsubdiv.item",
     "prim.capsule.item",
     "prim.cone.item",
     "prim.cube.item",
     "prim.cylinder.item",
     "prim.ellipsoid.item",
+    // G4 (MFP-12): the slot, like the other slices; it adds points, so
+    // its row says it isn't shaped yet (MSF-10).
+    "prim.slice.item",
     "prim.sphere.item",
     "prim.text.item",
     "prim.toroid.item",
+    "radial.array.item",
+    "radial.sweep.item",
+    "scatter.clone.item",
+    "setvmap.grow",
+    "setvmap.jitter",
+    "setvmap.remap",
     "setvmap.rgb.item",
     "setvmap.seam.item",
+    "setvmap.smooth",
     "setvmap.subd.item",
     "setvmap.vnorm.item",
     "setvmap.weight.item",
@@ -257,6 +281,7 @@ pub fn takes_falloff(type_id: &str) -> bool {
 const SHAPED: &[&str] = &[
     "poly.bevel.item",
     "poly.smshift.item",
+    "poly.thicken.item",
     "prim.capsule.item",
     "prim.cone.item",
     "prim.cube.item",
@@ -266,6 +291,24 @@ const SHAPED: &[&str] = &[
     "prim.toroid.item",
     "typeop.modifier.item",
     "typeop.richtext.item",
+];
+
+/// The clone family (MFP-12a, measured 2026-12-16 on Array, Mirror and
+/// Scatter): a falloff in its Tool Pipe is linked and saved but changes
+/// nothing, so every copy's place, size and count are the same with or
+/// without it. The rest of the family (Clone, Radial Array, Radial Sweep,
+/// Curve/Pen Clone, Curve Extrude) is treated the same, *provisional*
+/// until measured. Their results are never weighed and get no note.
+const UNWEIGHED: &[&str] = &[
+    "array.clone.item",
+    "curve.clone.item",
+    "curve.extrude.item",
+    "linear.clone.item",
+    "mirror.clone.item",
+    "pen.clone.item",
+    "radial.array.item",
+    "radial.sweep.item",
+    "scatter.clone.item",
 ];
 
 /// How a falloff row combines with the weight of the rows below it (F-4,
@@ -326,6 +369,11 @@ impl FalloffBlend {
     }
     /// `so_far` combined with `w`, clamped to 0..1.
     pub fn apply(self, so_far: f64, w: f64) -> f64 {
+        self.combine(so_far, w).clamp(0., 1.)
+    }
+    /// `so_far` combined with `w`, not clamped (lists with a Weight Map
+    /// row, WMF-31/Q7 provisional).
+    pub fn combine(self, so_far: f64, w: f64) -> f64 {
         match self {
             Self::Override => w,
             Self::Add => so_far + w,
@@ -334,7 +382,6 @@ impl FalloffBlend {
             Self::Min => so_far.min(w),
             Self::Max => so_far.max(w),
         }
-        .clamp(0., 1.)
     }
 }
 
@@ -386,7 +433,7 @@ impl ChainLink {
 }
 
 /// One falloff's weight function.
-type Weight<'a> = Box<dyn Fn(DVec3) -> f64 + 'a>;
+pub(crate) type Weight<'a> = Box<dyn Fn(DVec3) -> f64 + 'a>;
 
 /// One falloff row that's on, as an op reads it.
 #[derive(Clone, Debug, PartialEq)]
@@ -400,21 +447,24 @@ pub struct ChainFalloff {
     /// A group's rows that are on, resolved the same way (MSS-80); its
     /// `layers` and `to_falloff` are then unused. Empty for a falloff.
     pub group: Vec<ChainFalloff>,
+    /// A Weight Map Falloff's settings (WMF-03..08); its `layers` and
+    /// `to_falloff` are then unused. It weighs points by their number,
+    /// not their place, so only [`ToolChain::point_weights`] reads it.
+    pub map: Option<crate::meshops::meshop_weight_map_falloff::WeightMapFalloff>,
 }
 impl ChainFalloff {
     /// This row's weight at a point of the mesh's own space, before its
     /// own Invert and Blend: a falloff's, or its group's rows blended
     /// ([`blend_rows`]).
-    fn weight(&self) -> Weight<'_> {
+    pub(crate) fn weight(&self) -> Weight<'_> {
         if self.group.is_empty() {
             let w = self.layers.weigher(DMat4::IDENTITY);
             let to = self.to_falloff;
             return Box::new(move |p| w(to.transform_point3(p)));
         }
-        let each: Vec<(&ChainFalloff, Weight<'_>)> =
-            self.group.iter().map(|f| (f, f.weight())).collect();
+        let each = position_rows(&self.group);
         Box::new(move |p| {
-            blend_rows(&each, |(_, w)| w(p), |(f, _)| (f.blend, f.invert)).unwrap_or(0.)
+            blend_rows(&each, |(_, w)| w(p), |(f, _)| (f.blend, f.invert)).unwrap_or(1.)
         })
     }
 }
@@ -449,6 +499,15 @@ pub fn blend_rows<R>(
     so_far
 }
 
+/// `rows` that weigh positions (Weight Map rows left out), each with its
+/// weight function.
+fn position_rows(rows: &[ChainFalloff]) -> Vec<(&ChainFalloff, Weight<'_>)> {
+    rows.iter()
+        .filter(|f| f.map.is_none())
+        .map(|f| (f, f.weight()))
+        .collect()
+}
+
 /// An op's Falloffs, resolved: the rows that are on, bottom first.
 /// Equal chains let a cached result stand (MO-03).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -463,11 +522,14 @@ impl ToolChain {
         self.falloffs.is_empty()
     }
     /// The chain's weight at a point of the mesh's own space
-    /// ([`blend_rows`]). 0 everywhere with no falloff.
+    /// ([`blend_rows`]). 0 everywhere with no falloff. Weight Map rows
+    /// read points by number, so they're left out here (no effect, as
+    /// on primitives, WMF-Q6 provisional); a chain of only those weighs
+    /// 1. Ops that move existing points use [`Self::point_weights`].
     pub fn weigher(&self) -> impl Fn(DVec3) -> f64 + '_ {
-        let each: Vec<(&ChainFalloff, Weight<'_>)> =
-            self.falloffs.iter().map(|f| (f, f.weight())).collect();
-        move |p| blend_rows(&each, |(_, w)| w(p), |(f, _)| (f.blend, f.invert)).unwrap_or(0.)
+        let each = position_rows(&self.falloffs);
+        let none = if self.falloffs.is_empty() { 0. } else { 1. };
+        move |p| blend_rows(&each, |(_, w)| w(p), |(f, _)| (f.blend, f.invert)).unwrap_or(none)
     }
     /// Checks every falloff's layers.
     pub fn validate(&self) -> Result<()> {
@@ -484,7 +546,7 @@ impl ToolChain {
     /// only by the weight at its old place. `None` when it applied (or
     /// the op shapes itself), else why the op's result isn't shaped.
     pub fn weigh(&self, type_id: &str, input: &Mesh, out: &mut Mesh) -> Option<&'static str> {
-        if self.is_empty() || SHAPED.contains(&type_id) {
+        if self.is_empty() || SHAPED.contains(&type_id) || UNWEIGHED.contains(&type_id) {
             return None;
         }
         let def = crate::meshop_types::op_def(type_id)?;
@@ -502,10 +564,15 @@ impl ToolChain {
                  and this one adds or removes points",
             );
         }
-        let weight = self.weigher();
-        for (p, &was) in out.vertices.iter_mut().zip(input.vertices.iter()) {
+        let weights = self.point_weights(input);
+        for ((p, &was), w) in out
+            .vertices
+            .iter_mut()
+            .zip(input.vertices.iter())
+            .zip(weights)
+        {
             if *p != was {
-                *p = was + (*p - was) * weight(was);
+                *p = was + (*p - was) * w;
             }
         }
         None
@@ -575,8 +642,22 @@ fn resolve_rows(
                     layers: f.layers.clone(),
                     to_falloff: DMat4::IDENTITY,
                     group,
+                    map: None,
                 });
             }
+            continue;
+        }
+        if let Some(map) = &f.weight_map {
+            // WMF-02: it reads a map, not space, so its place is unused.
+            out.push(ChainFalloff {
+                item: id,
+                blend: link.blend,
+                invert: link.invert,
+                layers: f.layers.clone(),
+                to_falloff: DMat4::IDENTITY,
+                group: Vec::new(),
+                map: Some(map.clone()),
+            });
             continue;
         }
         let placement = falloff_placement(scene, item);
@@ -591,6 +672,7 @@ fn resolve_rows(
             layers: f.layers.clone(),
             to_falloff: placement.inverse(),
             group: Vec::new(),
+            map: None,
         });
     }
     out
@@ -626,6 +708,7 @@ impl Scene {
             name,
             visible: true,
             transform,
+            transform_stack: None,
             mesh: Mesh::default().into(),
             parent,
             source_id: None,
@@ -649,6 +732,7 @@ impl Scene {
             falloff: Some(Box::new(FalloffItem {
                 layers,
                 group: None,
+                weight_map: None,
             })),
             multires: None,
             usd_origin: None,
@@ -773,7 +857,7 @@ pub(crate) fn retire_falloff_steps(scene: &mut Scene) -> Result<()> {
         let mut kept: Vec<MeshOp> = Vec::with_capacity(ops.len());
         for mut op in ops {
             if op.kind.type_id() == FALLOFF_ID {
-                if !op.enabled {
+                if !op.live() {
                     continue;
                 }
                 let layers = match &op.kind {
@@ -837,6 +921,16 @@ pub enum FalloffEdit {
     },
     /// A new, empty falloff group as a new row on top (MSS-80).
     AddGroup { op: OpRef },
+    /// A new Weight Map Falloff, reading no map yet, as a new row on top
+    /// (WMF-01, meshop_weight_map_falloff.rs).
+    AddWeightMap { op: OpRef },
+    /// A Weight Map Falloff's map (`Some(None)` = None) and Strength;
+    /// `None` keeps that setting (WMF-02).
+    SetWeightMap {
+        falloff: u64,
+        map: Option<Option<String>>,
+        strength: Option<f64>,
+    },
     /// `edit` (Add, Link, Unlink, SetRow or Move; its own `op` is
     /// ignored) on group `group`'s rows instead of op `op`'s, made
     /// through `op`, which shows the group (MSS-80..82).
@@ -903,6 +997,14 @@ impl Editor {
     pub(crate) fn meshop_falloff(&mut self, edit: FalloffEdit) -> Result<()> {
         match edit {
             FalloffEdit::AddGroup { op } => return self.meshop_add_falloff_group(op),
+            FalloffEdit::AddWeightMap { op } => {
+                return self.meshop_add_weight_map_falloff(op).map(|_| ());
+            }
+            FalloffEdit::SetWeightMap {
+                falloff,
+                map,
+                strength,
+            } => return self.meshop_set_weight_map_falloff(falloff, map, strength),
             FalloffEdit::InGroup { op, group, edit } => {
                 return self.meshop_falloff_in_group(op, group, *edit);
             }
@@ -1007,6 +1109,8 @@ impl Editor {
                 "Move Falloff".into()
             }
             FalloffEdit::AddGroup { .. }
+            | FalloffEdit::AddWeightMap { .. }
+            | FalloffEdit::SetWeightMap { .. }
             | FalloffEdit::InGroup { .. }
             | FalloffEdit::Group { .. }
             | FalloffEdit::Ungroup { .. }

@@ -122,14 +122,26 @@ fn grip_painter(ui: &Ui) -> egui::Painter {
 /// UIC-71: a secondary click in the header opens the frame menu without
 /// registering a hit box above the header's own controls.
 pub(crate) fn grip_menu(ui: &Ui, id: Id, header: Rect, add: impl FnOnce(&mut Ui)) {
+    frame_menu(ui, id, header, false, add);
+}
+
+/// #1665: like [`grip_menu`], but only on the bar's plain stretch. A
+/// right-click on one of the bar's buttons belongs to that button (its own
+/// options, or nothing), never to the frame menu as well.
+pub(crate) fn grip_menu_off_controls(ui: &Ui, id: Id, header: Rect, add: impl FnOnce(&mut Ui)) {
+    frame_menu(ui, id, header, true, add);
+}
+
+fn frame_menu(ui: &Ui, id: Id, header: Rect, plain_only: bool, add: impl FnOnce(&mut Ui)) {
     let at = ui.input(|i| {
         i.pointer
             .button_clicked(PointerButton::Secondary)
             .then(|| i.pointer.interact_pos())
             .flatten()
     });
-    let open =
-        at.is_some_and(|at| grip_contains(ui, header, at)) && !egui::Popup::is_any_open(ui.ctx());
+    let open = at.is_some_and(|at| {
+        grip_contains(ui, header, at) && !(plain_only && on_control(ui, header, at))
+    }) && !egui::Popup::is_any_open(ui.ctx());
     egui::Popup::new(
         id,
         ui.ctx().clone(),
@@ -139,6 +151,21 @@ pub(crate) fn grip_menu(ui: &Ui, id: Id, header: Rect, add: impl FnOnce(&mut Ui)
     .kind(egui::PopupKind::Menu)
     .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
     .show(add);
+}
+
+/// Is there a clickable control under `at`, inside `header`? Covers that
+/// span the whole header (UI build mode's pad) are the bar itself, not a
+/// control on it.
+fn on_control(ui: &Ui, header: Rect, at: Pos2) -> bool {
+    let layer = ui.layer_id();
+    ui.ctx().viewport(|vp| {
+        vp.hits.contains_pointer.iter().any(|w| {
+            w.layer_id == layer
+                && w.sense.senses_click()
+                && w.interact_rect.contains(at)
+                && !w.rect.contains_rect(header)
+        })
+    })
 }
 
 /// UI build mode's cover: the whole panel except a tab row along its top

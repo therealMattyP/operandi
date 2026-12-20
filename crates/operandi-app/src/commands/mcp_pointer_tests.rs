@@ -88,14 +88,12 @@ fn across(a: &Operandi, n: usize) -> Value {
     )
 }
 
-#[cfg(feature = "painting")]
 fn brightest(a: &Operandi) -> f32 {
     let image = a.current_image().unwrap();
     let p = &a.editor.scene.paint.buffers[&image];
     (0..p.pixel_count()).map(|i| p.get(i)[0]).fold(0., f32::max)
 }
 
-#[cfg(feature = "painting")]
 #[test]
 fn app_command_runs_paint_commands_and_refuses_a_dialog() {
     let (mut a, _ctx) = sphere();
@@ -144,7 +142,6 @@ fn app_command_reports_an_unknown_line() {
     assert!(call(&mut a, "app_command", json!({"line": "x", "extra": 1})).is_err());
 }
 
-#[cfg(feature = "painting")]
 #[test]
 fn pointer_stroke_paints_one_undo_step_and_answers_after_the_release() {
     let (mut a, ctx) = sphere();
@@ -177,7 +174,6 @@ fn pointer_stroke_paints_one_undo_step_and_answers_after_the_release() {
     assert!(brightest(&a) > 0.9, "redone");
 }
 
-#[cfg(feature = "painting")]
 #[test]
 fn pen_pressure_lightens_a_light_stroke() {
     let mut peak = Vec::new();

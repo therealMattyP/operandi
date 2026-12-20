@@ -60,3 +60,27 @@ fn the_rig_tab_shows_in_the_setup_and_game_sets_and_draws() {
     );
     crate::anim_switch::set_for_test(true);
 }
+
+/// The Rig tab makes each Retarget Biped preset from a button (its plain,
+/// Shift and Alt clicks), not only from a typed command line.
+#[test]
+fn the_new_retarget_biped_button_makes_each_preset() {
+    crate::anim_switch::set_for_test(true);
+    let form: serde_json::Value =
+        serde_json::from_str(include_str!("../../assets/forms/toolbox.rig.json")).unwrap();
+    let mut all = Vec::new();
+    lines(&form, &mut all);
+    for (preset, made) in [
+        ("retargetBiped", "acs3RetargetBiped"),
+        ("retargetBipedGame", "acs3RetargetBipedGame"),
+        ("retargetBipedUnreal", "acs3RetargetBipedUnreal"),
+    ] {
+        let line = format!("operandi.acs.rigAdd preset:{preset}");
+        assert!(all.contains(&line), "the Rig tab has no {line:?}");
+        let mut a = crate::tests::box_app();
+        a.execute(&line);
+        let rigs = a.editor.scene.character_rigs();
+        assert_eq!(rigs.len(), 1, "{line}");
+        assert_eq!(rigs[0].preset, made, "{line}");
+    }
+}

@@ -101,7 +101,40 @@ pub struct ClothDesc {
     pub self_collide: bool,
     /// Small steps per frame (each one projection).
     pub substeps: u32,
+    /// How the springs are solved each substep: XPBD projections (the
+    /// default) or Vertex Block Descent (`cloth_vbd.rs`).
+    #[serde(default, skip_serializing_if = "ClothSolver::is_default")]
+    pub solver: ClothSolver,
 }
+
+/// How a cloth's stretch and bend springs are solved each substep.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ClothSolver {
+    /// One XPBD projection of each spring (Macklin et al. 2016, "small
+    /// steps"): fast, softer as stiffness or resolution goes up.
+    #[default]
+    Xpbd,
+    /// Vertex Block Descent (Chen et al. 2024): `passes` Newton sweeps
+    /// over the points minimise the implicit Euler energy; stiff cloth
+    /// stays stiff at fewer substeps.
+    Vbd { passes: u32 },
+}
+
+impl ClothSolver {
+    /// VBD with the provisional default number of passes.
+    pub const VBD: ClothSolver = ClothSolver::Vbd {
+        passes: DEFAULT_VBD_PASSES,
+    };
+
+    pub fn is_default(&self) -> bool {
+        *self == ClothSolver::Xpbd
+    }
+}
+
+/// Sweeps per substep for VBD. Provisional: the paper's cloth examples
+/// converge visibly within 5-10 at a few substeps a frame.
+pub const DEFAULT_VBD_PASSES: u32 = 8;
 
 impl ClothDesc {
     /// A cloth of these points and triangles with the provisional defaults
@@ -134,6 +167,7 @@ impl ClothDesc {
             friction: 0.3,
             self_collide: false,
             substeps: 20,
+            solver: ClothSolver::Xpbd,
         }
     }
 }

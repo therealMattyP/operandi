@@ -588,27 +588,16 @@ fn slab(min: DVec3, max: DVec3, origin: DVec3, inv: DVec3, limit: f64) -> bool {
 
 /// Möller–Trumbore: the distance along `dir` (unit) of a hit in front of
 /// `origin`, either side of the triangle.
-fn ray_triangle(origin: DVec3, dir: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let e1 = b - a;
-    let e2 = c - a;
-    let p = dir.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    let inv = 1. / det;
-    let s = origin - a;
-    let u = s.dot(p) * inv;
-    if !(-1e-12..=1. + 1e-12).contains(&u) {
-        return None;
-    }
-    let q = s.cross(e1);
-    let v = dir.dot(q) * inv;
-    if v < -1e-12 || u + v > 1. + 1e-12 {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
-    (t > 1e-12).then_some(t)
+/// Hits on a background surface keep a hair of slack at triangle edges.
+const HIT_TOLERANCE: crate::geometry::polygon_maths::RayTriangleTolerance =
+    crate::geometry::polygon_maths::RayTriangleTolerance {
+        parallel: 1e-18,
+        edge: 1e-12,
+        near: 1e-12,
+    };
+
+fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+    crate::geometry::polygon_maths::ray_triangle(o, d, [a, b, c], HIT_TOLERANCE)
 }
 
 /// The point of triangle abc nearest `p` (Ericson, Real-Time Collision
@@ -678,17 +667,7 @@ pub fn background_ids(scene: &Scene) -> Vec<u64> {
 /// Newell's normal of the polygon through `points[face]`: the side it
 /// faces as drawn, mirrored transforms included. `None` when degenerate.
 fn newell(points: &[DVec3], face: &[u32]) -> Option<DVec3> {
-    let mut n = DVec3::ZERO;
-    for i in 0..face.len() {
-        let p = points[face[i] as usize];
-        let q = points[face[(i + 1) % face.len()] as usize];
-        n += DVec3::new(
-            (p.y - q.y) * (p.z + q.z),
-            (p.z - q.z) * (p.x + q.x),
-            (p.x - q.x) * (p.y + q.y),
-        );
-    }
-    n.try_normalize()
+    crate::geometry::polygon_maths::newell_indexed(points, face).try_normalize()
 }
 
 /// Adds one background mesh's surface, in world space: its displayed

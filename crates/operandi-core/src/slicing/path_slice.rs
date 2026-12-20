@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 
 /// The cutter's Operation (PS-14). Union, Intersect, Subtract and Add are
 /// boolean types that wait for wave 4; Tunnel is not built yet either.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SliceOperation {
     Core,
     Tunnel,
@@ -76,7 +76,7 @@ impl SliceOperation {
 }
 
 /// The cutter's Axis: the direction the path is projected along.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SliceAxis {
     X,
     #[default]
@@ -103,7 +103,8 @@ impl SliceAxis {
 
 /// The Slice cutter's options (spec section 2; starting values from the
 /// attribute listing).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PathCutter {
     pub operation: SliceOperation,
     pub axis: SliceAxis,
@@ -223,13 +224,7 @@ fn inside_polygon(p: DVec2, ring: &[DVec2]) -> bool {
     inside
 }
 
-fn signed_area(ring: &[DVec2]) -> f64 {
-    let n = ring.len();
-    (0..n)
-        .map(|i| cross(ring[i], ring[(i + 1) % n]))
-        .sum::<f64>()
-        / 2.
-}
+use crate::geometry::polygon_maths::signed_area;
 
 /// PS-10/PS-Q1 (provisional): a path point inside polygon `face` lands on
 /// the polygon's plane, moved along the axis `d`.
@@ -958,7 +953,8 @@ fn finish(
 // The three path makers' state.
 
 /// Pen Slice (PS-30/PS-31): clicked points, straight segments.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PenSlice {
     /// World points in click order.
     pub points: Vec<DVec3>,
@@ -990,7 +986,8 @@ impl PenSlice {
 
 /// Curve Slice (PS-20..PS-22): a curve drawn by clicking, sampled into
 /// straight steps.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CurveSlice {
     /// Control points (world), the curve passes through them.
     pub points: Vec<DVec3>,
@@ -1087,7 +1084,7 @@ pub(crate) fn by_angle(dense: &[DVec3], closed: bool, angle: f64) -> Vec<DVec3> 
 }
 
 /// Primitive Slice's Type (PS-40). Preset waits for the preset browser.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PrimitiveShape {
     #[default]
     Rectangle,
@@ -1109,7 +1106,7 @@ impl PrimitiveShape {
 /// Where a Primitive Slice shape sits: its centre and frame (world). The
 /// shape lies in the plane through `center` with normal `normal`; its X
 /// runs along `x_axis`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShapePlace {
     pub center: DVec3,
     pub normal: DVec3,
@@ -1148,7 +1145,8 @@ impl ShapePlace {
 }
 
 /// Primitive Slice (PS-40..PS-45).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PrimitiveSlice {
     pub shape: PrimitiveShape,
     /// `None` until a face is clicked.

@@ -521,7 +521,7 @@ fn o_shows_advanced_and_cycles_options_without_switching_the_view_renderer() {
     let at = a.corner.areas[&view].center();
     press_o(&mut a, &ctx, at);
     settle(&mut a, &ctx);
-    let advanced_tab = "tab Advanced Options";
+    let advanced_tab = "tab Lux Options";
     let cycles_tab = "tab Cycles Options";
     let advanced = a.corner.properties.rows[advanced_tab].center();
     assert_eq!(
@@ -1102,4 +1102,25 @@ fn a_see_through_look_carries_its_rows() {
     // written.
     let text = serde_json::to_string(&view_display::Group::default()).unwrap();
     assert!(!text.contains("transparency"));
+}
+
+#[test]
+fn backdrop_overlay_sits_beside_show_backdrop_and_greys_with_it() {
+    // BD-76/77: a view option next to Show Backdrop, off by default,
+    // greyed (UIC-92) while Show Backdrop is off.
+    let tabs = panel_tabs(false, &[]);
+    let rows = all_rows(&tabs);
+    let at = |k: &str| rows.iter().position(|r| r.key == k).unwrap();
+    assert_eq!(at(key::BACKDROP_OVERLAY), at(key::BACKDROPS) + 1);
+    let mut s = view_display::Settings::default();
+    assert!(!s.drawing.backdrop_overlay);
+    assert!(enabled(&s, key::BACKDROP_OVERLAY));
+    edit(&mut s, key::BACKDROP_OVERLAY, Value::Bool(true));
+    assert!(s.drawing.backdrop_overlay);
+    edit(&mut s, key::BACKDROPS, Value::Bool(false));
+    assert!(!enabled(&s, key::BACKDROP_OVERLAY));
+    assert!(
+        s.drawing.backdrop_overlay,
+        "kept for when Show Backdrop is back"
+    );
 }

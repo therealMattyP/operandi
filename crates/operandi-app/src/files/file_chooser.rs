@@ -11,6 +11,12 @@ pub(crate) enum Choose {
     Open { folder: PathBuf },
     /// An interchange file (OBJ, STL, glTF/GLB, GEO) to import.
     Import { folder: PathBuf },
+    /// An MDD cache. A suggested name opens the save panel.
+    MddFile {
+        folder: PathBuf,
+        title: &'static str,
+        name: Option<String>,
+    },
     /// Where to save a scene, starting in `folder` with `name` suggested.
     Save { folder: PathBuf, name: String },
     /// Where to export in `format`, starting in `folder` with `name` suggested.
@@ -19,10 +25,12 @@ pub(crate) enum Choose {
         name: String,
         format: operandi_core::interchange::ExportFormat,
     },
-    /// A PNG or JPEG picture for a Backdrop, starting in `folder`.
+    /// A picture starting in `folder`, with a filter chosen for its purpose.
     Image { folder: PathBuf },
     /// An IES photometry file for a photometric light (LP-PH-01).
     Photometry { folder: PathBuf },
+    /// An OCIO config file (RP-01, `.ocio` or `.ocioz`).
+    OcioConfig { folder: PathBuf },
     /// A latitude-longitude picture for an environment (HDR, EXR, PNG,
     /// JPEG or TIFF).
     EnvironmentImage { folder: PathBuf },
@@ -79,7 +87,6 @@ pub(crate) enum Choose {
     LoadTexture { folder: PathBuf },
     /// Where to save a painted image, `name` suggested (its extension
     /// first among the types).
-    #[cfg(feature = "painting")]
     SavePaintImage { folder: PathBuf, name: String },
     /// Where to export the UV layout (UVT-120): SVG, or EPS with `eps`.
     SaveUvLayout {
@@ -102,7 +109,8 @@ pub(crate) enum Choose {
         title: &'static str,
         name: Option<String>,
         filter: &'static str,
-        extension: &'static str,
+        /// The extensions the panel lists; a save takes the first.
+        extensions: &'static [&'static str],
     },
     /// A key map file (input_map_files.rs, G9): where to export one,
     /// `name` suggested, or with no name one to import (Operandi's `.json`
@@ -133,7 +141,7 @@ pub(crate) enum Choose {
 pub(crate) type Chooser = fn(Choose) -> Option<PathBuf>;
 
 /// What to do with the chosen path.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Purpose {
     /// Browse… under Folder in Render Frame Range or Playblast (#705).
     AnimFolder,
@@ -143,6 +151,7 @@ pub(crate) enum Purpose {
     Import,
     /// File > Reference…: link the file as a Reference item.
     AddReference,
+    Mdd(crate::files::mdd_ui::Request),
     Export(operandi_core::interchange::ExportFormat),
     /// File > Export USD Overrides: `full` writes changed meshes whole.
     ExportOverrides {
@@ -157,6 +166,10 @@ pub(crate) enum Purpose {
     CameraBackground(u64),
     /// The picture for shader tree Image Map layer `0`.
     ShaderImage(u64),
+    /// Images panel > Load Image…: a picture added to the scene's images.
+    ClipLoad,
+    /// Images panel > Replace… on scene image `0` (MIT-41).
+    ClipReplace(u64),
     /// Load Image… on environment item `0`: its image layer's picture.
     EnvironmentImage(u64),
     /// VDB File > Browse… on VDB Volume item `0`.
@@ -187,6 +200,8 @@ pub(crate) enum Purpose {
     ExportColorScheme,
     /// The photometry file for light item `0`.
     Photometry(u64),
+    /// Preferences > Rendering > Default OCIO Config > Custom File...
+    DefaultOcioConfig,
     /// A new light-material image layer for light item `0`.
     LightLayerImage(u64),
     /// The active view's Reflection matcap image (matcap.rs).
@@ -232,7 +247,6 @@ pub(crate) enum Purpose {
     PadTexture,
     /// Save Image / Save Image As for image `1` of scene tab `0`
     /// (painting.rs). The tab travels with the answer (Astra P8-001).
-    #[cfg(feature = "painting")]
     PaintImage(u64, u64),
     /// Export Pie: write the pie in `pie_edit.export` there.
     ExportPie,
@@ -290,7 +304,7 @@ impl Pending {
 fn readable(scene: bool) -> Vec<String> {
     let mut list: Vec<String> = vec!["lxo".into()];
     if scene {
-        list.push("opscene".into());
+        list.extend(["opscene".into(), "lxp".into()]);
     }
     // Built-in types, then those of kits that are on (KIT-1).
     list.extend(
@@ -336,7 +350,18 @@ pub(crate) fn start(request: Choose, purpose: Purpose) -> Pending {
             save,
             pick_folder,
         } => kit_file_panel(folder, name, title, &extensions, save, pick_folder),
-        request => scene_panel(request),
+        Choose::MddFile {
+            folder,
+            title,
+            name,
+        } => save_or_pick(
+            rfd::AsyncFileDialog::new()
+                .set_title(title)
+                .set_directory(folder)
+                .add_filter("LightWave MDD cache", &["mdd", "MDD"]),
+            name,
+        ),
+        request => scene_panel(request, &purpose),
     };
     Pending { purpose, future }
 }
@@ -370,7 +395,7 @@ fn kit_file_panel(
 
 /// The panel for scenes, models and the files items read; anything else
 /// goes on to `asset_panel`.
-fn scene_panel(request: Choose) -> Answer {
+fn scene_panel(request: Choose, purpose: &Purpose) -> Answer {
     use rfd::AsyncFileDialog as D;
     let path = |h: Option<rfd::FileHandle>| h.map(|h| h.path().to_path_buf());
     match request {
@@ -415,15 +440,12 @@ fn scene_panel(request: Choose) -> Answer {
             Box::pin(async move { path(f.await) })
         }
         Choose::Image { folder } => {
-            let types: Vec<String> = ["png", "jpg", "jpeg"]
-                .iter()
-                .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
-                .collect();
+            let (title, filter, types) = image_panel_options(purpose);
             save_or_pick(
                 D::new()
-                    .set_title("Load Backdrop Image")
+                    .set_title(title)
                     .set_directory(folder)
-                    .add_filter("PNG or JPEG picture", &types),
+                    .add_filter(filter, &types),
                 None,
             )
         }
@@ -470,6 +492,13 @@ fn scene_panel(request: Choose) -> Answer {
                 .add_filter("IES photometry", &["ies", "IES"]),
             None,
         ),
+        Choose::OcioConfig { folder } => save_or_pick(
+            D::new()
+                .set_title("Choose OCIO Config")
+                .set_directory(folder)
+                .add_filter("OCIO config", &["ocio", "ocioz"]),
+            None,
+        ),
         Choose::PieFile { folder, name } => {
             let types = [crate::pie_forms::EXTENSION, "json"];
             let title = if name.is_some() {
@@ -500,6 +529,28 @@ fn scene_panel(request: Choose) -> Answer {
     }
 }
 
+fn image_panel_options(purpose: &Purpose) -> (&'static str, &'static str, Vec<String>) {
+    // Use the same picture formats as the Render window and name the
+    // operation in the title (UIC-81).
+    let supported = crate::image_viewer::LOAD_EXTENSIONS;
+    let (title, filter, extensions): (_, _, &[&str]) = match purpose {
+        Purpose::ShaderImage(_) => ("Load Image Map", "Pictures", supported),
+        Purpose::ClipLoad => ("Load Image", "Pictures", supported),
+        Purpose::ClipReplace(_) => ("Replace Image", "Pictures", supported),
+        Purpose::BackdropImage(_) => ("Load Backdrop Image", "Pictures", supported),
+        _ => (
+            "Load Backdrop Image",
+            "PNG or JPEG picture",
+            &["png", "jpg", "jpeg"],
+        ),
+    };
+    let types = extensions
+        .iter()
+        .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
+        .collect();
+    (title, filter, types)
+}
+
 /// The panel for rigs, scripts, kits, node graphs, colour schemes,
 /// renders and presets to save; anything else goes on to `material_panel`.
 fn asset_panel(request: Choose) -> Answer {
@@ -511,12 +562,12 @@ fn asset_panel(request: Choose) -> Answer {
             title,
             name,
             filter,
-            extension,
+            extensions,
         } => {
             let d = D::new()
                 .set_title(title)
                 .set_directory(folder)
-                .add_filter(filter, &[extension]);
+                .add_filter(filter, extensions);
             save_or_pick(d, name)
         }
         Choose::KeyMapFile { folder, name } => {
@@ -555,7 +606,7 @@ fn asset_panel(request: Choose) -> Answer {
             D::new()
                 .set_title("Import Color Scheme")
                 .set_directory(folder)
-                .add_filter("Color schemes", &["json", "JSON"]),
+                .add_filter("Color schemes", &["xml", "XML", "json", "JSON"]),
             None,
         ),
         Choose::SaveColorScheme { folder, name } => {
@@ -563,7 +614,7 @@ fn asset_panel(request: Choose) -> Answer {
                 .set_title("Export Color Scheme")
                 .set_directory(folder)
                 .set_file_name(name)
-                .add_filter("Color schemes", &["json"])
+                .add_filter("Color schemes", &["xml"])
                 .save_file();
             Box::pin(async move { path(f.await) })
         }
@@ -705,7 +756,6 @@ fn material_panel(request: Choose) -> Answer {
                 .add_filter("PNG picture", &["png", "PNG"]),
             None,
         ),
-        #[cfg(feature = "painting")]
         Choose::SavePaintImage { folder, name } => {
             use operandi_core::paint::pixels::FileType;
             // The suggested name's type first: macOS offers the first
@@ -787,8 +837,7 @@ impl crate::Operandi {
         match pending.poll() {
             None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             Some(answer) => {
-                let purpose = pending.purpose;
-                self.choosing = None;
+                let purpose = self.choosing.take().expect("answered panel").purpose;
                 match answer {
                     Some(path) => self.chosen(purpose, path),
                     // The panel was answered but handed over no file (our
@@ -805,7 +854,6 @@ impl crate::Operandi {
 
     /// A panel closed with Cancel. Most purposes just drop the request.
     fn choice_cancelled(&mut self, purpose: Purpose) {
-        #[cfg(feature = "painting")]
         if let Purpose::PaintImage(..) = purpose {
             self.cancel_image_saves();
         }
@@ -867,7 +915,8 @@ impl crate::Operandi {
             Purpose::Import => {
                 self.import_from_menu(&path, crate::import_into::ImportKinds::default(), None);
             }
-            Purpose::AddReference => self.add_reference(&path),
+            Purpose::AddReference => self.add_reference(&path, None),
+            Purpose::Mdd(request) => self.mdd_file_chosen(request, path),
             Purpose::Export(format) => {
                 self.export_to(path, format);
             }
@@ -893,6 +942,9 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.shader_image_chosen(node, path)
             }
+            // Copied into the project on the way (images_panel.rs).
+            Purpose::ClipLoad => self.clip_file_chosen(None, &path),
+            Purpose::ClipReplace(image) => self.clip_file_chosen(Some(image), &path),
             Purpose::EnvironmentImage(item) => {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.environment_image_chosen(Some(item), &path);
@@ -916,6 +968,7 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.photometry_chosen(item, path)
             }
+            Purpose::DefaultOcioConfig => self.default_ocio_config_chosen(&path),
             Purpose::LightLayerImage(item) => {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.light_layer_chosen(item, path)
@@ -945,7 +998,6 @@ impl crate::Operandi {
             Purpose::BakeTo => self.bake_to(&path),
             Purpose::RigFile(line) => self.rig_file_chosen(line, &path),
             Purpose::PadTexture => self.pad_texture(&path),
-            #[cfg(feature = "painting")]
             Purpose::PaintImage(tab, image) => self.paint_image_chosen(tab, image, path),
             Purpose::UvLayout(eps) => self.export_uv_layout(&path, eps),
             Purpose::PresetBrowserThumbnail => {
@@ -963,6 +1015,75 @@ impl crate::Operandi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_map_and_backdrop_pickers_offer_supported_formats() {
+        for (purpose, expected_title) in [
+            (Purpose::ShaderImage(1), "Load Image Map"),
+            (Purpose::BackdropImage(1), "Load Backdrop Image"),
+        ] {
+            let (title, _, extensions) = image_panel_options(&purpose);
+            for ext in [
+                "png", "jpg", "jpeg", "tif", "tiff", "exr", "hdr", "tga", "bmp",
+            ] {
+                assert!(extensions.iter().any(|e| e == ext), "{purpose:?}: {ext}");
+                assert!(extensions.contains(&ext.to_ascii_uppercase()));
+            }
+            assert_eq!(title, expected_title);
+        }
+
+        let mut app = crate::Operandi::empty();
+        app.shading_add(operandi_core::shader_tree::NewLayer::ImageMap);
+        let layer = app.shading.selected[0];
+        app.camera.view = crate::camera::View::Front;
+        app.create_backdrop();
+        let backdrop = app.editor.scene.selection.item.unwrap();
+        let view = eframe::egui::Rect::from_min_size(
+            eframe::egui::Pos2::ZERO,
+            eframe::egui::vec2(800.0, 600.0),
+        );
+
+        use image::{DynamicImage, ImageBuffer, Rgba};
+        for (name, pixels) in [
+            (
+                "8-bit.tif",
+                DynamicImage::ImageRgba8(ImageBuffer::from_pixel(2, 2, Rgba([255, 0, 0, 255]))),
+            ),
+            (
+                "16-bit.tiff",
+                DynamicImage::ImageRgba16(ImageBuffer::from_pixel(
+                    2,
+                    2,
+                    Rgba([0, u16::MAX, 0, u16::MAX]),
+                )),
+            ),
+            (
+                "float.exr",
+                DynamicImage::ImageRgba32F(ImageBuffer::from_pixel(
+                    2,
+                    2,
+                    Rgba([0.0, 0.0, 1.0, 1.0]),
+                )),
+            ),
+        ] {
+            let path = app.environment.paths().data_root().join(name);
+            pixels.save(&path).unwrap();
+            app.chosen(Purpose::ShaderImage(layer), path.clone());
+            let scene = &app.editor.scene;
+            let clip = scene
+                .image(scene.shader_tree.layer_image(layer).unwrap())
+                .unwrap();
+            assert_eq!(Path::new(&clip.path), path.as_path(), "{name}");
+            let texture = crate::gpu_scene::load_image(Path::new(&clip.path));
+            assert_eq!(texture.rgba, pixels.to_rgba8().into_raw(), "{name}");
+
+            app.chosen(Purpose::BackdropImage(backdrop), path);
+            let (frame, placeholders) = app.backdrop_frame(view);
+            assert!(placeholders.is_empty(), "{name}");
+            assert_eq!(frame.items.len(), 1, "{name}");
+            assert_eq!(frame.items[0].pixels.rgba, texture.rgba, "{name}");
+        }
+    }
 
     #[test]
     fn a_backdrop_chosen_outside_the_project_uses_a_copy_and_undo_keeps_it() {
@@ -1051,8 +1172,11 @@ mod tests {
         let imports = readable(false);
         let open = readable(true);
         assert_eq!(&imports[..2], ["lxo", "LXO"]);
-        assert_eq!(&open[..4], ["lxo", "LXO", "opscene", "OPSCENE"]);
-        assert_eq!(&open[4..], &imports[2..]);
+        assert_eq!(
+            &open[..6],
+            ["lxo", "LXO", "opscene", "OPSCENE", "lxp", "LXP"]
+        );
+        assert_eq!(&open[6..], &imports[2..]);
         // Built-in types first; a kit's (kit_commands_tests) may follow.
         assert!(imports.len() >= 2 + 2 * operandi_core::interchange::IMPORT_EXTENSIONS.len());
         for (pair, extension) in imports[2..]

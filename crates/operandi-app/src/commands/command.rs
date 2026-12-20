@@ -4,17 +4,57 @@ pub(crate) use operandi_core::command_line::chamfer_edit_arguments;
 use operandi_core::command_line::{set_part_argument, set_position_arguments};
 use scale_offset_dialog::SCALE_OFFSET_COMMAND;
 
-/// The lines that create keys. Typed, from a key or from a panel they run
-/// while a Move, Rotate, Scale or Transform tool is live: creating keys is
-/// always possible (TK-20/22). Scripts and the MCP bridge still wait for
+/// The lines that create or edit keys. Typed, from a key, a panel or a
+/// Graph Editor drag they run while a Move, Rotate, Scale or Transform tool
+/// is live (TK-20/22; #1208): the tool settles for the step and starts again. Scripts and the MCP bridge still wait for
 /// the tool to close. Sorted.
-pub(crate) const KEY_LINES_DURING_TOOL: [&str; 5] = [
+pub(crate) const KEY_LINES_DURING_TOOL: [&str; 16] = [
     "operandi.key.add",
+    "operandi.key.break",
+    "operandi.key.delete",
+    "operandi.key.dropCopies",
+    "operandi.key.handle",
     "operandi.key.items",
+    "operandi.key.offset",
+    "operandi.key.scale",
+    "operandi.key.scaleValue",
     "operandi.key.set",
+    "operandi.key.setFrame",
+    "operandi.key.setValue",
+    "operandi.key.slope",
     "operandi.key.toggle",
+    "operandi.key.transform",
     "operandi.key.transforms",
 ];
+
+/// #1208: lines that only pick keys or channels in the animation editors.
+/// They run beside any open tool and leave it as it was.
+pub(crate) const KEY_PICK_LINES: [&str; 2] = ["operandi.channel.select", "operandi.key.select"];
+
+/// UVT-340/341 + UIC-307: the UV view's right-click menu and clipboard
+/// lines. With a tool on in a UV view they run as the UV tab's island
+/// buttons do: core settles the live tool and starts it again around the
+/// edit. They were refused while any tool was on (Greg, 2026-12-17).
+pub(crate) const UV_VIEW_LINES_DURING_TOOL: [&str; 10] = [
+    "operandi.uv.align",
+    "operandi.uv.copy",
+    "operandi.uv.cut",
+    "operandi.uv.delete",
+    "operandi.uv.flip",
+    "operandi.uv.mirror",
+    "operandi.uv.moveSew",
+    "operandi.uv.paste",
+    "operandi.uv.rotatePolygons",
+    "operandi.uv.sew",
+];
+
+/// UIC-307: the UV toolbox's seam and Rectangle buttons run beside any
+/// open tool (the Unwrap tool included, which isn't a UV-space tool);
+/// core settles the tool around them the same way. Greg, 2026-12-17:
+/// Delete Map and Rectangle "did nothing" (the refusal only showed in
+/// the status line).
+pub(crate) const UV_TOOLBOX_LINES_DURING_ANY_TOOL: [&str; 2] =
+    ["operandi.uv.rectangle", "operandi.uv.seam"];
 
 /// UIC-161 / UIC-224: record the copy before recording transform values.
 pub(crate) const DUPLICATE_SELECTION_ATTR: &str = "duplicateSelection";
@@ -205,7 +245,7 @@ impl Operandi {
         }
         self.run(Command::SplitPolygon);
     }
-    /// TRI-001: the Polygon panel row, `poly.triple` and the "Triple" input
+    /// TRI-001, UIC-160: the Polygon panel row, `poly.triple` and the "Triple" input
     /// action share this one dispatch of `Command::Triple`. Field drafts of
     /// other tools are neither confirmed nor discarded (see `run`).
     pub(crate) fn polygon_triple(&mut self) {
@@ -214,13 +254,14 @@ impl Operandi {
         if !succeeded {
             return;
         }
-        self.status = if self.editor.scene == before {
-            "Triple: selected polygons are already triangles; nothing changed".into()
-        } else {
-            format!(
-                "Triple: {} selected triangles",
-                self.editor.scene.selection.faces.len()
-            )
+        self.status = match (
+            self.editor.scene == before,
+            self.editor.scene.selection.faces.len(),
+        ) {
+            (true, 0) => "Triple: nothing changed".into(),
+            (true, _) => "Triple: selected polygons are already triangles; nothing changed".into(),
+            (false, 0) => "Triple: polygons triangulated".into(),
+            (false, count) => format!("Triple: {count} selected triangles"),
         };
     }
     /// REM-001: the Polygons panel row, `poly.remove` and the remappable
@@ -361,8 +402,21 @@ impl Operandi {
                 .live
                 .as_ref()
                 .is_some_and(|l| l.tool.is_transform());
+        // #1208: choosing keys or channels in the Graph Editor and
+        // Timeline only changes what is selected there; the open tool
+        // stays open, whatever it is.
+        let picks_keys = KEY_PICK_LINES.contains(&entry.name);
+        let uv_through_tool = UV_VIEW_LINES_DURING_TOOL.contains(&entry.name)
+            && self
+                .editor
+                .session
+                .live
+                .as_ref()
+                .is_some_and(|l| l.params.uv.is_some())
+            || UV_TOOLBOX_LINES_DURING_ANY_TOOL.contains(&entry.name)
+                && self.editor.session.live.is_some();
         // An open dialog or a mouse drag still refuses them.
-        let only_the_tool = (joins_tool || keys_through_tool)
+        let only_the_tool = (joins_tool || keys_through_tool || picks_keys || uv_through_tool)
             && self.open_dialog().is_none()
             && self.navigation.is_none()
             && self.editor.selection_start.is_none();
@@ -374,8 +428,19 @@ impl Operandi {
         } else {
             "command_run"
         };
-        if !only_the_tool && let Some(refusal) = self.mcp_refusal(route) {
+        if !only_the_tool && let Some(refusal) = self.mcp_refusal(route, &serde_json::Value::Null) {
             fail(self, &refusal);
+            return true;
+        }
+        if entry.name == operandi_core::Scene::STANDARDIZE_AUTO_RIG {
+            match self
+                .editor
+                .scene
+                .standardize_auto_rig_line(self.path.as_deref(), text)
+            {
+                Ok(path) => self.status = format!("Saved {}", path.display()),
+                Err(error) => fail(self, &error),
+            }
             return true;
         }
         let mut staged = self.editor.clone();
@@ -1174,6 +1239,23 @@ impl Operandi {
                         self,
                         &format!("tool.set {preset} answers on or off only for now"),
                     ),
+                }
+                return;
+            }
+            // The user's own tool presets (tool_presets_panel.rs, #1409).
+            if operandi_core::tool_preset_user::is_user(preset) {
+                let open = self
+                    .editor
+                    .session
+                    .preset
+                    .as_ref()
+                    .is_some_and(|p| p.id.eq_ignore_ascii_case(preset));
+                match mode.to_ascii_lowercase().as_str() {
+                    "on" | "1" => self.activate_preset(preset),
+                    "off" | "0" if open => self.run(Command::Drop),
+                    "off" | "0" => self.status = "Ready".into(),
+                    "?" => self.status = if open { "1" } else { "0" }.into(),
+                    _ => fail(self, "Unsupported tool.set mode; use on, off or ?"),
                 }
                 return;
             }

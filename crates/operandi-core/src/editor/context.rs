@@ -1,6 +1,7 @@
 //! The action context, Symmetry, the pivot frame and falloffs the live
 //! tools work in.
 use super::*;
+use std::borrow::Cow;
 
 impl Editor {
     /// Read-only availability check for UI affordances. Dispatch resolves the
@@ -26,7 +27,8 @@ impl Editor {
         if context.axis == crate::AxisOrientation::Selection && self.session.live.is_none() {
             // The same world-space frame a tool gets on activation, so a
             // moved mesh doesn't grey the choice out.
-            Self::extrude_frame(context, Tool::Move, &self.scene)?;
+            let scene = self.component_pivot_scene(&self.scene, Tool::Move);
+            Self::extrude_frame(context, Tool::Move, &scene)?;
         }
         if let Some(live) = &self.session.live {
             if live.action_frame.is_none() {
@@ -38,10 +40,11 @@ impl Editor {
             if live.params.uv.is_some() {
                 return self.uv_action_frame(context);
             }
+            let base = self.component_pivot_scene(&live.base, live.tool);
             Ok(Some(
                 crate::pivot_service::PivotRequest {
                     context,
-                    ..self.pivot_request(&live.base, live.tool)
+                    ..self.pivot_request(&base, live.tool)
                 }
                 .frame()?,
             ))
@@ -108,9 +111,10 @@ impl Editor {
             // The handle follows the pivot service under the new plane
             // (ACS-01). A centre the user placed (SetActionCenter, ACS-07)
             // is kept.
+            let base = self.component_pivot_scene(&live.base, live.tool);
             let request = |symmetry| crate::pivot_service::PivotRequest {
                 symmetry,
-                ..self.pivot_request(&live.base, live.tool)
+                ..self.pivot_request(&base, live.tool)
             };
             // A centre the user placed stays put, but its Selection axes
             // still follow the side it is on under the new plane (S-02).
@@ -170,7 +174,21 @@ impl Editor {
     /// the rule sheet's centre and axes; under Symmetry the + half's
     /// centre (S-01) and, for Selection axes, the + half's axes (S-02).
     pub(super) fn pivot_frame(&self, scene: &Scene, tool: Tool) -> Result<crate::ActionFrame> {
-        self.pivot_request(scene, tool).frame()
+        let scene = self.component_pivot_scene(scene, tool);
+        self.pivot_request(&scene, tool).frame()
+    }
+
+    /// Component transforms use the posed placement of the base mesh
+    /// (RG-01, #1602). The edit itself still writes to the document mesh.
+    pub(crate) fn component_pivot_scene<'a>(&self, scene: &'a Scene, tool: Tool) -> Cow<'a, Scene> {
+        if !tool.transforms_items()
+            || scene.selection.mode.is_item_selection()
+            || scene.animation.rig.pieces.is_empty()
+        {
+            return Cow::Borrowed(scene);
+        }
+        crate::rig_eval::apply(scene, &self.eval.rig(scene), false)
+            .map_or(Cow::Borrowed(scene), Cow::Owned)
     }
     /// The whole active falloff (the active one, the ones added on top and
     /// the selected weight map), or `None` with Falloff None.
@@ -393,25 +411,16 @@ impl Editor {
         item.transform = Default::default();
         item.parent = None;
         let frame = context.resolve(&basis_scene)?;
-        let item = scene.active().ok_or("Select a mesh")?;
-        // C-BORDER with no border edge is Selection's centre.
-        let as_selection = context.center.uses_selection_box()
-            || (context.center == crate::CenterMode::SelectionBorder
-                && crate::selection_axes::selection_border_points(&item.mesh, &scene.selection)
-                    .is_empty());
-        if !as_selection {
+        // AFS-03: the Selection family's centre is the middle of the
+        // selection's box measured in world space, as `resolve` took it
+        // from the baked positions. AFS-02 rule 1: Selection axes are
+        // worked out in the item's own space and turn with the item.
+        if context.axis != crate::AxisOrientation::Selection {
             return Ok(frame);
         }
-        // The selection's box is taken in the item's own space and its
-        // middle placed in the world, so a turned item's box turns with
-        // it (AC-rotate-Selection; AC-Q20 provisional).
-        let local = crate::box_centre(
-            crate::transform_vertices(scene)?
-                .iter()
-                .map(|&v| item.mesh.vertices[v as usize]),
-        );
+        let item = scene.active().ok_or("Select a mesh")?;
         Ok(crate::ActionFrame {
-            center: world.transform_point3(local),
+            basis: crate::selection_axes::selection_axes(&item.mesh, &scene.selection, world, None),
             ..frame
         })
     }

@@ -337,7 +337,8 @@ fn settings_save_reopen_undo_and_redo() {
     let saved = push_settings(&e, ids.push);
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 99);
+    // Its generator carries Max Points (#1168, version 120).
+    assert_eq!(doc["version"], 120);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(back, e.scene);
     e.dispatch(Command::Undo).unwrap();

@@ -166,7 +166,9 @@ fn emitter_desc(
 }
 
 /// Samples the items emitters follow once per frame and gives the ones
-/// that move a track. Nothing to do when the scene has no animation.
+/// that move a track, and the ones whose keyed Emission Rate changes
+/// (physics_emitter_channels.rs) a rate per frame. Nothing to do when the
+/// scene has no animation.
 fn add_tracks(scene: &Scene, out: &mut SolverSetup, animated: &[(u64, u64)]) -> Result<()> {
     if animated.is_empty() || scene.animation.channels.is_empty() {
         return Ok(());
@@ -177,15 +179,27 @@ fn add_tracks(scene: &Scene, out: &mut SolverSetup, animated: &[(u64, u64)]) -> 
     items.sort_unstable();
     items.dedup();
     let mut poses: BTreeMap<u64, Vec<op::Pose>> = BTreeMap::new();
+    let mut rates: BTreeMap<u64, Vec<f32>> = BTreeMap::new();
     for frame in settings.frame_start..=settings.frame_end {
         let posed = crate::animation::evaluate_at(scene, rate.tick_of(frame.into()));
         for &id in &items {
             let (_, rotation, position) = frame_parts(&posed, id)?;
             poses.entry(id).or_default().push(pose(position, rotation));
         }
+        for &(id, _) in animated {
+            if let Some(e) = posed.item(id).and_then(|i| i.particle_emitter()) {
+                rates.entry(id).or_default().push((e.rate as f32).max(0.0));
+            }
+        }
     }
     for system in &mut out.setup.particles {
         for emitter in &mut system.emitters {
+            if let Some(r) = rates
+                .remove(&emitter.id.0)
+                .filter(|r| r.windows(2).any(|w| w[0] != w[1]))
+            {
+                emitter.rates = r;
+            }
             let Some(&(_, follows)) = animated.iter().find(|(e, _)| *e == emitter.id.0) else {
                 continue;
             };

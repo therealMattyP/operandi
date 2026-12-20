@@ -71,7 +71,6 @@ impl Editor {
             // TK-05: undo never changes the current time.
             crate::animation::keep_time(&_undone, &mut self.scene);
             // Images aren't undone (PNT-11).
-            #[cfg(feature = "painting")]
             crate::paint::carry_images(&_undone, &mut self.scene);
             if let Some(ids) = &c.identity_before {
                 self.identities.current = ids.clone();
@@ -133,7 +132,6 @@ impl Editor {
             }
             let _redone = std::mem::replace(&mut self.scene, c.after.clone());
             crate::animation::keep_time(&_redone, &mut self.scene);
-            #[cfg(feature = "painting")]
             crate::paint::carry_images(&_redone, &mut self.scene);
             if let Some(ids) = &c.identity_after {
                 self.identities.current = ids.clone();

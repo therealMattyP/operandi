@@ -78,8 +78,12 @@ impl Operandi {
         r: Rect,
         modifiers: egui::Modifiers,
     ) -> Option<input::GestureKind> {
-        let tool = self.live_transform_tool()?;
-        if modifiers.shift {
+        let tool = self.editor.session.live.as_ref()?.tool;
+        // #1778: Extend's combined handles also use the picked Element
+        // frame (UIC-320), including while it is waiting for its first click.
+        let extend_pick =
+            tool == Tool::EdgeExtend && self.editor.action_context.press() == CenterPress::Pick;
+        if modifiers.shift || !(tool.transforms_items() || extend_pick) {
             return None;
         }
         self.right_place_center(tool, pos, r);
@@ -88,7 +92,7 @@ impl Operandi {
 
     /// RB-02: the left press's placement for the Action Center in force,
     /// without the drag that follows it. False when nothing moved.
-    fn right_place_center(&mut self, tool: Tool, pos: Pos2, r: Rect) -> bool {
+    pub(crate) fn right_place_center(&mut self, tool: Tool, pos: Pos2, r: Rect) -> bool {
         match self.editor.action_context.press() {
             CenterPress::Pick if self.snap_preset.is_none() => {
                 self.pick_element_center(tool, pos, r)

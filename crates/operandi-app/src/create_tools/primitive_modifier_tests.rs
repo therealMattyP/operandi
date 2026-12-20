@@ -79,6 +79,9 @@ fn assert_unchanged(a: &Operandi, before: &Editor) {
 /// Sphere, Ellipsoid, Cone, Cylinder, Torus, Capsule. Each shows a "Unit"
 /// tag while Ctrl is held and an "Item" tag while Shift is held.
 const UNIT_CELLS: usize = 7;
+/// How far a size may drift when a side move rounds its last bit
+/// (a few units in the last place of sizes around 1-10).
+const SIZE_ROUNDING: f64 = 1e-12;
 fn text_count(output: &FullOutput, needle: &str) -> usize {
     fn count(s: &egui::Shape, needle: &str) -> usize {
         match s {
@@ -398,7 +401,13 @@ fn pm_t04_ctrl_side_moves_preserve_all_dimensions_modes_and_unrelated_geometry()
                         - a.camera.project(params.position, r).unwrap().0;
                     drag(&mut a, &ctx, start, start + unit * 0.4, Modifiers::CTRL);
                     let actual = &a.editor.session.live.as_ref().unwrap().params;
-                    assert_eq!(actual.size, params.size);
+                    // The move goes through the box's sides (max - min),
+                    // which can round the last bit of a size.
+                    assert!(
+                        actual.size.abs_diff_eq(params.size, SIZE_ROUNDING),
+                        "{tool:?}/{axis}/{maximum}: {:?}",
+                        actual.size
+                    );
                     assert_eq!(actual.radial, params.radial);
                     assert_eq!(actual.box_handle_mode, mode);
                     let delta = actual.position - params.position;

@@ -13,6 +13,17 @@ One-click commands for building curves and polygons from them.
 | **Make Curve Fill** | Adds a flat polygon filling each selected closed curve; the curve stays. |
 | **Edges to Curves** | Makes curves along the selected edges. |
 
+## Curve colour
+
+Curves normally draw in the same wire colour as meshes. To give every
+curve a colour of its own, set **Curves** under **Preferences > Display >
+Colors > Geometry**. Until you change it, the swatch shows the wire colour
+and curves keep following it. **Reset** puts them back on the wire colour.
+
+Selected and highlighted curves still show the selection and highlight
+colours, and **Set Curves Color…** wins over the **Curves** colour while
+its override is on.
+
 ## Related
 
 - [Curve tab](index.md)

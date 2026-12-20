@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Glyph {
+pub(crate) enum Glyph {
     Pan,
     Rotate,
     Zoom,
@@ -66,7 +66,7 @@ pub(super) fn paint_button(
 
 /// A header glyph centred on `c` in `color` (also the Transparency list's
 /// entries).
-pub(super) fn paint_glyph(painter: &Painter, c: Pos2, glyph: Glyph, color: Color32) {
+pub(crate) fn paint_glyph(painter: &Painter, c: Pos2, glyph: Glyph, color: Color32) {
     let stroke = Stroke::new(1.3_f32, color);
     match glyph {
         Glyph::Pan => {

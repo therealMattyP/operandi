@@ -88,7 +88,8 @@ impl ShapeParameters {
 }
 
 /// The last settings of each primitive, offered when it is used again.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ShapePresets {
     pub torus: TorusParameters,
     pub capsule: CapsuleParameters,
@@ -221,7 +222,8 @@ fn finish(mut mesh: Mesh, uvs: Option<Vec<Vec<Option<DVec2>>>>) -> Result<Mesh> 
 
 /// NPR Torus. Ring Radius, Cross Section and Height are the stored sizes;
 /// Radius X/Y/Z and Hole Size are derived and linked (NPR-TOR-03).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TorusParameters {
     pub position: DVec3,
     pub sides: u32,
@@ -459,7 +461,7 @@ pub fn torus_geometry(parameters: &TorusParameters) -> Result<Mesh> {
 
 // ---------------------------------------------------------------- Capsule
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CapsuleEnds {
     /// Triangle fans to a pole point.
     #[default]
@@ -468,7 +470,8 @@ pub enum CapsuleEnds {
     QuadGrid,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CapsuleParameters {
     pub position: DVec3,
     /// Half-length along the axis and the radii across it.
@@ -828,7 +831,8 @@ pub fn capsule_geometry(parameters: &CapsuleParameters) -> Result<Mesh> {
 /// NPR Arc: a pie-wedge polygon. Stored as Center, the unit direction to
 /// Start, the plane normal, Radius and Angle; Start and End are derived so
 /// they always agree with Radius and Angle (NPR-ARC-01..05).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ArcParameters {
     pub center: DVec3,
     pub start_direction: DVec3,
@@ -989,7 +993,8 @@ pub fn arc_geometry(parameters: &ArcParameters) -> Result<Mesh> {
 
 // ---------------------------------------------------------------- Tube
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TubeParameters {
     /// Control points in order; the curve passes through each.
     pub points: Vec<DVec3>,
@@ -1282,5 +1287,6 @@ pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
 /// Shape's last-used values (preset_store.rs).
 pub enum ShapePreset {}
 impl crate::PresetKey for ShapePreset {
+    const NAME: &str = "ShapePreset";
     type Value = ShapePresets;
 }

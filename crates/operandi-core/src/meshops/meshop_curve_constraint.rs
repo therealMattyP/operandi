@@ -13,7 +13,7 @@
 use crate::mesh_stack_builtin::{count, distance};
 use crate::meshop_curve_deform_common::followed;
 use crate::meshop_deformer_common::{FOLDER, deform_points, strength};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{CurveKind, Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -64,8 +64,8 @@ impl TypedOp for CurveConstraintOp {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<CurveConstraintOp>::new(
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(
+        Typed::<CurveConstraintOp>::new(
             CURVE_CONSTRAINT_ID,
             "Curve Constraint",
             FOLDER,
@@ -76,7 +76,6 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 distance("radius", "Radius"),
                 strength(),
             ],
-        ))],
-        SelElement::Point,
-    )
+        ),
+    )])
 }

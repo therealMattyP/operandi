@@ -10,7 +10,7 @@ It works best with USD files (`.usd`, `.usda`, `.usdc`, `.usdz`). Operandi scene
 1. Choose **File > Reference…** (or **Item > Add Reference…**).
 2. Pick the file.
 
-A new item named after the file appears, selected, with the file's contents under it. It is one undo step.
+A new item named after the file appears at the top of the Items list, selected, with the file's contents under it, whatever was selected before. It is one undo step.
 
 Move, rotate, scale, hide and parent the Reference item like any other: everything it shows comes along. A click on anything it shows selects the Reference item itself.
 
@@ -26,7 +26,7 @@ If you'd rather have a copy from the start, use **File > Import…** instead.
 
 Operandi reads a referenced file once and keeps what it read. When the file changes on disk, the status bar says so, and the Reference item's Properties show **The file changed on disk. Reload to see it.**
 
-Click **Reload** to read it again. With Reference items selected, **Reload** reads their files; with none selected, `reference.reload` reads every referenced file. Reload isn't an undo step, because your scene itself doesn't change.
+Click **Reload** to read it again. The button in Properties reads that item's file. The `reference.reload` command reads one item's file (`item:`), one file (`filename:`), else the selected Reference items' files, else every referenced file. Reload isn't an undo step, because your scene itself doesn't change.
 
 ## When the file is missing
 
@@ -45,9 +45,9 @@ Inside a project, referenced files in the project folder are saved relative to i
 
 | Command | What it does |
 |---|---|
-| `reference.add filename:<file>` | Adds a Reference item linking the file. Without a filename, opens the file panel. |
-| `reference.reload` | Reads the selected Reference items' files again, or every one's when none is selected. |
-| `reference.makeLocal` | Turns the selected Reference item's contents into ordinary items. |
+| `reference.add filename:<file> [parent:<id>]` | Adds a Reference item linking the file, at the top of the scene or under the item `parent` names. Without a filename, opens the file panel. |
+| `reference.reload [item:<id>] [filename:<file>]` | Reads one Reference item's file, or one file, again; without either, the selected Reference items' files, or every one's when none is selected. |
+| `reference.makeLocal [item:<id>]` | Turns a Reference item's contents (that item's, else the selected one's) into ordinary items. |
 
 ## Related
 

@@ -7,8 +7,12 @@
 //! right-aligned on one edge shared across the tab, fields one column and
 //! one width (UIC-113). Checkboxes and buttons have no left label
 //! (UIC-115/116).
+use crate::controls::dropdown::ComboBox;
 use crate::form::rows;
-use eframe::egui::{Align, ComboBox, InnerResponse, Layout, Response, Ui, vec2};
+use eframe::egui::{
+    Align, Align2, Color32, InnerResponse, Layout, Rect, Response, Sense, TextStyle, Ui, Vec2,
+    pos2, vec2,
+};
 
 /// Height of one option row (UIC-120).
 pub(crate) const ROW_HEIGHT: f32 = crate::form::layout::panel::ROW_HEIGHT;
@@ -93,7 +97,7 @@ pub(crate) fn choice<T: PartialEq + Clone>(
     options: &[(T, &str)],
 ) -> InnerResponse<bool> {
     // UIC-118: "(mixed)" until picked; any pick then writes every item.
-    let mixed = rows::take_mixed();
+    let (mixed, layers) = crate::value_display::take_mixed_layers();
     let current = if mixed {
         rows::MIXED.to_owned()
     } else {
@@ -110,6 +114,10 @@ pub(crate) fn choice<T: PartialEq + Clone>(
             if ui.selectable_label(on, *name).clicked() && (mixed || option != value) {
                 *value = option.clone();
                 changed = true;
+                // MLE-06: a pick sets every layer.
+                if layers {
+                    crate::value_display::note_mixed_commit();
+                }
             }
         }
         changed
@@ -136,6 +144,58 @@ pub(crate) fn dropdown<R: Default>(
         InnerResponse::new(combo.inner.unwrap_or_default(), combo.response)
     })
     .inner
+}
+
+/// Height of a dropdown entry with a picture: tall enough for a curve to
+/// read, still close to a plain entry so long lists stay scannable.
+const THUMB_ENTRY_HEIGHT: f32 = 26.;
+/// The picture tile's size: a little wider than tall, like a bevel's
+/// cross-section.
+const THUMB_TILE: Vec2 = vec2(40., 20.);
+/// Space around the tile and between it and the name.
+const THUMB_GAP: f32 = 6.;
+/// Inset of the drawing inside its tile, so the line clears the edge.
+const THUMB_INSET: f32 = 3.;
+/// Paints a picture into a tile in a colour (`tool_form::Thumb`'s shape).
+pub(crate) type DrawThumb<'a> = &'a dyn Fn(&Ui, Rect, Color32);
+
+/// A dropdown entry with a small picture left of its name (profile
+/// pickers: the shape's curve). It highlights like a plain entry (hover,
+/// picked) and takes a click anywhere on the row. `draw` gets the tile
+/// and the text colour; with `None` the tile stays empty, so names line
+/// up with the entries that have one ("None").
+pub(crate) fn thumb_entry(
+    ui: &mut Ui,
+    selected: bool,
+    name: &str,
+    draw: Option<DrawThumb<'_>>,
+) -> Response {
+    let width = ui.available_width().max(THUMB_TILE.x + 3. * THUMB_GAP);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, THUMB_ENTRY_HEIGHT), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        let painter = ui.painter();
+        if selected || response.hovered() {
+            painter.rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+        }
+        let tile = Rect::from_min_size(
+            pos2(rect.left() + THUMB_GAP, rect.center().y - THUMB_TILE.y / 2.),
+            THUMB_TILE,
+        );
+        painter.rect_filled(tile, 2., ui.visuals().extreme_bg_color);
+        let colour = visuals.text_color();
+        if let Some(draw) = draw {
+            draw(ui, tile.shrink(THUMB_INSET), colour);
+        }
+        painter.text(
+            pos2(tile.right() + THUMB_GAP, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            TextStyle::Button.resolve(ui.style()),
+            colour,
+        );
+    }
+    response.on_hover_text(name)
 }
 
 /// A read-only value row (text the user can't change here).
@@ -207,5 +267,27 @@ mod tests {
             controls.iter().all(|x| *x > first),
             "{controls:?} vs {first}"
         );
+    }
+
+    /// A picture entry draws its picture in a tile left of the name and
+    /// takes a click anywhere on the row, the tile included.
+    #[test]
+    fn thumb_entry_draws_its_picture_left_of_the_name_and_clicks_anywhere() {
+        let tiles = std::cell::RefCell::new(Vec::new());
+        let mut row = Rect::NOTHING;
+        frame(|ui| {
+            tiles.borrow_mut().clear();
+            let draw = |_: &Ui, tile: Rect, _: Color32| tiles.borrow_mut().push(tile);
+            row = thumb_entry(ui, true, "Round", Some(&draw)).rect;
+            thumb_entry(ui, false, "None", None);
+        });
+        let tiles = tiles.into_inner();
+        assert_eq!(tiles.len(), 1, "None draws no picture");
+        let tile = tiles[0];
+        assert!(row.contains_rect(tile), "{tile:?} in {row:?}");
+        assert!((row.height() - THUMB_ENTRY_HEIGHT).abs() < 0.5);
+        // The tile sits on the left, clear of the name.
+        assert!(tile.right() < row.left() + THUMB_TILE.x + 2. * THUMB_GAP);
+        assert!(tile.width() > tile.height(), "a wide cross-section tile");
     }
 }

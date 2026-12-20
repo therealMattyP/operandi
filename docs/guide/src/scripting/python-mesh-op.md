@@ -64,8 +64,10 @@ def run(mesh, channels):
   **Falloffs**, or `None` without one. Points a script moves are faded by
   the falloffs on their own, as with any deformer.
 - `inputs` lists the items linked under **Inputs**, each a `Mesh` already
-  placed in this item's space, with `.name`. Use it to bend along a curve
-  or copy another mesh.
+  placed in this item's space (the item the operation sits on), with
+  `.name`. It carries the input's parts, kinds, UVs and vertex maps as
+  well, so `inputs[0].copy()` is a whole copy. Use it to bend along a
+  curve or copy another mesh.
 
 Return a new `Mesh` to replace the mesh below. To move points only, edit
 `mesh.points` and return `None`: when the polygons stay the same, the
@@ -88,9 +90,33 @@ A mesh carries its maps into the script and back out:
   surfaces use.
 - `mesh.parts` and `mesh.kinds` give each polygon's part name and kind
   (`face`, `subdiv`, `catmull_clark`, `line`, `curve` and the rest).
+  Line and curve polygons show in the viewport but don't render.
+- `mesh.rotations` and `mesh.scales` are `{point: (x, y, z)}`: how a
+  **Replicator** turns (angles in radians) and sizes the copy on each
+  point.
 
 A map you leave alone stays exactly as it was. Change it and your
 version replaces it; delete it (`del mesh.weights["Map"]`) and it's gone.
+
+## Point clouds for a Replicator
+
+A script can make the points a **Replicator** places its copies on.
+Return a mesh with points and no polygons, and give each point a turn
+and a size:
+
+```python
+def run(mesh, channels):
+    out = Mesh()
+    for i in range(10):
+        p = out.add_point(i * 0.5, 0.0, 0.0)
+        out.rotations[p] = (0.0, i * 0.3, 0.0)
+        out.scales[p] = (1.0, 1.0 + i * 0.1, 1.0)
+    return out
+```
+
+Then pick this item as the Replicator's **Point Source**. The copies
+follow whenever the script or its channels change. A point with no entry
+keeps no turn and a size of 1.
 
 ## Channels
 
@@ -111,6 +137,27 @@ shown as a percentage), `xyz` and `rgb`.
 
 You can also add one with **New Channel**, **Type** and **Add Channel**,
 and take one away with **Remove Channel**.
+
+### Driving channels from another item
+
+Every number channel is also a channel of the operation's mesh item,
+named `op<id>.<name>`, where `<id>` is the operation's number in the
+stack (`op3.count`). Vector and colour channels have `.X`, `.Y` and `.Z`
+parts. A link can drive it like any other channel, so one control can
+set many operations at once, for example a locator whose position sets
+the detail of every generator:
+
+```
+operandi.rig.linkAdd driven:12:op1.count driver:30:pos.X
+```
+
+While the link is there, the driven value wins; the operation keeps its
+own value underneath. A whole-number channel rounds what drives it.
+
+In Properties, each number row of an operation (these channels and the
+operation's own numbers) has a key light and a haul cell at its left,
+so you can key it, or pick it for [Channel Haul](../animation/channel-haul.md)
+and drag it in a 3D view.
 
 ## Examples
 

@@ -9,7 +9,8 @@ Give the selected polygons a part name, or a material.
 
 1. Select polygons, or none to set the whole mesh.
 2. Press **M** (**Set Material...**) or click **Set Part...**.
-3. Type a name, or pick an existing one, and click **OK**.
+3. Type a name, or pick an existing one, and click **OK**. In **Set
+   Material** the current name opens selected, so typing replaces it.
 
 **Set Material** makes a new material when the name is new, with its
 **Type**, **Color**, **Diffuse** and **Specular**; **Smoothing** sets its

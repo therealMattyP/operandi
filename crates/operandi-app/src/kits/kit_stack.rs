@@ -47,6 +47,9 @@ pub(crate) struct Stack {
 pub(crate) struct Tab {
     pub id: String,
     pub label: String,
+    /// Its right-click menu (entries as a row's `menu`, run with the
+    /// tab's id).
+    pub menu: Vec<MenuEntry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -76,6 +79,9 @@ pub(crate) struct Column {
     pub max: Option<f64>,
     pub suffix: Option<String>,
     pub decimals: Option<usize>,
+    /// A choice column with a pick whip, as After Effects' "@": drag it
+    /// onto a row to run `action:whip id key to:<row>`.
+    pub whip: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -270,6 +276,12 @@ pub(crate) enum Drag {
         frame: f64,
         from: f32,
     },
+    /// A pick whip dragged from a cell (`whip` columns).
+    Whip {
+        id: String,
+        key: String,
+        from: egui::Pos2,
+    },
 }
 
 /// The bar while it is dragged `dx` points with `grip` (frames).
@@ -361,11 +373,77 @@ pub(crate) fn drag_ghost(ctx: &egui::Context, label: &str) {
     );
 }
 
+/// The "@" of a `whip` cell: dragging it starts a pick whip.
+fn whip_handle(ui: &mut egui::Ui, row: &Row, c: &Column, state: &mut StackState) {
+    let r = ui
+        .add_sized(
+            egui::vec2(WHIP_SIZE, WHIP_SIZE),
+            egui::Button::new(egui::RichText::new("@").color(theme::orange())).frame(false),
+        )
+        .interact(egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text(format!("Drag onto a layer to set its {}", c.label));
+    if r.drag_started() {
+        state.drag = Some(Drag::Whip {
+            id: row.id.clone(),
+            key: c.key.clone(),
+            from: r.rect.center(),
+        });
+    }
+}
+
+/// A row under a pick whip: framed, and the whip's line on release.
+fn whip_target(
+    ui: &egui::Ui,
+    row: &Row,
+    rect: egui::Rect,
+    (id, key): (&str, &str),
+    cmd: &str,
+    state: &mut StackState,
+    run: &mut Vec<String>,
+) {
+    let over = ui
+        .ctx()
+        .pointer_latest_pos()
+        .is_some_and(|p| rect.contains(p));
+    if !over || row.id == id || row.depth > 0 {
+        return;
+    }
+    ui.painter().rect_stroke(
+        rect,
+        2.,
+        egui::Stroke::new(DROP_LINE, theme::orange()),
+        egui::StrokeKind::Inside,
+    );
+    if ui.input(|i| i.pointer.any_released()) {
+        run.push(line(
+            cmd,
+            "whip",
+            id,
+            &[("key", key.to_owned()), ("to", row.id.clone())],
+        ));
+        state.drag = None;
+    }
+}
+
+/// The pick whip's line from its "@" to the pointer, over everything.
+fn whip_line(ctx: &egui::Context, from: egui::Pos2) {
+    let Some(p) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("kit-stack-whip"),
+    ));
+    let stroke = egui::Stroke::new(WHIP_LINE, theme::orange());
+    painter.line_segment([from, p], stroke);
+    painter.circle_filled(p, WHIP_DOT, theme::orange());
+}
+
 #[derive(Clone, Debug, Default)]
 struct StackState {
     drag: Option<Drag>,
-    /// A number while it is dragged: (row, column) -> value.
-    drafts: HashMap<(String, String), f64>,
 }
 
 struct CachedStack {
@@ -418,6 +496,14 @@ const DROP_LINE: f32 = 2.;
 /// A setting's label and control in a right-click menu.
 const FIELD_LABEL: f32 = 120.;
 const FIELD_WIDTH: f32 = 80.;
+/// The part of the name cell a name keeps when a note follows it.
+const NAME_SHARE: f32 = 0.6;
+/// The pick whip's "@", line and end dot (points).
+const WHIP_SIZE: f32 = 16.;
+const WHIP_LINE: f32 = 2.;
+const WHIP_DOT: f32 = 4.;
+/// Seconds between the kit's previews of a number being dragged.
+const PREVIEW_EVERY: f64 = 0.1;
 
 fn column_width(c: &Column) -> f32 {
     if c.width > 0. {
@@ -541,6 +627,9 @@ impl Operandi {
                 egui::Stroke::new(LINE, theme::orange()),
             );
         }
+        if let Some(Drag::Whip { from, .. }) = &state.drag {
+            whip_line(ui.ctx(), *from);
+        }
         if ui.input(|i| i.pointer.any_released()) {
             // a drop over no row, or a drag that ended: nothing is held
             state.drag = None;
@@ -570,8 +659,12 @@ fn stack_tabs(ui: &mut egui::Ui, stack: &Stack, cmd: &str, run: &mut Vec<String>
     ui.horizontal(|ui| {
         for t in &stack.tabs {
             let on = stack.tab.as_deref() == Some(t.id.as_str());
-            if ui.selectable_label(on, &t.label).clicked() && !on {
+            let r = ui.selectable_label(on, &t.label);
+            if r.clicked() && !on {
                 run.push(line(cmd, "tab", &t.id, &[]));
+            }
+            if !t.menu.is_empty() {
+                r.context_menu(|ui| menu_entries(ui, &t.menu, &t.id, cmd, run));
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -825,6 +918,10 @@ fn row_select_and_move(
     if response.drag_started() && !row.fixed {
         state.drag = Some(Drag::Row { id: row.id.clone() });
     }
+    if let Some(Drag::Whip { id, key, .. }) = state.drag.clone() {
+        whip_target(ui, row, rect, (&id, &key), cmd, state, run);
+        return;
+    }
     let Some(Drag::Row { id }) = state.drag.clone() else {
         return;
     };
@@ -942,6 +1039,53 @@ fn menu_entries(
     }
 }
 
+/// A number being dragged: (its value, when the kit last showed it).
+/// The stack file keeps the old value until the drag ends.
+fn dragged_value(ui: &egui::Ui, draft: egui::Id) -> Option<f64> {
+    ui.ctx()
+        .data(|d| d.get_temp::<(f64, f64)>(draft))
+        .map(|(v, _)| v)
+}
+
+/// A number field's edit, as After Effects scrubs one: while dragged it
+/// holds its own value and the kit shows it every [`PREVIEW_EVERY`]
+/// seconds (`action:preview`, not an undo step); on release, or a typed
+/// value, `action:set` keeps it.
+fn number_edit(
+    ui: &egui::Ui,
+    r: &egui::Response,
+    draft: egui::Id,
+    v: f64,
+    (cmd, id, key): (&str, &str, &str),
+    run: &mut Vec<String>,
+) {
+    let send = |action: &str, run: &mut Vec<String>| {
+        run.push(line(
+            cmd,
+            action,
+            id,
+            &[("key", key.to_owned()), ("value", num(v))],
+        ));
+    };
+    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+        ui.ctx().data_mut(|d| d.remove::<(f64, f64)>(draft));
+        send("set", run);
+    } else if r.dragged() {
+        let now = ui.input(|i| i.time);
+        let shown = ui.ctx().data(|d| d.get_temp::<(f64, f64)>(draft));
+        let due = r.changed() && shown.is_none_or(|(_, at)| now - at >= PREVIEW_EVERY);
+        let at = if due {
+            now
+        } else {
+            shown.map_or(now, |(_, at)| at)
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(draft, (v, at)));
+        if due {
+            send("preview", run);
+        }
+    }
+}
+
 /// A setting in a right-click menu: its stopwatch, label and control.
 fn menu_field(ui: &mut egui::Ui, f: &Field, id: &str, cmd: &str, run: &mut Vec<String>) {
     ui.horizontal(|ui| {
@@ -989,7 +1133,7 @@ fn menu_field(ui: &mut egui::Ui, f: &Field, id: &str, cmd: &str, run: &mut Vec<S
             }
             ColumnKind::Choice => {
                 let current = cell_text(Some(&f.value));
-                egui::ComboBox::from_id_salt(("kit-stack-menu-choice", id, &f.key))
+                ComboBox::from_id_salt(("kit-stack-menu-choice", id, &f.key))
                     .selected_text(&current)
                     .show_ui(ui, |ui| {
                         for c in &f.choices {
@@ -1000,7 +1144,8 @@ fn menu_field(ui: &mut egui::Ui, f: &Field, id: &str, cmd: &str, run: &mut Vec<S
                     });
             }
             ColumnKind::Number => {
-                let mut v = f.value.as_f64().unwrap_or(0.);
+                let draft = ui.id().with(("kit-stack-field", id, &f.key));
+                let mut v = dragged_value(ui, draft).unwrap_or(f.value.as_f64().unwrap_or(0.));
                 let mut drag =
                     numeric_tab::DragValue::new(&mut v).max_decimals(f.decimals.unwrap_or(3));
                 if let (Some(lo), Some(hi)) = (f.min, f.max) {
@@ -1010,9 +1155,7 @@ fn menu_field(ui: &mut egui::Ui, f: &Field, id: &str, cmd: &str, run: &mut Vec<S
                     drag = drag.suffix(s.clone());
                 }
                 let r = ui.add_sized(egui::vec2(FIELD_WIDTH, ROW_HEIGHT - 2.), drag);
-                if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                    set(run, num(v));
-                }
+                number_edit(ui, &r, draft, v, (cmd, id, &f.key), run);
             }
             ColumnKind::Label => {
                 let base = cell_text(Some(&f.value));
@@ -1023,7 +1166,7 @@ fn menu_field(ui: &mut egui::Ui, f: &Field, id: &str, cmd: &str, run: &mut Vec<S
                     .unwrap_or_else(|| base.clone());
                 let r = ui.add_sized(
                     egui::vec2(FIELD_WIDTH * 2., ROW_HEIGHT - 2.),
-                    egui::TextEdit::singleline(&mut text).id(field_id),
+                    crate::controls::field_edit::singleline(&mut text).id(field_id),
                 );
                 // UIC-51: Tab accepts the draft and moves to the next field.
                 numeric_tab::register(ui, &r, Some(&text));
@@ -1088,9 +1231,24 @@ fn stack_cell(
             if row.selected {
                 text = text.strong();
             }
-            child.add(egui::Label::new(text).truncate().selectable(false));
+            // the note shares the cell and never runs into the next column;
+            // in full, it is the name's tooltip
+            child.shrink_clip_rect(cell);
+            let name = child
+                .scope(|ui| {
+                    if row.note.is_some() {
+                        ui.set_max_width(cell.width() * NAME_SHARE);
+                    }
+                    ui.add(egui::Label::new(text).truncate().selectable(false))
+                })
+                .inner;
             if let Some(note) = &row.note {
-                child.label(egui::RichText::new(note).small().color(theme::weak_text()));
+                name.on_hover_text(note);
+                child.add(
+                    egui::Label::new(egui::RichText::new(note).small().color(theme::weak_text()))
+                        .truncate()
+                        .selectable(false),
+                );
             }
         }
         ColumnKind::Choice => {
@@ -1101,8 +1259,13 @@ fn stack_cell(
                 .unwrap_or_default();
             let choices = if own.is_empty() { &c.choices } else { &own };
             let current = cell_text(value);
-            egui::ComboBox::from_id_salt(("kit-stack-choice", &row.id, &c.key))
-                .width(cell.width() - 8.)
+            let mut width = cell.width() - 8.;
+            if c.whip {
+                whip_handle(&mut child, row, c, state);
+                width -= WHIP_SIZE + 2.;
+            }
+            ComboBox::from_id_salt(("kit-stack-choice", &row.id, &c.key))
+                .width(width)
                 .selected_text(egui::RichText::new(&current).color(text_color))
                 .show_ui(&mut child, |ui| {
                     for choice in choices {
@@ -1115,9 +1278,9 @@ fn stack_cell(
                 });
         }
         ColumnKind::Number => {
-            let k = (row.id.clone(), c.key.clone());
+            let draft = child.id().with(("kit-stack-number", &row.id, &c.key));
             let base = value.and_then(Value::as_f64).unwrap_or(0.);
-            let mut v = state.drafts.get(&k).copied().unwrap_or(base);
+            let mut v = dragged_value(&child, draft).unwrap_or(base);
             let mut drag =
                 numeric_tab::DragValue::new(&mut v).max_decimals(c.decimals.unwrap_or(1));
             if let (Some(lo), Some(hi)) = (c.min, c.max) {
@@ -1127,13 +1290,7 @@ fn stack_cell(
                 drag = drag.suffix(s.clone());
             }
             let r = child.add_sized(cell.size() - egui::vec2(2., 2.), drag);
-            if r.dragged() {
-                state.drafts.insert(k.clone(), v);
-            }
-            if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                state.drafts.remove(&k);
-                set(run, num(v));
-            }
+            number_edit(&child, &r, draft, v, (cmd, &row.id, &c.key), run);
         }
     }
 }
@@ -1362,7 +1519,8 @@ mod tests {
                         let id = ui.id().with("focused");
                         let mut text = String::new();
                         ui.ctx().memory_mut(|m| m.request_focus(id));
-                        let response = ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                        let response =
+                            ui.add(crate::controls::field_edit::singleline(&mut text).id(id));
                         numeric_tab::register(ui, &response, Some(&text));
                     }
                     app.kit_stack(ui, 1, &view, ui.available_rect_before_wrap(), &mut commands);
@@ -1437,6 +1595,32 @@ mod tests {
         assert_eq!(
             map.ruler_ticks().collect::<Vec<_>>(),
             [0., 2e11, 4e11, 6e11, 8e11, 1e12]
+        );
+    }
+
+    #[test]
+    fn a_whip_column_reads_and_its_drop_names_the_row() {
+        let stack = parse(
+            r#"{"command": "kit.x", "columns": [
+                {"key": "matte", "label": "Track Matte", "kind": "choice", "whip": true}],
+                "rows": [{"id": "l1"}, {"id": "l2"}]}"#,
+        )
+        .expect("reads");
+        assert!(stack.columns[0].whip);
+        let tabs = parse(
+            r#"{"command": "kit.x", "tabs": [{"id": "c1", "label": "Comp 1",
+                "menu": [{"label": "Delete Comp", "action": "deletecomp"}]}]}"#,
+        )
+        .expect("reads");
+        assert_eq!(tabs.tabs[0].menu[0].action, "deletecomp");
+        assert_eq!(
+            line(
+                "kit.x",
+                "whip",
+                "l1",
+                &[("key", "matte".into()), ("to", "l2".into())]
+            ),
+            "kit.x action:whip id:{l1} key:{matte} to:{l2}"
         );
     }
 

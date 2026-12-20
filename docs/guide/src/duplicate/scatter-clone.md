@@ -14,6 +14,13 @@
 4. Press **Q**, or click **Drop Tool**, to keep the copies. **Cancel** takes
    them back.
 
+## Handles
+
+| Handle | Drag it to |
+|---|---|
+| **Crosses** (red, green, blue) | Change the **Range** on that axis only. The copies spread again as you drag. |
+| **Cube** where the lines meet | Move **Center**. |
+
 ## Properties
 
 | Name | What it does | Default |

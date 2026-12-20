@@ -818,33 +818,6 @@ impl Operandi {
         self.status = format!("Loaded {}", path.display());
     }
 
-    /// Show the picture file at `path` in the Render window (material
-    /// editing items 5/6). A slot loaded earlier from the same, unchanged
-    /// file is shown again; otherwise the file is loaded as a new Loaded
-    /// slot, as Load Image... does (IV-38).
-    pub(crate) fn show_image_in_viewer(&mut self, path: &Path) {
-        self.render.open = true;
-        self.render.focus = true;
-        let modified = std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        let earlier = self
-            .render
-            .history
-            .slots
-            .iter()
-            .find(|s| {
-                s.kind == SlotKind::Loaded && s.saved.as_deref() == Some(path) && s.time >= modified
-            })
-            .map(|s| s.id);
-        match earlier {
-            Some(id) => self.click_slot(id, false),
-            None => self.viewer_load(path),
-        }
-    }
-
     /// Run what the viewer's keys asked for.
     pub(crate) fn viewer_key(&mut self, key: ViewerKey) {
         let v = &mut self.render.viewer;
@@ -1155,6 +1128,39 @@ impl Operandi {
         self.begin_render(ppp, true);
     }
 
+    /// The Output dropdown (render outputs v1 §1: each output is a layer).
+    fn output_picker(&mut self, ui: &mut egui::Ui, names: &[String]) {
+        let mut shown = self.render.shown;
+        let only_final = "Output: this picture has only Final Color";
+        ui.gated_ui(
+            crate::unavailable::unless(!names.is_empty(), only_final),
+            |ui| {
+                // #1114: the list grows with the render window's height
+                // (egui keeps the popup on screen) and only then scrolls,
+                // instead of stopping at the theme's 480 px dropdown limit.
+                crate::controls::dropdown::ComboBox::from_id_salt("render-output-shown")
+                    .height(ui.ctx().content_rect().height())
+                    .selected_text(
+                        shown
+                            .and_then(|k| names.get(k))
+                            .map_or(FINAL_COLOR, |n| n.as_str()),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut shown, None, FINAL_COLOR);
+                        for (k, n) in names.iter().enumerate() {
+                            ui.selectable_value(&mut shown, Some(k), n);
+                        }
+                    })
+                    .response
+                    .on_hover_text("Output: which Render Output the picture shows");
+            },
+        );
+        if shown != self.render.shown {
+            self.render.shown = shown;
+            self.render.texture_stale = true;
+        }
+    }
+
     /// IV-05, left to right: Output, Pass, Stereo, Display, Zoom; then the
     /// Options (IV-35, IV-35a) and the panel switches.
     fn viewer_header(&mut self, ui: &mut egui::Ui) {
@@ -1165,32 +1171,7 @@ impl Operandi {
         let names = self.shown_output_names();
         let size = self.shown_pixels().map(|(w, h, _)| [w, h]);
         ui.horizontal_wrapped(|ui| {
-            // Output (render outputs v1 §1: each output is a layer).
-            let mut shown = self.render.shown;
-            let only_final = "Output: this picture has only Final Color";
-            ui.gated_ui(
-                crate::unavailable::unless(!names.is_empty(), only_final),
-                |ui| {
-                    egui::ComboBox::from_id_salt("render-output-shown")
-                        .selected_text(
-                            shown
-                                .and_then(|k| names.get(k))
-                                .map_or(FINAL_COLOR, |n| n.as_str()),
-                        )
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut shown, None, FINAL_COLOR);
-                            for (k, n) in names.iter().enumerate() {
-                                ui.selectable_value(&mut shown, Some(k), n);
-                            }
-                        })
-                        .response
-                        .on_hover_text("Output: which Render Output the picture shows");
-                },
-            );
-            if shown != self.render.shown {
-                self.render.shown = shown;
-                self.render.texture_stale = true;
-            }
+            self.output_picker(ui, &names);
             // Pass: the render passes the strip holds (render passes,
             // render_passes_ui.rs); picking one shows its newest render
             // and narrows the strip to it.
@@ -1202,7 +1183,7 @@ impl Operandi {
                     "Pass: no render in the strip comes from a pass render",
                 ),
                 |ui| {
-                    egui::ComboBox::from_id_salt("iv-pass")
+                    crate::controls::dropdown::ComboBox::from_id_salt("iv-pass")
                         .selected_text(format!("Pass: {}", pick.as_deref().unwrap_or("All")))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut pick, None, "All");
@@ -1232,14 +1213,14 @@ impl Operandi {
             ui.gated_ui(
                 Some("Stereo: picks an eye (comes in a later stage)"),
                 |ui| {
-                    egui::ComboBox::from_id_salt("iv-stereo")
+                    crate::controls::dropdown::ComboBox::from_id_salt("iv-stereo")
                         .selected_text("Stereo: Off")
                         .show_ui(ui, |_| {})
                 },
             );
             let v = &mut self.render.viewer;
             let mut view = v.view();
-            egui::ComboBox::from_id_salt("iv-display")
+            crate::controls::dropdown::ComboBox::from_id_salt("iv-display")
                 .selected_text(view.label())
                 .show_ui(ui, |ui| {
                     for t in ViewTransform::ALL {
@@ -1275,7 +1256,7 @@ impl Operandi {
             }
             ui.separator();
             let mut channels = v.saved.channels;
-            egui::ComboBox::from_id_salt("iv-channels")
+            crate::controls::dropdown::ComboBox::from_id_salt("iv-channels")
                 .selected_text(channels.label())
                 .show_ui(ui, |ui| {
                     for c in Channels::ALL {

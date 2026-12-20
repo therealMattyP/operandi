@@ -96,7 +96,7 @@ fn check_name(name: &str) -> Result<String> {
 
 /// The channels a command names (`channels:"3:pos.X,5:uPct"`), else the
 /// channel selection (UIC-119); each must be a channel the scene has.
-fn channels(e: &Editor, a: &Map<String, Value>) -> Result<Vec<ChannelKey>> {
+pub(crate) fn channels(e: &Editor, a: &Map<String, Value>) -> Result<Vec<ChannelKey>> {
     let list: Vec<ChannelKey> = match a.get("channels") {
         Some(Value::String(s)) => s
             .split(',')

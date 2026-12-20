@@ -58,6 +58,10 @@ pub enum FieldKind {
     Item,
     /// Links to several mesh items, as a list of ids.
     Items,
+    /// Links to several plain Locator items, as a list of ids: their
+    /// places, read like an item link's (Geodesic Weight's start
+    /// locators, MFP-Q7). Moving one re-runs the op.
+    Locators,
     /// An item of any kind, by its id; 0 = none. Its place is read, not
     /// its mesh, so it is not an item link (muscle.rs).
     AnyItem,
@@ -210,14 +214,16 @@ pub struct OpContext<'a> {
     /// What [`OpDef::scene_reads`] measured in the scene; empty for most
     /// ops.
     pub reads: &'a [f64],
+    /// Where the step's effector item is, for the deformers it drives
+    /// (meshop_effector.rs); `None` for every other op.
+    pub effector: Option<crate::meshops::meshop_effector::EffectorFrame>,
 }
 impl OpContext<'_> {
     /// The Tool Chain's weight at each input point, for ops whose tool
     /// kernels take per-point weights (#43: Polygon Bevel, Smooth Shift).
     /// `None` with no falloff in the Tool Chain.
     pub fn point_weights(&self) -> Option<Vec<f64>> {
-        let weight = self.falloff?.weigher();
-        Some(self.input.vertices.iter().map(|&p| weight(p)).collect())
+        Some(self.falloff?.point_weights(self.input))
     }
 
     /// Adds a line to show with the op's row; the op still counts as run.
@@ -271,6 +277,30 @@ pub trait OpDef: Send + Sync {
     fn folder(&self) -> &str;
     /// Whether the op has a Selection input (MO-13).
     fn takes_selection(&self) -> bool;
+    /// Whether it is a deformer step whose Influence section picks the
+    /// points it moves (DI-02, meshop_deformer_influence.rs).
+    fn has_influence(&self) -> bool {
+        false
+    }
+    /// The settings an effector deformer keeps on its effector item, not
+    /// on its step (EFX-01..03, meshop_effector_settings.rs); none for
+    /// other op types.
+    fn effector_settings(&self) -> &[Field] {
+        &[]
+    }
+    /// The defaults of [`Self::effector_settings`].
+    fn effector_defaults(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+    /// Effector settings `settings` checked as this type checks its
+    /// values; returns them as kept.
+    fn check_effector_settings(
+        &self,
+        settings: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let _ = settings;
+        Err("This operation has no effector settings".into())
+    }
     /// Whether the op has a Falloffs input slot (MSF-06/07): the slot's
     /// one declaration per op type. Built-in ops are listed in
     /// `meshop_tool_chain::FALLOFF_OPS`; a kit's op says so itself.
@@ -366,16 +396,27 @@ pub trait OpDef: Send + Sync {
     /// The op on `ctx.input`. Values were read by [`OpDef::read`]; still
     /// re-check anything a script could have set out of range (SAFE-10).
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh>;
+    /// Like `run`, with the same input's shared allocation when available.
+    /// This lets a time-dependent operation memoize data from fixed input.
+    fn run_on_shared(
+        &self,
+        ctx: &OpContext,
+        values: &serde_json::Value,
+        input: Option<&Shared<Mesh>>,
+    ) -> Result<Mesh> {
+        let _ = input;
+        self.run(ctx, values)
+    }
 }
 
-/// The item ids held by a form's `Item` and `Items` fields.
+/// The item ids held by a form's `Item`, `Items` and `Locators` fields.
 pub fn field_links(fields: &[Field], values: &serde_json::Value) -> Vec<u64> {
     let mut out = Vec::new();
     for f in fields {
         let v = &values[f.key.as_ref()];
         match f.kind {
             FieldKind::Item => out.extend(v.as_u64().filter(|&id| id != 0)),
-            FieldKind::Items => out.extend(
+            FieldKind::Items | FieldKind::Locators => out.extend(
                 v.as_array()
                     .into_iter()
                     .flatten()
@@ -399,7 +440,19 @@ pub trait TypedOp: Serialize + DeserializeOwned + Default + Send + Sync + 'stati
     fn field_unavailable(_key: &str, _values: &serde_json::Value) -> Option<String> {
         None
     }
+    /// Bring values saved by an older `version` of this op up to date
+    /// before they are read (a choice whose order changed).
+    fn upgrade(version: u32, values: &mut serde_json::Value) {
+        let _ = (version, values);
+    }
+    fn scene_reads(_values: &serde_json::Value, _scene: &crate::Scene, _item: u64) -> Vec<f64> {
+        Vec::new()
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh>;
+    fn run_on_shared(&self, ctx: &OpContext, input: Option<&Shared<Mesh>>) -> Result<Mesh> {
+        let _ = input;
+        self.run(ctx)
+    }
 }
 
 /// The table entry for a [`TypedOp`].
@@ -412,6 +465,9 @@ pub struct Typed<T> {
     pub time: bool,
     /// Select by Previous Operation groups, (id, label).
     pub groups: Vec<(&'static str, &'static str)>,
+    /// Whether the op weighs its own result by its Tool Chain falloff
+    /// ([`OpDef::applies_falloff_weights`]).
+    pub weighs_falloffs: bool,
     pub _values: PhantomData<fn() -> T>,
 }
 impl<T: TypedOp> Typed<T> {
@@ -430,12 +486,18 @@ impl<T: TypedOp> Typed<T> {
             fields,
             time: false,
             groups: Vec::new(),
+            weighs_falloffs: false,
             _values: PhantomData,
         }
     }
     /// The same entry offering these (id, label) groups.
     pub fn with_groups(mut self, groups: &[(&'static str, &'static str)]) -> Self {
         self.groups = groups.to_vec();
+        self
+    }
+    /// The same entry weighing its own result by its falloffs.
+    pub fn with_falloff_weights(mut self) -> Self {
+        self.weighs_falloffs = true;
         self
     }
     fn parse(values: &serde_json::Value) -> Result<T> {
@@ -472,11 +534,16 @@ impl<T: TypedOp> OpDef for Typed<T> {
                 "Saved by a newer Operandi (version {version} of this operation)"
             ));
         }
-        let typed = Self::parse(values)?;
+        let mut values = values.clone();
+        T::upgrade(version, &mut values);
+        let typed = Self::parse(&values)?;
         serde_json::to_value(typed).map_err(|e| e.to_string())
     }
     fn uses_time(&self) -> bool {
         self.time
+    }
+    fn applies_falloff_weights(&self) -> bool {
+        self.weighs_falloffs
     }
     fn groups(&self) -> Vec<(String, String)> {
         self.groups
@@ -487,8 +554,19 @@ impl<T: TypedOp> OpDef for Typed<T> {
     fn field_unavailable(&self, key: &str, values: &serde_json::Value) -> Option<String> {
         T::field_unavailable(key, values)
     }
+    fn scene_reads(&self, values: &serde_json::Value, scene: &crate::Scene, item: u64) -> Vec<f64> {
+        T::scene_reads(values, scene, item)
+    }
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh> {
         Self::parse(values)?.run(ctx)
+    }
+    fn run_on_shared(
+        &self,
+        ctx: &OpContext,
+        values: &serde_json::Value,
+        input: Option<&Shared<Mesh>>,
+    ) -> Result<Mesh> {
+        Self::parse(values)?.run_on_shared(ctx, input)
     }
 }
 
@@ -516,6 +594,9 @@ impl OpDef for WithElement {
     }
     fn takes_selection(&self) -> bool {
         self.inner.takes_selection()
+    }
+    fn has_influence(&self) -> bool {
+        self.inner.has_influence()
     }
     fn takes_falloffs(&self) -> bool {
         self.inner.takes_falloffs()
@@ -570,6 +651,14 @@ impl OpDef for WithElement {
     }
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh> {
         self.inner.run(ctx, values)
+    }
+    fn run_on_shared(
+        &self,
+        ctx: &OpContext,
+        values: &serde_json::Value,
+        input: Option<&Shared<Mesh>>,
+    ) -> Result<Mesh> {
+        self.inner.run_on_shared(ctx, values, input)
     }
 }
 

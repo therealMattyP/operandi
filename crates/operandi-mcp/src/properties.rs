@@ -173,6 +173,8 @@ pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
         "light"
     } else if i.backdrop.is_some() {
         "backdrop"
+    } else if i.environment.is_some() {
+        "environment"
     } else if i.is_group_locator() {
         "groupLocator"
     } else if i.is_plain_locator() {
@@ -202,6 +204,9 @@ pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
     if let Some(b) = &i.backdrop {
         out["backdrop"] = backdrop_json(scene, b);
         out["backdrop_units"] = units(BACKDROP_FIELDS);
+    }
+    if i.environment.is_some() {
+        out["environment"] = crate::environment::environment_json(e, i.id)?;
     }
     if kind == "mesh" {
         out["mesh"] = json!({
@@ -497,16 +502,28 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
         "Direct Caustics: lights (by their affect_caustics) throw caustics through glass (default false)",
     ),
     (
-        "total_photons",
-        "Total Photons, 1-100000000 (default 100000); kept, Operandi's caustics don't count photons",
+        "pixel_filter",
+        "Antialiasing Filter: Box, Gaussian (default) or Blackman-Harris",
     ),
     (
-        "local_photons",
-        "Local Photons, 1-10000 (default 32); kept, Operandi's caustics don't count photons",
+        "filter_width",
+        "Filter Width in pixels, 0.01-10 (default 1.5)",
     ),
     (
-        "walkthrough",
-        "Walkthrough Mode (default false); kept, doesn't change the render",
+        "ambient_intensity",
+        "GI tab Ambient Intensity, W/sr/m2: even light from every direction, unseen by the camera (default 0)",
+    ),
+    (
+        "ambient_color",
+        "GI tab Ambient Color [r, g, b] linear (default [1, 1, 1])",
+    ),
+    (
+        "indirect_illumination",
+        "bool: GI tab Indirect Illumination; false cuts bounced light off matte surfaces (default true). Its Bounces is diffuse_depth",
+    ),
+    (
+        "cycles",
+        "Cycles-only rows, an object; set any of: min_samples, seed, animate_seed, clamp_direct, time_limit (final render minutes), total_bounces (0 = automatic), volume_depth (7), transparency_depth (8), light_tree (true), light_threshold, filter_glossy (1), path_guiding, surface_guiding, volume_guiding, training_samples (128), transparent_background, volume_step_rate (1), max_volume_steps (1024), use_tiling (true), tile_size (2048), texture_limit (0 = full size)",
     ),
     (
         "exposure",
@@ -598,9 +615,12 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         "max_radiance": r.max_radiance,
         "caustics": r.caustics.label(),
         "direct_caustics": r.direct_caustics.enabled,
-        "total_photons": r.direct_caustics.total_photons,
-        "local_photons": r.direct_caustics.local_photons,
-        "walkthrough": r.direct_caustics.walkthrough,
+        "pixel_filter": r.pixel_filter.label(),
+        "filter_width": r.filter_width,
+        "ambient_intensity": r.gi.ambient_intensity,
+        "ambient_color": r.gi.ambient_color,
+        "indirect_illumination": r.gi.indirect,
+        "cycles": serde_json::to_value(&r.cycles).map_err(|e| e.to_string())?,
         "bloom": r.post.bloom.enabled,
         "bloom_threshold": r.post.bloom.threshold,
         "bloom_intensity": r.post.bloom.intensity,
@@ -623,6 +643,37 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         "units": units(RENDER_FIELDS),
         "note": "Without a camera, renders use the viewport's size. render's width/height/samples override these for one render.",
     }))
+}
+
+/// `render_settings_set`'s Global Illumination tab fields.
+fn set_gi<'a>(
+    gi: &mut operandi_core::render_settings::GlobalIllumination,
+    get: &impl Fn(&str) -> Option<&'a Value>,
+) -> Result<()> {
+    if let Some(v) = get("ambient_intensity") {
+        gi.ambient_intensity = number("ambient_intensity", v)?;
+    }
+    if let Some(v) = get("ambient_color") {
+        gi.ambient_color = rgb("ambient_color", v)?;
+    }
+    if let Some(v) = get("indirect_illumination") {
+        gi.indirect = flag("indirect_illumination", v)?;
+    }
+    Ok(())
+}
+
+/// `render_settings_set`'s `cycles` object laid over the current rows:
+/// keys it leaves out keep their values; unknown keys are refused.
+fn merged_cycles(
+    current: &operandi_core::render_settings::CyclesExtras,
+    v: &Value,
+) -> Result<operandi_core::render_settings::CyclesExtras> {
+    let given = v.as_object().ok_or("cycles must be an object")?;
+    let mut all = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    if let Some(map) = all.as_object_mut() {
+        map.extend(given.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    serde_json::from_value(all).map_err(|e| format!("cycles: {e}"))
 }
 
 /// `render_settings_set`: one "Render Settings" undo step.
@@ -667,14 +718,16 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
     if let Some(v) = get("direct_caustics") {
         s.direct_caustics.enabled = flag("direct_caustics", v)?;
     }
-    if let Some(v) = get("total_photons") {
-        s.direct_caustics.total_photons = whole("total_photons", v)?;
+    set_gi(&mut s.gi, &get)?;
+    if let Some(v) = get("cycles") {
+        s.cycles = merged_cycles(&s.cycles, v)?;
     }
-    if let Some(v) = get("local_photons") {
-        s.direct_caustics.local_photons = whole("local_photons", v)?;
+    if let Some(v) = get("pixel_filter") {
+        use operandi_core::render_settings::PixelFilter;
+        s.pixel_filter = pick(&PixelFilter::ALL, PixelFilter::label, "pixel_filter", v)?;
     }
-    if let Some(v) = get("walkthrough") {
-        s.direct_caustics.walkthrough = flag("walkthrough", v)?;
+    if let Some(v) = get("filter_width") {
+        s.filter_width = number("filter_width", v)?;
     }
     let (b, g) = (&mut s.post.bloom, &mut s.post.glare);
     if let Some(v) = get("bloom") {

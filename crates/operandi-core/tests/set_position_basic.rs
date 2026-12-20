@@ -10,8 +10,10 @@ fn apply(e: &mut Editor, value: f64) -> Result<()> {
 }
 
 fn parked_extrude() -> Editor {
-    let scene: Scene =
-        serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G0.json")).unwrap();
+    let scene: Scene = serde_json::from_str(include_str!(
+        "../../../fixtures/i2/expectations/graphs/G0.json"
+    ))
+    .unwrap();
     let mut e = Editor {
         scene,
         ..Default::default()

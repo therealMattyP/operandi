@@ -6,7 +6,7 @@ members = ["crates/operandi-core", "crates/operandi-uv", "crates/operandi-remesh
 resolver = "2"
 # Vendored third-party crates used as path dependencies, not ours to lint
 # or test (vendor/craft-psd/OPERANDI.md).
-exclude = ["vendor/craft-psd", "vendor/eframe", "vendor/vdb-rs"]
+exclude = ["vendor/craft-psd", "vendor/eframe", "vendor/libmimalloc-sys", "vendor/vdb-rs"]
 
 [workspace.dependencies]
 glam = { version = "0.30", features = ["serde"] }
@@ -27,9 +27,16 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 # answer instead of panicking inside the panel's callback, which crashed the
 # app (2026-11-29). See vendor/rfd/OPERANDI-PATCH.md. Re-apply when
 # upgrading rfd.
+#
+# Our copy of libmimalloc-sys 0.1.49 with mimalloc 3.7.2's source in place
+# of the 3.3.2 it carries: 3.3.2 could read through an empty thread record
+# in mi_heap_main() and crash Windows (a tester, 2026-12-19). See
+# vendor/libmimalloc-sys/OPERANDI-PATCH.md. Drop it once the crate ships
+# 3.4 or newer.
 [patch.crates-io]
 eframe = { path = "vendor/eframe" }
 egui-winit = { path = "vendor/egui-winit" }
+libmimalloc-sys = { path = "vendor/libmimalloc-sys" }
 rfd = { path = "vendor/rfd" }
 
 # Debug and test builds carry no debug info. On macOS every compile with
@@ -50,6 +57,23 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.faer]
+opt-level = 3
+
+# Same for physics: the sand, liquid and rigid-body tests step whole
+# simulations, and unoptimised they took ~17 minutes of the Linux CI job and
+# pushed it past its 60-minute limit (12-19). Optimised the whole physics
+# suite runs in under a minute. Rust never reorders float maths, so results
+# are the same at any optimisation level.
+[profile.dev.package.operandi-physics]
+opt-level = 3
+
+[profile.dev.package.rapier3d]
+opt-level = 3
+
+[profile.dev.package.parry3d]
+opt-level = 3
+
+[profile.dev.package.nalgebra]
 opt-level = 3
 
 # QA builds for Jason (scripts/bundle-dev.sh): fully optimised like release,

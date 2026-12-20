@@ -6,10 +6,19 @@
 //! a script, the bridge and a typed line make the same edit.
 //!
 //! Writing points alone (same count, no polygons given) keeps the mesh's
-//! polygons, UVs, maps and selection. Writing polygons builds a new mesh:
-//! its UV maps, vertex maps and component selection go, since they number
-//! the old elements; polygons take the first old polygon's material (or
-//! Default).
+//! polygons, UVs, maps, selection and locked/hidden geometry. Writing
+//! polygons builds a new mesh: its UV maps, vertex maps, component
+//! selection and locked/hidden sets go, since they number the old
+//! elements (#1517: kept, they made the scene unsaveable); polygons take
+//! the first old polygon's material (or Default).
+//!
+//! A write can also carry per-polygon data ([`POLYGON_DATA`]), in the
+//! shapes a Python Mesh Op hands back (`meshop_python_data.rs`):
+//! `materials` and `parts` (one name or null per polygon), `kinds`, `uvs`
+//! ({map: per polygon, per corner [u, v]}), and the point maps `weights`,
+//! `colors`, `morphs` and `creases`. Given, each replaces what the mesh
+//! had of that kind, so a script builds a finished mesh in one step
+//! instead of a round-trip through an OBJ file.
 use crate::{Editor, Face, Mesh, MeshSlot, Result};
 use glam::DVec3;
 use serde_json::{Map, Value, json};
@@ -22,7 +31,7 @@ pub struct MeshData {
 }
 
 /// The mesh item `item`, or the active item.
-fn mesh_item(e: &Editor, item: Option<u64>) -> Result<u64> {
+pub(crate) fn mesh_item(e: &Editor, item: Option<u64>) -> Result<u64> {
     let id = item
         .or(e.scene.selection.item)
         .ok_or("No mesh item: select one or give item")?;
@@ -43,6 +52,68 @@ pub fn mesh_data(e: &Editor, item: Option<u64>) -> Result<MeshData> {
     })
 }
 
+/// The per-polygon and per-point data a mesh write may carry besides points
+/// and polygons (module docs).
+pub const POLYGON_DATA: [&str; 8] = [
+    "colors",
+    "creases",
+    "kinds",
+    "materials",
+    "morphs",
+    "parts",
+    "uvs",
+    "weights",
+];
+
+/// Puts `data`'s `materials` (one tag or null per polygon; null keeps the
+/// polygon's own) onto `mesh`'s polygons.
+fn apply_materials(mesh: &mut Mesh, data: &Map<String, Value>) -> Result<()> {
+    let Some(list) = data.get("materials").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let list = list
+        .as_array()
+        .ok_or("materials is a list, one material tag (or null) per polygon")?;
+    if list.len() != mesh.faces.len() {
+        return Err(format!(
+            "{} materials for {} polygons: give one per polygon (null keeps the default)",
+            list.len(),
+            mesh.faces.len()
+        ));
+    }
+    for (f, (face, tag)) in mesh.faces.iter_mut().zip(list).enumerate() {
+        match tag {
+            Value::Null => {}
+            Value::String(t) if !t.trim().is_empty() => face.material = t.clone(),
+            _ => {
+                return Err(format!(
+                    "materials[{f}] is a material tag (a non-empty string) or null"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks that the per-polygon lists in `data` have one entry per polygon,
+/// so a short list is an error rather than silently filled in.
+fn check_polygon_lists(data: &Map<String, Value>, faces: usize) -> Result<()> {
+    for key in ["parts", "kinds"] {
+        if let Some(v) = data.get(key).filter(|v| !v.is_null()) {
+            let n = v
+                .as_array()
+                .ok_or_else(|| format!("{key} is a list, one entry per polygon"))?
+                .len();
+            if n != faces {
+                return Err(format!(
+                    "{n} {key} for {faces} polygons: give one per polygon"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Editor {
     /// Sets `item`'s points, and its polygons when `polygons` is given, as
     /// one undo step "Set Mesh Data". A bad mesh (index out of range,
@@ -54,11 +125,30 @@ impl Editor {
         points: Vec<[f64; 3]>,
         polygons: Option<Vec<Vec<u32>>>,
     ) -> Result<()> {
+        self.set_mesh_data_with(item, points, polygons, &Map::new())
+    }
+
+    /// [`Editor::set_mesh_data`] that also writes per-polygon data
+    /// ([`POLYGON_DATA`]: materials, parts, kinds, UVs, point maps) in the
+    /// same undo step. Keys outside that list are refused.
+    pub fn set_mesh_data_with(
+        &mut self,
+        item: Option<u64>,
+        points: Vec<[f64; 3]>,
+        polygons: Option<Vec<Vec<u32>>>,
+        data: &Map<String, Value>,
+    ) -> Result<()> {
+        if let Some(k) = data.keys().find(|k| !POLYGON_DATA.contains(&k.as_str())) {
+            return Err(format!(
+                "Unknown mesh data {k:?} (use {})",
+                POLYGON_DATA.join(", ")
+            ));
+        }
         let id = mesh_item(self, item)?;
         let points: Vec<DVec3> = points.into_iter().map(DVec3::from_array).collect();
         let old = self.scene.item(id).expect("checked").mesh.open().clone();
         let topology = polygons.is_some();
-        let mesh = match polygons {
+        let mut mesh = match polygons {
             None => {
                 if points.len() != old.vertices.len() {
                     return Err(format!(
@@ -69,7 +159,7 @@ impl Editor {
                 }
                 Mesh {
                     vertices: points,
-                    ..old
+                    ..old.clone()
                 }
             }
             Some(polygons) => {
@@ -97,10 +187,20 @@ impl Editor {
                 }
             }
         };
+        if !data.is_empty() {
+            check_polygon_lists(data, mesh.faces.len())?;
+            apply_materials(&mut mesh, data)?;
+            let extra = Value::Object(data.clone());
+            crate::meshop_python_data::apply_extra(&old, &mut mesh, &extra, !topology)?;
+        }
         mesh.validate()?;
         self.anim_step("Set Mesh Data", move |e| {
             let i = e.scene.item_mut(id).expect("checked");
             i.mesh = MeshSlot::from(mesh);
+            if topology {
+                // Lock and hide number the old elements (#1517).
+                i.elements = Default::default();
+            }
             if topology && e.scene.selection.item == Some(id) {
                 let s = &mut e.scene.selection;
                 s.vertices.clear();
@@ -112,7 +212,7 @@ impl Editor {
     }
 }
 
-fn points_arg(v: &Value) -> Result<Vec<[f64; 3]>> {
+pub(crate) fn points_arg(v: &Value) -> Result<Vec<[f64; 3]>> {
     let list = v.as_array().ok_or("points must be a list of [x, y, z]")?;
     list.iter()
         .map(|p| {
@@ -154,7 +254,12 @@ pub fn run(e: &mut Editor, _name: &str, a: &Map<String, Value>) -> Result<Option
         None | Some(Value::Null) => None,
         Some(v) => Some(polygons_arg(v)?),
     };
-    e.set_mesh_data(item, points, polygons)?;
+    let data: Map<String, Value> = a
+        .iter()
+        .filter(|(k, _)| POLYGON_DATA.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    e.set_mesh_data_with(item, points, polygons, &data)?;
     Ok(None)
 }
 

@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{PhysicsError, Result};
 use crate::rest::RestLayers;
 use crate::setup::Vec3;
+use crate::smoke::GROW_REACH;
 
 /// A material body's identity: core derives it from the item, in the same
 /// number space as bodies, particle systems and cloth (a force's body list
@@ -163,16 +164,60 @@ pub struct MpmDesc {
     /// about two cells inside them).
     pub domain_min: Vec3,
     pub domain_max: Vec3,
+    /// Which of the box's faces aren't walls, in the order −X, +X, −Y, +Y,
+    /// −Z, +Z: past an open one the material goes on and the grid follows
+    /// it (`mpm_axes.rs`).
+    #[serde(default, skip_serializing_if = "no_side")]
+    pub open_sides: [bool; 6],
     pub gravity_scale: f32,
-    /// Collide with the rigid bodies (one way: bodies push the material,
-    /// the material doesn't push bodies yet).
+    /// Collide with the rigid bodies: they push the material.
     pub collide: bool,
+    /// And the material pushes the dynamic ones back
+    /// (`mpm_couple.rs`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub push_bodies: bool,
     /// Coulomb friction against walls and bodies (`new` gives liquids 0).
     pub friction: f32,
     /// Rest positions for textures that stay on the material
     /// (`rest.rs`); none when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rest: Option<RestLayers>,
+    /// How each substep is solved.
+    #[serde(default, skip_serializing_if = "MpmSolver::is_default")]
+    pub solver: MpmSolver,
+}
+
+/// How a material body's substeps are solved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MpmSolver {
+    /// MLS-MPM: stress from the material law, substeps short enough for
+    /// the material's sound speed.
+    #[default]
+    Mls,
+    /// Position-based MPM (Lewin 2024): the material's shape is a
+    /// constraint, relaxed `iterations` times a substep, so substeps only
+    /// need to be short enough for the material's motion. Stiffness and
+    /// bulk modulus are left aside: the material is as stiff as the
+    /// iterations make it.
+    PositionBased { iterations: u32 },
+}
+
+/// Grid solves per substep for position-based MPM unless set.
+pub const DEFAULT_PB_ITERATIONS: u32 = 4;
+/// At most this many grid solves per substep.
+pub const MAX_PB_ITERATIONS: u32 = 64;
+
+impl MpmSolver {
+    /// Position-based with the default iterations.
+    pub const POSITION_BASED: MpmSolver = MpmSolver::PositionBased {
+        iterations: DEFAULT_PB_ITERATIONS,
+    };
+
+    fn is_default(&self) -> bool {
+        *self == MpmSolver::Mls
+    }
 }
 
 impl MpmDesc {
@@ -203,8 +248,10 @@ impl MpmDesc {
             initial_velocity: [0.0; 3],
             domain_min,
             domain_max,
+            open_sides: [false; 6],
             gravity_scale: 1.0,
             collide: true,
+            push_bodies: false,
             // Liquids slip along walls and bodies.
             friction: if matches!(material, MpmMaterial::Liquid { .. }) {
                 0.0
@@ -212,6 +259,7 @@ impl MpmDesc {
                 0.5
             },
             rest: None,
+            solver: MpmSolver::Mls,
         }
     }
 
@@ -221,6 +269,14 @@ impl MpmDesc {
             ((self.domain_max[a] - self.domain_min[a]) / self.cell_size).ceil() as usize + 1
         })
     }
+}
+
+fn is_false(v: &bool) -> bool {
+    !v
+}
+
+fn no_side(open: &[bool; 6]) -> bool {
+    open.iter().all(|o| !o)
 }
 
 fn default_jitter() -> f32 {
@@ -348,6 +404,14 @@ pub(crate) fn validate_mpm(m: &MpmDesc) -> Result<()> {
     if !(0.0..=1.0).contains(&m.jitter) || !(m.cfl > 0.0 && m.cfl <= 1.0) {
         return bad(id, "jitter is 0 to 1, CFL above 0 up to 1");
     }
+    if let MpmSolver::PositionBased { iterations } = m.solver
+        && !(1..=MAX_PB_ITERATIONS).contains(&iterations)
+    {
+        return bad(
+            id,
+            &format!("position-based iterations are 1 to {MAX_PB_ITERATIONS}"),
+        );
+    }
     if m.substeps > MAX_MPM_SUBSTEPS {
         return bad(
             id,
@@ -415,7 +479,16 @@ fn validate_material(m: &MpmDesc) -> Result<()> {
 
 fn validate_source(m: &MpmDesc) -> Result<()> {
     let id = m.id.0;
-    let inside = |p: &Vec3| (0..3).all(|a| p[a] >= m.domain_min[a] && p[a] <= m.domain_max[a]);
+    // Past an open side points may start too, as far as the solver follows.
+    let reach = |side: usize| match m.open_sides[side] {
+        true => GROW_REACH as f32 * m.cell_size,
+        false => 0.0,
+    };
+    let inside = |p: &Vec3| {
+        (0..3).all(|a| {
+            p[a] >= m.domain_min[a] - reach(2 * a) && p[a] <= m.domain_max[a] + reach(2 * a + 1)
+        })
+    };
     match &m.source {
         MpmSource::Points { points } => {
             if points.is_empty() {

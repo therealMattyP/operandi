@@ -70,11 +70,11 @@ fn spun(advection: SmokeAdvection, frames: i32) -> (SmokeWorld, SmokeGrid, f64) 
     swirl(&mut grid, d.n, d.dx);
     let start = energy(&grid);
     let state = crate::smoke_tests::still_state(&setup);
-    let mut grids = vec![grid];
+    let mut grids = vec![vec![grid]];
     for frame in 2..=frames + 1 {
         world.step(&mut grids, &state, &state, frame);
     }
-    let grid = grids.pop().unwrap();
+    let grid = grids.remove(0).remove(0);
     let left = energy(&grid) / start;
     (world, grid, left)
 }

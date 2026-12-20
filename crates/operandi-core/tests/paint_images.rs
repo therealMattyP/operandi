@@ -1,7 +1,6 @@
 //! 3D painting stage 1 in the scene (PNT-01..39): New Image, Add Color /
 //! Mask / Displacement Texture, the paint target's refusals, the image
-//! commands, saving and changed images. Only with `--features painting`.
-#![cfg(feature = "painting")]
+//! commands, saving and changed images.
 use operandi_core::paint::*;
 use operandi_core::shader_tree::{BlendMode, NodeKind, TextureEffect, TextureSource};
 use operandi_core::*;

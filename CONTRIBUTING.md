@@ -113,6 +113,18 @@ Blender-derived files described below, keep it. In practice:
 - Nobody, the maintainer included, can take your work closed-source.
   Everyone gets it on the same terms.
 
+Two additions apply to every contribution:
+
+- **The kit SDK is MIT.** Changes to the paths listed in
+  [LICENSE-SDK](LICENSE-SDK) (the Kit API headers and crate, the Python
+  `operandi` module's `operandi.py`, example kits, kit fixtures and the
+  kit and scripting docs) come in under the MIT licence, so kit authors
+  can copy them into kits under any licence.
+- **The Kit Exception.** Your GPL contribution also carries the
+  [Operandi Kit Exception](KIT-EXCEPTION): a kit that talks to Operandi
+  only through the public kit interface may use any licence, closed
+  source included. Operandi itself, and any change to it, stays GPL.
+
 If you can't agree to this, please open an issue describing your idea
 instead of sending code.
 
@@ -152,6 +164,12 @@ Signed-off-by: Your Name <you@example.com>
 
 `git commit -s` adds it for you. A check on every pull request makes sure
 each commit has one.
+
+Use a real email address for your commits: your own, or your GitHub
+noreply address (`12345+name@users.noreply.github.com`, shown in your
+GitHub email settings). GitHub credits each commit to whichever account has
+that email, so a made-up address such as `x@x` credits a stranger. A second
+check refuses commits with placeholder emails.
 
 By signing off, you certify the
 [Developer Certificate of Origin 1.1](https://developercertificate.org).
@@ -251,7 +269,7 @@ A few things that trip up a first pull request from Windows:
    Cycles, so the set keeps one look (same camera, lights and materials).
    Final icons are never hand-drawn, hand-edited or imported. The old flat generator in
    `tools/operandi-icons` is deprecated; don't add icons to it. The "Icons"
-   section of [AGENTS.md](AGENTS.md) has the steps; Jason approves the
+   section of [docs/agents/CODE.md](docs/agents/CODE.md) has the steps; Jason approves the
    contact sheet before an icon goes into the app.
    **Any icon you make yourself is a placeholder.** That's fine to include
    so your feature has a button, but say so in the pull request ("placeholder
@@ -272,7 +290,8 @@ A few things that trip up a first pull request from Windows:
    `Co-Authored-By: Claude <noreply@anthropic.com>`) and name the tool in
    the pull request.
 10. Open a pull request and fill in its checklist. Jason reviews and merges;
-   `main` only changes through reviewed pull requests.
+   `main` only changes through pull requests. Exception: area owners
+   (below) merge their own area's pull requests once the checks are green.
 
 ### What you don't need to wait for
 
@@ -287,11 +306,29 @@ Make the call yourself, note it in the pull request, and keep going:
 - pushing your branch to your own fork.
 
 What does need the maintainer: merging into `main` (only the maintainer
-can push there), adding a dependency or code whose licence isn't clearly
+can push there, apart from the area owners below), adding a dependency or code whose licence isn't clearly
 GPL-3.0-compatible, and anything touching the Modo rules above. Those
 limits don't bend: GPL-3.0-or-later with a DCO sign-off on every commit,
 nothing from reverse engineering Modo or copied from it, and no Foundry
 material.
+
+### Area owners
+
+Two contributors own an area and merge their own pull requests there
+without waiting for Jason, once the cloud checks are green and the Mac
+merge check (`scripts/merge-check.sh`, see
+[docs/agents/CHECKS.md](docs/agents/CHECKS.md)) has passed with zero
+failures on their own Mac. Put its last lines in the pull request.
+
+- **Leo** (`@Hesekiel2517`): physics and kits.
+- **Sylvain** (`@SylvainBergeon`): the Schematic view.
+
+The folders are listed in [.github/CODEOWNERS](.github/CODEOWNERS), and
+reviews for them go to the owner. Small hooks into shared code (a
+command, an item, a menu entry) count as part of the area. Changes to how
+other tools behave, the scene file format version, rendering outside the
+area, new dependencies or licences, and anything touching the Modo rules
+still go to Jason.
 
 **Making a kit** (an optional add-on, such as an importer for a new file
 type, a renderer, a new kind of item or a renderer's own material) doesn't need a change to Operandi at all: a kit lives in its own
@@ -351,6 +388,24 @@ CI.
    Why 150: about two screens of code. Long enough for a panel or a
    command's big `match`, short enough to hold in your head while you
    read it.
+
+   **Don't split what belongs together.** A split that hands most of the
+   caller's variables down as arguments is worse than the original. First
+   try grouping that shared context into one struct and splitting on it.
+   If the function really reads best whole (a `match` over every command
+   or kind, a dispatch table, one long run of steps over the same
+   locals), put a comment right above it (attributes may sit between):
+
+   ```rust
+   // function-size: allow - one arm per command, every arm is a one-line call
+   fn run_command(...) { ... }
+   ```
+
+   The reason is required and must say why it is clearer whole. This is
+   a request, not a right: a reviewer approves each new marker, CI lists
+   every exemption in the log and flags the ones your branch adds, and a
+   marker on a function that is under the limit is an error. Don't use it
+   to dodge a split of code that does several jobs.
 2. **Name your numbers.** A number whose meaning isn't obvious goes in a
    named constant (`const SNAP_RADIUS_PX: f32 = 8.0;`) with a comment
    saying where it comes from and what changing it does. Fine as bare

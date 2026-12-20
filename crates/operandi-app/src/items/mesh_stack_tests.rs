@@ -57,6 +57,8 @@ fn the_list_shows_ops_top_down_with_the_base_mesh_last() {
     assert_eq!(
         keys,
         vec![
+            // MOL-01: the mesh on top, its ops one level in.
+            OpKey::Mesh(id),
             OpKey::Op(id, stack.ops[1].id),
             OpKey::Op(id, stack.ops[0].id),
             OpKey::Base(id)
@@ -126,7 +128,8 @@ fn freeze_from_the_row_menu_command_bakes_the_stack() {
 #[test]
 fn a_selected_op_shows_its_values_in_the_properties_panel() {
     let (mut a, ctx, _) = stacked();
-    let top = a.mesh_stack_tree.rects[0].1.center();
+    // Row 0 is the mesh (MOL-01); the top op is under it.
+    let top = a.mesh_stack_tree.rects[1].1.center();
     click(&mut a, &ctx, top);
     assert_eq!(a.property_tabs(), [crate::mesh_stack_ui::MESH_OP_TAB]);
     // Select the Bevel instead and check its rows are drawn there.
@@ -347,6 +350,9 @@ fn every_op_icon_name_is_a_generator_icon() {
         "prim.teapot.item",
         // Relax Mesh is a small text button with no icon (DEFORM §1).
         "sculpt.relaxMesh.item",
+        // Stash (NG-288a) is Operandi's own step with no tool to borrow
+        // an icon from; the cube stands in until the icon studio makes one.
+        "operandi.stash.meshop",
     ];
     for d in operandi_core::mesh_stack::op_defs() {
         if d.id().starts_with("test.") || generic.contains(&d.id()) {
@@ -751,7 +757,7 @@ fn the_base_mesh_row_edits_the_base_mesh() {
     let base = a.mesh_stack_tree.rects.last().unwrap().1.center();
     click(&mut a, &ctx, base);
     assert_eq!(a.editor.base_edit, Some(id));
-    let top = a.mesh_stack_tree.rects[0].1.center();
+    let top = a.mesh_stack_tree.rects[1].1.center();
     click(&mut a, &ctx, top);
     assert_eq!(a.editor.base_edit, None);
 }

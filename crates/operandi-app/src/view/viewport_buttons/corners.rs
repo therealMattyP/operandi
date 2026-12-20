@@ -281,6 +281,34 @@ impl Operandi {
         Some(screen_to_window(screen, inner, native, ppp))
     }
 
+    /// Explorer can leave even the focused window with a stale pointer
+    /// during a file drag. Use the live cursor and the current window scale.
+    pub(crate) fn os_file_pointer(&self, ctx: &Context) -> Option<Pos2> {
+        if cfg!(target_os = "windows") {
+            let (inner, native) = ctx.input(|i| {
+                (
+                    i.viewport().inner_rect,
+                    i.viewport().native_pixels_per_point,
+                )
+            });
+            if let Some(inner) = inner
+                && let Some(screen) = crate::os_mouse::mouse_location()
+            {
+                return Some(screen_to_window(
+                    screen,
+                    inner.min,
+                    native.unwrap_or(1.),
+                    ctx.pixels_per_point(),
+                ));
+            }
+        }
+        if ctx.viewport_id() == egui::ViewportId::ROOT {
+            self.main_window_pointer(ctx)
+        } else {
+            ctx.pointer_hover_pos()
+        }
+    }
+
     /// Keep the main window's place for `main_window_pointer` (call with
     /// the main window's context).
     pub(crate) fn note_root_window(&mut self, ctx: &Context) {

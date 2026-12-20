@@ -15,6 +15,10 @@ on the left. Every tool page in this guide lists its rows.
   value back. Dragging a field's arrows updates it as you drag;
   clicking the right arrow steps it up once, the left arrow down.
   Fields take expressions, such as `250 mm` or `1 m/4`.
+- A haul icon to the left of each number: drag on it with a mouse
+  button to choose that button and direction for changing the value by
+  dragging in the 3D view. See
+  [Dragging tool values](../interface/hauling.md).
 - Sections for the falloff and other layers the tool uses, when it has
   them. In the **3D view**, a falloff's points (a **Linear** falloff's
   start and end, a **Radial** or **Cylinder** falloff's center) snap to
@@ -52,8 +56,30 @@ on the left. Every tool page in this guide lists its rows.
 Rows in grey aren't available right now; rest the pointer on one to see
 why. With no tool active, the panel says so and shows nothing else.
 
+## Tools remember their settings
+
+Every tool remembers its settings from the last time you dropped it:
+counts such as **Segments**, switches, check boxes, choice lists and
+profiles. Amounts (distances, angles and sizes, such as **Inset** or a
+**Move** offset) start at zero each time. For example, drop **Bevel**
+with 3 **Segments**, **Group Polygons** off and an **Inset** of 10 cm:
+the next **Bevel** has 3 **Segments** and **Group Polygons** off again,
+and its **Inset** back at 0. The settings are kept after you quit and
+start Operandi again, whichever scene you open. Picking a tool never
+applies anything by itself.
+
+**Cube**, **Sphere**, **Cylinder** and the other shapes in the
+**Primitives** tab remember everything, numbers included, so **Apply**
+can make the same shape again. Picking one draws nothing. Drag in the
+viewport to draw a new one: the drag sets its position and size, and
+the remembered segments, sides and other shape settings carry over.
+Typing values into the panel before you draw only changes the panel;
+click **Apply** to make the shape from those values without dragging.
+
 **Ctrl+D** (**Reset Tool Attributes**) puts the active tool's settings back
-to their starting values.
+to their starting values, and the tool remembers those from then on. To
+make every tool forget its settings at once, click **Reset All Tool
+Settings** under **Preferences > Defaults > Tool Settings**.
 
 ## Fit a falloff to the selection
 
@@ -79,6 +105,14 @@ item's **Name** and **Item Transform** when no tool is on. It stays open
 until you press **Space** again or click its circle. Drag its top strip to
 move it, and drag its bottom-right corner to make it bigger or smaller.
 It keeps that size until you quit Operandi.
+
+Every tool has Mini Properties. They show the values the tool's mouse
+drags change (its hauls, the same rows that show a lit mouse in Tool
+Properties), plus its mode and main values: for example **Mode**,
+**Current**, **Count** and **Position** for **Loop Slice**, or **Shift**,
+**Inset**, **Segments** and **Group Polygons** for **Bevel**. Everything
+else stays in Tool Properties. While any tool is on, Mini Properties
+shows that tool, never the item; a tool with nothing to set says so.
 
 Space is only the default key. To use another, change **Mini Properties**
 in **Edit > Input Map…**; Space is then free for any

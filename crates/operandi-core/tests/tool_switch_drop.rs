@@ -577,11 +577,12 @@ fn changing_mode_from_a_tool_that_cannot_drop_changes_nothing() {
     let before = e.clone();
     assert!(e.dispatch(Command::Mode(Mode::Edge)).is_err());
     assert!(e == before);
-    // A Pen draft with no points yet: Drop asks for one, so the mode stays.
+    // A Pen draft with no points yet drops cleanly (#1626), so the mode
+    // change ends the Pen and adds nothing.
     let mut e = editor();
     e.dispatch(Command::PenStart).unwrap();
-    let before = e.clone();
-    let err = e.dispatch(Command::Mode(Mode::Edge)).unwrap_err();
-    assert!(err.contains("Pen"), "{err}");
-    assert!(e == before);
+    let scene = e.scene.clone();
+    e.dispatch(Command::Mode(Mode::Edge)).unwrap();
+    assert!(e.session.pen_draft.is_none());
+    assert_eq!(e.scene.active().unwrap().mesh, scene.active().unwrap().mesh);
 }

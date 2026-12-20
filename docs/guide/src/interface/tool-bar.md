@@ -18,10 +18,13 @@ name. You can change how the buttons look in **Compact** and in
    its icon and name, with a label above each group. In **Compact** they
    show as one column of icons in the same order, the groups split by a
    small gap. Rest the pointer on an icon to see its name. There is no
-   scroll bar in either mode: scroll the tools with the mouse wheel, or
-   drag them up and down. A small arrow at the top or bottom means there
-   are more tools that way; click it to scroll a page. A button
-   without an icon shows its initials. **Compact** leaves the keys off
+   scroll bar in either mode (unless you turn on **Tool Bar Scroll
+   Bars**, below): scroll the tools with the mouse wheel, or
+   drag them up and down. Flick them (drag quickly and let go while still
+   moving) and they keep scrolling, slowing to a stop or stopping at the
+   end of the list; press anywhere on the tools to stop them. A small
+   arrow at the top or bottom means there are more tools that way; click
+   it to scroll a page. A button without an icon shows its initials. **Compact** leaves the keys off
    its buttons; to show them, open the tab's form in the **Form Editor**
    and turn on **Keys in Compact**.
 3. **Tool Tabs**: a strip of tabs down the right side of the tools, inside
@@ -48,14 +51,26 @@ name. You can change how the buttons look in **Compact** and in
 
 Stacked buttons (the ones with a small corner mark) work the same in every
 mode: click to use the tool shown, hold the button or right-click it to
-pick another one, which then shows on the button. Their list closes as
-soon as the pointer leaves both the button and the list.
+pick another one, which then shows on the button. You can also do it in
+one go: hold the button until its list opens, keep holding, slide onto
+the tool you want and let go. Letting go anywhere else picks nothing. If
+you start moving before the list opens, you scroll the tool list instead.
+Their list closes as soon as the pointer leaves both the button and the
+list.
 
 The thin, darker bar down the tool bar's right edge, beside the tabs and
 **Tool Properties**, is the tool bar's grip: it lightens under the
 pointer. Drag it to resize the tool bar in **Open**, or to switch between
 **Open**, **Compact** and **Collapsed**. In **Collapsed** it runs down the
 right edge of the tabs.
+
+## Recognizing Paint Tools
+
+In **Brush** → **Paint Tools**, look for the checked picture to choose the
+**Current Image**. **Clone** shows a gold source with a crosshair beside
+the copy. **Lasso** shows the area inside the loop in gold. For gradients,
+the two handles run across the rectangle for **Linear Gradient** and from
+the center to the rim for **Radial Gradient**.
 
 ## Common tasks
 
@@ -79,7 +94,8 @@ holds in **Compact** for a moment, so it's easy to stop there. **Layout
 
 Dragging outward stops once every button shows whole, with its full
 name and key and each row on one line: any wider would only add empty
-space. Resizing the window doesn't change the tool bar's width: the
+space. The limit is the same in every tool set (the one with the longest
+names sets it), so **UV** opens as wide as **Model**. Resizing the window doesn't change the tool bar's width: the
 views take the difference.
 
 Switching keeps the tool you are using and the tab you are on. Each layout
@@ -170,14 +186,15 @@ the tools and closes when you pick one. Picking a tool never switches
 tabs to bring the panel forward. Close the panel to get the tool bar's
 own Tool Properties back.
 
-### Change the timings
+### Change the timings and scroll bars
 
-**Preferences > Defaults > UI** has two settings for the tool bar:
+**Preferences > Defaults > UI** has three settings for the tool bar:
 
 | Setting | What it does | Default |
 | --- | --- | --- |
 | **Compact Tool Name Delay** | How soon a tool in the **Compact** tool bar shows its name. | 250 ms |
 | **Button Stack Hold Time** | How long to hold a stacked button before its list opens. | 350 ms |
+| **Tool Bar Scroll Bars** | Shows a thin scroll bar beside the tools (and in the **Collapsed** pop-out) when they don't all fit. Drag it to scroll. The wheel, dragging, flicking and the arrows still work. The bar gets its own room, so **Compact** and the pop-out get a little wider. | Off |
 
 ## Related
 

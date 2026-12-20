@@ -114,7 +114,7 @@ fn acknowledge(a: &mut Operandi, c: &Context) {
 fn panel_command_and_remapped_key_match_expected_scene() {
     for route in ["panel", "command", "key"] {
         let mut a = fixture();
-        a.bindings.insert("Polygon Align".into(), "C".into());
+        a.bindings.insert("Polygon Align".into(), "F12".into());
         let before = a.editor.scene.clone();
         let c = context();
         frame(&mut a, &c, vec![]);
@@ -126,7 +126,7 @@ fn panel_command_and_remapped_key_match_expected_scene() {
             "command" => a.execute("poly.align"),
             _ => {
                 let p = a.viewport_rect.center();
-                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
             }
         }
         assert_eq!(a.editor.scene, expected(&before), "{route}: {}", a.status);
@@ -158,19 +158,19 @@ fn default_unbound_help_remap_focus_and_modal_precedence() {
     assert!(a.status.contains("takes no arguments"));
     assert!(a.align_notice.is_none());
 
-    a.bindings.insert("Polygon Align".into(), "C".into());
+    a.bindings.insert("Polygon Align".into(), "F12".into());
     a.execute("help poly.align");
-    assert!(a.status.contains("shortcut C"), "{}", a.status);
-    // A focused text field consumes the typed C.
+    assert!(a.status.contains("shortcut F12"), "{}", a.status);
+    // A focused text field consumes the typed F12.
     c.memory_mut(|m| m.request_focus(Id::new("command-entry")));
-    frame(&mut a, &c, vec![key(Key::C), Event::Text("c".into())]);
+    frame(&mut a, &c, vec![key(Key::F12), Event::Text("c".into())]);
     assert_eq!(a.editor.scene, before);
     c.memory_mut(|m| m.surrender_focus(Id::new("command-entry")));
     frame(
         &mut a,
         &c,
         vec![Event::Key {
-            key: Key::C,
+            key: Key::F12,
             physical_key: None,
             pressed: false,
             repeat: false,
@@ -184,7 +184,7 @@ fn default_unbound_help_remap_focus_and_modal_precedence() {
     a.show_bindings = false;
     // Focus recovered: the remapped key works in the viewport.
     let p = a.viewport_rect.center();
-    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
     assert_eq!(a.editor.scene, expected(&before));
 }
 

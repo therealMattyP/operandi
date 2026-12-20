@@ -4,8 +4,10 @@ use glam::DVec3;
 use operandi_core::*;
 fn editor() -> Editor {
     let mut e = Editor {
-        scene: serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G0.json"))
-            .unwrap(),
+        scene: serde_json::from_str(include_str!(
+            "../../../fixtures/i2/expectations/graphs/G0.json"
+        ))
+        .unwrap(),
         ..Default::default()
     };
     e.synchronize_identities().unwrap();
@@ -50,9 +52,10 @@ fn missing_or_wrong_i2_mirror_does_not_block_restorative_undo() {
         e.dispatch(Command::Undo).unwrap();
         assert_eq!(e.i2.selected.as_ref().unwrap().cursor, 1);
         assert_eq!(e.session.live.as_ref().unwrap().tool, Tool::Extrude);
-        let expected: Scene =
-            serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G1.json"))
-                .unwrap();
+        let expected: Scene = serde_json::from_str(include_str!(
+            "../../../fixtures/i2/expectations/graphs/G1.json"
+        ))
+        .unwrap();
         assert_eq!(e.scene, expected);
         e.identities.current.validate(&e.scene).unwrap();
         assert_eq!(

@@ -1,0 +1,24 @@
+name: Crash report
+description: Operandi crashed. Operandi fills this in for you after a crash; just press Submit.
+title: "Crash: "
+labels: ["bug", "crash"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Operandi filled in the crash details below, so you can press **Submit new issue** straight away. Anything you add in the box under them helps, but it's optional.
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash details (filled in by Operandi)
+      description: What crashed, the build and system, and the last steps Operandi recorded. Delete anything you'd rather not share.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you doing? (optional)
+      description: If you remember what you clicked or which tool you used, say so here. A screenshot or the scene (if you can share it) helps too.
+    validations:
+      required: false

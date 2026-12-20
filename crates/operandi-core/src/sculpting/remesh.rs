@@ -961,14 +961,17 @@ impl crate::Editor {
 /// last-used options (remesh.rs).
 pub enum RetopoPreset {}
 impl crate::PresetKey for RetopoPreset {
+    const NAME: &str = "RetopoPreset";
     type Value = RetopoOptions;
 }
 pub enum VoxelRemeshPreset {}
 impl crate::PresetKey for VoxelRemeshPreset {
+    const NAME: &str = "VoxelRemeshPreset";
     type Value = VoxelOptions;
 }
 pub enum OctreeRemeshPreset {}
 impl crate::PresetKey for OctreeRemeshPreset {
+    const NAME: &str = "OctreeRemeshPreset";
     type Value = OctreeOptions;
 }
 

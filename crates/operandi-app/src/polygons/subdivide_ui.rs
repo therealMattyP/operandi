@@ -808,7 +808,7 @@ impl Operandi {
                     "Help: poly.unsubdiv opens the UnSubdivide dialog. poly.unsubdiv [iteration:<n>] [flat:<bool>] [uv|material|part|smoothingGroup|selectionSet:<bool>] [selectionSetName:<name>] merges groups of four quads back into one, undoing Catmull-Clark steps. Options not given keep their last values."
                 }
                 "vert.center" => {
-                    "Help: vert.center <x|y|z|xy|yz|zx|all> moves the selected vertices, edges or polygons (the whole mesh when nothing is selected) so their world bounding-box centre is 0 on those axes."
+                    "Help: vert.center <x|y|z|xy|yz|zx|all> moves the selected vertices, edges or polygons (the whole mesh when nothing is selected) so their bounding-box centre is 0 on the chosen axes of the fixed work plane or world."
                 }
                 "poly.freeze" => {
                     "Help: poly.freeze opens the Freeze dialog, which turns curves and subdivision-surface polygons into plain geometry. poly.freeze [face:<0|1|2>] [tess:<bool>] [fixed:<bool>] [cangle:<radians, or 5deg>] freezes without the dialog; face is 0 Faces, 1 Polylines or 2 2 Point Polygons (2 is an Operandi addition), or the names faces, polylines, twoPointPolygons. drill, axis, disp, deform, morphSave and morphName are accepted and ignored (not built yet). Options not given keep their last values. The freeze command runs Freeze with the last values."

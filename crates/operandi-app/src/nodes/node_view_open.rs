@@ -8,8 +8,9 @@
 //!   Folder, inside a group);
 //! - with nothing suitable selected, the group the node view shows now,
 //!   else the first Material Group in the Shader Tree;
-//! - with no Material Group at all, nothing opens and the status line
-//!   says what to select.
+//! - with no Material Group at all, the Node View still opens, empty ("Select
+//!   a material in the Shader Tree to see its nodes"), and the status line
+//!   says what to add (#1190: it used to open nothing, which looked broken).
 //!
 //! Only `open_group_nodes` is called, so this works the same whether the
 //! node view is a floating window or a docked panel.
@@ -54,8 +55,13 @@ impl Operandi {
     /// and in front, else open it (see the module notes).
     pub(crate) fn toggle_node_view(&mut self) {
         use crate::panel_registry::PanelKind;
+        // One Schematic 5A: the panel it opens may be a Schematic already
+        // at a material level; only the Node View tab closes by the key.
+        self.schematic_route_material();
+        let in_tab = self.schematic_in_node_view_tab();
         // A Show as Nodes this frame is opening it, not closing it.
-        if self.graph_window.reveal || !self.registry_panel_in_front(PanelKind::NodeView) {
+        if self.graph_window.reveal || !in_tab || !self.registry_panel_in_front(PanelKind::NodeView)
+        {
             // Closed (or hidden) with a material still kept and the
             // selection where it was: back as it was left, same material,
             // pan and zoom.
@@ -84,7 +90,12 @@ impl Operandi {
     pub(crate) fn open_node_view(&mut self) {
         match group_to_show(self) {
             Some(g) => self.open_group_nodes(g),
-            None => self.status = NOTHING_TO_SHOW.into(),
+            None => {
+                // An empty Node View, so the menu item and key always do
+                // something visible (#1190).
+                self.graph_window.reveal = true;
+                self.status = NOTHING_TO_SHOW.into();
+            }
         }
     }
 }

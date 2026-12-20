@@ -27,7 +27,7 @@ use rapier3d::parry::query;
 use rapier3d::parry::shape::{Segment, Shape, Triangle};
 use rapier3d::prelude::SharedShape;
 
-use crate::cloth::{ClothDesc, ClothFrame};
+use crate::cloth::{ClothDesc, ClothFrame, ClothSolver};
 use crate::error::Result;
 use crate::forces::{ForceField, Probe};
 use crate::particle_world::{blend, blend_poses};
@@ -38,6 +38,8 @@ use crate::shape_cache::ShapeCache;
 
 /// Shorter than this an edge or a distance counts as zero, metres.
 const TINY: f32 = 1.0e-9;
+/// VBD looks for bodies this many thicknesses around each point.
+const CONTACT_REACH: f32 = 2.0;
 /// Passes of the strain limit per substep (a few converge the cap).
 const STRAIN_PASSES: usize = 4;
 /// Iterations finding the rest shape's turn per substep (from the last
@@ -72,6 +74,8 @@ struct ClothRun {
     /// Each point's rest place from the rest shape's centre of mass
     /// (keeping the shape); empty when that is off.
     rest: Vec<Vector>,
+    /// The springs as VBD sees them; `None` with XPBD.
+    springs: Option<crate::cloth_vbd::Springs>,
 }
 
 pub(crate) struct ClothWorld {
@@ -206,14 +210,16 @@ impl ClothWorld {
             for &(i, local) in &run.pins {
                 x[i as usize] = pin_frame.rotation * local + pin_frame.translation;
             }
-            let alpha = |compliance: f32| compliance / (h * h);
-            project_pairs(
-                &run.edges,
-                alpha(d.stretch_compliance),
-                &run.inv_mass,
-                &mut x,
-            );
-            project_pairs(&run.bends, alpha(d.bend_compliance), &run.inv_mass, &mut x);
+            let touches = d.collide && !self.colliders.is_empty();
+            if touches {
+                self.collider_poses(before, now, t, &mut colliders);
+            }
+            let planes = if touches && run.springs.is_some() {
+                self.contact_planes(run, &x, &colliders)
+            } else {
+                Vec::new()
+            };
+            solve_springs(run, &mut x, h, &planes);
             if let Some(factor) = d.pressure
                 && run.volume.abs() > TINY
             {
@@ -233,8 +239,7 @@ impl ClothWorld {
             if d.self_collide && d.thickness > 0.0 {
                 self_collide(run, &mut x);
             }
-            if d.collide && !self.colliders.is_empty() {
-                self.collider_poses(before, now, t, &mut colliders);
+            if touches {
                 self.collide(run, &mut x, &prev, &colliders, h);
             }
             // Pinned points get their frame's velocity, so a cached frame
@@ -322,6 +327,48 @@ impl ClothWorld {
             }
         }
         self.collide_spans(run, x, prev, colliders, h);
+    }
+
+    /// For VBD: each point's nearest body surface within twice the
+    /// thickness, as a plane at the thickness (`cloth_vbd::Plane`).
+    fn contact_planes(
+        &self,
+        run: &ClothRun,
+        x: &[Vector],
+        colliders: &[PosedCollider],
+    ) -> Vec<Option<crate::cloth_vbd::Plane>> {
+        let r = run.desc.thickness;
+        let reach = CONTACT_REACH * r.max(TINY);
+        x.iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                if run.inv_mass[i] <= 0.0 {
+                    return None;
+                }
+                let mut best: Option<(f32, crate::cloth_vbd::Plane)> = None;
+                for (ci, pose, _, _, aabb) in colliders {
+                    if !aabb.loosened(reach).contains_local_point(p) {
+                        continue;
+                    }
+                    let proj = self.colliders[*ci].shape.project_point(pose, p, false);
+                    let offset = p - proj.point;
+                    let distance = offset.length();
+                    if distance <= TINY || (!proj.is_inside && distance > reach) {
+                        continue;
+                    }
+                    let normal = if proj.is_inside { -offset } else { offset } / distance;
+                    let signed = if proj.is_inside { -distance } else { distance };
+                    if best.is_none_or(|(d, _)| signed < d) {
+                        let plane = crate::cloth_vbd::Plane {
+                            normal,
+                            offset: normal.dot(proj.point) + r,
+                        };
+                        best = Some((signed, plane));
+                    }
+                }
+                best.map(|(_, plane)| plane)
+            })
+            .collect()
     }
 
     /// Pushes triangles and rope spans out of bodies that poke between
@@ -559,7 +606,7 @@ fn prepare(desc: ClothDesc) -> ClothRun {
     }
     bend_set.sort_unstable();
     bend_set.dedup();
-    let bends = bend_set
+    let bends: Vec<(u32, u32, f32)> = bend_set
         .into_iter()
         .map(|(i, j)| (i, j, length(i, j)))
         .collect();
@@ -587,7 +634,17 @@ fn prepare(desc: ClothDesc) -> ClothRun {
     } else {
         Vec::new()
     };
+    let springs = matches!(desc.solver, ClothSolver::Vbd { .. }).then(|| {
+        crate::cloth_vbd::Springs::new(
+            n,
+            &[
+                (&edges[..], desc.stretch_compliance),
+                (&bends[..], desc.bend_compliance),
+            ],
+        )
+    });
     ClothRun {
+        springs,
         desc,
         inv_mass,
         mass,
@@ -611,6 +668,37 @@ fn pin_pose(d: &ClothDesc, frame: i32, t: f32) -> RPose {
         d.track[i]
     };
     blend_poses(at(frame - 1), at(frame), t)
+}
+
+/// The stretch and bend springs for one substep of `h` seconds: one XPBD
+/// projection each, or VBD's sweeps from the predicted places `x`, with
+/// the bodies near each point as contact planes (`planes`).
+fn solve_springs(
+    run: &ClothRun,
+    x: &mut [Vector],
+    h: f32,
+    planes: &[Option<crate::cloth_vbd::Plane>],
+) {
+    let d = &run.desc;
+    match (d.solver, &run.springs) {
+        (ClothSolver::Vbd { passes }, Some(springs)) => {
+            let predicted = x.to_vec();
+            let step = crate::cloth_vbd::Step {
+                mass: &run.mass,
+                inv_mass: &run.inv_mass,
+                predicted: &predicted,
+                planes,
+                h,
+                passes: passes.max(1) as usize,
+            };
+            crate::cloth_vbd::descend(springs, &step, x);
+        }
+        _ => {
+            let alpha = |compliance: f32| compliance / (h * h);
+            project_pairs(&run.edges, alpha(d.stretch_compliance), &run.inv_mass, x);
+            project_pairs(&run.bends, alpha(d.bend_compliance), &run.inv_mass, x);
+        }
+    }
 }
 
 /// One XPBD projection of distance constraints, in order.

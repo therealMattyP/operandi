@@ -73,6 +73,16 @@ pub(super) const COMMANDS: &[Entry] = &[
     .ui()
     .example("operandi.view3d.advancedBumpMaps ?"),
     script(
+        "operandi.view3d.advancedColorSpace",
+        ViewportOptions,
+        "Choose how the active Advanced view shows colour: OCIO, sRGB or Linear.",
+    )
+    .args(&[arg("value", TEXT, N)])
+    .query()
+    .operandi()
+    .ui()
+    .example("operandi.view3d.advancedColorSpace OCIO"),
+    script(
         "operandi.view3d.advancedCurvatureDisplay",
         ViewportOptions,
         "Set curvature shading to Off, Material or Viewport.",

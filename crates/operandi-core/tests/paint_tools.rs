@@ -1,7 +1,6 @@
 //! Painting stage 3's tools (PNT-90..120), acceptance 14–19, on a flat
 //! plane whose UVs match its shape: Smudge, Blur, Sharpen, Clone, Line,
 //! Fill, the gradients and the Lasso falloff. Painting builds only.
-#![cfg(feature = "painting")]
 use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_lasso::{Lasso, LassoStyle};

@@ -16,7 +16,9 @@ you can use it for anything, including paid work, without credit.
 Every library is off until you turn it on. While it's off, Operandi never
 contacts it and it doesn't appear in the browser.
 
-1. Open **Preferences** and go to **Defaults > Application**.
+1. Open **Preferences** and go to **Defaults > Application**. (Or, in the
+   Preset Browser, open **Options**, the gear at the bottom right, and point
+   at **Online Libraries**: it's the same settings.)
 2. In **Online Libraries**, tick **Poly Haven**, **ambientCG** or both.
 3. Open the Preset Browser (F6). The library appears in the folder tree
    after **Basics**, with a folder for each kind of asset and one for each

@@ -7,6 +7,9 @@
 #   scripts/test-all.sh            build, then run every test program
 #   scripts/test-all.sh <filter>   ... passing <filter> to each program
 #
+# OPERANDI_TEST_SCOPE="-p a -p b" tests only those crates instead of the
+# workspace (scripts/test-scope.py; merge-check.sh sets it).
+#
 # Each program runs in its own package folder, as `cargo test` does. The
 # workspace has no doc tests, so none are run. Output of each program goes
 # to a log; failing programs' logs are printed at the end.
@@ -27,7 +30,8 @@ trap 'rm -rf "$LIST" "$JSON" "$ERRS" "$LOGS"' EXIT
 BUILD_STATUS=0
 # OPERANDI_TEST_FEATURES=<a,b> builds them with those Cargo features
 # (merge-check.sh turns on the extras this way).
-"$CARGO_BIN" test --locked --workspace ${OPERANDI_TEST_FEATURES:+--features "$OPERANDI_TEST_FEATURES"} \
+# shellcheck disable=SC2086
+"$CARGO_BIN" test --locked ${OPERANDI_TEST_SCOPE:---workspace} ${OPERANDI_TEST_FEATURES:+--features "$OPERANDI_TEST_FEATURES"} \
     --no-run --message-format=json >"$JSON" 2>"$ERRS" ||
     BUILD_STATUS=$?
 if [ "$BUILD_STATUS" != 0 ]; then

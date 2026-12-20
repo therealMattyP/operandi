@@ -215,11 +215,13 @@ fn ac_t73b_scale_across_the_edges_does_nothing() {
     }
 }
 
-/// AC-T73c: a level rim edge running mostly along X turns the tool's X onto
-/// itself: Scale X 200% doubles it along itself about its middle, and Scale
-/// Y does nothing to it.
+/// AC-T73c, since AFS-16 (2026-12-14): a level rim edge selected alone
+/// takes the single-edge frame, Y along itself (its largest part
+/// positive), Z its edge normal, X = Y × Z. Scale Y 200% doubles it along
+/// itself about its middle, and Scale X (across it) does nothing to it.
+/// (Several edges, or a wire edge, keep AC-73's tool axes turned onto it.)
 #[test]
-fn ac_t73c_level_edge_stretches_on_the_nearest_axis() {
+fn ac_t73c_lone_level_edge_stretches_along_y() {
     let mut e = mug(CenterMode::Local);
     let (a, b) = ((SIDES + 2) as usize, (SIDES + 3) as usize);
     e.scene.selection.edges = vec![(a as u32, b as u32)].into();
@@ -229,10 +231,10 @@ fn ac_t73c_level_edge_stretches_on_the_nearest_axis() {
         along.x.abs() > along.z.abs(),
         "fixture edge is mostly along X"
     );
-    let flat = preview(&mut e, Tool::Scale, DVec3::new(1., 2., 1.));
+    let flat = preview(&mut e, Tool::Scale, DVec3::new(2., 1., 1.));
     e.dispatch(Command::Cancel).unwrap();
-    close(flat[a], before[a], "Scale Y leaves it");
-    let during = preview(&mut e, Tool::Scale, DVec3::new(2., 1., 1.));
+    close(flat[a], before[a], "Scale X leaves it");
+    let during = preview(&mut e, Tool::Scale, DVec3::new(1., 2., 1.));
     let c = (before[a] + before[b]) / 2.;
     close(during[a], c + (before[a] - c) * 2., "end a");
     close(during[b], c + (before[b] - c) * 2., "end b");

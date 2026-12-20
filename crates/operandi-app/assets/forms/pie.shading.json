@@ -6,35 +6,35 @@
   "icons": "text",
   "controls": [
     {
-      "command": "Shading Wireframe",
+      "command": "Viewport Preset Wireframe",
       "label": "Wire"
     },
     {
-      "command": "Shading Shaded",
-      "label": "Shaded"
+      "command": "Viewport Preset Hidden Line",
+      "label": "Hidden Line"
     },
     {
-      "command": "Shading Advanced",
-      "label": "Advanced"
+      "command": "Viewport Preset Lux",
+      "label": "Lux"
     },
     {
-      "command": "Shading Texture",
-      "label": "Texture"
+      "command": "Toggle Materials",
+      "label": "Materials"
     },
     {
-      "command": "Shading Default",
-      "label": "Default"
+      "command": "Viewport Preset Quick",
+      "label": "Quick"
     },
     {
-      "command": "Shading Gooch",
-      "label": "Gooch"
+      "command": "Viewport Preset Random",
+      "label": "Random"
     },
     {
-      "command": "Shading Vertex Map",
-      "label": "Vertex Map"
+      "command": "Viewport Preset Vertex Map",
+      "label": "VMap"
     },
     {
-      "command": "Shading Reflection",
+      "command": "Viewport Preset Matcap",
       "label": "Matcap"
     }
   ]

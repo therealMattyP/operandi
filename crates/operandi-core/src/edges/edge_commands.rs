@@ -31,6 +31,7 @@
 //! follows each output corner from the source corner it came from. A new
 //! corner without a source corner is refused while a map holds assigned
 //! values there would be nothing to interpolate from yet; nothing changes.
+use crate::geometry::mesh_carry::{self, PointOrigin};
 use crate::topology::edge_key;
 use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
@@ -274,150 +275,17 @@ pub(crate) fn edge_uses(mesh: &Mesh) -> EdgeUses {
     uses
 }
 
-/// One output polygon: the source polygon it takes its tags from, and per
-/// corner the source corner `(face, corner)` its corner data comes from.
-/// A corner with no donor may instead name a `blend` of source corners for
-/// its UVs; `blends` is either empty or one entry per corner.
-pub(crate) struct OutFace {
-    pub(crate) template: usize,
-    pub(crate) vertices: Vec<u32>,
-    pub(crate) donors: Vec<Option<(usize, usize)>>,
-    pub(crate) blends: Vec<Option<CornerBlend>>,
-}
-
-/// Weighted source corners `((face, corner), weight)`; weights sum to 1.
-pub(crate) type CornerBlend = Vec<((usize, usize), f64)>;
+/// The family-tree types live with the shared mesh-data helper
+/// (`geometry::mesh_carry::rebuilt`); their old paths here stay.
+pub(crate) use crate::geometry::mesh_carry::{CornerBlend, OutFace, blend_uv};
 
 /// The source corner `(face, corner)` a new corner copies, if any.
 type Donor = Option<(usize, usize)>;
 
-/// Provisional UV rule for new corners (Jason, 2026-11-01): within one
-/// source polygon, blend the UVs of the corners the new point was cut
-/// between. Staying inside one polygon keeps UV seams intact. Absent if any
-/// blended source corner has no UV.
-pub(crate) fn blend_uv(rows: &[Vec<Option<DVec2>>], blend: &CornerBlend) -> Option<DVec2> {
-    blend.iter().try_fold(DVec2::ZERO, |sum, &((f, c), w)| {
-        Some(sum + *rows.get(f)?.get(c)?.as_ref()? * w)
-    })
-}
-
-/// UV rows for `faces`: donors copy, blends interpolate, other new corners
-/// are refused when the map has any UVs (as `remap_rows`).
-fn remap_uv_rows(
-    rows: &[Vec<Option<DVec2>>],
-    faces: &[OutFace],
-    what: &str,
-) -> Result<Vec<Vec<Option<DVec2>>>> {
-    let assigned = rows.iter().flatten().any(Option::is_some);
-    let mut out = Vec::with_capacity(faces.len());
-    for f in faces {
-        let mut row = Vec::with_capacity(f.donors.len());
-        for (c, donor) in f.donors.iter().enumerate() {
-            match (donor, f.blends.get(c).and_then(Option::as_ref)) {
-                (Some((sf, sc)), _) => {
-                    row.push(rows.get(*sf).and_then(|r| r.get(*sc)).cloned().flatten())
-                }
-                (None, Some(blend)) => row.push(blend_uv(rows, blend)),
-                (None, None) if assigned => {
-                    return Err(format!(
-                        "{what} cannot yet interpolate UVs or corner maps for new points; nothing changed"
-                    ));
-                }
-                (None, None) => row.push(None),
-            }
-        }
-        out.push(row);
-    }
-    Ok(out)
-}
-
-/// UV record ids for `faces`: donors copy; a blended corner with a UV gets a
-/// fresh id of its own (records only say which corners share a UV).
-fn remap_record_rows(
-    rows: &[Vec<Option<u32>>],
-    uvs: &[Vec<Option<DVec2>>],
-    faces: &[OutFace],
-    what: &str,
-) -> Result<Vec<Vec<Option<u32>>>> {
-    let mut next = rows
-        .iter()
-        .flatten()
-        .flatten()
-        .max()
-        .map_or(0, |m| u64::from(*m) + 1);
-    let assigned = rows.iter().flatten().any(Option::is_some);
-    let mut out = Vec::with_capacity(faces.len());
-    for (fi, f) in faces.iter().enumerate() {
-        let mut row = Vec::with_capacity(f.donors.len());
-        for (c, donor) in f.donors.iter().enumerate() {
-            match (donor, f.blends.get(c).and_then(Option::as_ref)) {
-                (Some((sf, sc)), _) => {
-                    row.push(rows.get(*sf).and_then(|r| r.get(*sc)).cloned().flatten())
-                }
-                (None, Some(_)) => row.push(if uvs[fi][c].is_some() {
-                    let id = u32::try_from(next)
-                        .map_err(|_| format!("{what} exhausted UV record ids"))?;
-                    next += 1;
-                    Some(id)
-                } else {
-                    None
-                }),
-                (None, None) if assigned => {
-                    return Err(format!(
-                        "{what} cannot yet interpolate UVs or corner maps for new points; nothing changed"
-                    ));
-                }
-                (None, None) => row.push(None),
-            }
-        }
-        out.push(row);
-    }
-    Ok(out)
-}
-impl OutFace {
-    /// An unchanged copy of source polygon `f` with new point ids.
-    pub(crate) fn copy(mesh: &Mesh, f: usize, vertices: Vec<u32>) -> Self {
-        Self {
-            template: f,
-            donors: (0..mesh.faces[f].vertices.len())
-                .map(|c| Some((f, c)))
-                .collect(),
-            blends: Vec::new(),
-            vertices,
-        }
-    }
-}
-
-fn remap_rows<T: Clone>(
-    rows: &[Vec<Option<T>>],
-    faces: &[OutFace],
-    what: &str,
-) -> Result<Vec<Vec<Option<T>>>> {
-    let assigned = rows.iter().flatten().any(Option::is_some);
-    let mut out = Vec::with_capacity(faces.len());
-    for f in faces {
-        let mut row = Vec::with_capacity(f.donors.len());
-        for donor in &f.donors {
-            match donor {
-                Some((sf, sc)) => {
-                    row.push(rows.get(*sf).and_then(|r| r.get(*sc)).cloned().flatten())
-                }
-                None if assigned => {
-                    return Err(format!(
-                        "{what} cannot yet interpolate UVs or corner maps for new points; nothing changed"
-                    ));
-                }
-                None => row.push(None),
-            }
-        }
-        out.push(row);
-    }
-    Ok(out)
-}
-
 /// Build the output mesh from `vertices` and `faces`, carrying per-polygon
 /// tags/attributes from templates and corner data from donors. `copies`
 /// lists `(new point, source point)` duplicates whose point records follow.
+/// The carrying is the shared helper's (`mesh_carry::rebuilt`).
 pub(crate) fn rebuild(
     source: &Mesh,
     vertices: Vec<DVec3>,
@@ -425,12 +293,7 @@ pub(crate) fn rebuild(
     copies: &[(u32, u32)],
     what: &str,
 ) -> Result<Mesh> {
-    if source.faces.iter().any(|f| f.uv.is_some()) {
-        return Err(format!(
-            "{what} cannot yet remap legacy per-polygon UVs; nothing changed"
-        ));
-    }
-    rebuild_with_face_uv(source, vertices, faces, copies, what, |_| None)
+    mesh_carry::rebuilt(source, vertices, faces, copied(copies).as_slice(), what)
 }
 
 /// As `rebuild`, with the caller supplying legacy UVs for each output face.
@@ -442,118 +305,22 @@ pub(crate) fn rebuild_with_face_uv(
     what: &str,
     legacy_uv: impl Fn(&OutFace) -> Option<Vec<DVec2>>,
 ) -> Result<Mesh> {
-    let mut out = source.clone();
-    out.vertices = vertices;
-    let at = &source.attributes;
-    for (name, rows) in &source.uv_maps {
-        out.uv_maps
-            .insert(name.clone(), remap_uv_rows(rows, &faces, what)?);
-    }
-    let o = &mut out.attributes;
-    for (name, rows) in &at.uv_records {
-        let uvs = out
-            .uv_maps
-            .get(name)
-            .ok_or("UV record map has no coordinate map")?;
-        o.uv_records
-            .insert(name.clone(), remap_record_rows(rows, uvs, &faces, what)?);
-    }
-    for (name, rows) in &at.corner_weights {
-        o.corner_weights
-            .insert(name.clone(), remap_rows(rows, &faces, what)?);
-    }
-    for (name, rows) in &at.corner_colors {
-        o.corner_colors
-            .insert(name.clone(), remap_rows(rows, &faces, what)?);
-    }
-    for (name, rows) in &at.corner_normals {
-        let rows = remap_rows(&crate::normal_rows_to_options(rows), &faces, what)?;
-        o.corner_normals
-            .insert(name.clone(), crate::normal_rows_from_options(rows));
-    }
-    for (name, map) in &at.typed_maps {
-        if !map.corners.is_empty() {
-            let corners = remap_rows(&map.corners, &faces, what)?;
-            o.typed_maps.get_mut(name).unwrap().corners = corners;
-        }
-    }
-    if !at.smoothing_labels.is_empty() {
-        o.smoothing_labels = faces
-            .iter()
-            .map(|f| at.smoothing_labels[f.template].clone())
-            .collect();
-    }
-    if !at.representations.is_empty() {
-        o.representations = faces
-            .iter()
-            .map(|f| at.representations[f.template])
-            .collect();
-    }
-    let follow = |set: &BTreeSet<u32>| -> BTreeSet<u32> {
-        faces
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| set.contains(&(f.template as u32)))
-            .map(|(i, _)| i as u32)
-            .collect()
-    };
-    for set in o.polygon_sets.values_mut() {
-        *set = follow(set);
-    }
-    // Zero-area polygons flagged on purpose (Inset 0, a Spin's in-between
-    // state) follow their polygon; the flag is dropped below once the
-    // polygon has area again.
-    o.degenerate_faces = follow(&at.degenerate_faces);
-    for &(new, old) in copies {
-        for set in o.vertex_sets.values_mut() {
-            if set.contains(&old) {
-                set.insert(new);
-            }
-        }
-        for m in o.point_uvs.values_mut() {
-            if let Some(&v) = m.get(&old) {
-                m.insert(new, v);
-            }
-        }
-        for m in o.relative_morphs.values_mut() {
-            if let Some(&v) = m.get(&old) {
-                m.insert(new, v);
-            }
-        }
-        for m in o.point_weights.values_mut() {
-            if let Some(&v) = m.get(&old) {
-                m.insert(new, v);
-            }
-        }
-        for m in o.point_colors.values_mut() {
-            if let Some(&v) = m.get(&old) {
-                m.insert(new, v);
-            }
-        }
-        for m in o.typed_maps.values_mut() {
-            if let Some(v) = m.points.get(&old).cloned() {
-                m.points.insert(new, v);
-            }
-        }
-    }
-    out.faces = faces
-        .into_iter()
-        .map(|f| Face {
-            uv: legacy_uv(&f),
-            vertices: f.vertices,
-            ..source.faces[f.template].clone()
-        })
-        .collect();
-    let flagged = std::mem::take(&mut out.attributes.degenerate_faces);
-    out.attributes.degenerate_faces = flagged
-        .into_iter()
-        .filter(|&f| out.normal(f as usize) == DVec3::ZERO)
-        .collect();
-    let edges: BTreeSet<(u32, u32)> = out.edges().into_iter().collect();
-    out.attributes
-        .creases
-        .retain(|c| edges.contains(&edge_key(c.a, c.b)));
-    Ok(out)
+    mesh_carry::rebuilt_with_face_uv(
+        source,
+        vertices,
+        faces,
+        copied(copies).as_slice(),
+        what,
+        legacy_uv,
+    )
+}
+
+/// `(new point, source point)` duplicates as the helper's point origins.
+fn copied(copies: &[(u32, u32)]) -> Vec<(u32, PointOrigin<'static>)> {
+    copies
+        .iter()
+        .map(|&(new, old)| (new, PointOrigin::Copy(old)))
+        .collect()
 }
 
 /// Merge each group of points into one point at its position, heal the

@@ -102,13 +102,43 @@ fn is_default_levels(levels: &u32) -> bool {
 }
 
 choice! {
-    /// Final Color contours: stored only.
+    /// Shading / Geometric Normal: the space the normal is written in
+    /// (native v133). World: x, y, z as they are. Camera: x right, y up,
+    /// z toward the camera. Image Generation: the camera-space normal as
+    /// the colours normal-map image generators read (red faces left,
+    /// green up, blue toward the camera, each 0..1), ready for an 8-bit
+    /// file.
+    NormalSpace {
+        World => "World",
+        Camera => "Camera",
+        ImageGeneration => "Image Generation",
+    }
+}
+#[allow(clippy::derivable_impls)]
+impl Default for NormalSpace {
+    fn default() -> Self {
+        Self::World
+    }
+}
+impl NormalSpace {
+    fn is_default(&self) -> bool {
+        *self == Self::World
+    }
+}
+
+choice! {
+    /// Final Color contours: read from old files only (unbacked).
     Contours {
         None => "None",
         SurfaceBoundaries => "Surface Boundaries",
         SegmentBoundaries => "Segment Boundaries",
     }
 }
+
+/// Input Black / White Level bound (#1113): scene-linear values can be far
+/// past 1 (daylight is around 22 W/sr/m2), so this is only a sanity bound,
+/// the same as White Level's, not a working range.
+const INPUT_LEVEL_LIMIT: f64 = 1e6;
 
 /// One Render Output's settings, with the measured starting values.
 /// Fractions are 0..1, distances metres.
@@ -119,6 +149,11 @@ pub struct OutputSettings {
     pub format: String,
     pub antialiasing: bool,
     pub image_processing: bool,
+    /// Old files only, like the ones below marked "unbacked": nothing
+    /// renders a per-output denoiser (Final Color's Denoising is the
+    /// render's switch), so it is read so those files open, never written
+    /// and never shown (no unbacked settings, Jason 2026-12-12).
+    #[serde(skip_serializing)]
     pub denoiser: Denoiser,
     pub exposure: ExposureControl,
     pub white_level: f64,
@@ -155,11 +190,16 @@ pub struct OutputSettings {
     /// Depth / Motion Vector: remap to white..black over the maximum.
     pub remap: bool,
     pub max_depth: f64,
+    /// Unbacked (see `denoiser`): no Motion Vector remap.
+    #[serde(skip_serializing)]
     pub max_motion: f64,
-    /// Ambient Occlusion output.
+    /// Unbacked (see `denoiser`): Cycles' AO pass takes no ray count.
+    #[serde(skip_serializing)]
     pub occlusion_rays: u32,
     /// 0 = no limit (RQ-2).
     pub occlusion_range: f64,
+    /// Unbacked (see `denoiser`): nothing draws contours.
+    #[serde(skip_serializing)]
     pub contours: Contours,
     pub normalize: bool,
     // Native v52. Files leave these out at their starting values, so a
@@ -176,6 +216,9 @@ pub struct OutputSettings {
     /// expression (`light_path_expressions::parse`); empty renders black.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub lpe: String,
+    /// Shading / Geometric Normal only (native v133).
+    #[serde(skip_serializing_if = "NormalSpace::is_default")]
+    pub normal_space: NormalSpace,
 }
 impl Default for OutputSettings {
     fn default() -> Self {
@@ -218,6 +261,7 @@ impl Default for OutputSettings {
             cryptomatte_type: CryptomatteType::Object,
             cryptomatte_levels: CRYPTOMATTE_LEVELS,
             lpe: String::new(),
+            normal_space: NormalSpace::World,
         }
     }
 }
@@ -245,12 +289,12 @@ impl OutputSettings {
             ("Vignette Amount", Percent(&mut self.vignette)),
             (
                 "Input Black Level",
-                Number(&mut self.input_black, -10., 10.),
+                Number(&mut self.input_black, -INPUT_LEVEL_LIMIT, INPUT_LEVEL_LIMIT),
             ),
             ("Input Gray Level", Number(&mut self.input_gray, 0.01, 10.)),
             (
                 "Input White Level",
-                Number(&mut self.input_white, -10., 10.),
+                Number(&mut self.input_white, -INPUT_LEVEL_LIMIT, INPUT_LEVEL_LIMIT),
             ),
             ("Hue Offset", Number(&mut self.hue_offset, -360., 360.)),
             ("Saturation", PercentIn(&mut self.saturation, 0., 10.)),
@@ -266,7 +310,6 @@ impl OutputSettings {
             ),
             ("Remap Pixel Values", Bool(&mut self.remap)),
             ("Maximum Depth", Distance(&mut self.max_depth)),
-            ("Maximum Motion", Number(&mut self.max_motion, 0., 1e6)),
             ("Occlusion Range", Distance(&mut self.occlusion_range)),
             ("Normalize", Bool(&mut self.normalize)),
         ]
@@ -291,6 +334,7 @@ impl OutputSettings {
                 "cryptomatte_type": self.cryptomatte_type,
                 "cryptomatte_levels": self.cryptomatte_levels,
                 "lpe": self.lpe,
+                "normal_space": self.normal_space,
             }),
         ) {
             for (k, v) in full {
@@ -308,6 +352,11 @@ impl OutputSettings {
     /// Whether any setting needs native v55 (group D).
     pub fn needs_v55(&self) -> bool {
         !self.lpe.is_empty()
+    }
+    /// Whether any setting needs native v133 (a normal output's Normal
+    /// Space).
+    pub fn needs_v133(&self) -> bool {
+        !self.normal_space.is_default()
     }
 }
 

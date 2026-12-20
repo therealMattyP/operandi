@@ -250,7 +250,9 @@ impl Operandi {
                     ui.data_mut(|d| d.get_temp(draft).unwrap_or_else(|| "Channel Set".into()));
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(140.));
+                    let field = ui.add(
+                        crate::controls::field_edit::singleline(&mut name).desired_width(140.),
+                    );
                     self.text_editors.insert(field.id);
                     crate::numeric_tab::register(ui, &field, Some(&name));
                 });

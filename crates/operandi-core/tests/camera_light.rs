@@ -159,9 +159,14 @@ fn cameras_and_lights_edit_in_item_mode_only() {
     let id = camera_id(&e);
     e.dispatch(Command::SelectItem(Some(id))).unwrap();
     assert_eq!(e.scene.selection.mode, Mode::Polygon);
-    for tool in [Tool::Bevel, Tool::Extrude, Tool::Box, Tool::Tweak] {
+    for tool in [Tool::Bevel, Tool::Extrude, Tool::Tweak] {
         assert!(e.dispatch(Command::Activate(tool)).is_err(), "{tool:?}");
     }
+    // A primitive builds in the last selected mesh instead (PNM-04).
+    e.dispatch(Command::Activate(Tool::Box)).unwrap();
+    assert!(e.scene.active().unwrap().is_mesh());
+    e.dispatch(Command::Cancel).unwrap();
+    e.dispatch(Command::SelectItem(Some(id))).unwrap();
     // Move switches to Item mode and moves the item itself.
     e.dispatch(Command::Activate(Tool::Move)).unwrap();
     assert_eq!(e.scene.selection.mode, Mode::Item);

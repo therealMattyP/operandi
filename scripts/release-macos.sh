@@ -18,8 +18,6 @@
 #                           instead of running scripts/build-cycles.sh
 #   OPERANDI_RELEASE_OUTPUT output folder
 #   OPERANDI_SKIP_NOTARIZE=1 sign and pack only (for a quick local test)
-#   OPERANDI_PAINTING=0     leave 3D painting out (it's in releases since
-#                           Jason's call of 2026-11-19)
 #   OPERANDI_USD=0          leave USD import/export out
 set -eu
 cd "$(dirname "$0")/.."
@@ -66,17 +64,13 @@ else
     CYCLES_INSTALL="$PWD/development/cycles/install"
 fi
 
-# Releases carry Cycles, 3D painting (in the first release, Jason
-# 2026-11-19), USD (macOS only for now) and Python scripting (always on,
+# Releases carry Cycles, 3D painting (always built in), USD (macOS only for now) and Python scripting (always on,
 # Jason 2026-11-30), like the dev build `OPERANDI_CYCLES=1
 # scripts/bundle-dev.sh`. Every feature is named, so the default features
 # don't decide.
 # Rigid-body physics ships by default since 2026-12-09 (maintainer).
 FEATURES=cycles,physics
 set -- --no-default-features
-if [ "${OPERANDI_PAINTING:-1}" = 1 ]; then
-    FEATURES="$FEATURES,painting"
-fi
 # The pinned CPython (scripts/fetch-python.sh): linked, and carried in
 # Contents/Resources/python and Contents/Frameworks.
 [ -f development/python/pyo3-config.txt ] && [ -x development/python/python/bin/python3 ] ||
@@ -97,6 +91,9 @@ echo "== Operandi $VERSION ($COMMIT), features $FEATURES"
 # OPERANDI_MILESTONE1_PACKAGE=1: settings live in the user's own folders,
 # not in paths from this machine, and the MCP bridge is off by default
 # (app_environment.rs, mcp.rs).
+# Crash reports show "cargo/..." and "~/...", not this machine's folders.
+. scripts/remap-paths.sh
+remap_build_paths
 OPERANDI_MILESTONE1_PACKAGE=1 "$CARGO_BIN" build --locked --release -p operandi-app --features "$FEATURES" "$@"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/operandi-release.XXXXXX")"

@@ -16,13 +16,17 @@ pub fn run(e: &mut Editor, _name: &str, a: &Args) -> Result<Option<Command>, Str
         .and_then(Value::as_str)
         .ok_or("Give name (the channel, or name.X for a component)")?
         .to_owned();
+    // A String channel takes `text`; every other type takes a number.
+    if let Some(text) = a.get("text").and_then(Value::as_str) {
+        return set_text(e, item, &name, text);
+    }
     let value = match a.get("value") {
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
         Some(v) => v
             .as_f64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
             .ok_or("value must be a number")?,
-        None => return Err("Give value".into()),
+        None => return Err("Give value (or text for a String channel)".into()),
     };
     let channel = e
         .scene
@@ -40,6 +44,31 @@ pub fn run(e: &mut Editor, _name: &str, a: &Args) -> Result<Option<Command>, Str
         .user_channel_mut(item, &name)
         .expect("checked")
         .set(&name, value)?;
+    e.record(format!("Set {name}"), before);
+    Ok(None)
+}
+
+/// A String user channel's text, one undo step.
+fn set_text(e: &mut Editor, item: u64, name: &str, text: &str) -> Result<Option<Command>, String> {
+    let channel = e
+        .scene
+        .animation
+        .rig
+        .user_channel(item, name)
+        .ok_or_else(|| format!("No user channel {name} on item {item}"))?;
+    if channel.ty != crate::rig::UserType::String {
+        return Err(format!("{name} is not a String channel"));
+    }
+    if channel.text == text {
+        return Ok(None);
+    }
+    let before = e.scene.clone();
+    e.scene
+        .animation
+        .rig
+        .user_channel_mut(item, name)
+        .expect("checked")
+        .text = text.to_owned();
     e.record(format!("Set {name}"), before);
     Ok(None)
 }
@@ -94,5 +123,21 @@ mod tests {
         e.dispatch(crate::Command::Undo).unwrap();
         assert_eq!(get(&e), Some(0.4));
         assert!(run(&mut e, "", &args(id + 99, 0.2.into())).is_err());
+    }
+
+    #[test]
+    fn sets_a_string_channels_text_and_undoes() {
+        let (mut e, id) = editor();
+        e.scene.animation.rig.user[0].ty = UserType::String;
+        let mut a = args(id, Value::Null);
+        a.remove("value");
+        a.insert("text".into(), "hello".into());
+        run(&mut e, "", &a).unwrap();
+        let text = |e: &Editor| e.scene.animation.rig.user[0].text.clone();
+        assert_eq!(text(&e), "hello");
+        e.dispatch(crate::Command::Undo).unwrap();
+        assert_eq!(text(&e), "");
+        e.scene.animation.rig.user[0].ty = UserType::Float;
+        assert!(run(&mut e, "", &a).is_err(), "numbers don't take text");
     }
 }

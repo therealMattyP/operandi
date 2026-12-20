@@ -57,7 +57,7 @@ A table's plain fields come before its sub-tables (a TOML rule):
 | `timeout_seconds` | 86400 | How long one frame may take before the helper is stopped; at most 7 days. |
 | `cancel_grace_seconds` | 5 | How long a cancelled helper gets to write what it has; at most 60. |
 | `discover` | `false` | The helper lists its renderers itself (see [Listing renderers](#listing-renderers)). Each one it lists becomes its own Renderer entry; this entry's `name`, `label` and `outputs` stand in when the list can't be read. |
-| `live` | `false` | The helper runs [live sessions](#live-sessions): the Preview window draws with this renderer instead of Cycles. Every renderer a `discover` helper lists shares it. |
+| `live` | `false` | The helper runs [live sessions](#live-sessions): the Preview window draws with this renderer instead of Cycles, and the 3D view's Display menu lists it beside Storm. Every renderer a `discover` helper lists shares it. |
 | `helper` | required | The helper per platform, with the same keys and path rules as an importer's (`any` for a script with a `#!` line). |
 
 The checks, each naming the field: `[[renderer]]` in an API 1 or 2
@@ -232,7 +232,9 @@ to never copy or re-encode one:
 
 A helper can also draw a 3D view live (Hydra's Storm does, for the
 Storm shading mode and the Preview window). A renderer declares it with
-`live = true`. Operandi starts it once per view (and once for an open
+`live = true`. Each such renderer is then listed in the 3D view's
+Display menu beside Storm, by its label, and in the Preview window when
+the Render item picks it. Operandi starts it once per view (and once for an open
 Preview) as
 
 ```text
@@ -307,6 +309,14 @@ A helper that sends neither shows the picture when the frame ends.
 Otherwise it keeps using Cycles and says "Preview uses Cycles; MoonRay
 previews come in a later update."
 
+**The 3D view's Display menu** lists every renderer that declares
+`live = true` and whose helper runs on this computer, right under
+Storm, by its label. Picking it draws that view live with it, with
+Operandi's grid, selection and handles on top (see
+[Other kits' live renderers](../rendering/hydra.md#other-kits-live-renderers)).
+The list is read each time the menu opens, so a kit installed or turned
+on shows up without a restart.
+
 A scene whose renderer's kit is missing or off still opens. The choice
 shows the stored id in red, it saves back unchanged, and Render says:
 "This scene renders with moonray.moonray, from a kit that isn't installed
@@ -319,6 +329,7 @@ or is turned off. Turn the kit on, or pick another renderer."
 | `operandi.render.renderer name:<id>` | Sets the renderer (one undo step); `name:?` reads it. Any well-formed id is kept, installed or not. |
 | `operandi.render.renderers` | Lists the Renderer choice as JSON: id, label, kit, available, missing, outputs, settings. |
 | `operandi.render.snapshot path:<folder> [frame:<n>]` | Writes the snapshot the scene's renderer would read, without rendering. Needs a render camera. Works headless and over the MCP bridge. |
+| `operandi.view.hydra on:true renderer:<id>` | Draws the active view live with a `live = true` renderer (`on:false` goes back to the shading style; bare toggles). |
 | `operandi.render.rendererSetting key:<key> value:<value>` | Sets one of the scene renderer's own settings (one undo step). Without `value` it lists them as JSON (key, label, type, default, value), or with `key` reads that one. |
 
 `operandi.render.snapshot` is the kit author's best friend: write

@@ -33,14 +33,19 @@ mod gltf_write;
 #[cfg(test)]
 mod gltf_write_tests;
 mod iges;
+pub mod import_into;
 mod import_steps;
+pub mod lw_files;
+pub mod lw_material;
 mod lwo;
+pub use lwo::lwo3::lwo3_source_materialx;
 #[cfg(test)]
 mod lwo_tests;
 mod lwo_write;
-mod lws;
+pub mod lws;
 #[cfg(test)]
 mod lws_tests;
+pub mod mdd;
 mod obj;
 mod obj_mtl;
 #[cfg(test)]
@@ -51,6 +56,7 @@ mod obj_read_tests;
 #[cfg(test)]
 mod obj_static_tests;
 mod ply;
+mod publish;
 mod step;
 mod stl;
 mod svg;
@@ -108,9 +114,11 @@ pub enum ExportFormat {
     /// LightWave scene (`lws.rs`): items, hierarchy, lights and cameras,
     /// with the meshes in an .lwo beside it.
     Lws,
+    /// LightWave 2025 object with node surfaces and corner normals.
+    Lwo3,
 }
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 21] = [
+    pub const ALL: [ExportFormat; 22] = [
         Self::Obj,
         Self::StlBinary,
         Self::StlAscii,
@@ -131,6 +139,7 @@ impl ExportFormat {
         Self::Step,
         Self::Iges,
         Self::Lwo,
+        Self::Lwo3,
         Self::Lws,
     ];
     /// Menu and panel title.
@@ -156,6 +165,7 @@ impl ExportFormat {
             Self::Step => "STEP (.step)",
             Self::Iges => "IGES (.iges)",
             Self::Lwo => "LWO (.lwo)",
+            Self::Lwo3 => "LWO3 (.lwo)",
             Self::Lws => "LWS Scene (.lws)",
         }
     }
@@ -178,7 +188,7 @@ impl ExportFormat {
             Self::ThreeMf => "3mf",
             Self::Step => "step",
             Self::Iges => "iges",
-            Self::Lwo => "lwo",
+            Self::Lwo | Self::Lwo3 => "lwo",
             Self::Lws => "lws",
         }
     }
@@ -204,7 +214,7 @@ pub fn has_usd_exporter() -> bool {
 
 /// scene.saveAs `format:` values, in `command_registry::EXPORT_FORMATS`
 /// order.
-pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 21] = [
+pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 22] = [
     ExportFormat::Obj,
     ExportFormat::StlBinary,
     ExportFormat::StlAscii,
@@ -226,6 +236,7 @@ pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 21] = [
     ExportFormat::Iges,
     ExportFormat::Lwo,
     ExportFormat::Lws,
+    ExportFormat::Lwo3,
 ];
 
 /// The export format a file name's extension names: the first in
@@ -819,9 +830,15 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
     }
     // LightWave keeps layers, pivots and hierarchy: items aren't flattened
     // and hidden items are written as hidden layers.
-    if format == ExportFormat::Lwo {
+    if matches!(format, ExportFormat::Lwo | ExportFormat::Lwo3) {
         let mut report = ExportReport::default();
-        let data = lwo_write::write(scene, &mut report, lwo_write::Places::World)?;
+        let data = lwo_write::write_in(
+            scene,
+            &mut report,
+            lwo_write::Places::World,
+            format == ExportFormat::Lwo3,
+            path.parent(),
+        )?;
         write_atomic(path, &data)?;
         return Ok(report);
     }
@@ -931,7 +948,9 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
             return Ok(report);
         }
         ExportFormat::Lxo => unreachable!("LXO returns through export_lxo above"),
-        ExportFormat::Lwo => unreachable!("LWO returns through lwo_write above"),
+        ExportFormat::Lwo | ExportFormat::Lwo3 => {
+            unreachable!("LWO returns through lwo_write above")
+        }
         ExportFormat::Lws => unreachable!("LWS returns through lws::export above"),
         ExportFormat::Step | ExportFormat::Iges => {
             unreachable!("STEP and IGES return through cad::export above")
@@ -1093,6 +1112,14 @@ pub(crate) struct RawMesh {
     /// Becomes a Static Mesh item (static_mesh.rs; OBJ's Import as Static
     /// Mesh), triangulated.
     pub static_mesh: bool,
+    /// The file's UV set names in file order, when it named more than one
+    /// (FBX): the faces' own `uv` is the first, `extra_uvs` the rest.
+    /// Empty: the faces' UVs become [`UV_MAP`] as before. The mesh keeps
+    /// this order (VMO-02).
+    pub uv_names: Vec<String>,
+    /// The second and later UV sets, one row per face in `faces` order,
+    /// corners as the face lists them (`None`: no coordinates there).
+    pub extra_uvs: Vec<Vec<Option<Vec<DVec2>>>>,
 }
 
 /// Build the new scene. Each non-empty raw mesh becomes one item; each
@@ -1270,9 +1297,20 @@ fn build_mesh(raw: RawMesh, notes: &mut Vec<String>) -> Result<Option<Mesh>> {
     }
     let mut normals = normal_rows(&raw.faces, &raw.corner_normals);
     drop(raw.corner_normals);
+    // The later UV sets follow the cleaned corners by point (VMO-02).
+    let raw_corners: Vec<Vec<u32>> = if raw.extra_uvs.is_empty() {
+        Vec::new()
+    } else {
+        raw.faces.iter().map(|f| f.vertices.clone()).collect()
+    };
     let cleaned = clean_faces(raw.faces, raw.points.len())
         .ok_or_else(|| format!("{}: polygon refers to a missing point", raw.name))?;
     let skipped = cleaned.iter().filter(|f| f.is_none()).count();
+    let extra_maps: Vec<Vec<Vec<Option<DVec2>>>> = raw
+        .extra_uvs
+        .iter()
+        .map(|set| extra_uv_rows(&cleaned, &raw_corners, set))
+        .collect();
     if skipped > 0 && !normals.is_empty() {
         normals = normals
             .into_iter()
@@ -1326,9 +1364,21 @@ fn build_mesh(raw: RawMesh, notes: &mut Vec<String>) -> Result<Option<Mesh>> {
         faces: faces.into(),
         ..Default::default()
     };
+    let first_name = raw.uv_names.first().map_or(UV_MAP, String::as_str);
     if uvs.iter().flatten().any(Option::is_some) {
-        mesh.uv_maps.insert(UV_MAP.into(), uvs);
+        mesh.uv_maps.insert(first_name.into(), uvs);
     }
+    for (name, rows) in raw.uv_names.iter().skip(1).zip(extra_maps) {
+        if rows.iter().flatten().any(Option::is_some) && !mesh.uv_maps.contains_key(name) {
+            mesh.uv_maps.insert(name.clone(), rows);
+        }
+    }
+    let present: Vec<String> = (raw.uv_names.iter())
+        .filter(|n| mesh.uv_maps.contains_key(*n))
+        .cloned()
+        .collect();
+    let uv = crate::statistics::MapKind::Uv;
+    crate::scene_items::vertex_map_order::record_file_order(&mut mesh, uv, &present);
     if !normals.is_empty() {
         let name = IMPORTED_NORMAL_MAP.to_owned();
         mesh.attributes.normal_map_order = vec![name.clone()];
@@ -1482,6 +1532,39 @@ fn clean_face(f: RawFace, any_uv: bool) -> Option<CleanFace> {
     Some(CleanFace { face, uvs })
 }
 
+/// One later UV set (`RawMesh::extra_uvs`) as a map's rows for the kept
+/// polygons: each kept corner takes the coordinate of the file corner at
+/// the same point (cleaning only drops repeated corners). A polygon gets
+/// a row only when every kept corner has a finite coordinate.
+fn extra_uv_rows(
+    cleaned: &[Option<CleanFace>],
+    raw_corners: &[Vec<u32>],
+    set: &[Option<Vec<DVec2>>],
+) -> Vec<Vec<Option<DVec2>>> {
+    cleaned
+        .iter()
+        .enumerate()
+        .filter_map(|(f, kept)| {
+            let kept = kept.as_ref()?;
+            let corners = &kept.face.vertices;
+            let row = set.get(f).and_then(Option::as_ref).and_then(|uvs| {
+                let raw = raw_corners.get(f)?;
+                corners
+                    .iter()
+                    .map(|v| {
+                        let at = raw.iter().position(|r| r == v)?;
+                        uvs.get(at).copied().filter(|u| u.is_finite())
+                    })
+                    .collect::<Option<Vec<DVec2>>>()
+            });
+            Some(match row {
+                Some(uvs) => uvs.into_iter().map(Some).collect(),
+                None => vec![None; corners.len()],
+            })
+        })
+        .collect()
+}
+
 /// Has the list at least three different values?
 fn distinct_at_least_3(values: &[u32]) -> bool {
     let Some(&a) = values.first() else {
@@ -1497,6 +1580,9 @@ fn distinct_at_least_3(values: &[u32]) -> bool {
 /// degenerate and non-manifold or mismatched edges as exceptions (both
 /// noted), then the mesh is validated.
 pub fn finish_mesh(mesh: &mut Mesh, name: &str, notes: &mut Vec<String>) -> Result<()> {
+    // Imports skip what they can't hold and say so (Jason 2026-12-11,
+    // #1145): one bad polygon no longer fails the whole file.
+    skip_invalid_polygons(mesh, name, notes)?;
     // No keyhole polygons (Jason 2026-11-29): a polygon whose doubled
     // bridge edges fake a hole comes in as ordinary polygons.
     if crate::has_keyholes(mesh) {
@@ -1510,7 +1596,12 @@ pub fn finish_mesh(mesh: &mut Mesh, name: &str, notes: &mut Vec<String>) -> Resu
         .into_par_iter()
         .filter(|&f| {
             let face = &mesh.faces[f as usize];
-            crate::keyholes::repeats(&face.vertices) || mesh.normal(f as usize) == DVec3::ZERO
+            // A line has no area by nature; it isn't a degenerate polygon.
+            // But one that repeats a point (a two-point line from a point
+            // to itself, #1195) is kept and marked like any other
+            // repeating polygon, or validation fails the whole file.
+            crate::keyholes::repeats(&face.vertices)
+                || (!mesh.is_polyline(f as usize) && mesh.normal(f as usize) == DVec3::ZERO)
         })
         .collect::<Vec<u32>>()
         .into_iter()
@@ -1522,6 +1613,11 @@ pub fn finish_mesh(mesh: &mut Mesh, name: &str, notes: &mut Vec<String>) -> Resu
         ));
     }
     mesh.attributes.degenerate_faces = degenerate;
+    // The last guard (#1195): whatever polygon `validate` would still
+    // refuse, for any reason it knows, is skipped and counted, so one bad
+    // polygon can never fail a whole file. It asks the validator's own
+    // per-polygon check, so the two can't drift apart.
+    skip_polygons_validate_refuses(mesh, name, notes)?;
     let exceptions = edge_exceptions(mesh);
     if !exceptions.is_empty() {
         notes.push(format!(
@@ -1531,6 +1627,51 @@ pub fn finish_mesh(mesh: &mut Mesh, name: &str, notes: &mut Vec<String>) -> Resu
     }
     mesh.attributes.extrude_edge_uses = exceptions;
     mesh.validate().map_err(|e| format!("{name}: {e}"))
+}
+
+/// Removes polygons whose point count or point numbers no mesh can hold
+/// (fewer points than their kind needs, more than the most a polygon may
+/// have, a point that isn't there), with a note naming how many.
+fn skip_invalid_polygons(mesh: &mut Mesh, name: &str, notes: &mut Vec<String>) -> Result<()> {
+    let bad: BTreeSet<usize> = (0..mesh.faces.len())
+        .into_par_iter()
+        .filter(|&f| mesh.face_shape_is_invalid(f, &mesh.faces[f]))
+        .collect::<Vec<usize>>()
+        .into_iter()
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    mesh.remove_faces(&bad)?;
+    notes.push(format!(
+        "{name}: {} polygon(s) that can't be read were skipped",
+        bad.len()
+    ));
+    Ok(())
+}
+
+/// Removes every polygon `Mesh::validate` would refuse (whatever the
+/// reason), with a note naming how many.
+fn skip_polygons_validate_refuses(
+    mesh: &mut Mesh,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> Result<()> {
+    let bad: BTreeSet<usize> = (0..mesh.faces.len())
+        .into_par_iter()
+        .filter(|&f| mesh.face_error(f, &mesh.faces[f]).is_some())
+        .collect::<Vec<usize>>()
+        .into_iter()
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    mesh.remove_faces(&bad)?;
+    notes.push(format!(
+        "{name}: {} polygon(s) that can't be held were skipped",
+        bad.len()
+    ));
+    Ok(())
 }
 
 /// Edges the validator treats as exceptional: more than two uses, or two
@@ -1598,7 +1739,10 @@ fn world_mesh(scene: &Scene, item: &Item) -> Result<WorldMesh> {
     let map = mesh
         .uv_maps
         .get(UV_MAP)
-        .or_else(|| mesh.uv_maps.values().next())
+        .or_else(|| {
+            crate::scene_items::vertex_map_order::first_uv_map_name(&mesh)
+                .and_then(|n| mesh.uv_maps.get(n))
+        })
         .cloned();
     let mut uvs: Option<Vec<Vec<Option<DVec2>>>> = map.or_else(|| {
         mesh.faces.iter().any(|f| f.uv.is_some()).then(|| {
@@ -1621,6 +1765,15 @@ fn world_mesh(scene: &Scene, item: &Item) -> Result<WorldMesh> {
             face.vertices[1..].reverse();
             if let Some(uv) = uvs.as_mut().and_then(|u| u.get_mut(f)) {
                 uv[1..].reverse();
+            }
+        }
+        // The mesh's own maps follow, for writers that write every map
+        // (FBX's UV sets, VMO-02).
+        for rows in mesh.uv_maps.values_mut() {
+            for (f, row) in rows.iter_mut().enumerate() {
+                if !polyline.get(f).copied().unwrap_or(true) && row.len() > 1 {
+                    row[1..].reverse();
+                }
             }
         }
     }

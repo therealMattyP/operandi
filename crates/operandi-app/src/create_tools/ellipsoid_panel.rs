@@ -10,6 +10,8 @@ pub(crate) struct EllipsoidFields;
 
 impl ToolFields for EllipsoidFields {
     type P = EllipsoidParameters;
+    // UIC-326: its number fields carry haul icons.
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Ellipsoid);
     fn params(app: &Operandi) -> Option<EllipsoidParameters> {
         app.editor
             .session

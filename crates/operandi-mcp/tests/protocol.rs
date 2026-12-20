@@ -236,3 +236,23 @@ fn bridge_tool_lists_stay_sorted() {
         }
     }
 }
+
+/// Headless, scene_new replaces the scene as before, and its answer says
+/// whether unsaved changes went with it; discard is accepted.
+#[test]
+fn headless_scene_new_says_when_it_discarded_changes() {
+    let mut b = operandi_mcp::Bridge::new();
+    let call =
+        |b: &mut operandi_mcp::Bridge, name: &str, args: serde_json::Value| b.call(name, &args);
+    let clean = call(&mut b, "scene_new", serde_json::json!({})).unwrap();
+    assert_eq!(clean["discarded_unsaved_changes"], false, "{clean}");
+    call(
+        &mut b,
+        "primitive_add",
+        serde_json::json!({"shape": "cube"}),
+    )
+    .unwrap();
+    let thrown = call(&mut b, "scene_new", serde_json::json!({"discard": true})).unwrap();
+    assert_eq!(thrown["discarded_unsaved_changes"], true, "{thrown}");
+    assert!(call(&mut b, "scene_new", serde_json::json!({"discard": "yes"})).is_err());
+}

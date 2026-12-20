@@ -187,7 +187,10 @@ impl Operandi {
             return;
         }
         let r = ui
-            .add(crate::icons::button(ui, Icon::TimelineClock, "").selected(self.timeline.open))
+            .add(
+                crate::icons::mode_bar_button(ui, Icon::TimelineClock, "")
+                    .selected(self.timeline.open),
+            )
             .on_hover_text("Timeline: show or hide the time strip (operandi.anim.timeline)");
         if r.clicked() {
             self.execute("operandi.anim.timeline");
@@ -1534,7 +1537,7 @@ impl Operandi {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(d.label);
-                    let r = ui.text_edit_singleline(&mut d.text);
+                    let r = crate::controls::field_edit::add_singleline(ui, &mut d.text);
                     self.text_editors.insert(r.id);
                     r.request_focus();
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1616,6 +1619,53 @@ impl Operandi {
         let rate = self.editor.scene.time.rate;
         let current = self.editor.scene.time.current;
         let settings = self.editor.scene.animation.settings.clone();
+        self.timeline_mode_and_auto_key(ui, settings.auto_key);
+        self.timeline_transport(ui, rate, current, settings.display);
+        self.timeline_key_steps(ui);
+        self.timeline_extended_buttons(ui);
+        // CP-30: the channel panel's set.
+        self.channel_set_menu(ui);
+        // TK-41: Apply / Discard while edits are pending.
+        let pending = animation::pending(&self.editor.scene).len();
+        if pending > 0 {
+            ui.separator();
+            ui.colored_label(
+                crate::form::status::edited_yellow(),
+                format!("{pending} edited, not keyed"),
+            );
+            self.tbi(
+                ui,
+                Icon::ApplyKeys,
+                "Apply: key the edited channels",
+                "",
+                "operandi.key.apply",
+            );
+            self.tbi(
+                ui,
+                Icon::DiscardKeys,
+                "Discard the edits",
+                "",
+                "operandi.key.discard",
+            );
+        }
+        if let Some((done, all, _)) = self.editor.anim.progress.clone() {
+            ui.separator();
+            ui.label(format!("Frame {done} of {all}"));
+            self.tb(
+                ui,
+                "Cancel",
+                "Stop the frame render or playblast",
+                "",
+                "operandi.render.cancelRange",
+            );
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            self.time_settings_button(ui)
+        });
+    }
+
+    /// TL-03 Standard / Extended toggle and the Auto Key menu (TK-30 / TL-30).
+    fn timeline_mode_and_auto_key(&mut self, ui: &mut Ui, auto: AutoKey) {
         // TL-03: Standard / Extended.
         let ext = ui
             .selectable_label(self.timeline.extended, if self.timeline.extended { "«" } else { "»" })
@@ -1624,7 +1674,6 @@ impl Operandi {
             self.timeline.extended = !self.timeline.extended;
         }
         // TK-30 / TL-30: Auto Key, lit when not Off (UIC-23).
-        let auto = settings.auto_key;
         let label = egui::RichText::new(format!("Auto Key: {} ⏷", auto.label()));
         let label = if auto == AutoKey::Off {
             label
@@ -1652,6 +1701,16 @@ impl Operandi {
             self.execute(&format!("operandi.key.autoKey mode:{}", mode.name()));
         }
         ui.separator();
+    }
+
+    /// Time field and the frame, play and step buttons.
+    fn timeline_transport(
+        &mut self,
+        ui: &mut Ui,
+        rate: operandi_core::time_tick::FrameRate,
+        current: Tick,
+        display: TimeDisplay,
+    ) {
         if self.timeline.extended {
             self.tbi(
                 ui,
@@ -1676,10 +1735,10 @@ impl Operandi {
             "operandi.time.step frames:-1",
         );
         // The frame field (UIC-51/52).
-        let shown = animation::time_text(settings.display, rate, current);
+        let shown = animation::time_text(display, rate, current);
         let mut text = self.timeline.frame_text.clone().unwrap_or(shown);
         let r = ui.add(
-            egui::TextEdit::singleline(&mut text)
+            crate::controls::field_edit::singleline(&mut text)
                 .desired_width(64.)
                 .horizontal_align(Align::Center),
         );
@@ -1691,7 +1750,7 @@ impl Operandi {
         if r.lost_focus() {
             self.timeline.frame_text = None;
             if ui.input(|i| i.key_pressed(Key::Enter)) {
-                match animation::parse_time(settings.display, rate, &text) {
+                match animation::parse_time(display, rate, &text) {
                     Ok(t) => {
                         let f = animation::frames(rate, t);
                         self.execute(&format!("operandi.time.set frame:{}", fmt(f)));
@@ -1735,6 +1794,10 @@ impl Operandi {
                 "operandi.time.go to:lastKey",
             );
         }
+    }
+
+    /// The key-to-key buttons.
+    fn timeline_key_steps(&mut self, ui: &mut Ui) {
         ui.separator();
         self.tbi(
             ui,
@@ -1764,6 +1827,10 @@ impl Operandi {
             "Next Key",
             "operandi.time.go to:nextKey",
         );
+    }
+
+    /// The Extended row: key buttons, setup, rig pop-ups.
+    fn timeline_extended_buttons(&mut self, ui: &mut Ui) {
         if self.timeline.extended {
             ui.separator();
             self.tbi(
@@ -1805,7 +1872,7 @@ impl Operandi {
                 ui,
                 Icon::GraphEditor,
                 "Graph Editor",
-                "",
+                "Graph Editor",
                 "operandi.graph.open",
             );
             self.tbi(
@@ -1896,45 +1963,6 @@ impl Operandi {
                 "operandi.rig.bake",
             );
         }
-        // CP-30: the channel panel's set.
-        self.channel_set_menu(ui);
-        // TK-41: Apply / Discard while edits are pending.
-        let pending = animation::pending(&self.editor.scene).len();
-        if pending > 0 {
-            ui.separator();
-            ui.colored_label(
-                crate::form::status::edited_yellow(),
-                format!("{pending} edited, not keyed"),
-            );
-            self.tbi(
-                ui,
-                Icon::ApplyKeys,
-                "Apply: key the edited channels",
-                "",
-                "operandi.key.apply",
-            );
-            self.tbi(
-                ui,
-                Icon::DiscardKeys,
-                "Discard the edits",
-                "",
-                "operandi.key.discard",
-            );
-        }
-        if let Some((done, all, _)) = self.editor.anim.progress.clone() {
-            ui.separator();
-            ui.label(format!("Frame {done} of {all}"));
-            self.tb(
-                ui,
-                "Cancel",
-                "Stop the frame render or playblast",
-                "",
-                "operandi.render.cancelRange",
-            );
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            self.time_settings_button(ui)
-        });
     }
 
     /// TK-03: the gear button and its settings popover.
@@ -1981,7 +2009,7 @@ impl Operandi {
             .show(ui, |ui| {
                 ui.label("Frame Rate");
                 let current = rate.label();
-                egui::ComboBox::from_id_salt("fps")
+                ComboBox::from_id_salt("fps")
                     .selected_text(current.clone())
                     .show_ui(ui, |ui| {
                         for (label, fps) in [
@@ -2014,7 +2042,7 @@ impl Operandi {
                 }
                 ui.end_row();
                 ui.label("Time Display");
-                egui::ComboBox::from_id_salt("display")
+                ComboBox::from_id_salt("display")
                     .selected_text(settings.display.label())
                     .show_ui(ui, |ui| {
                         for d in [
@@ -2043,7 +2071,7 @@ impl Operandi {
                     ui.end_row();
                 }
                 ui.label("Auto Key");
-                egui::ComboBox::from_id_salt("autokey")
+                ComboBox::from_id_salt("autokey")
                     .selected_text(settings.auto_key.label())
                     .show_ui(ui, |ui| {
                         for m in [AutoKey::Off, AutoKey::Animated, AutoKey::All] {
@@ -2057,7 +2085,7 @@ impl Operandi {
                     });
                 ui.end_row();
                 ui.label("End Behavior");
-                egui::ComboBox::from_id_salt("endb")
+                ComboBox::from_id_salt("endb")
                     .selected_text(settings.end.label())
                     .show_ui(ui, |ui| {
                         for b in [EndBehavior::Hold, EndBehavior::Repeat, EndBehavior::Wrap] {

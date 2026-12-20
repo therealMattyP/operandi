@@ -10,6 +10,9 @@ blends smoothly into place.
 
 - A Deform tool starts with its own falloff and puts your own falloff back
   when you drop it.
+- The **Falloff** menu lists the falloff types, then **Invert**, which
+  turns the weights round on top of the falloff in use, then **Add** (to
+  stack another falloff) and **Clear Falloffs**.
 - The falloff's settings appear under the tool's own in **Tool
   Properties**, and its handles in the 3D view.
 - Type a falloff value and press **Enter**, or drag the arrows at the
@@ -39,8 +42,21 @@ blends smoothly into place.
     merges), and **Edge Relax** weighs Offset point by point.
   - Smart Inset, Chamfer Edit, Poly Haul, Merge and Tear don't take a
     falloff yet: with one active they say so and change nothing.
+  - **Bevel** scales Shift and Inset by the weight. A polygon at zero
+    weight is still beveled, its new points on top of the old ones.
+- A transform that squashes some polygons flat (for example a Scale
+  under a symmetric Linear falloff) keeps them flat rather than
+  refusing the edit; move them apart again and they are ordinary
+  polygons once more.
 - Each drag is one undo step. With nothing selected, a tool works on the
   whole mesh.
+- With **View > Show Falloffs** on, the active mesh is shaded by the
+  falloff's weight: green where the tool leaves it alone, blending to red
+  where it moves fully. In a wireframe view, and on curves or loose
+  points, coloured dots show the weight instead. Only the points the tool
+  moves get weight: with a selection, that's the selected points (and
+  those a **Soft Selection**, **Coplanar** or **Element** falloff
+  reaches).
 
 The **Move Tools** section:
 

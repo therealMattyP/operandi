@@ -7,6 +7,7 @@
 //!
 //! `compensate` defaults to the editor's Compensation (RG-11/RG-30).
 use crate::animation::{self, AnimChannel, ChannelKey};
+use crate::nodes::value_nodes::MATH_OPS;
 use crate::rig::{self, Piece};
 use crate::{Command, Editor, Scene};
 use glam::{DMat4, DQuat};
@@ -104,9 +105,28 @@ pub fn evaluated_world(scene: &Scene, item: u64) -> DMat4 {
 }
 
 fn item_name(scene: &Scene, id: u64) -> String {
+    if id == crate::layer_channels::RENDER_ITEM_KEY {
+        return "Render".into();
+    }
+    if let Some(layer) = crate::layer_channels::layer_of(id) {
+        return format!("layer {layer}");
+    }
     scene
         .item(id)
         .map_or_else(|| format!("item {id}"), |i| i.name.clone())
+}
+
+/// A user channel's owner: an item, or a Shader Tree layer by its channel
+/// key (`layer_channels::key_item`; layers and the Render item hold user
+/// channels too).
+fn check_owner(scene: &Scene, id: u64) -> Result<(), String> {
+    match crate::layer_channels::layer_of(id) {
+        // The Render item (RS-T10): always there.
+        Some(0) => Ok(()),
+        Some(layer) if scene.shader_tree.get(layer).is_some() => Ok(()),
+        Some(layer) => Err(format!("No layer {layer}")),
+        None => check_item(scene, id),
+    }
 }
 
 fn check_item(scene: &Scene, id: u64) -> Result<(), String> {
@@ -815,7 +835,7 @@ fn rig_user_channel_add(e: &mut Editor, a: &Args) -> Out {
     let item = id(a, "item")?
         .or(e.scene.selection.item)
         .ok_or("Give item")?;
-    check_item(&e.scene, item)?;
+    check_owner(&e.scene, item)?;
     let name = text_arg(a, "name")?.ok_or("Give name")?.trim().to_owned();
     if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == ':' || c == ',') {
         return Err("A user channel name has no spaces, colons or commas".into());
@@ -828,6 +848,7 @@ fn rig_user_channel_add(e: &mut Editor, a: &Args) -> Out {
         .unwrap_or("scalar")
         .to_ascii_lowercase();
     rig::mode_components(&mode).ok_or_else(|| format!("Unknown mode {mode}"))?;
+    check_colour_mode(ty, &mode)?;
     let channel = rig::UserChannel {
         item,
         name: name.clone(),
@@ -871,6 +892,23 @@ fn rig_user_channel_add(e: &mut Editor, a: &Args) -> Out {
     Ok(None)
 }
 
+/// CHL-73: the colour modes hold colour values, so only Float has them.
+fn check_colour_mode(ty: rig::UserType, mode: &str) -> Result<(), String> {
+    if matches!(mode, "rgb" | "rgba") && ty != rig::UserType::Float {
+        return Err("The RGB and RGBA modes only work with the float type".into());
+    }
+    Ok(())
+}
+
+/// CHL-76: only a number channel can change to another number type, and
+/// a colour channel stays a float.
+fn check_retype(u: &rig::UserChannel, ty: rig::UserType) -> Result<(), String> {
+    if !u.ty.numeric() || !ty.numeric() {
+        return Err("Only a number channel can change to another number type".into());
+    }
+    check_colour_mode(ty, &u.mode)
+}
+
 /// `operandi.rig.userChannelEdit`.
 fn rig_user_channel_edit(e: &mut Editor, a: &Args) -> Out {
     let item = id(a, "item")?
@@ -888,11 +926,32 @@ fn rig_user_channel_edit(e: &mut Editor, a: &Args) -> Out {
     let rename = text_arg(a, "rename")?.map(str::to_owned);
     let display = text_arg(a, "display")?.map(str::to_owned);
     let (min, max, default) = (number(a, "min")?, number(a, "max")?, number(a, "default")?);
+    let (remove_min, remove_max) = (
+        flag(a, "removeMin")?.unwrap_or(false),
+        flag(a, "removeMax")?.unwrap_or(false),
+    );
+    let new_type = match text_arg(a, "type")? {
+        None => None,
+        Some(t) => Some(rig::UserType::parse(t).ok_or_else(|| format!("Unknown type {t}"))?),
+    };
+    if let Some(ty) = new_type {
+        check_retype(&e.scene.animation.rig.user[index], ty)?;
+    }
     e.anim_step("Edit User Channel", |e| {
         let old_names = e.scene.animation.rig.user[index].channel_names();
         let u = &mut e.scene.animation.rig.user[index];
         if let Some(d) = display {
             u.display = d;
+        }
+        // CHL-76: the channel keeps its name and its place in the list.
+        if let Some(ty) = new_type {
+            u.ty = ty;
+        }
+        if remove_min {
+            u.min = None;
+        }
+        if remove_max {
+            u.max = None;
         }
         if min.is_some() {
             u.min = min;
@@ -908,6 +967,7 @@ fn rig_user_channel_edit(e: &mut Editor, a: &Args) -> Out {
             // Keys and links follow the new name.
             let new_names = e.scene.animation.rig.user[index].channel_names();
             for (old, new) in old_names.iter().zip(&new_names) {
+                e.scene.rename_haul(item, old, new);
                 if let Some(c) = e
                     .scene
                     .animation
@@ -971,6 +1031,8 @@ fn rig_user_channel_remove(e: &mut Editor, a: &Args) -> Out {
             .retain(|x| !(x.item == item && x.name == name));
         for n in &names {
             e.scene.animation.channels.remove(&ChannelKey::new(item, n));
+            // CHL-183: a channel made later under this name starts clean.
+            e.scene.animation.hauls.remove(&ChannelKey::new(item, n));
         }
         remove_pieces(&mut e.scene, &links);
         Ok(true)
@@ -1108,18 +1170,21 @@ fn rig_modifier_add(e: &mut Editor, name: &str, a: &Args) -> Out {
     }
     let op = text_arg(a, "op")?.map(str::to_owned);
     if let Some(o) = &op
-        && !rig::MATH_OPS.contains(&o.as_str())
+        && !MATH_OPS.iter().any(|m| m.name == o)
     {
-        return Err(format!("op is one of {}", rig::MATH_OPS.join(", ")));
+        let names: Vec<&str> = MATH_OPS.iter().map(|m| m.name).collect();
+        return Err(format!("op is one of {}", names.join(", ")));
     }
     let owner = match (&output, piece) {
         (Some(k), _) => k.item,
         (None, Some(p)) => e.scene.animation.rig.piece(p).expect("checked").item,
         (None, None) => id(a, "item")?
             .or(e.scene.selection.item)
-            .ok_or("Give output or item")?,
+            .unwrap_or(rig::UNBOUND_MODIFIER_ITEM),
     };
-    check_item(&e.scene, owner)?;
+    if output.is_some() || owner != rig::UNBOUND_MODIFIER_ITEM {
+        check_item(&e.scene, owner)?;
+    }
     let label = if adding {
         format!("Add {}", rig::label(&kind))
     } else {
@@ -1317,6 +1382,20 @@ fn rig_bake(e: &mut Editor, a: &Args) -> Out {
     Ok(None)
 }
 
+/// Q5 (Sylvain 2026-12-14, #1393): a constraint's or dynamic parent's
+/// output to its own item's world is made by the piece itself, so Delete
+/// refuses it with the reason (NG-34). Its target wires stay deletable
+/// (RG-72).
+fn refuse_locked_wire(p: &rig::Piece, port: &str) -> Result<(), String> {
+    if port == "out" && !crate::rig_eval::channel_piece(p) {
+        let name = crate::rig_list::name(p);
+        return Err(format!(
+            "{name} makes that wire itself: delete {name} to remove it"
+        ));
+    }
+    Ok(())
+}
+
 /// `operandi.rig.unwire`.
 fn rig_unwire(e: &mut Editor, a: &Args) -> Out {
     // RG-72: deleting a wire in the Schematic.
@@ -1329,49 +1408,64 @@ fn rig_unwire(e: &mut Editor, a: &Args) -> Out {
         .piece(piece)
         .cloned()
         .ok_or(format!("No rig piece {piece}"))?;
+    refuse_locked_wire(&p, &port)?;
     e.anim_step("Delete Wire", |e| {
-        if p.kind == "link" {
-            remove_pieces(&mut e.scene, &[piece]);
-            return Ok(true);
-        }
-        let q = e.scene.animation.rig.piece_mut(piece).expect("checked");
-        if q.kind.starts_with("mod.") {
-            if port == "out" {
-                q.names.remove("driven");
-            } else if q.names.remove(&format!("in.{port}")).is_none() {
-                return Err(format!("{port} isn't wired"));
-            }
-            return Ok(true);
-        }
-        // A constraint's or dynamic parent's target: drop it, and
-        // the piece with its last one.
-        let index = port
-            .rsplit(' ')
-            .next()
-            .and_then(|n| n.parse::<usize>().ok())
-            .and_then(|n| n.checked_sub(1))
-            .filter(|i| *i < q.targets.len());
-        match index {
-            Some(i) => {
-                q.targets.remove(i);
-                // Weights after it move down one.
-                let weights: Vec<(usize, f64)> = (i + 1..=q.targets.len())
-                    .filter_map(|n| q.values.remove(&format!("weight.{n}")).map(|w| (n - 1, w)))
-                    .collect();
-                q.values.remove(&format!("weight.{i}"));
-                for (n, w) in weights {
-                    q.values.insert(format!("weight.{n}"), w);
-                }
-                if q.targets.is_empty() {
-                    remove_pieces(&mut e.scene, &[piece]);
-                }
-            }
-            None if q.refs.remove(&port).is_some() => {}
-            None => return Err(format!("No wire at {port}")),
-        }
-        Ok(true)
+        unwire(&mut e.scene, piece, &port).map(|()| true)
     })?;
     Ok(None)
+}
+
+/// Removes the wire at a piece's port (RG-72): a link goes with its wire,
+/// a modifier forgets that input (or its output), a constraint drops that
+/// target and goes with its last one. Shared by Delete Wire and unmapping
+/// a channel (rig_node_maps.rs). Locked wires are refused before this.
+pub(crate) fn unwire(scene: &mut Scene, piece: u64, port: &str) -> Result<(), String> {
+    let kind = scene
+        .animation
+        .rig
+        .piece(piece)
+        .map(|p| p.kind.clone())
+        .ok_or(format!("No rig piece {piece}"))?;
+    if kind == "link" {
+        remove_pieces(scene, &[piece]);
+        return Ok(());
+    }
+    let q = scene.animation.rig.piece_mut(piece).expect("checked");
+    if q.kind.starts_with("mod.") {
+        if port == "out" {
+            q.names.remove("driven");
+        } else if q.names.remove(&format!("in.{port}")).is_none() {
+            return Err(format!("{port} isn't wired"));
+        }
+        return Ok(());
+    }
+    // A constraint's or dynamic parent's target: drop it, and
+    // the piece with its last one.
+    let index = port
+        .rsplit(' ')
+        .next()
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1))
+        .filter(|i| *i < q.targets.len());
+    match index {
+        Some(i) => {
+            q.targets.remove(i);
+            // Weights after it move down one.
+            let weights: Vec<(usize, f64)> = (i + 1..=q.targets.len())
+                .filter_map(|n| q.values.remove(&format!("weight.{n}")).map(|w| (n - 1, w)))
+                .collect();
+            q.values.remove(&format!("weight.{i}"));
+            for (n, w) in weights {
+                q.values.insert(format!("weight.{n}"), w);
+            }
+            if q.targets.is_empty() {
+                remove_pieces(scene, &[piece]);
+            }
+        }
+        None if q.refs.remove(port).is_some() => {}
+        None => return Err(format!("No wire at {port}")),
+    }
+    Ok(())
 }
 
 /// `operandi.anim.setup`.

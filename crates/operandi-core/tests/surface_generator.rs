@@ -17,6 +17,9 @@
 //! 7. No Source, or a Source without polygons: no copies.
 //! 8. One generator feeds two Instancers; freezing one leaves the
 //!    generator for the other.
+//! 9. Max Points (#1168, default 1,000) holds the count at or under it by
+//!    spreading the points wider, so they still cover every polygon; 0 is
+//!    no limit; a file saved before Max Points reads as no limit.
 use glam::{DMat4, DVec3};
 use operandi_core::duplication::generator::{self, Generator};
 use operandi_core::evaluate::Purpose;
@@ -303,7 +306,8 @@ fn settings_save_reopen_undo_and_redo() {
     set_generator(&mut e, ids.generator, g.clone()).unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 99);
+    // New generators carry Max Points (version 120).
+    assert_eq!(doc["version"], 120);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(back, e.scene);
     e.dispatch(Command::Undo).unwrap();
@@ -388,4 +392,55 @@ fn one_generator_feeds_two_instancers_and_survives_a_freeze() {
     assert!(e.scene.item(ids.rep).is_none(), "the frozen one is gone");
     assert!(e.scene.item(ids.generator).is_some(), "the generator stays");
     assert_eq!(by_id(&e, second).len(), n);
+}
+
+#[test]
+fn max_points_spreads_points_wider_and_keeps_the_whole_source_covered() {
+    let (mut e, ids) = scene();
+    let mut g = generator(&e, ids.generator);
+    assert_eq!(g.max_points, generator::DEFAULT_MAX_POINTS);
+    // 0.02 m on 8 m² asks for about 20,000 points.
+    g.spacing = 0.02;
+    set_generator(&mut e, ids.generator, g.clone()).unwrap();
+    let capped = by_id(&e, ids.rep);
+    assert!(capped.len() <= 1_000, "{} copies", capped.len());
+    assert!(capped.len() > 900, "{} copies", capped.len());
+    assert_eq!(
+        generator::generated_count(&e.scene, ids.generator) as usize,
+        capped.len()
+    );
+    assert!(generator::uncapped_count(&e.scene, ids.generator) > 15_000);
+    // Both quads still get points (not just the first one).
+    let on_a = capped.values().filter(|m| m.w_axis.x < 2.).count();
+    assert!(
+        (350..=650).contains(&on_a),
+        "{on_a} of {} on A",
+        capped.len()
+    );
+
+    g.max_points = 0;
+    set_generator(&mut e, ids.generator, g).unwrap();
+    let free = by_id(&e, ids.rep);
+    assert!(free.len() > 15_000, "{} copies with no limit", free.len());
+}
+
+#[test]
+fn a_file_without_max_points_reads_as_no_limit() {
+    let (mut e, ids) = scene();
+    let mut g = generator(&e, ids.generator);
+    g.max_points = 0;
+    set_generator(&mut e, ids.generator, g).unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    // No limit isn't written, so the scene keeps the generators' version.
+    assert_eq!(doc["version"], 99);
+    assert!(!String::from_utf8_lossy(&bytes).contains("max_points"));
+    let back = persistence::decode(&bytes).unwrap();
+    let read = back
+        .item(ids.generator)
+        .unwrap()
+        .generator
+        .as_deref()
+        .unwrap();
+    assert_eq!(read.max_points, 0);
 }

@@ -2,9 +2,10 @@
 //! Parameter, the inline Value and Color strips and a numeric key list,
 //! and the Edit Gradient window (GR-Q03 v2): a larger editor with Presets,
 //! a Recent group, Reverse, Distribute Evenly and Reset.
+use crate::controls::dropdown::ComboBox;
 use crate::theme::workspace as palette;
 use crate::unavailable::Gate;
-use eframe::egui::{self, Color32, ComboBox, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use operandi_core::gradient::{Curve, CurveOut, Gradient, GradientInput, Key, KeyShape, Unit};
 
 /// Draws the Gradient's settings; `color` when its effect reads the Color

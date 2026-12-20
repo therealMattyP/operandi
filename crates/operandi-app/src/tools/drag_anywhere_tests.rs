@@ -292,12 +292,12 @@ fn a_drawn_sphere_resizes_from_anywhere() {
 
 #[test]
 fn numeric_sessions_drag_anywhere() {
-    // Spike: up lengthens.
+    // Spike: right lengthens (Jason, 2026-12-14).
     let mut rig = Rig::new(Mode::Polygon);
     rig.a.run(Command::ArmSpike);
     rig.frame(vec![]);
     let before = rig.a.editor.session.spike.as_ref().unwrap().requested;
-    rig.drag(rig.corner(), vec2(0., -50.));
+    rig.drag(rig.corner(), vec2(50., 0.));
     assert!(
         rig.a.editor.session.spike.as_ref().unwrap().requested > before,
         "{}",
@@ -682,4 +682,113 @@ fn poly_haul_shift_click_keeps_the_extrusion_and_starts_on_its_caps() {
     assert_eq!(rig.a.editor.scene, first);
     rig.a.run(Command::Undo);
     assert_eq!(rig.a.editor.scene, before);
+}
+
+/// Jason, 2026-12-14: with Spike just picked, a plain left/right drag
+/// spikes the selected polygon straight away (no click first), right
+/// raises the point and the press is one undo step. Since the mouse-down
+/// rule (2026-12-15) the press itself spikes, so an up/down drag spikes
+/// too, with the panel's Strength.
+#[test]
+fn spike_fresh_sideways_drag_spikes_without_a_click() {
+    let mut rig = Rig::new(Mode::Polygon);
+    rig.a.run(Command::ArmSpike);
+    rig.frame(vec![]);
+    let source = rig.a.editor.scene.active().unwrap().mesh.clone();
+
+    // The mouse-down rule (the maintainer, 2026-12-15, #1475): the press
+    // spikes at once with the panel's Strength; up/down changes nothing
+    // more.
+    rig.drag(rig.corner(), vec2(0., -60.));
+    let pressed = rig.a.editor.scene.active().unwrap().mesh.clone();
+    assert_eq!(
+        pressed.faces.len(),
+        source.faces.len() + 3,
+        "{}",
+        rig.a.status
+    );
+    assert_eq!(rig.a.editor.history.undo.len(), 1, "one press, one step");
+
+    // A right drag reshapes that spike: the point rises, still one step.
+    rig.drag(rig.corner(), vec2(60., 0.));
+    let mesh = rig.a.editor.scene.active().unwrap().mesh.clone();
+    assert_eq!(mesh.faces.len(), source.faces.len() + 3, "{}", rig.a.status);
+    assert_eq!(mesh.vertices.len(), source.vertices.len() + 1);
+    let apex = *mesh.vertices.last().unwrap();
+    assert!(
+        apex.z > pressed.vertices.last().unwrap().z,
+        "right raises the point: {apex}"
+    );
+    assert_eq!(rig.a.editor.history.undo.len(), 1);
+
+    // The release wasn't a click: nothing was spiked twice.
+    assert_eq!(rig.a.editor.scene.selection.faces.len(), 4);
+
+    // A second drag reshapes the same result, still one step; left lowers.
+    rig.drag(rig.corner(), vec2(-30., 0.));
+    let mesh = rig.a.editor.scene.active().unwrap().mesh.clone();
+    assert_eq!(mesh.faces.len(), source.faces.len() + 3);
+    let lower = *mesh.vertices.last().unwrap();
+    assert!(lower.z < apex.z, "{lower} vs {apex}");
+    assert_eq!(rig.a.editor.history.undo.len(), 1);
+
+    // One undo brings the quad back.
+    rig.a.run(Command::Undo);
+    assert_eq!(rig.a.editor.scene.active().unwrap().mesh, source);
+}
+
+/// DF-01: with Vertical Drag Boost 1.5, the same up drag shifts the bevel
+/// 1.5 times as far as with an even feel.
+#[test]
+fn df01_vertical_boost_scales_the_up_drag() {
+    let shift_after_up = |gain: f32| {
+        let mut rig = Rig::new(Mode::Polygon);
+        rig.a.handle_preferences.vertical_drag_gain = gain;
+        rig.activate(Tool::Bevel);
+        let corner = rig.corner();
+        let base = rig.params().shift;
+        rig.drag(corner, vec2(0., -60.));
+        rig.params().shift - base
+    };
+    let (even, boosted) = (shift_after_up(1.), shift_after_up(1.5));
+    assert!(even > 0.);
+    assert!((boosted / even - 1.5).abs() < 1e-6, "{boosted} vs {even}");
+}
+
+/// DF-02: a sideways Bevel drag that wobbles 10 px up stays a pure Inset
+/// drag under a 12 px Slip Tolerance; with none, the wobble shifts it.
+#[test]
+fn df02_slip_tolerance_ignores_a_small_wobble() {
+    let shift_after_wobble = |slip: f32| {
+        let mut rig = Rig::new(Mode::Polygon);
+        rig.a.handle_preferences.drag_slip_px = slip;
+        rig.activate(Tool::Bevel);
+        let corner = rig.corner();
+        let base = rig.params();
+        drag_path(
+            &mut rig,
+            corner,
+            &[vec2(20., 0.), vec2(50., -6.), vec2(80., -10.)],
+        );
+        let after = rig.params();
+        assert!(after.inset > base.inset, "the sideways drag insets");
+        after.shift - base.shift
+    };
+    assert_eq!(shift_after_wobble(12.), 0.);
+    assert!(shift_after_wobble(0.) > 0.);
+}
+
+/// DF-02: past the tolerance the other direction counts from there, so a
+/// real diagonal still changes both values.
+#[test]
+fn df02_a_real_diagonal_still_drives_both_values() {
+    let mut rig = Rig::new(Mode::Polygon);
+    rig.a.handle_preferences.drag_slip_px = 12.;
+    rig.activate(Tool::Bevel);
+    let corner = rig.corner();
+    let base = rig.params();
+    drag_path(&mut rig, corner, &[vec2(20., -2.), vec2(80., -50.)]);
+    let after = rig.params();
+    assert!(after.inset > base.inset);
+    assert!(after.shift > base.shift);
 }

@@ -40,8 +40,8 @@ use std::sync::{Arc, Mutex};
 
 /// The name of a new Push Apart item.
 pub const PUSH_APART_NAME: &str = "Push Apart";
-/// Most Iterations.
-pub const MAX_ITERATIONS: u32 = 200;
+/// Most Iterations: a compute-time limit only, 10,000 passes.
+pub const MAX_ITERATIONS: u32 = 10_000;
 
 // Keep flat prototypes and tiny copies from producing zero-size cells.
 const MIN_SHAPE_SPAN: f64 = 1e-9;

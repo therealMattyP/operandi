@@ -1,6 +1,6 @@
 {
   "format": "Operandi",
-  "version": 65,
+  "version": 44,
   "scene": {
     "items": [
       {
@@ -126,7 +126,7 @@
           "kind": "Directional",
           "render": "Default",
           "dissolve": 0.0,
-          "intensity": 2.54,
+          "intensity": 3.0,
           "shadow": "RayTraced",
           "visible_to_camera": false,
           "spread_angle": 0.05235987755982989,
@@ -206,7 +206,7 @@
         "source_id": null,
         "source_display_name": null,
         "environment": {
-          "intensity": 1.0,
+          "intensity": 1.33,
           "visible_to_camera": true,
           "visible_to_indirect": true,
           "visible_to_reflection": true,
@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0518480337,
+            1.0518480337,
+            1.0518480337
           ],
           "zxy": false
         },
@@ -307,196 +307,386 @@
           },
           "vertices": [
             [
-              -0.46,
-              -0.3,
-              -0.3
+              -0.394656680407331,
+              0.7285806302920026,
+              -0.3185769404991268
             ],
             [
-              -0.06,
-              -0.3,
-              -0.3
+              0.32880828008949003,
+              -0.7183492907016394,
+              0.4048880199976942
             ],
             [
-              -0.06,
-              0.2,
-              -0.3
+              0.40488801999769425,
+              -0.7183492907016394,
+              0.32880828008949
             ],
             [
-              -0.46,
-              0.2,
-              -0.3
+              -0.31857694049912677,
+              0.7285806302920026,
+              -0.39465668040733104
             ],
             [
-              -0.46,
-              -0.3,
-              0.3
+              0.04660787558031548,
+              -0.3617324802484105,
+              0.315124604668095
             ],
             [
-              -0.06,
-              -0.3,
-              0.3
+              -0.4009200062326504,
+              -0.3617324802484105,
+              0.762652486481061
             ],
             [
-              -0.06,
-              0.2,
-              0.3
+              -0.43302739893331105,
+              -0.626382181680192,
+              0.7305450937804004
             ],
             [
-              -0.46,
-              0.2,
-              0.3
+              0.0145004828796549,
+              -0.626382181680192,
+              0.28301721196743446
             ],
             [
-              0.06,
-              -0.3,
-              -0.3
+              -0.4009200062326504,
+              -0.3617324802484105,
+              0.762652486481061
             ],
             [
-              0.46,
-              -0.3,
-              -0.3
+              0.04660787558031548,
+              -0.3617324802484105,
+              0.315124604668095
             ],
             [
-              0.46,
-              0.2,
-              -0.3
+              -0.8660046236948925,
+              0.5684367546760736,
+              0.2975678690188189
             ],
             [
-              0.06,
-              0.2,
-              -0.3
+              0.2975678690188189,
+              0.5684367546760736,
+              -0.8660046236948925
             ],
             [
-              0.06,
-              -0.3,
-              0.3
+              0.315124604668095,
+              -0.3617324802484105,
+              0.04660787558031548
             ],
             [
-              0.46,
-              -0.3,
-              0.3
+              0.28301721196743446,
+              -0.626382181680192,
+              0.0145004828796549
             ],
             [
-              0.46,
-              0.2,
-              0.3
+              0.2654604763181582,
+              0.303787053244292,
+              -0.898112016395553
             ],
             [
-              0.06,
-              0.2,
-              0.3
+              0.2975678690188189,
+              0.5684367546760736,
+              -0.8660046236948925
             ],
             [
-              0.0,
-              -0.33499999999999996,
-              0.45
+              0.315124604668095,
+              -0.3617324802484105,
+              0.04660787558031548
             ],
             [
-              -0.020572483830236563,
-              -0.32831559480312317,
-              0.45
+              0.762652486481061,
+              -0.3617324802484105,
+              -0.4009200062326504
             ],
             [
-              -0.033286978070330375,
-              -0.31081559480312315,
-              0.45
+              0.047046361562759625,
+              -0.36129399426596637,
+              0.31556309065053917
             ],
             [
-              -0.03328697807033038,
-              -0.2891844051968768,
-              0.45
+              0.014938968862099052,
+              -0.6259436956977479,
+              0.2834556979498786
             ],
             [
-              -0.020572483830236566,
-              -0.2716844051968768,
-              0.45
+              0.0004675811843081816,
+              -0.5884516546615788,
+              0.3070241802261899
             ],
             [
-              -4.286263797015737e-18,
-              -0.265,
-              0.45
+              0.0234778792864483,
+              -0.3987860353021354,
+              0.33003447832833005
             ],
             [
-              0.02057248383023656,
-              -0.2716844051968768,
-              0.45
+              0.014938968862099052,
+              -0.6259436956977479,
+              0.2834556979498786
             ],
             [
-              0.033286978070330375,
-              -0.2891844051968768,
-              0.45
+              -0.4325889129508669,
+              -0.6259436956977479,
+              0.7309835797628446
             ],
             [
-              0.03328697807033038,
-              -0.31081559480312315,
-              0.45
+              -0.40902043067455557,
+              -0.5884516546615788,
+              0.7165121920850537
             ],
             [
-              0.02057248383023657,
-              -0.32831559480312317,
-              0.45
+              0.0004675811843081816,
+              -0.5884516546615788,
+              0.3070241802261899
             ],
             [
-              0.0,
-              -0.33499999999999996,
-              -0.45
+              -0.4325889129508669,
+              -0.6259436956977479,
+              0.7309835797628446
             ],
             [
-              -0.020572483830236563,
-              -0.32831559480312317,
-              -0.45
+              -0.40048152025020617,
+              -0.3612939942659665,
+              0.7630909724635051
             ],
             [
-              -0.033286978070330375,
-              -0.31081559480312315,
-              -0.45
+              -0.38601013257241534,
+              -0.3987860353021356,
+              0.7395224901871938
             ],
             [
-              -0.03328697807033038,
-              -0.2891844051968768,
-              -0.45
+              -0.40902043067455557,
+              -0.5884516546615788,
+              0.7165121920850537
             ],
             [
-              -0.020572483830236566,
-              -0.2716844051968768,
-              -0.45
+              -0.40048152025020617,
+              -0.3612939942659665,
+              0.7630909724635051
             ],
             [
-              -4.286263797015737e-18,
-              -0.265,
-              -0.45
+              0.047046361562759625,
+              -0.36129399426596637,
+              0.31556309065053917
             ],
             [
-              0.02057248383023656,
-              -0.2716844051968768,
-              -0.45
+              0.0234778792864483,
+              -0.3987860353021354,
+              0.33003447832833005
             ],
             [
-              0.033286978070330375,
-              -0.2891844051968768,
-              -0.45
+              -0.38601013257241534,
+              -0.3987860353021356,
+              0.7395224901871938
             ],
             [
-              0.03328697807033038,
-              -0.31081559480312315,
-              -0.45
+              -0.40048152025020617,
+              -0.3612939942659665,
+              0.7630909724635051
             ],
             [
-              0.02057248383023657,
-              -0.32831559480312317,
-              -0.45
+              -0.8655661377124484,
+              0.5688752406585179,
+              0.29800635500126293
+            ],
+            [
+              -0.7427708716651044,
+              0.39936444847203406,
+              0.3447218811404027
+            ],
+            [
+              -0.38440397945404325,
+              -0.317369335950088,
+              0.7030887733514637
+            ],
+            [
+              -0.8655661377124484,
+              0.5688752406585179,
+              0.29800635500126293
+            ],
+            [
+              0.047046361562759625,
+              -0.36129399426596637,
+              0.31556309065053917
+            ],
+            [
+              -0.03956527664286734,
+              -0.31736933595008804,
+              0.3582500705402878
+            ],
+            [
+              -0.7427708716651044,
+              0.39936444847203406,
+              0.3447218811404027
+            ],
+            [
+              0.047046361562759625,
+              -0.36129399426596637,
+              0.31556309065053917
+            ],
+            [
+              -0.40048152025020617,
+              -0.3612939942659665,
+              0.7630909724635051
+            ],
+            [
+              -0.38440397945404325,
+              -0.317369335950088,
+              0.7030887733514637
+            ],
+            [
+              -0.03956527664286734,
+              -0.31736933595008804,
+              0.3582500705402878
+            ],
+            [
+              0.2980063550012629,
+              0.5688752406585179,
+              -0.8655661377124484
+            ],
+            [
+              0.2658989623006021,
+              0.3042255392267362,
+              -0.8976735304131088
+            ],
+            [
+              0.2760111557000901,
+              0.34189418429026647,
+              -0.8495214670595186
+            ],
+            [
+              0.28938648413196333,
+              0.4521422106264063,
+              -0.8361461386276459
+            ],
+            [
+              0.2658989623006021,
+              0.3042255392267362,
+              -0.8976735304131088
+            ],
+            [
+              0.2834556979498786,
+              -0.6259436956977479,
+              0.014938968862099052
+            ],
+            [
+              0.29207556881917807,
+              -0.5092106656656366,
+              -0.014481030222703608
+            ],
+            [
+              0.2760111557000901,
+              0.34189418429026647,
+              -0.8495214670595186
+            ],
+            [
+              0.2834556979498786,
+              -0.6259436956977479,
+              0.014938968862099052
+            ],
+            [
+              0.31556309065053917,
+              -0.36129399426596637,
+              0.047046361562759625
+            ],
+            [
+              0.30545089725105123,
+              -0.3989626393294965,
+              -0.001105701790830534
+            ],
+            [
+              0.29207556881917807,
+              -0.5092106656656366,
+              -0.014481030222703608
+            ],
+            [
+              0.31556309065053917,
+              -0.36129399426596637,
+              0.047046361562759625
+            ],
+            [
+              0.2980063550012629,
+              0.5688752406585179,
+              -0.8655661377124484
+            ],
+            [
+              0.28938648413196333,
+              0.4521422106264063,
+              -0.8361461386276459
+            ],
+            [
+              0.30545089725105123,
+              -0.3989626393294965,
+              -0.001105701790830534
+            ],
+            [
+              0.2980063550012629,
+              0.5688752406585179,
+              -0.8655661377124484
+            ],
+            [
+              0.7630909724635051,
+              -0.3612939942659665,
+              -0.40048152025020617
+            ],
+            [
+              0.7030887733514637,
+              -0.317369335950088,
+              -0.38440397945404325
+            ],
+            [
+              0.34472188114040264,
+              0.399364448472034,
+              -0.7427708716651044
+            ],
+            [
+              0.7630909724635051,
+              -0.3612939942659665,
+              -0.40048152025020617
+            ],
+            [
+              0.31556309065053917,
+              -0.36129399426596637,
+              0.047046361562759625
+            ],
+            [
+              0.3582500705402878,
+              -0.31736933595008804,
+              -0.03956527664286734
+            ],
+            [
+              0.7030887733514637,
+              -0.317369335950088,
+              -0.38440397945404325
+            ],
+            [
+              0.31556309065053917,
+              -0.36129399426596637,
+              0.047046361562759625
+            ],
+            [
+              0.2980063550012629,
+              0.5688752406585179,
+              -0.8655661377124484
+            ],
+            [
+              0.34472188114040264,
+              0.399364448472034,
+              -0.7427708716651044
+            ],
+            [
+              0.3582500705402878,
+              -0.31736933595008804,
+              -0.03956527664286734
             ]
           ],
           "faces": [
             {
               "vertices": [
                 0,
-                3,
+                1,
                 2,
-                1
+                3
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Glow",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -509,111 +699,7 @@
                 7
               ],
               "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                0,
-                4,
-                7,
-                3
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                1,
-                2,
-                6,
-                5
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                0,
-                1,
-                5,
-                4
-              ],
-              "uv": null,
               "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                3,
-                7,
-                6,
-                2
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                8,
-                11,
-                10,
-                9
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                12,
-                13,
-                14,
-                15
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                8,
-                12,
-                15,
-                11
-              ],
-              "uv": null,
-              "material": "New",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                9,
-                10,
-                14,
-                13
-              ],
-              "uv": null,
-              "material": "New",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -622,50 +708,35 @@
               "vertices": [
                 8,
                 9,
-                13,
-                12
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                11,
-                15,
-                14,
                 10
               ],
               "uv": null,
-              "material": "New",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
+                11,
+                12,
+                13,
+                14
+              ],
+              "uv": null,
+              "material": "Clay",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                15,
                 16,
-                17,
-                27,
-                26
+                17
               ],
               "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                17,
-                18,
-                28,
-                27
-              ],
-              "uv": null,
-              "material": "Axis X",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -673,141 +744,181 @@
             {
               "vertices": [
                 18,
-                19,
-                29,
-                28
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
                 19,
                 20,
-                30,
+                21
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                22,
+                23,
+                24,
+                25
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                26,
+                27,
+                28,
                 29
               ],
               "uv": null,
-              "material": "Axis X",
+              "material": "Ink",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                20,
-                21,
-                31,
-                30
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                21,
-                22,
-                32,
-                31
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                22,
-                23,
-                33,
-                32
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                23,
-                24,
-                34,
-                33
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                24,
-                25,
-                35,
-                34
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                25,
-                16,
-                26,
-                35
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                25,
-                24,
-                23,
-                22,
-                21,
-                20,
-                19,
-                18,
-                17,
-                16
-              ],
-              "uv": null,
-              "material": "Axis X",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                26,
-                27,
-                28,
-                29,
                 30,
                 31,
                 32,
-                33,
-                34,
-                35
+                33
               ],
               "uv": null,
-              "material": "Axis X",
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                34,
+                35,
+                36,
+                37
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                38,
+                39,
+                40,
+                41
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                42,
+                43,
+                44,
+                45
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                46,
+                47,
+                48,
+                49
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                50,
+                51,
+                52,
+                53
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                54,
+                55,
+                56,
+                57
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                58,
+                59,
+                60,
+                61
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                62,
+                63,
+                64,
+                65
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                66,
+                67,
+                68,
+                69
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                70,
+                71,
+                72,
+                73
+              ],
+              "uv": null,
+              "material": "Ink",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -822,7 +933,7 @@
     ],
     "next_id": 5,
     "selection": {
-      "item": 4,
+      "item": null,
       "mode": "Polygon",
       "vertices": [],
       "edges": [],
@@ -1081,11 +1192,11 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                1.0,
-                0.7758222183174236,
-                0.35153259950043936
+                0.7912979403326302,
+                0.7011018919329731,
+                0.6038273388553378
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.18,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
@@ -1130,11 +1241,11 @@
               "subsurface_amount": 0.0,
               "subsurface_distance": 0.005,
               "luminous_color": [
-                1.0,
-                0.7758222183174236,
-                0.35153259950043936
+                0.7912979403326302,
+                0.7011018919329731,
+                0.6038273388553378
               ],
-              "luminous_intensity": 0.45,
+              "luminous_intensity": 0.39,
               "bump_amplitude": 0.0,
               "displacement_distance": 0.0,
               "smoothing": 1.0,
@@ -1613,11 +1724,11 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                0.09305896284668745,
-                0.45641102318040466,
-                0.6514056374198242
+                0.1119324278369056,
+                0.4851499400560704,
+                0.7379104087727308
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.35,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
@@ -1662,11 +1773,11 @@
               "subsurface_amount": 0.0,
               "subsurface_distance": 0.005,
               "luminous_color": [
-                1.0,
-                1.0,
-                1.0
+                0.1119324278369056,
+                0.4851499400560704,
+                0.7379104087727308
               ],
-              "luminous_intensity": 0.0,
+              "luminous_intensity": 0.27,
               "bump_amplitude": 0.0,
               "displacement_distance": 0.0,
               "smoothing": 1.0,
@@ -1746,11 +1857,11 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                1.0,
-                0.6583748172794485,
-                0.162029375639111
+                0.8069522576692516,
+                0.4396571738409188,
+                0.08650046203654976
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.32,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
@@ -1795,11 +1906,11 @@
               "subsurface_amount": 0.0,
               "subsurface_distance": 0.005,
               "luminous_color": [
-                1.0,
-                1.0,
-                1.0
+                0.8069522576692516,
+                0.4396571738409188,
+                0.08650046203654976
               ],
-              "luminous_intensity": 0.0,
+              "luminous_intensity": 0.32,
               "bump_amplitude": 0.0,
               "displacement_distance": 0.0,
               "smoothing": 1.0,
@@ -1856,20 +1967,20 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                0.7758222183174236,
-                0.8148465722161012,
-                0.8549926081242338
+                0.45,
+                0.5,
+                0.565
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.87,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
                 1.0,
                 1.0
               ],
-              "specular_amount": 0.5,
+              "specular_amount": 0.35,
               "fresnel": 1.0,
-              "roughness": 0.6,
+              "roughness": 0.46,
               "anisotropy": 0.0,
               "match_specular": true,
               "reflection_color": [
@@ -1882,7 +1993,7 @@
               "clearcoat_amount": 0.0,
               "clearcoat_roughness": 0.0,
               "clearcoat_bump": 1.0,
-              "metallic": 0.0,
+              "metallic": 0.08,
               "sheen": 0.0,
               "sheen_tint": 0.0,
               "specular_tint": 0.0,
@@ -1954,51 +2065,5 @@
       ],
       "next_id": 19
     }
-  },
-  "material_graphs": {
-    "graphs": [
-      {
-        "name": "Selected",
-        "placed": true,
-        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"1, 0.6583748172794485, 0.162029375639111\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Selected\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
-      },
-      {
-        "name": "Clay",
-        "placed": true,
-        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"0.7758222183174236, 0.8148465722161012, 0.8549926081242338\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.6, 0.6, 0.6\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Clay\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
-      },
-      {
-        "name": "New",
-        "placed": true,
-        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"0.09305896284668745, 0.45641102318040466, 0.6514056374198242\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"New\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
-      },
-      {
-        "name": "Axis X",
-        "placed": true,
-        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"0.6866853124353135, 0.10702310297826761, 0.09758734714186246\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Axis_X\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
-      }
-    ],
-    "bindings": [
-      {
-        "item": 4,
-        "material": "Selected",
-        "graph": 0
-      },
-      {
-        "item": 4,
-        "material": "Clay",
-        "graph": 1
-      },
-      {
-        "item": 4,
-        "material": "New",
-        "graph": 2
-      },
-      {
-        "item": 4,
-        "material": "Axis X",
-        "graph": 3
-      }
-    ]
   }
 }

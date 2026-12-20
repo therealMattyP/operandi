@@ -77,6 +77,17 @@ fn simulated(kind: &str) -> (Editor, u64) {
             "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
         ),
     );
+    // Pushing bodies and a liquid's capped steps would need a newer file.
+    for old in [
+        "pushBodies value:off",
+        "cfl value:2",
+        "maxSubsteps value:64",
+    ] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.continuum.set item:{block} attr:{old}"),
+        );
+    }
     ok(&mut e, "operandi.physics.simulate frame:12");
     (e, block)
 }
@@ -243,6 +254,10 @@ fn liquid_quality_settings_run_and_a_narrow_band_shows_whole() {
         "attr:apic value:off",
         "attr:surfaceTension value:0.073",
         "attr:narrowBand value:2",
+        // Pushing bodies and capped steps would need a newer file.
+        "attr:pushBodies value:off",
+        "attr:cfl value:2",
+        "attr:maxSubsteps value:64",
     ] {
         ok(
             &mut e,
@@ -311,4 +326,113 @@ fn materials_save_reopen_and_keep_their_cache() {
     go_to(&mut opened, 12);
     assert_eq!(shown(&opened, block).0, simulated);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn play_sees_frames_while_a_worker_simulates_the_rest() {
+    // The window asks every redraw while the worker steps frame after
+    // frame: play sees frame 3 before the worker reaches the end.
+    let mut e = Editor::default();
+    let block = add_block(&mut e, dvec3(0., 1., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block}"),
+    );
+    ok(
+        &mut e,
+        &format!(
+            "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
+        ),
+    );
+    e.physics_sync();
+    let job = e.physics_job(Some(48)).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_done = done.clone();
+    let worker = std::thread::spawn(move || {
+        job.run(&std::sync::atomic::AtomicBool::new(false), |_| {})
+            .unwrap();
+        worker_done.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let mut seen_early = false;
+    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+        if e.physics_ready_at(3) {
+            seen_early = !e.physics_ready_at(48);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    worker.join().unwrap();
+    assert!(seen_early, "play saw frame 3 before the worker finished");
+}
+
+/// Method and Iterations: set by command, shown by the query, refused out
+/// of range, saved as version 152, undone in one step, and a
+/// position-based sand block falls like an MLS one.
+#[test]
+fn a_position_based_sand_block_falls_saves_and_undoes() {
+    let mut e = Editor::default();
+    let block = add_block(&mut e, dvec3(0., 1., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block} type:sand"),
+    );
+    ok(
+        &mut e,
+        &format!(
+            "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
+        ),
+    );
+    let set = |what: &str| format!("operandi.physics.continuum.set item:{block} {what}");
+    ok(&mut e, &set("attr:pushBodies value:off"));
+    ok(&mut e, &set("attr:method value:positionBased"));
+    ok(&mut e, &set("attr:iterations value:6"));
+    assert!(err(&mut e, &set("attr:iterations value:0")).contains("between 1 and 64"));
+    assert!(err(&mut e, &set("attr:iterations value:2.5")).contains("whole"));
+    assert!(err(&mut e, &set("attr:method value:fast")).contains("mls or positionBased"));
+    let q = answer(&mut e, "operandi.physics.query");
+    let c = &q["continua"][0];
+    assert_eq!(
+        (c["method"].as_str(), c["iterations"].as_u64()),
+        (Some("positionBased"), Some(6))
+    );
+
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 152);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(
+        back.item(block).unwrap().continuum(),
+        e.scene.item(block).unwrap().continuum()
+    );
+    doc["version"] = 125.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("152"));
+
+    for _ in 0..2 {
+        e.dispatch(Command::Undo).unwrap();
+    }
+    let method = |e: &Editor| e.scene.item(block).unwrap().continuum().unwrap().method;
+    assert_eq!(
+        method(&e),
+        operandi_core::physics_continua::ContinuumMethod::Mls,
+        "two undos take Iterations and Method back"
+    );
+    for _ in 0..2 {
+        e.dispatch(Command::Redo).unwrap();
+    }
+    assert_eq!(
+        method(&e),
+        operandi_core::physics_continua::ContinuumMethod::PositionBased
+    );
+
+    ok(&mut e, "operandi.physics.simulate frame:12");
+    go_to(&mut e, 12);
+    let (points, _) = shown(&e, block);
+    assert!(points.len() > 300, "the inside is filled: {}", points.len());
+    assert!(
+        mean_height(&points) < 0.95,
+        "it fell: {}",
+        mean_height(&points)
+    );
+    assert!(points.iter().all(|p| p.is_finite() && p.y > -1.0e-3));
 }

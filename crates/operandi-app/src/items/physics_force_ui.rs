@@ -47,6 +47,13 @@ pub(crate) fn force_answers(r: &mut crate::command_handlers::Commands) {
 }
 
 impl Operandi {
+    /// The key light (UIC-112) of the next physics row, for the channels
+    /// `names` of the selected items; `changed`: not a new item's value.
+    pub(crate) fn physics_row_light(&self, names: &[&str], changed: bool) {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        self.anim_row_names(&names, changed);
+    }
+
     /// The Dynamics Force tab (UIC-100..124 rows).
     pub(crate) fn physics_force_tab(&mut self, ui: &mut Ui) {
         let Some(item) = self.editor.scene.active().cloned() else {
@@ -67,11 +74,13 @@ impl Operandi {
             .map(|i| (i.id, i.name.clone()))
             .collect();
         let mut next = old.clone();
+        // UIC-112: each row is a channel (physics_channels.rs).
+        let light = |names: &[&str], changed: bool| self.physics_row_light(names, changed);
         crate::form::rows::section(ui, "Force", false, |ui| {
-            force_rows(ui, item.id, &mut next);
+            force_rows(ui, item.id, &mut next, &light);
         });
         crate::form::rows::section(ui, "Falloff", false, |ui| {
-            falloff_rows(ui, item.id, &mut next);
+            falloff_rows(ui, item.id, &mut next, &light);
         });
         crate::form::rows::section(ui, "Bodies", false, |ui| {
             body_rows(ui, &mut next, &bodies);
@@ -288,13 +297,20 @@ fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, range: (f64, f6
     });
 }
 
+/// Gives the next row the key light of the channels named, and whether it
+/// differs from a new item's.
+pub(crate) type RowLights<'a> = &'a dyn Fn(&[&str], bool);
+
 /// Enable, Type, Strength, Ignore Mass and the type's own settings.
-fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
+fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce, light: RowLights) {
     use operandi_core::physics_forces::{SPEED_LIMIT, STRENGTH_LIMIT};
+    let new = PhysicsForce::default();
+    light(&["forceEnable"], next.enabled != new.enabled);
     crate::option_row::check(ui, "Enable", &mut next.enabled)
         .on_hover_text("Off leaves the force in the scene without pushing anything");
     let kinds: Vec<(ForceType, &str)> =
         ForceType::ALL.into_iter().map(|k| (k, k.label())).collect();
+    light(&["forceType"], next.kind != new.kind);
     crate::option_row::choice(
         ui,
         &format!("force-type-{id}"),
@@ -308,6 +324,7 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
              Newton pulls in; Drag slows; Vortex turns around Y; Turbulence pushes at random",
     );
     let unit = format!(" {}", next.kind.strength_unit(next.per_mass));
+    light(&["forceStrength"], next.strength != new.strength);
     number(
         ui,
         "Strength",
@@ -316,18 +333,23 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
         (-STRENGTH_LIMIT, STRENGTH_LIMIT),
         &unit,
     );
+    light(&["forceIgnoreMass"], next.per_mass != new.per_mass);
     crate::option_row::check(ui, "Ignore Mass", &mut next.per_mass)
         .on_hover_text("Push light and heavy bodies the same (an acceleration, not a force)");
     match next.kind {
-        ForceType::Wind => number(
-            ui,
-            "Speed",
-            &mut next.speed,
-            0.1,
-            (0.0, SPEED_LIMIT),
-            " m/s",
-        ),
+        ForceType::Wind => {
+            light(&["forceSpeed"], next.speed != new.speed);
+            number(
+                ui,
+                "Speed",
+                &mut next.speed,
+                0.1,
+                (0.0, SPEED_LIMIT),
+                " m/s",
+            );
+        }
         ForceType::Newton => {
+            light(&["forceSoftening"], next.softening != new.softening);
             crate::option_row::field_row(ui, "Softening", |ui| {
                 ui.add(
                     crate::numeric_tab::DragValue::new(&mut next.softening)
@@ -338,16 +360,23 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 .on_hover_text("Keeps the pull finite near the centre");
             });
         }
-        ForceType::Drag => number(
-            ui,
-            "Spin Drag",
-            &mut next.spin_drag,
-            0.05,
-            (0.0, 1.0e4),
-            " 1/s",
-        ),
-        ForceType::Vortex => number(ui, "Inward", &mut next.inward, 0.01, (0.0, 1.0), ""),
+        ForceType::Drag => {
+            light(&["forceSpinDrag"], next.spin_drag != new.spin_drag);
+            number(
+                ui,
+                "Spin Drag",
+                &mut next.spin_drag,
+                0.05,
+                (0.0, 1.0e4),
+                " 1/s",
+            );
+        }
+        ForceType::Vortex => {
+            light(&["forceInward"], next.inward != new.inward);
+            number(ui, "Inward", &mut next.inward, 0.01, (0.0, 1.0), "");
+        }
         ForceType::Turbulence => {
+            light(&["forceFrequency"], next.frequency != new.frequency);
             number(
                 ui,
                 "Frequency",
@@ -357,6 +386,7 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 " 1/m",
             );
             let mut octaves = f64::from(next.octaves);
+            light(&["forceOctaves"], next.octaves != new.octaves);
             number(
                 ui,
                 "Octaves",
@@ -367,8 +397,10 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
             );
             next.octaves = octaves.round() as u32;
             let mut seed = f64::from(next.seed);
+            light(&["forceSeed"], next.seed != new.seed);
             number(ui, "Seed", &mut seed, 1.0, (0.0, f64::from(u32::MAX)), "");
             next.seed = seed.round() as u32;
+            light(&["forceSpeed"], next.speed != new.speed);
             number(
                 ui,
                 "Drift Speed",
@@ -383,11 +415,13 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
 }
 
 /// Falloff, Size, Curve, Invert.
-fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
+fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce, light: RowLights) {
+    let new = PhysicsForce::default();
     let kinds: Vec<(FalloffKind, &str)> = FalloffKind::ALL
         .into_iter()
         .map(|k| (k, k.label()))
         .collect();
+    light(&["forceFalloff"], next.falloff != new.falloff);
     crate::option_row::choice(
         ui,
         &format!("force-falloff-{id}"),
@@ -401,6 +435,14 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
         (next.falloff == FalloffKind::None).then_some(FALLOFF_OFF),
         |ui| {
             let mut size = next.falloff_size;
+            light(
+                &[
+                    "forceFalloffSizeX",
+                    "forceFalloffSizeY",
+                    "forceFalloffSizeZ",
+                ],
+                size != new.falloff_size,
+            );
             crate::option_row::vector(
                 ui,
                 "Size",
@@ -421,6 +463,7 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 .into_iter()
                 .map(|c| (c, c.label()))
                 .collect();
+            light(&["forceCurve"], next.curve != new.curve);
             crate::option_row::choice(
                 ui,
                 &format!("force-curve-{id}"),
@@ -430,6 +473,7 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
             )
             .response
             .on_hover_text("How the force fades from full inside to nothing at the edge");
+            light(&["forceInvert"], next.invert != new.invert);
             crate::option_row::check(ui, "Invert", &mut next.invert)
                 .on_hover_text("Push outside the shape instead of inside");
         },
@@ -474,7 +518,9 @@ pub(crate) fn goal_rows(
     id: u64,
     next: &mut PhysicsBody,
     items: &[(Option<u64>, String)],
+    light: RowLights,
 ) {
+    let new = PhysicsBody::default();
     ui.gated_ui(
         (next.role != BodyRole::Dynamic).then_some(DYNAMIC_ONLY),
         |ui| {
@@ -497,6 +543,10 @@ pub(crate) fn goal_rows(
             .on_hover_text("An item whose (animated) place pulls this body, like a spring");
             ui.gated_ui(next.goal.is_none().then_some(GOAL_OFF), |ui| {
                 let range = operandi_core::physics_items::GOAL_RANGE;
+                light(
+                    &["bodyGoalStrength"],
+                    next.goal_stiffness != new.goal_stiffness,
+                );
                 number(
                     ui,
                     "Goal Strength",
@@ -505,6 +555,7 @@ pub(crate) fn goal_rows(
                     (*range.start(), *range.end()),
                     " 1/s²",
                 );
+                light(&["bodyGoalDamping"], next.goal_damping != new.goal_damping);
                 number(
                     ui,
                     "Goal Damping",
@@ -513,6 +564,7 @@ pub(crate) fn goal_rows(
                     (*range.start(), *range.end()),
                     " 1/s",
                 );
+                light(&["bodyGoalTurns"], next.goal_turn != new.goal_turn);
                 crate::option_row::check(ui, "Goal Turns", &mut next.goal_turn)
                     .on_hover_text("The goal turns the body to its own rotation too");
             });

@@ -283,27 +283,89 @@ fn a_shorter_run_counts_only_when_it_fails_the_same_way() {
     assert!(shortest_with(8, |_| Ok(())).is_none());
 }
 
-/// Seeds that fail for a known reason, skipped until it's fixed; the run
-/// says when one passes again so it can come off the list.
-const KNOWN_SEEDS: &[(u64, &str)] = &[(
-    4966,
-    "edge.addPoint records 2 undo steps (command_contract_tests KNOWN)",
-)];
+/// A known failing seed: the failure it must show (the kind, the first
+/// line after `seed N: ` up to any detail in brackets) and why. A known
+/// seed that fails some other way, or passes, is reported, so the list
+/// can't hide a new bug or outlive its fix.
+struct KnownSeed {
+    seed: u64,
+    kind: &'static str,
+    why: &'static str,
+}
+
+/// Seeds that fail for a known reason, skipped until it's fixed. Empty
+/// since 2026-12-16: seed 4966 (edge.addPoint's two undo steps) passes on
+/// main `549e6d53f`, now that new commands change what the seed picks.
+const KNOWN_SEEDS: &[KnownSeed] = &[];
+
+/// The kind of a failure report: its first line without `seed N: ` and
+/// without any detail in brackets.
+fn failure_kind(report: &str) -> &str {
+    let first = report.lines().next().unwrap_or("");
+    let what = first.split_once(": ").map_or(first, |(_, w)| w);
+    what.split(" (").next().unwrap_or(what)
+}
+
+/// What the run reports for `seed`, given its shortest failure (if any)
+/// and the known list: `None` when there's nothing to report.
+fn judge(seed: u64, failure: Option<String>, known: &[KnownSeed]) -> Option<String> {
+    let entry = known.iter().find(|k| k.seed == seed);
+    match (failure, entry) {
+        (None, None) => None,
+        (Some(f), None) => Some(f),
+        (None, Some(k)) => Some(format!(
+            "seed {seed} passes now ({}): delete it from KNOWN_SEEDS",
+            k.why
+        )),
+        (Some(f), Some(k)) if failure_kind(&f) == k.kind => None,
+        (Some(f), Some(k)) => Some(format!(
+            "seed {seed} fails differently from its known failure \"{}\" ({}):\n{f}",
+            k.kind, k.why
+        )),
+    }
+}
+
+#[test]
+fn a_known_seed_must_fail_the_known_way() {
+    let known = [KnownSeed {
+        seed: 7,
+        kind: "saves and reopens differently",
+        why: "a test entry",
+    }];
+    let report = |what: &str| Some(format!("seed 7: {what}\n  steps:\n    Undo"));
+    // The known failure is skipped, detail in brackets or not.
+    assert_eq!(
+        judge(7, report("saves and reopens differently"), &known),
+        None
+    );
+    assert_eq!(
+        judge(7, report("saves and reopens differently (x)"), &known),
+        None
+    );
+    // Another failure on a known seed is reported, with both.
+    let other = judge(7, report("can't save: bad"), &known).expect("reported");
+    assert!(
+        other.contains("fails differently") && other.contains("can't save"),
+        "{other}"
+    );
+    // A known seed that passes is reported, so the entry comes off.
+    let passes = judge(7, None, &known).expect("reported");
+    assert!(passes.contains("passes now"), "{passes}");
+    // Unknown seeds: failures are reported, passes are not.
+    assert!(judge(8, report("panics"), &known).is_some());
+    assert_eq!(judge(8, None, &known), None);
+    assert_eq!(
+        failure_kind("seed 12: invalid mesh on \"Box\": x (y)\n  steps"),
+        "invalid mesh on \"Box\": x"
+    );
+}
 
 /// Runs `count` seeds from `first`; panics listing every failing seed.
 fn run_seeds(first: u64, count: u64) {
     let lines = lines();
-    let mut failures = Vec::new();
-    for seed in first..first + count {
-        let known = KNOWN_SEEDS.iter().any(|(s, _)| *s == seed);
-        match (shortest(seed, &lines), known) {
-            (Some(f), false) => failures.push(f),
-            (None, true) => failures.push(format!(
-                "seed {seed} passes now: delete it from KNOWN_SEEDS"
-            )),
-            _ => {}
-        }
-    }
+    let failures: Vec<String> = (first..first + count)
+        .filter_map(|seed| judge(seed, shortest(seed, &lines), KNOWN_SEEDS))
+        .collect();
     assert!(
         failures.is_empty(),
         "\n{} of {count} monkey sessions failed:\n\n{}\n",

@@ -106,6 +106,93 @@ pub(crate) fn key_equivalent_binding(key: &str) -> String {
     )
 }
 
+/// The modifier keys of a native key equivalent ([`mac_key_equivalent`]).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MacModifiers {
+    pub control: bool,
+    pub option: bool,
+    pub shift: bool,
+    pub command: bool,
+}
+
+/// First private-use code AppKit gives the function keys
+/// (`NSUpArrowFunctionKey`, 0xF700); F1 is 0xF704.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_FUNCTION_KEYS: u32 = 0xF700;
+/// `NSF1FunctionKey` - `NSUpArrowFunctionKey`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_F1_OFFSET: u32 = 4;
+/// AppKit's function keys stop at F35.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_LAST_F_KEY: u32 = 35;
+
+/// #1128: shortcut `text`, as [`mac_chord_text`] writes it, as an AppKit
+/// key equivalent (the key, lower case, and its modifiers), so the native
+/// menu draws it in its own shortcut column in its own style, like File's
+/// ⌘S. `None` when AppKit can't show it (custom modifier keys, keypad
+/// keys); the menu then keeps it in the title (#88).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mac_key_equivalent(text: &str) -> Option<(String, MacModifiers)> {
+    let mut mods = MacModifiers::default();
+    let mut rest = text;
+    loop {
+        let mut chars = rest.chars();
+        let flag = match chars.next()? {
+            '⌃' => &mut mods.control,
+            '⌥' => &mut mods.option,
+            '⇧' => &mut mods.shift,
+            '⌘' => &mut mods.command,
+            _ => break,
+        };
+        *flag = true;
+        rest = chars.as_str();
+    }
+    let function = |n: u32| char::from_u32(MAC_FUNCTION_KEYS + n).map(String::from);
+    let key = match rest {
+        "⇥" => Some("\t".to_owned()),
+        "↩" => Some("\r".to_owned()),
+        "⎋" => Some("\u{1b}".to_owned()),
+        "⌫" => Some("\u{8}".to_owned()),
+        "Space" => Some(" ".to_owned()),
+        "↑" => function(0),
+        "↓" => function(1),
+        "←" => function(2),
+        "→" => function(3),
+        // NSDeleteFunctionKey, NSHomeFunctionKey, NSEndFunctionKey,
+        // NSPageUpFunctionKey, NSPageDownFunctionKey.
+        "⌦" => function(0x28),
+        "↖" => function(0x29),
+        "↘" => function(0x2B),
+        "⇞" => function(0x2C),
+        "⇟" => function(0x2D),
+        _ => match rest.strip_prefix('F').map(str::parse::<u32>) {
+            Some(Ok(n)) if (1..=MAC_LAST_F_KEY).contains(&n) => function(MAC_F1_OFFSET + n - 1),
+            _ => {
+                let mut chars = rest.chars();
+                match (chars.next(), chars.next()) {
+                    // "+" alone is a key; any other "+" is a custom modifier.
+                    (Some(c), None) => Some(c.to_lowercase().collect()),
+                    _ => None,
+                }
+            }
+        },
+    }?;
+    Some((key, mods))
+}
+
+/// The key equivalent a menu entry may show in AppKit's column (#1128):
+/// only one with ⌘ or ⌃. AppKit also fires a plain, ⇧ or ⌥ key equivalent
+/// for the same key pressed with ⌃, before the window sees the key down:
+/// with Vertices showing "1", Ctrl+1 picked Vertices from the menu instead
+/// of opening the Viewport Toggles pie (Jason's Mac, 2026-12-14; key log
+/// showed only the key up reaching the app). Those shortcuts stay in the
+/// title text (#88), where AppKit doesn't treat them as keys.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mac_display_equivalent(text: &str) -> Option<(String, MacModifiers)> {
+    mac_key_equivalent(text).filter(|(_, mods)| mods.command || mods.control)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +225,55 @@ mod tests {
     fn titles_split_at_the_tab() {
         assert_eq!(split("Undo\t⌘Z"), ("Undo", "⌘Z"));
         assert_eq!(split("Save"), ("Save", ""));
+    }
+
+    #[test]
+    fn mac_shortcuts_become_native_key_equivalents() {
+        // #1128.
+        let cmd = MacModifiers {
+            command: true,
+            ..Default::default()
+        };
+        let key = mac_key_equivalent;
+        assert_eq!(key("⌘Z"), Some(("z".into(), cmd)));
+        assert_eq!(
+            key("⇧⌘Z"),
+            Some(("z".into(), MacModifiers { shift: true, ..cmd }))
+        );
+        assert_eq!(key("J"), Some(("j".into(), MacModifiers::default())));
+        assert_eq!(key("⌘,"), Some((",".into(), cmd)));
+        assert_eq!(key("+"), Some(("+".into(), MacModifiers::default())));
+        assert_eq!(key("⇥").map(|k| k.0), Some("\t".into()));
+        assert_eq!(key("Space").map(|k| k.0), Some(" ".into()));
+        assert_eq!(key("↑").map(|k| k.0), Some("\u{F700}".into()));
+        assert_eq!(key("F1").map(|k| k.0), Some("\u{F704}".into()));
+        assert_eq!(key("F6").map(|k| k.0), Some("\u{F709}".into()));
+        assert_eq!(key("⌦").map(|k| k.0), Some("\u{F728}".into()));
+        // What AppKit can't show stays in the title.
+        assert_eq!(key("D+⇧W"), None);
+        assert_eq!(key("Keypad 1"), None);
+        assert_eq!(key("F36"), None);
+        assert_eq!(key(""), None);
+        // Every binding the Mac text writes round-trips where it can.
+        assert_eq!(
+            key(&mac_chord_text("Alt+Shift+E")).map(|k| k.0),
+            Some("e".into())
+        );
+    }
+
+    /// Plain, Shift and Option shortcuts never become AppKit key
+    /// equivalents: AppKit would take the same key with Ctrl (Ctrl+1 ran
+    /// Vertices instead of opening a pie).
+    #[test]
+    fn only_command_or_control_shortcuts_go_in_the_mac_column() {
+        let show = mac_display_equivalent;
+        assert_eq!(show("1"), None);
+        assert_eq!(show("`"), None);
+        assert_eq!(show("⇧`"), None);
+        assert_eq!(show("⌥Q"), None);
+        assert_eq!(show("F1"), None);
+        assert_eq!(show("⌘Z").map(|k| k.0), Some("z".into()));
+        assert_eq!(show("⌃1").map(|k| k.0), Some("1".into()));
+        assert_eq!(show("⌃⌥E").map(|k| k.0), Some("e".into()));
     }
 }

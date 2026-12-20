@@ -894,25 +894,12 @@ impl FaceGrid {
 
 /// Where a ray meets a triangle (two-sided), as the distance along it.
 fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let (e1, e2) = (b - a, c - a);
-    let p = d.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    let inv = 1. / det;
-    let s = o - a;
-    let u = s.dot(p) * inv;
-    if !(0. ..=1.).contains(&u) {
-        return None;
-    }
-    let q = s.cross(e1);
-    let v = d.dot(q) * inv;
-    if v < 0. || u + v > 1. {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
-    (t > 0.).then_some(t)
+    crate::geometry::polygon_maths::ray_triangle(
+        o,
+        d,
+        [a, b, c],
+        crate::geometry::polygon_maths::RAY_TRIANGLE_EXACT,
+    )
 }
 
 // ---- stroke ----
@@ -1059,9 +1046,7 @@ pub struct Stroke {
     emboss_press: f64,
     /// Painting builds: tips, inks and the mask on sculpt brushes
     /// (paint_sculpt.rs, PNT-243..260), and the dabs laid so far.
-    #[cfg(feature = "painting")]
     paint: Option<std::sync::Arc<crate::paint_sculpt::SculptPaint>>,
-    #[cfg(feature = "painting")]
     dabs: u32,
 }
 
@@ -1115,18 +1100,7 @@ impl SculptEdit {
 
 /// Face normal (×2 area, Newell) from world positions.
 fn newell(world: &[DVec3], vertices: &[u32]) -> DVec3 {
-    let mut n = DVec3::ZERO;
-    let k = vertices.len();
-    for i in 0..k {
-        let a = world[vertices[i] as usize];
-        let b = world[vertices[(i + 1) % k] as usize];
-        n += DVec3::new(
-            (a.y - b.y) * (a.z + b.z),
-            (a.z - b.z) * (a.x + b.x),
-            (a.x - b.x) * (a.y + b.y),
-        );
-    }
-    n
+    crate::geometry::polygon_maths::newell_indexed(world, vertices)
 }
 
 /// The polygon lookup of a stroke's mesh (world positions `world`, cells
@@ -1921,23 +1895,19 @@ impl Stroke {
             last_center: None,
             press_plane: None,
             emboss_press: 0.,
-            #[cfg(feature = "painting")]
             paint: None,
-            #[cfg(feature = "painting")]
             dabs: 0,
         }))
     }
 
     /// The brush that acts (Smooth while Shift-smoothing).
     /// Painting builds: the stroke's tips, inks and mask (PNT-243..260).
-    #[cfg(feature = "painting")]
     pub fn set_paint(&mut self, paint: std::sync::Arc<crate::paint_sculpt::SculptPaint>) {
         self.paint = Some(paint);
     }
 
     /// The tip a dab measures with: a painting tip replaces the profile.
     fn dab_tip(&self, tip: Tip) -> Tip {
-        #[cfg(feature = "painting")]
         if let Some(p) = &self.paint
             && p.replaces_tip()
         {
@@ -1948,9 +1918,7 @@ impl Stroke {
 
     /// Painting builds: each touched point's weight scaled by the tips,
     /// inks and mask; the mask leaves mask strokes alone (`vertex_map`).
-    #[cfg_attr(not(feature = "painting"), allow(unused_variables))]
     fn painted(&self, i: usize, dab: &Dab, touches: Vec<Touch>, vertex_map: bool) -> Vec<Touch> {
-        #[cfg(feature = "painting")]
         if let Some(p) = &self.paint {
             let t = &self.targets[i];
             let index = self.dabs;
@@ -2069,7 +2037,6 @@ impl Stroke {
             }
             return;
         }
-        #[cfg(feature = "painting")]
         {
             self.dabs = self.dabs.wrapping_add(1);
         }
@@ -2250,7 +2217,6 @@ impl Stroke {
     fn apply_moves(&mut self, i: usize, moves: Vec<(u32, DVec3)>, touches: &[Touch]) {
         let settings = self.setup.settings;
         // Painting builds: Constrain to Background (PNT-264).
-        #[cfg(feature = "painting")]
         let moves = match &self.paint {
             Some(p) if p.background.is_some() => {
                 let t = &self.targets[i];
@@ -2878,6 +2844,10 @@ impl crate::editor::Editor {
 #[path = "sculpt_weights.rs"]
 mod weights;
 pub use weights::{SCALE_DOWN_RATE, WeightEdit, WeightItemEdit};
+
+#[cfg(test)]
+#[path = "sculpt_speed_probe.rs"]
+pub(crate) mod speed_probe;
 
 #[cfg(test)]
 #[path = "sculpt_toolbox_tests.rs"]

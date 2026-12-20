@@ -40,26 +40,19 @@ impl Operandi {
     /// overrides); `None` when the view hides it.
     #[cfg(test)]
     pub(crate) fn item_look(&self, id: u64) -> Option<Group> {
-        self.item_look_as(id, self.editor.scene.is_active_mesh(id))
+        let item = self.editor.scene.item(id)?;
+        let active = self.editor.scene.is_active_mesh(id);
+        self.projected_looks()[usize::from(active)].filter(|_| !self.show_meshes_hides(item))
     }
-    /// `item_look` with the item's activeness already known
-    /// (`Scene::active_item_set`), for loops over every item.
-    pub(crate) fn item_look_as(&self, id: u64, active: bool) -> Option<Group> {
-        let selection = &self.editor.scene.selection;
-        if self
-            .editor
-            .scene
-            .item(id)
-            .is_none_or(|i| self.show_meshes_hides(i))
-        {
-            return None;
-        }
-        self.display
-            // VP-04/05: every selected mesh item is active, whatever the
-            // selection mode; with no mesh selected, the last selected one
-            // stays active (last_mesh.rs).
-            .group(active)
-            .map(|g| self.display.effective(g, selection.mode))
+
+    /// The projected path's inactive and active groups after the view's
+    /// overrides (VP-04/05). Both paths read activeness from the document.
+    pub(crate) fn projected_looks(&self) -> [Option<Group>; 2] {
+        [false, true].map(|active| {
+            self.display
+                .group(active)
+                .map(|g| self.display.effective(g, self.editor.scene.selection.mode))
+        })
     }
 
     /// Show Meshes off: no mesh item draws (cameras, lights and backdrops
@@ -106,10 +99,15 @@ impl Operandi {
             .fold(0., f32::max);
         let padding = ui.spacing().button_padding.x * 2.;
         // UIC-24/25: the Display button names the selected style or renderer.
-        let storm_label = crate::storm_view::available()
-            .as_ref()
-            .map(crate::storm_view::short_label);
-        let storm_on = self.storm_on(self.drawing_view);
+        let live: Vec<(String, String)> = crate::storm_view::live_renderers()
+            .iter()
+            .map(|r| (r.id.clone(), crate::storm_view::short_label(r)))
+            .collect();
+        let live_on = self.live_renderer_of(self.drawing_view).map(str::to_owned);
+        let storm_label = live_on
+            .as_deref()
+            .and_then(|id| live.iter().find(|(i, _)| i == id))
+            .map(|(_, label)| label.clone());
         let cycles = self
             .commands
             .state(self, crate::render::cycles_view::COMMAND)
@@ -118,9 +116,9 @@ impl Operandi {
         let renderer = if cycles == Some(true) {
             Some("Cycles")
         } else {
-            storm_label.as_deref().filter(|_| storm_on)
+            storm_label.as_deref()
         };
-        let shown = renderer.unwrap_or_else(|| self.display.menu_label());
+        let shown = renderer.unwrap_or_else(|| self.shading_button_label());
         let button = Button::new(shown).min_size(vec2(widest + padding, 0.));
         let tip = renderer.map_or_else(
             || format!(
@@ -131,12 +129,18 @@ impl Operandi {
         );
         let response = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.set_min_width(240.);
-            self.display_shading_choices(ui, storm_label.as_deref(), storm_on, cycles);
+            self.display_shading_choices(ui, &live, live_on.as_deref(), cycles);
             let d = &mut self.display.settings.drawing;
             ui.separator();
             ui.checkbox(&mut d.grid, "Show Grid");
             ui.checkbox(&mut d.backdrops, "Show Backdrop")
                 .on_hover_text("Off hides every Backdrop in this view only");
+            let why = crate::unavailable::unless(d.backdrops, "Turn on Show Backdrop first");
+            ui.gated(
+                why,
+                egui::Checkbox::new(&mut d.backdrop_overlay, "Backdrop Overlay"),
+            )
+            .on_hover_text("Backdrops draw on top of the meshes and grid in this view (BD-72)");
             ui.checkbox(&mut d.cameras, "Show Cameras")
                 .on_hover_text("Draw cameras in this view (off by default)");
             ui.checkbox(&mut d.lights, "Show Lights")
@@ -231,18 +235,26 @@ impl Operandi {
         rect
     }
 
+    /// `live` lists the kit renderers that can draw a view here (id,
+    /// name), `live_on` the one drawing this view.
     fn display_shading_choices(
         &mut self,
         ui: &mut Ui,
-        storm_label: Option<&str>,
-        storm_on: bool,
+        live: &[(String, String)],
+        live_on: Option<&str>,
         cycles: Option<bool>,
     ) {
+        let storm_on = live_on.is_some();
         // VP-30..34: only the display styles, no active/inactive split;
         // a pick sets Active Meshes > Shading Style for this view (the
         // inactive look is set only in Viewport Properties).
         let active = self.display.settings.active.style;
-        for style in Style::ALL {
+        // The trial's short list (Style::MENU); a view already in a
+        // retired style still sees it ticked.
+        let shown = Style::MENU
+            .into_iter()
+            .chain((!Style::MENU.contains(&active)).then_some(active));
+        for style in shown {
             let text = format!(
                 "{} {}",
                 if style == active && !storm_on && cycles != Some(true) {
@@ -266,22 +278,31 @@ impl Operandi {
         }
         // Hydra H4: Storm draws the whole view, so it sits after the
         // styles, one more choice of the same group (UIC-24: the
-        // ticked entry is the view's look). Left out where the Hydra
-        // kit is off or can't run (UIC-117's exception for what isn't
-        // built for this computer).
-        if storm_label.is_some() || cycles.is_some() {
+        // ticked entry is the view's look). Every other kit renderer
+        // that runs live sessions joins it, found each time the menu
+        // opens. Left out where no such kit is on or can run (UIC-117's
+        // exception for what isn't built for this computer).
+        if !live.is_empty() || cycles.is_some() {
             ui.separator();
         }
-        if let Some(name) = storm_label {
-            let text = format!("{} {name}", if storm_on { "✔" } else { "   " });
+        for (id, name) in live {
+            let on = live_on == Some(id.as_str());
+            let text = format!("{} {name}", if on { "✔" } else { "   " });
+            let tip = if id == crate::storm_view::RENDERER {
+                format!(
+                    "Draw this view live with {name}, the Hydra kit's renderer: real materials and the environment's light, Operandi's grid, selection and handles on top. Shadows and bounced light: use Cycles"
+                )
+            } else {
+                format!(
+                    "Draw this view live with {name}, a renderer kit's live renderer, with Operandi's grid, selection and handles on top"
+                )
+            };
             if ui
                 .add(Button::new(text).frame(false))
-                .on_hover_text(format!(
-                    "Draw this view live with {name}, the Hydra kit's renderer: real materials and the environment's light, Operandi's grid, selection and handles on top. Shadows and bounced light: use Cycles"
-                ))
+                .on_hover_text(tip)
                 .clicked()
             {
-                self.set_storm(true);
+                self.execute(&format!("operandi.view.hydra on:true renderer:{id}"));
                 ui.close();
             }
         }

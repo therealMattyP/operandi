@@ -652,6 +652,32 @@ fn cen_03_world_space_and_editor_step() {
 }
 
 #[test]
+fn fixed_workplane_replaces_world_frame() {
+    let m = mesh(&[[0., 0., 0.], [4., 0., 0.], [4., 1., 0.]], &[&[0, 1, 2]]);
+    let mut e = editor_with(m);
+    e.scene.active_mut().unwrap().transform.translation.x = 10.;
+    e.scene.selection.mode = Mode::Edge;
+    e.scene.selection.edges = vec![(1, 2)].into();
+
+    let center = DVec3::new(5., 3., 1.);
+    let rotation = glam::DQuat::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    e.dispatch(Command::Workplane(scene::Workplane::fixed_with_frame(
+        center,
+        glam::DMat3::from_quat(rotation),
+    )))
+    .unwrap();
+
+    e.dispatch(Command::CenterSelection([true, false, false]))
+        .unwrap();
+    let m = &e.scene.active().unwrap().mesh;
+    // The selected edge's world midpoint (14, 0.5, 0) moves along the
+    // work plane's X by (-3.25, -3.25, 0), leaving the other point alone.
+    assert!(m.vertices[1].abs_diff_eq(DVec3::new(0.75, -3.25, 0.), EPS));
+    assert!(m.vertices[2].abs_diff_eq(DVec3::new(0.75, -2.25, 0.), EPS));
+    assert_eq!(m.vertices[0], DVec3::ZERO);
+}
+
+#[test]
 fn editor_subdivide_undo_selection_and_preset() {
     let mut e = editor_with(cube());
     let before = e.scene.clone();

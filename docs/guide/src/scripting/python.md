@@ -292,28 +292,39 @@ redo.
 
 These are the edges of scripting today:
 
-- **No item list or selection reads.** A script can't ask for every item
-  in the scene, read item names, or read which points, edges or polygons
-  are selected. `mesh_get()` with no item reads the active item.
-- **Few channels come back as numbers.** `transform.channel` with `?`
-  answers with a line of text (*Mesh (2) (item 2): pos.Y = 0*), not a
-  number; parse the number after `=`.
+- **No point, edge or polygon selection reads.** A script can list items
+  and see which ones are selected (`operandi.items()`, or the
+  `operandi.item.list` query), but it can't read which points, edges or
+  polygons are selected. A [Python Mesh Op](python-mesh-op.md) can: it
+  gets its Selection and Falloff rows.
+- **Bulk mesh reads are points and polygons only.** `mesh_set` writes
+  UVs, weight maps, colours, morphs, creases, materials and parts, but
+  `mesh_get` reads back only points and polygons.
+- **Few channels come back as numbers from `transform.channel`.** With `?`
+  it answers with a line of text (*Mesh (2) (item 2): pos.Y = 0*); parse
+  the number after `=`, or ask the `operandi.channel.state` query, which
+  answers as JSON.
 - **Tool settings can't be read back.** `tool.attr ... ?` shows its answer
   in the status line, not to the script.
 - **No command list from a script.** `command.list` and `help` show their
-  answers in the status line, not to the script.
+  answers in the status line, not to the script. Every command is on the
+  [Commands](../reference/commands.md) page.
 - **No modules of your own yet.** `import` finds the standard library,
   but not other `.py` files next to your script or in the Scripts folder.
+  A kit's Python code can import its own modules.
 - **One line at a time in the console.** Use a file for anything with
   blocks (`for`, `if`, `def`) longer than one line.
-- **No UV, weight map, material or curve data** in the bulk calls; only
-  points and polygons.
-- **No keys for scripts.** The **Input Map** binds Operandi's own actions,
-  not command lines; put a script on a menu or button instead.
-- **No panels or events.** Scripts run when you start them; they can't add
-  a panel or react when the scene changes.
+- **Panels, timers and new commands come from kits.** A script runs once,
+  when you start it. To add a panel, a command, or code that runs on a
+  timer, make a [kit](../kits/README.md).
+
+To run a script from a key, give the key the command line
+`operandi.python.run file:{/path/to/script.py}` in the
+[Input Map](../interface/input-map.md).
 
 ## Related
 
+- [For developers](developers.md)
 - [Python reference](python-reference.md)
+- [Commands](../reference/commands.md)
 - [Kits and extensions](kits.md)

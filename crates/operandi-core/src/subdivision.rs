@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod nurbs;
 pub mod patches;
+mod smooth_uvs;
+pub use smooth_uvs::{PatchUvGrids, patch_grids as patch_uv_grids};
 
 /// SDV-06 Boundary Rule.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +75,22 @@ impl Default for SubdivisionSettings {
 /// Highest display level offered. SDV-Q08 leaves the maximum open; this
 /// is an Operandi budget (a quad becomes 4^L quads).
 pub const MAX_LEVEL: u8 = 6;
+
+/// Highest level a typed or scripted value may have. A level multiplies the
+/// quads by 4, so the real guard is [`check_level_size`] against the mesh
+/// size limit; `MAX_LEVEL` stays the slider range and the "no cap" default.
+pub const HARD_MAX_LEVEL: u8 = 12;
+
+/// Refuse levels whose result would pass the mesh size limit.
+fn check_level_size(polygons: usize, levels: u32) -> Result<()> {
+    let grown = 4usize
+        .checked_pow(levels)
+        .and_then(|g| g.checked_mul(polygons));
+    match grown {
+        Some(n) if n <= crate::MAX_MESH_ELEMENTS => Ok(()),
+        _ => Err("Subdivision would pass the mesh size limit; lower the level".into()),
+    }
+}
 
 /// Which key was pressed (SDV-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,6 +344,9 @@ struct Net {
     /// next lies on a cage edge (drawn as the traced wireframe), and which
     /// one, by its two cage point numbers (low, high).
     sides: Vec<Vec<Side>>,
+    /// Per point: whether it keeps its place at every step (SUV-04/05: UV
+    /// corners of a UV mesh, `smooth_uvs.rs`). Empty: none is pinned.
+    pinned: Vec<bool>,
 }
 
 /// The cage edge a refined polygon side lies on, if any.
@@ -378,11 +399,21 @@ fn catmull_clark_step(net: &Net, rule: BoundaryRule, soften: bool) -> Net {
             sharp.insert(edge_key(mid, k.1), child);
         }
     }
+    // Old points keep their numbers, so a pinned point stays pinned; the
+    // new edge and polygon points are never corners.
+    let pinned = if net.pinned.is_empty() {
+        Vec::new()
+    } else {
+        let mut pinned = net.pinned.clone();
+        pinned.resize(points.len(), false);
+        pinned
+    };
     Net {
         points,
         faces,
         sharp,
         sides,
+        pinned,
     }
 }
 
@@ -516,6 +547,10 @@ fn step_points(net: &Net, rule: BoundaryRule, soften: bool) -> Stepped {
             points[v] = p;
             continue;
         }
+        if net.pinned.get(v).copied().unwrap_or(false) {
+            points[v] = p;
+            continue;
+        }
         if a.boundary_count > 0 {
             // SDV-06: a corner is a boundary point used by one polygon.
             let corner = a.face_count == 1;
@@ -574,6 +609,7 @@ pub(crate) fn catmull_clark_net(
         faces,
         sharp,
         sides,
+        ..Net::default()
     };
     let out = catmull_clark_step(&net, rule, false);
     (out.points, out.faces, out.sharp)
@@ -763,7 +799,11 @@ fn patch_grids(step: &Net) -> Vec<[[DVec3; 3]; 3]> {
     // Each point's corner control once, not once per quad around it.
     let corner_controls: Vec<DVec3> = (0..step.points.len() as u32)
         .map(|v| {
-            if point_faces[v as usize].is_empty() {
+            // A pinned point (SUV-04) is its own corner control, so the
+            // patch corner samples it exactly.
+            if point_faces[v as usize].is_empty()
+                || step.pinned.get(v as usize).copied().unwrap_or(false)
+            {
                 step.points[v as usize]
             } else {
                 corner_control(v)
@@ -1184,9 +1224,13 @@ fn surface_with(
         settings.catmull_clark_level,
         settings.boundary_rule,
     );
-    if subdivision_level > MAX_LEVEL || catmull_clark_level > MAX_LEVEL {
-        return Err(format!("Subdivision levels go up to {MAX_LEVEL}"));
+    if subdivision_level > HARD_MAX_LEVEL || catmull_clark_level > HARD_MAX_LEVEL {
+        return Err(format!("Subdivision levels go up to {HARD_MAX_LEVEL}"));
     }
+    check_level_size(
+        mesh.faces.len(),
+        u32::from(subdivision_level.max(catmull_clark_level)),
+    )?;
     let mut out = Mesh {
         vertices: mesh.vertices.clone(),
         ..Default::default()
@@ -1259,11 +1303,19 @@ fn surface_with(
             };
             owner.extend(std::iter::repeat_n(f, n));
         }
-        // SDV-15: UVs follow a straight linear subdivision of each polygon,
-        // in the same polygon order the refinement produced.
+        // SUV-07: Linear UVs follow a straight linear subdivision of each
+        // polygon (SDV-15); otherwise SUV-01..05 smooth them with the
+        // kind's own scheme on the UV mesh. Both in the polygon order the
+        // refinement produced.
         for (name, map) in &mut uvs {
-            for &f in &source {
-                linear_uvs(&mesh.uv_maps[name][f], level, patch_kind, map);
+            let rows = &mesh.uv_maps[name];
+            if settings.linear_uvs {
+                for &f in &source {
+                    linear_uvs(&rows[f], level, patch_kind, map);
+                }
+            } else {
+                let uv_rule = settings.uv_boundary_rule;
+                smooth_uvs::append(mesh, &source, rows, level, patch_kind, uv_rule, map);
             }
         }
         let base = out.vertices.len() as u32;
@@ -1483,8 +1535,9 @@ fn drop_unused(mesh: &mut Mesh) {
 
 /// SDV-12 Freeze: smooth polygons become plain Face quads at the display
 /// level. Points of Face polygons keep their indices first. UV maps carry
-/// through as a linear subdivision of each polygon's UVs (SDV-15; exact for
-/// one-quad islands, provisional for larger ones, SDV-Q06). Weights on
+/// through as the display surface has them: smoothed (SUV-01..06), or a
+/// linear subdivision of each polygon's UVs with Linear UVs on (SUV-07,
+/// SDV-15). Weights on
 /// frozen edges and other corner attributes are dropped (EW-10); edges of
 /// Face polygons keep their weights.
 pub fn freeze(mesh: &Mesh, settings: &SubdivisionSettings) -> Result<Mesh> {
@@ -1719,12 +1772,12 @@ impl crate::Editor {
     /// SDV-03: levels and rules for the active mesh, one undo step.
     pub(crate) fn set_subdivision(&mut self, settings: SubdivisionSettings) -> Result<()> {
         self.subdivision_ready("changing subdivision")?;
-        if settings.subdivision_level > MAX_LEVEL
-            || settings.catmull_clark_level > MAX_LEVEL
-            || settings.subdivision_render_level > MAX_LEVEL
-            || settings.catmull_clark_render_level > MAX_LEVEL
+        if settings.subdivision_level > HARD_MAX_LEVEL
+            || settings.catmull_clark_level > HARD_MAX_LEVEL
+            || settings.subdivision_render_level > HARD_MAX_LEVEL
+            || settings.catmull_clark_render_level > HARD_MAX_LEVEL
         {
-            return Err(format!("Subdivision levels go up to {MAX_LEVEL}"));
+            return Err(format!("Subdivision levels go up to {HARD_MAX_LEVEL}"));
         }
         let item = self.scene.active().ok_or("Select a mesh")?;
         if item.subdivision.clone().unwrap_or_default() == settings {

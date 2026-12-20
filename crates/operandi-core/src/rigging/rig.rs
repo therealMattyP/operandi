@@ -1,7 +1,8 @@
 //! Rig pieces (BEHAVIOR-RIG-PHASE4, RG-xx): constraints, dynamic parents
 //! and item pivots, as scene data.
 //!
-//! A piece controls one item (`item`) and reads others (`targets`). Its
+//! A piece controls one item (`item`) and reads others (`targets`). A
+//! modifier can be added before it has an item to control. A piece's
 //! settings are channels (AR-07): numbers in `values` under names such as
 //! `influence`, `weight.0` or `offset.pos.X`, keyable like any channel
 //! (`ChannelKey { item: piece.id, channel }`; piece ids come from the
@@ -50,6 +51,15 @@ pub struct Rig {
     /// Schematic workspaces (schematic_pages.rs, SC-91; native v67).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspaces: Vec<crate::schematic_pages::Workspace>,
+    /// Item nodes' mapped channels (rig_node_maps.rs, NG-17a; native v134).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_maps: Vec<crate::rigging::rig_node_maps::NodeMap>,
+    /// Nodegraph ports (graph_ports.rs, NG-64; native v135).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph_ports: Vec<crate::rigging::graph_ports::GraphPort>,
+    /// Groups (graph_groups.rs, NG-53; native v136).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph_groups: Vec<crate::rigging::graph_groups::GraphGroup>,
     /// On an evaluated copy (rig_eval::apply): the document scene it was
     /// made from, for exports that evaluate other times. Never saved.
     #[serde(skip)]
@@ -259,6 +269,9 @@ impl Rig {
             && self.ik_tasks.is_empty()
             && self.characters.is_empty()
             && self.workspaces.is_empty()
+            && self.node_maps.is_empty()
+            && self.graph_ports.is_empty()
+            && self.graph_groups.is_empty()
     }
     pub fn piece(&self, id: u64) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.id == id)
@@ -311,7 +324,8 @@ pub struct Piece {
     /// `distance`, `path`, `pathPosition`, `pathNormal`, `dynamicParent`,
     /// or a kind this build doesn't know (kept as missing).
     pub kind: String,
-    /// The controlled item.
+    /// The controlled item, or `UNBOUND_MODIFIER_ITEM` for a modifier
+    /// created without one.
     pub item: u64,
     /// Items it reads, in order (targets; parents for a dynamic parent,
     /// where index 0 is World and target `i` is parent index `i + 1`;
@@ -361,9 +375,30 @@ pub const KINDS: &[&str] = &[
     "orientSpace",
     // The Auto Rig's twist spreading (acs3_twist.rs); not in the menus.
     "twist",
+    // The Auto Rig's retarget skeleton drive (acs3_retarget_skeleton.rs); not in the menus.
+    "retargetDrive",
+    super::acs3_eyelids::CONSTRAINT,
+    super::acs3_root_motion::KIND,
+    super::acs3_muscle_joint::CONSTRAINT,
+    crate::rigging::acs3_car::KIND,
+    crate::rigging::acs3_car::BODY_PIVOT,
 ];
 
-/// Modifier kinds (RG-60..62), in menu order.
+/// Item IDs are nonzero. An unwired modifier can use this value until
+/// its output is connected to an item.
+pub const UNBOUND_MODIFIER_ITEM: u64 = 0;
+
+/// What a modifier kind's name starts with: the rig stores the shared value
+/// node `math` as `mod.math` (NG-253).
+pub const MOD: &str = "mod.";
+
+/// The shared value node a modifier kind stores (NG-253).
+pub fn modifier(kind: &str) -> Option<&'static crate::nodes::value_nodes::ValueNode> {
+    crate::nodes::value_nodes::get(kind.strip_prefix(MOD)?)
+}
+
+/// Modifier kinds (RG-60..62), in menu order: the shared value nodes
+/// (`nodes::value_nodes::SET`), stored as `mod.<id>`.
 pub const MODIFIERS: &[&str] = &[
     "mod.expression",
     "mod.blend",
@@ -372,10 +407,17 @@ pub const MODIFIERS: &[&str] = &[
     "mod.switch",
 ];
 
-/// Math operations (RG-62).
-pub const MATH_OPS: &[&str] = &[
-    "add", "subtract", "multiply", "divide", "min", "max", "power",
-];
+/// A Math modifier's operation: its `op` name, `add` when it has none
+/// (NG-253: the shared value nodes' operations).
+pub fn math_op(p: &Piece) -> &'static str {
+    crate::nodes::value_nodes::math_op(p.names.get("op").map(String::as_str)).name
+}
+
+/// What a Math operation computes, written with its inputs (#1193): the
+/// Schematic shows it under the node's name and in its menu.
+pub fn math_formula(op: &str) -> &'static str {
+    crate::nodes::value_nodes::math_op(Some(op)).formula
+}
 
 /// Constraint kinds (RG-26..46), in menu order.
 pub const CONSTRAINTS: &[&str] = &[
@@ -404,14 +446,15 @@ pub fn label(kind: &str) -> String {
         "pathNormal" => "Path Normal Constraint".into(),
         "dynamicParent" => "Dynamic Parent".into(),
         "link" => "Channel Link".into(),
-        "mod.expression" => "Expression".into(),
-        "mod.blend" => "Linear Blend".into(),
-        "mod.math" => "Math".into(),
-        "mod.clamp" => "Clamp".into(),
-        "mod.switch" => "Switch".into(),
+        k if modifier(k).is_some() => modifier(k).map_or("", |n| n.name).into(),
         "orientSpace" => "Orientation Space".into(),
         "aimStretch" => "Aim Stretch".into(),
         "twist" => "Twist Constraint".into(),
+        "retargetDrive" => "Retarget Drive".into(),
+        super::acs3_eyelids::CONSTRAINT => "Eyelid Pitch".into(),
+        super::acs3_muscle_joint::CONSTRAINT => "Muscle Span".into(),
+        crate::rigging::acs3_car::KIND => "Car Path".into(),
+        crate::rigging::acs3_car::BODY_PIVOT => "Car Body Pivot".into(),
         other => match crate::ik::label(other) {
             Some(l) => l.into(),
             None => format!("{other} (missing)"),
@@ -444,8 +487,17 @@ pub fn default_value(kind: &str, name: &str) -> Option<f64> {
     if kind == crate::rigging::acs3_aim::KIND {
         return crate::rigging::acs3_aim::default_value(name);
     }
+    if kind == super::acs3_eyelids::CONSTRAINT {
+        return super::acs3_eyelids::default_value(name);
+    }
+    if kind == super::acs3_muscle_joint::CONSTRAINT {
+        return super::acs3_muscle_joint::default_value(name);
+    }
     if kind == crate::rigging::acs3_twist::KIND {
         return crate::rigging::acs3_twist::default_value(name);
+    }
+    if kind == crate::rigging::acs3_retarget_skeleton::KIND {
+        return crate::rigging::acs3_retarget_skeleton::default_value(name);
     }
     if let Some(axis) = name.strip_prefix("affect.") {
         return XYZ.contains(&axis).then_some(1.);
@@ -479,10 +531,9 @@ pub fn default_value(kind: &str, name: &str) -> Option<f64> {
         ("path" | "pathPosition" | "pathNormal", "percent" | "pathOffset" | "wrap") => Some(0.),
         ("path" | "pathNormal", "localUp") => Some(0.),
         ("dynamicParent", "parent") => Some(0.),
-        ("mod.blend", "blend") => Some(0.),
-        ("mod.clamp", "min") => Some(0.),
-        ("mod.clamp", "max") => Some(1.),
-        ("mod.switch", "index") => Some(0.),
+        (k, n) if modifier(k).is_some() => {
+            crate::nodes::value_nodes::default_setting(&k[MOD.len()..], n)
+        }
         _ => None,
     }
 }
@@ -503,19 +554,11 @@ pub fn channel_names(piece: &Piece) -> Vec<String> {
             return out;
         }
         "link" => return out,
-        "mod.blend" => {
-            out.push("blend".into());
+        k if modifier(k).is_some() => {
+            let settings = modifier(k).map_or(&[][..], |node| node.settings);
+            out.extend(settings.iter().map(|s| s.name.to_owned()));
             return out;
         }
-        "mod.clamp" => {
-            out.extend(["min", "max"].map(String::from));
-            return out;
-        }
-        "mod.switch" => {
-            out.push("index".into());
-            return out;
-        }
-        "mod.expression" | "mod.math" => return out,
         "orientSpace" => {
             out.extend(crate::rigging::acs3_isolate::CHANNELS.map(String::from));
             return out;
@@ -524,8 +567,20 @@ pub fn channel_names(piece: &Piece) -> Vec<String> {
             out.extend(crate::rigging::acs3_aim::CHANNELS.map(String::from));
             return out;
         }
+        super::acs3_eyelids::CONSTRAINT => {
+            out.extend(super::acs3_eyelids::CHANNELS.map(|(name, _)| name.into()));
+            return out;
+        }
+        super::acs3_muscle_joint::CONSTRAINT => {
+            out.extend(super::acs3_muscle_joint::CHANNELS.map(|(name, _)| name.into()));
+            return out;
+        }
         "twist" => {
             out.extend(crate::rigging::acs3_twist::CHANNELS.map(String::from));
+            return out;
+        }
+        "retargetDrive" => {
+            out.extend(crate::rigging::acs3_retarget_skeleton::CHANNELS.map(String::from));
             return out;
         }
         k if crate::ik::is_ik(k) => {
@@ -693,6 +748,10 @@ pub fn clean(v: f64) -> f64 {
 /// Channel reads and writes for piece and pivot channels (animation.rs
 /// routes `ChannelKey`s here first). `None`: not a rig channel.
 pub fn read(scene: &crate::Scene, item: u64, name: &str) -> Option<Option<f64>> {
+    // Mesh Stack op values (`op<id>.<name>`, meshop_channels.rs).
+    if let Some(v) = crate::meshops::meshop_channels::read(scene, item, name) {
+        return Some(v);
+    }
     if let Some(piece) = scene.animation.rig.piece(item) {
         return Some(piece.get(name));
     }
@@ -725,6 +784,9 @@ pub fn write(
     name: &str,
     value: f64,
 ) -> Option<Result<(), String>> {
+    if let Some(r) = crate::meshops::meshop_channels::write(scene, item, name, value) {
+        return Some(r);
+    }
     if let Some(piece) = scene.animation.rig.piece_mut(item) {
         return Some(piece.set(name, value));
     }
@@ -747,6 +809,12 @@ pub fn write(
         pivots.remove(&item);
     }
     Some(Ok(()))
+}
+
+/// The Mesh Stack op channels of item `id` (meshop_channels.rs), so they
+/// list, key and link like the item's own.
+pub fn op_channel_names(scene: &crate::Scene, id: u64) -> Vec<String> {
+    crate::meshops::meshop_channels::names(scene, id)
 }
 
 /// `pivot.pos.X` → ("pos", 0).
@@ -882,47 +950,36 @@ pub fn modifier_value(
     value: &dyn Fn(&str) -> Option<f64>,
     scene: &crate::Scene,
 ) -> Option<f64> {
-    let v = |n: &str| value(n).unwrap_or(0.);
-    Some(match p.kind.as_str() {
-        "mod.blend" => {
-            let t = value("Blend")
-                .unwrap_or_else(|| p.num("blend"))
-                .clamp(0., 1.);
-            v("A") + (v("B") - v("A")) * t
-        }
-        "mod.math" => {
-            let (a, b) = (v("A"), v("B"));
-            match p.names.get("op").map(String::as_str).unwrap_or("add") {
-                "subtract" => a - b,
-                "multiply" => a * b,
-                "divide" => a / b,
-                "min" => a.min(b),
-                "max" => a.max(b),
-                "power" => a.powf(b),
-                _ => a + b,
-            }
-        }
-        "mod.clamp" => {
-            let lo = value("Min").unwrap_or_else(|| p.num("min"));
-            let hi = value("Max").unwrap_or_else(|| p.num("max"));
-            v("A").max(lo.min(hi)).min(hi.max(lo))
-        }
-        "mod.switch" => {
-            let index = value("Index")
-                .unwrap_or_else(|| p.num("index"))
-                .round()
-                .max(0.) as usize;
-            let mut names: Vec<String> = modifier_inputs(p)
+    let node = modifier(&p.kind)?;
+    let wired: Vec<String> = modifier_inputs(p).into_iter().map(|(n, _)| n).collect();
+    crate::nodes::value_nodes::evaluate(
+        node.id,
+        &crate::nodes::value_nodes::Eval {
+            input: value,
+            setting: &|n| p.num(n),
+            op: p.names.get("op").map(String::as_str),
+            wired: &wired,
+            expression: &|| expression_value(p, value, scene),
+        },
+    )
+}
+
+/// Names an expression reads without an input wire (RG-60).
+pub const EXPRESSION_BUILT_INS: &[&str] = &["time", "frame"];
+
+/// The inputs an Expression modifier's formula reads (#1194): its
+/// variables other than the built-ins, sorted; none while it doesn't parse.
+pub fn expression_inputs(p: &Piece) -> Vec<String> {
+    p.names
+        .get("expr")
+        .and_then(|source| crate::rig_expression::Expr::parse(source).ok())
+        .map(|expr| {
+            expr.variables()
                 .into_iter()
-                .map(|(n, _)| n)
-                .filter(|n| n != "Index")
-                .collect();
-            names.sort();
-            names.get(index).map_or(0., |n| v(n))
-        }
-        "mod.expression" => expression_value(p, value, scene),
-        _ => return None,
-    })
+                .filter(|v| !EXPRESSION_BUILT_INS.contains(&v.as_str()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// RG-60: the expression with its inputs, `time` (seconds) and `frame`

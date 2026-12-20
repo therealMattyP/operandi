@@ -1,6 +1,5 @@
 //! Painting stage 6: strokes in the UV view (PNT-215), image space with no
 //! projection. Painting builds only.
-#![cfg(feature = "painting")]
 use glam::DVec2;
 use operandi_core::paint_stroke::*;
 use operandi_paint::{Depth, Format, Layout, PaintImage};

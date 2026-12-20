@@ -97,7 +97,10 @@ impl Operandi {
         let mut text: String =
             ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| l.lpe_label.clone()));
         let r = crate::option_row::row(ui, "LPE Label", |ui| {
-            ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+            ui.add(
+                crate::controls::field_edit::singleline(&mut text)
+                    .desired_width(ui.available_width()),
+            )
         })
         .inner
         .on_hover_text("Renders this light's share of the picture as its own saved pass");
@@ -423,7 +426,8 @@ impl Operandi {
             crate::option_row::label(ui, "");
             ui.menu_button("Store Location...", |ui| {
                 let mut name: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_default());
-                let r = ui.add(TextEdit::singleline(&mut name).hint_text("Name"));
+                let r =
+                    ui.add(crate::controls::field_edit::singleline(&mut name).hint_text("Name"));
                 self.text_editors.insert(r.id);
                 crate::numeric_tab::register(ui, &r, Some(&name));
                 ui.data_mut(|d| d.insert_temp(key, name.clone()));

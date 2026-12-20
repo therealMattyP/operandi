@@ -5,8 +5,7 @@ use super::*;
 
 impl Operandi {
     fn viewport_pointer_blocked(&self, ui: &Ui) -> bool {
-        self.show_plane
-            || self.show_diagnostics
+        self.show_diagnostics
             || self.show_about
             || self.modal_owned_input
             || self.menu_owned_input
@@ -76,6 +75,8 @@ impl Operandi {
             self.release_pointer();
         }
         self.wrap_cursor(ui, r, &mut events);
+        // FreeHaul: Channel Haul takes its own presses, moves and release.
+        self.channel_haul_take_events(ui, r, &mut events);
         let superseded = superseded_moves(&events);
         let pointer_down = ui.input(|i| i.pointer.any_down());
         for (index, event) in events.into_iter().enumerate() {
@@ -159,6 +160,7 @@ impl Operandi {
                 // Losing focus still ends it, below.
                 Event::PointerGone if pointer_down => {}
                 Event::WindowFocused(false) | Event::PointerGone => {
+                    self.editor.cancel_channel_haul_drag();
                     self.cancel_drop();
                     // An abandoned Command-press must not open the menu later.
                     self.modeling_menu_pressed = false;
@@ -393,7 +395,6 @@ fn wraps(kind: &input::GestureKind) -> bool {
         | G::SculptStrength { .. }
         | G::Bend(_)
         | G::Duplicate(_) => true,
-        #[cfg(feature = "painting")]
         G::PaintSize { .. } => true,
         _ => false,
     }
@@ -437,15 +438,9 @@ pub(super) fn over_window_above(ui: &Ui, pos: Pos2) -> bool {
 
 /// Paint strokes skip moves like sculpt strokes (the dabs follow the
 /// straight line from the last one).
-#[cfg(feature = "painting")]
 pub(super) fn painting_fast(kind: &input::GestureKind) -> bool {
     matches!(
         kind,
         input::GestureKind::Paint | input::GestureKind::PaintSize { .. }
     )
-}
-
-#[cfg(not(feature = "painting"))]
-pub(super) fn painting_fast(_: &input::GestureKind) -> bool {
-    false
 }

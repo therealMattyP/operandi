@@ -33,13 +33,22 @@ pub enum Style {
     /// draws exactly as Shaded. New views start here.
     #[default]
     Default,
-    /// Default plus a small highlight and shadows from the view light (the
-    /// scene's light with Show Scene Lighting).
+    /// Lux (named Advanced before 2026-12-19): the viewport engine with
+    /// materials, lights, shadows and effects; its presets (Simple and the
+    /// rest) turn the costly parts off.
     Advanced,
+    /// Each mesh item in its own flat colour, lightly shaded so its shape
+    /// reads (an Operandi extra, Jason 2026-12-19, provisional).
+    Random,
+    /// Hidden Line: a wireframe you can't see through. Surfaces fill with
+    /// the view's background colour and the wire draws on top, so edges
+    /// behind surfaces don't show (Jason 2026-12-19, from his reference
+    /// picture).
+    HiddenLine,
 }
 impl Style {
     /// The Display menu's order.
-    pub const ALL: [Style; 10] = [
+    pub const ALL: [Style; 12] = [
         Style::Wireframe,
         Style::Solid,
         Style::VertexMap,
@@ -50,6 +59,18 @@ impl Style {
         Style::Gooch,
         Style::Cel,
         Style::Reflection,
+        Style::Random,
+        Style::HiddenLine,
+    ];
+    /// The styles the Display menu offers (the viewport-modes trial,
+    /// 2026-12-19): the others stay for saved views, scripts and
+    /// Viewport Properties, hidden from the quick menu.
+    pub const MENU: [Style; 5] = [
+        Style::Wireframe,
+        Style::VertexMap,
+        Style::Reflection,
+        Style::Random,
+        Style::Advanced,
     ];
     /// The menu's name.
     pub fn label(self) -> &'static str {
@@ -65,13 +86,19 @@ impl Style {
             Style::Reflection => "Matcap",
             Style::Texture => "Texture",
             Style::Default => "Default",
-            Style::Advanced => "Advanced",
+            Style::Advanced => "Lux",
+            Style::Random => "Random",
+            Style::HiddenLine => "Hidden Line",
         }
     }
     /// The style's earlier name, still accepted by commands and the MCP
     /// bridge so scripts keep working: Matcap was Reflection.
     pub fn old_label(self) -> Option<&'static str> {
-        (self == Style::Reflection).then_some("Reflection")
+        match self {
+            Style::Reflection => Some("Reflection"),
+            Style::Advanced => Some("Advanced"),
+            _ => None,
+        }
     }
     /// The Display button's name: the menu's, shortened where it is long.
     pub fn short_label(self) -> &'static str {
@@ -94,6 +121,8 @@ impl Style {
             Style::Texture => 7,
             Style::Default => 8,
             Style::Advanced => 9,
+            Style::Random => 10,
+            Style::HiddenLine => 11,
         }
     }
     /// Whether this style casts and receives shadows.
@@ -320,6 +349,12 @@ pub struct Drawing {
     /// BD-13 Show Backdrop: off hides every Backdrop in this view.
     #[serde(default = "shown")]
     pub backdrops: bool,
+    /// BD-70..76 Backdrop Overlay: Backdrop pictures draw on top of the
+    /// meshes, their wireframes and the grid in this view, mixed by each
+    /// Backdrop's own Transparency (BD-73). Off by default; Show Backdrop
+    /// off still hides them (BD-76).
+    #[serde(default)]
+    pub backdrop_overlay: bool,
     /// Show Symmetry Plane: with Symmetry on, the plane's outline across
     /// the active mesh (symmetry section 8's seam guide). Off hides only
     /// the outline; Symmetry stays on (Jason, 2026-11-14).
@@ -521,6 +556,7 @@ impl Default for Drawing {
             inactive_same_as_active: false,
             inactive_invisible: false,
             backdrops: true,
+            backdrop_overlay: false,
             symmetry_plane: true,
             cameras: show_cameras(),
             lights: show_lights(),
@@ -571,10 +607,14 @@ pub struct Preset {
     pub drawing: Option<Drawing>,
     pub active: Option<Group>,
     pub inactive: Option<Group>,
+    /// A built-in Lux preset's engine settings (advanced_view.rs Preset),
+    /// applied after the groups. Built-ins only: never saved.
+    #[serde(skip)]
+    pub lux: Option<crate::view::advanced_view::Preset>,
 }
 impl Preset {
     /// `settings` with this preset's groups applied.
-    fn apply_to(&self, mut settings: Settings) -> Settings {
+    pub fn apply_to(&self, mut settings: Settings) -> Settings {
         if let Some(d) = self.drawing {
             settings.drawing = d;
         }
@@ -584,31 +624,57 @@ impl Preset {
         if let Some(g) = self.inactive {
             settings.inactive = g;
         }
+        if let Some(lux) = self.lux {
+            lux.apply(&mut settings);
+        }
         settings
     }
+    /// This preset with its active group's wire overlay set to `overlay`.
+    fn with_overlay(mut self, overlay: Overlay) -> Self {
+        for g in [&mut self.active, &mut self.inactive].into_iter().flatten() {
+            g.overlay = overlay;
+        }
+        self
+    }
     /// Whether `settings` still match what this preset sets.
-    fn matches(&self, settings: &Settings) -> bool {
+    pub fn matches(&self, settings: &Settings) -> bool {
         self.apply_to(*settings) == *settings
     }
 }
 
-/// The presets that ship with Operandi; they can't be deleted.
+/// The presets that ship with Operandi; they can't be deleted. Since the
+/// viewport-modes trial (2026-12-19) they are the shading modes
+/// themselves, each for this view's active meshes, so a pie slot or key
+/// can run them by name (`Viewport Preset <name>`).
+/// The built-in preset new views draw with.
+pub const STARTING_PRESET: &str = "Quick";
+
 pub fn built_in() -> Vec<Preset> {
-    let group = |style, overlay| Group {
-        style,
-        overlay,
-        ..Group::default()
-    };
-    let both = |name: &str, g: Group| Preset {
-        name: name.into(),
-        drawing: None,
-        active: Some(g),
-        inactive: Some(g),
+    use crate::view::advanced_view::Preset as Lux;
+    // Every built-in sets the active and inactive meshes alike, so the
+    // whole view takes one look (Jason 2026-12-19).
+    let style = |name: &str, style: Style, lux: Option<Lux>| {
+        let group = Some(Group {
+            style,
+            ..Group::default()
+        });
+        Preset {
+            name: name.into(),
+            drawing: None,
+            active: group,
+            inactive: group,
+            lux,
+        }
     };
     vec![
-        both("Shaded Wire", group(Style::Shaded, Overlay::Uniform)),
-        both("Solid Wire", group(Style::Solid, Overlay::Colored)),
-        both("Wireframe", group(Style::Wireframe, Overlay::Uniform)),
+        style("Wireframe", Style::Wireframe, None).with_overlay(Overlay::Uniform),
+        style("Vertex Map", Style::VertexMap, None),
+        style("Matcap", Style::Reflection, None),
+        style("Random", Style::Random, None),
+        style("Hidden Line", Style::HiddenLine, None).with_overlay(Overlay::Colored),
+        style("Lux", Style::Advanced, Some(Lux::Lux)),
+        // Quick (Jason 2026-12-19, was "Simple"): Lux at its Simple level.
+        style("Quick", Style::Advanced, Some(Lux::Simple)),
     ]
 }
 
@@ -746,6 +812,17 @@ impl ViewDisplay {
         });
     }
 
+    /// Apply `preset` without the second-pick restore of `choose`: what a
+    /// pie slot or key that names a preset does (`Viewport Preset`).
+    pub fn apply(&mut self, preset: &Preset) {
+        let before = self.applied.as_ref().map_or(self.settings, |a| a.before);
+        self.settings = preset.apply_to(self.settings);
+        self.applied = Some(Applied {
+            name: preset.name.clone(),
+            before,
+        });
+    }
+
     /// Whether the applied preset's settings have changed since (the
     /// menu's asterisk). False when no preset is applied or it is gone.
     pub fn modified(&self, presets: &[Preset]) -> bool {
@@ -810,6 +887,7 @@ impl Presets {
             drawing: include.drawing.then_some(settings.drawing),
             active: include.active.then_some(settings.active),
             inactive: include.inactive.then_some(settings.inactive),
+            lux: None,
         };
         match self.user.iter_mut().find(|p| p.name == name) {
             Some(existing) => *existing = preset,
@@ -886,10 +964,12 @@ mod tests {
                 "Shaded",
                 "Texture",
                 "Default",
-                "Advanced",
+                "Lux",
                 "Gooch Tone Shading",
                 "Cel Shading",
                 "Matcap",
+                "Random",
+                "Hidden Line",
             ]
         );
     }
@@ -1080,14 +1160,14 @@ mod tests {
     #[test]
     fn preset_apply_modified_revert() {
         let presets = built_in();
-        let solid = presets.iter().find(|p| p.name == "Solid Wire").unwrap();
+        let solid = presets.iter().find(|p| p.name == "Matcap").unwrap();
         let wire = presets.iter().find(|p| p.name == "Wireframe").unwrap();
         let mut d = ViewDisplay::default();
         d.settings.active.style = Style::Gooch;
         let original = d.settings;
         d.choose(solid);
-        assert_eq!(d.applied_name(), Some("Solid Wire"));
-        assert_eq!(d.settings.active.style, Style::Solid);
+        assert_eq!(d.applied_name(), Some("Matcap"));
+        assert_eq!(d.settings.active.style, Style::Reflection);
         assert!(!d.modified(&presets));
         d.settings.active.opacity = 50;
         assert!(d.modified(&presets));

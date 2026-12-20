@@ -238,3 +238,37 @@ stack of boxes (body, two arms, two legs, head) is fine.
     don't slide while the source's foot is planted. Undo, then
     Shift+click Bake (turns only): the feet now float, sink or slide
     where the proportions differ.
+33. **Quadruped and Rex (R2).** Add each preset from the command bar and
+    build it. In Animate, move Heel up and forward. Check that the back
+    knee points forward, the front knee points back, and the hock follows
+    the foot. Turn IKOrientation around local Z and check that the foot
+    stays put. Turn IK Foot Auto Aim off and repeat the Heel move. In
+    Guide, flip a tail, rebuild, then turn Bend and check the tip follows.
+
+- **Biped variants.** Add Game or Unreal through the New Biped Rig flyout, build, and move the head target with Targeting at 1. Add Advanced, build, and move a muscle Tail past Maximum Stretch. On a Biped, toggle Eyelids, build, and blink with Eyes Open. Undo the toggle and check that the original rig returns.
+
+## Car preset
+
+- In **Setup → Rig → Auto Rig → Car**, choose **New Car Rig**, fit the right wheel guides, add a rear axle and choose **Build Skeleton**. Check that the left wheels mirror the right guides.
+- Select a curved route, choose **Set Path From Mesh** and switch to **Animate Context**. Select **Body_Panel (Ctrl)** and scrub **Offset**. Check that the body follows the route, the wheels roll, and the front axle steers. Undo the path replacement and confirm that the starter route returns.
+
+### Root Motion
+
+- Build a Biped and run `operandi.acs.rootMotion on:true`. In Animate, key **Base_RootMotion (Ctrl)** at two different positions and scrub between them.
+- Turn on **Cycle Mode** in the Base panel. Scrub again and watch the character counter the controller's motion. Bake with the Unreal Biped preset and check the keys on `root`.
+- Turn Root Motion off and undo. Check that the controller, joint and keys return.
+
+### Name and colour schemes
+
+On a built Biped, enter `operandi.acs.namingScheme scheme:alternate` and
+check the root, guides and controllers in the Item List. Undo once, redo,
+then build the skeleton again and verify the Alternate names persist.
+Enter `operandi.acs.colorScheme scheme:rbstd` and compare two sides in
+Animate. Select one controller, enter `operandi.acs.itemColor color:ctrl1Wire`,
+then deselect it. Save and reopen to check the override.
+
+
+## Rig Clay
+
+- Bind a body and attach a rigid hat to the head. Run **Auto Setup Rig Clay…** from bind weights and attachments. In **Animate Context**, turn on **Rig Clay**. Hover the body and hat to highlight their regions. Click a limb, then Shift-click the hat and verify that both controllers are selected. Orbit and check that the region under the pointer follows the posed mesh.
+- In Polygon mode, assign a region with **Axis**, then repeat on a mesh with matching topology and asymmetric proportions using **Topological**. Open and dismiss **Clear Polygon Region…** without picking. Clear the region and its twin, then undo and redo. Save, reopen, and confirm that enabling Rig Clay restores the remaining picks.

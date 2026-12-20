@@ -49,6 +49,9 @@ pub struct CleanupResult {
     pub faces: Vec<Option<u32>>,
     /// Output index of each source point (`None`: removed).
     pub points: Vec<Option<u32>>,
+    /// Elements repaired by each step, indexed by `CleanupOption`.
+    /// Force Unify is included in Unify Polygons.
+    pub counts: [usize; 12],
 }
 
 fn colinear(a: DVec3, b: DVec3, c: DVec3) -> bool {
@@ -62,6 +65,7 @@ struct Cleanup<'a> {
     source: &'a Mesh,
     scope: Option<&'a BTreeSet<usize>>,
     flags: [bool; 12],
+    counts: [usize; 12],
 }
 
 /// Working faces: each kept source face with its kept corner ordinals.
@@ -70,7 +74,7 @@ type Work = Vec<(usize, Vec<usize>)>;
 impl Cleanup<'_> {
     /// The polygon-level fixes: which faces stay and which of their corners,
     /// and the points those fixes orphan.
-    fn kept_corners(&self) -> (Work, BTreeSet<u32>) {
+    fn kept_corners(&mut self) -> (Work, BTreeSet<u32>) {
         let source = self.source;
         let on = |o: CleanupOption| self.flags[o as usize];
         let in_scope = |f: usize| self.scope.is_none_or(|s| s.contains(&f));
@@ -91,6 +95,12 @@ impl Cleanup<'_> {
                 && ((n == 1 && on(CleanupOption::OnePointPolygons))
                     || (n == 2 && on(CleanupOption::TwoPointPolygons)))
             {
+                let option = if n == 1 {
+                    CleanupOption::OnePointPolygons
+                } else {
+                    CleanupOption::TwoPointPolygons
+                };
+                self.counts[option as usize] += 1;
                 doomed.extend(&face.vertices);
                 continue;
             }
@@ -107,6 +117,7 @@ impl Cleanup<'_> {
                     while kept.len() > 1 && v(kept[0]) == v(*kept.last().unwrap()) {
                         kept.pop();
                     }
+                    self.counts[CleanupOption::DuplicatePoints as usize] += n - kept.len();
                     corners = kept;
                 }
                 if on(CleanupOption::Colinear) && corners.len() > 3 && !source.is_polyline(f) {
@@ -122,6 +133,7 @@ impl Cleanup<'_> {
                         if uses[b as usize] == 1 && between && colinear(p(a), p(b), p(c)) {
                             doomed.insert(b);
                             corners.remove(i);
+                            self.counts[CleanupOption::Colinear as usize] += 1;
                         } else {
                             i += 1;
                         }
@@ -132,6 +144,7 @@ impl Cleanup<'_> {
                     let v = |k: usize| p(face.vertices[corners[k % m]]);
                     if colinear(v(m - 1), v(0), v(1)) {
                         corners.rotate_left(2 % m);
+                        self.counts[CleanupOption::FaceNormals as usize] += 1;
                     }
                 }
             }
@@ -142,11 +155,12 @@ impl Cleanup<'_> {
 
     /// Unify: a polygon on the same points as an earlier one (rotated or
     /// reversed) goes; a different material keeps it unless Force Unify.
-    fn unify(&self, work: &mut Work) {
+    fn unify(&mut self, work: &mut Work) {
         let source = self.source;
         let on = |o: CleanupOption| self.flags[o as usize];
         let in_scope = |f: usize| self.scope.is_none_or(|s| s.contains(&f));
         if on(CleanupOption::UnifyPolygons) {
+            let before = work.len();
             let mut seen: Vec<(Vec<u32>, String)> = Vec::new();
             // Kept polygons (indices into `seen`) by their sorted points.
             let mut same_points: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
@@ -183,12 +197,13 @@ impl Cleanup<'_> {
                 }
                 !duplicate
             });
+            self.counts[CleanupOption::UnifyPolygons as usize] = before - work.len();
         }
     }
 
     /// Fix Gaps: a point on a polygon's edge, used by its neighbours but not
     /// by that polygon, is inserted into its corner list (rule 10).
-    fn fix_gaps(&self, mesh: &mut Mesh, work: &Work) -> Result<()> {
+    fn fix_gaps(&mut self, mesh: &mut Mesh, work: &Work) -> Result<()> {
         let on = |o: CleanupOption| self.flags[o as usize];
         let in_scope = |f: usize| self.scope.is_none_or(|s| s.contains(&f));
         if on(CleanupOption::FixGaps) {
@@ -259,6 +274,7 @@ impl Cleanup<'_> {
                             .into(),
                     );
                 }
+                self.counts[CleanupOption::FixGaps as usize] += grown.len() - n;
                 mesh.faces[fi].vertices = grown.iter().map(|&(v, _)| v).collect();
                 for map in mesh.uv_maps.values_mut() {
                     let row = &map[fi];
@@ -286,7 +302,7 @@ impl Cleanup<'_> {
     /// Points: which stay (not doomed, not floating), and Merge Vertices'
     /// representative of each and the points others merged into.
     fn merge_points(
-        &self,
+        &mut self,
         mesh: &mut Mesh,
         doomed: &BTreeSet<u32>,
     ) -> (Vec<bool>, Vec<u32>, BTreeSet<u32>) {
@@ -307,9 +323,17 @@ impl Cleanup<'_> {
         });
         let keep: Vec<bool> = (0..mesh.vertices.len() as u32)
             .map(|v| {
-                used[v as usize]
-                    || !(doomed.contains(&v)
-                        || (on(CleanupOption::FloatingVertices) && scope.is_none()))
+                if used[v as usize] {
+                    return true;
+                }
+                if doomed.contains(&v) {
+                    return false;
+                }
+                if on(CleanupOption::FloatingVertices) && scope.is_none() {
+                    self.counts[CleanupOption::FloatingVertices as usize] += 1;
+                    return false;
+                }
+                true
             })
             .collect();
         let mut representative: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
@@ -326,6 +350,7 @@ impl Cleanup<'_> {
                 groups.entry(q).or_default().push(v);
             }
             for members in groups.values().filter(|m| m.len() > 1) {
+                self.counts[CleanupOption::MergeVertices as usize] += members.len() - 1;
                 for &m in members {
                     representative[m as usize] = members[0];
                 }
@@ -391,10 +416,11 @@ pub fn mesh_cleanup_geometry(
     flags: [bool; 12],
 ) -> Result<CleanupResult> {
     source.validate()?;
-    let cleanup = Cleanup {
+    let mut cleanup = Cleanup {
         source,
         scope,
         flags,
+        counts: [0; 12],
     };
     let (mut work, doomed) = cleanup.kept_corners();
     cleanup.unify(&mut work);
@@ -433,5 +459,6 @@ pub fn mesh_cleanup_geometry(
         mesh,
         faces: faces_of,
         points,
+        counts: cleanup.counts,
     })
 }

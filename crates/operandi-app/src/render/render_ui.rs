@@ -336,7 +336,7 @@ pub(crate) fn output_file(
         }
     };
     let path = match format {
-        Some(f) => crate::image_viewer::with_extension(&base, f),
+        Some(f) => output_with_format(&base, f),
         None if base.extension().is_none() => base.with_extension(
             render
                 .extension()
@@ -345,6 +345,23 @@ pub(crate) fn output_file(
         None => base,
     };
     (path, format)
+}
+
+/// `base` with format `f`'s extension. A picture extension that doesn't
+/// fit `f` (the render's own ".png" in "Render 3 (Depth).png", or one
+/// typed into Output Filename) is replaced, so an EXR output is
+/// "name.exr", not "name.png.exr"; any other extension is kept and the
+/// format's is added.
+fn output_with_format(base: &std::path::Path, f: crate::image_viewer::SaveFormat) -> PathBuf {
+    let picture = base.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        crate::image_viewer::LOAD_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())
+    });
+    let fitted = crate::image_viewer::with_extension(base, f);
+    if picture && fitted != base {
+        base.with_extension(f.extension())
+    } else {
+        fitted
+    }
 }
 
 /// 8-bit RGBA: sRGB-encoded, or the linear numbers as they are.

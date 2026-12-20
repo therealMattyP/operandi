@@ -2,6 +2,7 @@
 //! but its view: moves, wiring, deleting and menus are the level's to do
 //! (as commands, so undo works as it does today, NE-15/16).
 use super::geometry::Hits;
+use super::marking::SelectOp;
 use super::model::{BoxId, PortRef};
 use eframe::egui::Pos2;
 
@@ -75,7 +76,13 @@ pub(crate) enum CanvasEvent {
     },
     /// A primary click (no drag) and everything under it.
     Clicked(Hits),
+    /// A primary click on an unwired removable port's ✕ (NG-128b),
+    /// reported instead of `Clicked`.
+    RemovePort(PortRef),
     DoubleClicked(Hits),
+    /// A double-click on the go-in mark of a box that opens a level
+    /// (NG-81, NG-153), reported instead of `DoubleClicked`.
+    OpenLevel(BoxId),
     /// A secondary click: the level opens its menu at `screen`.
     ContextMenu {
         hits: Hits,
@@ -89,4 +96,37 @@ pub(crate) enum CanvasEvent {
     /// A drag started on a port that refuses it (NE-05); the message is
     /// the port's.
     Refused(String),
+    /// A selection drag ended (NG-162): the boxes it reached and the wires
+    /// between them, to combine with the selection by `op`. Only with a
+    /// selection `tool`.
+    Marked {
+        boxes: Vec<BoxId>,
+        wires: Vec<String>,
+        op: SelectOp,
+    },
+    /// A cut line ended (NG-184a): the wires it crossed, maybe none. Sent
+    /// for every cut drag, so the level can put its tool back.
+    Cut {
+        wires: Vec<String>,
+    },
+    /// The boxes that moved along with the dragged one (style
+    /// `group_moves`): `(id, from, to)` each, sent once, just before the
+    /// dragged box's `MoveEnded`, with the same `end`.
+    MovedWith {
+        boxes: Vec<(BoxId, [f32; 2], [f32; 2])>,
+        end: MoveEnd,
+    },
+    /// A wire's elbow was dragged to `to`, in page units (NG-184b); sent
+    /// only when it moved.
+    ElbowMoved {
+        wire: String,
+        index: usize,
+        to: [f32; 2],
+    },
+    /// A drag on a resizable box's corner ended with a new `[width,
+    /// height]` in page units (NG-184c); sent only when it changed.
+    Resized {
+        id: BoxId,
+        size: [f32; 2],
+    },
 }

@@ -242,7 +242,7 @@ pub(crate) struct NameStyle {
 pub(crate) enum RowIcon {
     None,
     Icon(icons::Icon),
-    /// Camera and light placeholder glyphs (CL-1).
+    /// Texture locator and texture group glyphs.
     Locator(camera_light_ui::LocatorGlyph),
     /// A one-letter type tag until the type has an icon.
     Letter(&'static str),
@@ -263,7 +263,6 @@ pub(crate) enum Badge {
     MeshStack,
     /// The paint target (PNT-13): the paintbrush beside the Image Map
     /// layer painting goes into. Reuses the generator's paint icon.
-    #[cfg(feature = "painting")]
     PaintTarget,
 }
 
@@ -303,6 +302,9 @@ pub(crate) struct TreeRow<K> {
     pub attributes: Option<bool>,
     pub icon: RowIcon,
     pub name: String,
+    /// A dimmed note after the name, not part of it (renaming edits only
+    /// the name): the Mesh Ops list's "(Full Mesh)" (MOL-03, UIC-141).
+    pub suffix: Option<String>,
     pub style: NameStyle,
     pub selected: Selected,
     /// Highlight a selected row's ancestor without including it in a drag.
@@ -328,6 +330,9 @@ pub(crate) struct TreeRow<K> {
     /// An attribute row (UIC-36) or other fixed row: no connector of its
     /// own children, never a drop target between rows.
     pub fixed: bool,
+    /// A search keeps this row whatever is typed, as a match (the Channels
+    /// panel's add-transform rows, CHL-191).
+    pub search_keep: bool,
 }
 
 impl<K> TreeRow<K> {
@@ -343,6 +348,7 @@ impl<K> TreeRow<K> {
             attributes: None,
             icon: RowIcon::None,
             name: name.into(),
+            suffix: None,
             style: NameStyle::default(),
             selected: Selected::No,
             ancestor_highlight: false,
@@ -356,6 +362,7 @@ impl<K> TreeRow<K> {
             double_click_renames: false,
             tip: None,
             fixed: false,
+            search_keep: false,
         }
     }
 
@@ -431,7 +438,7 @@ pub(crate) fn filter_rows<K: Clone>(rows: &[TreeRow<K>], search: &Search) -> Vec
     let mut ancestors: Vec<usize> = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         ancestors.truncate(row.depth.min(ancestors.len()));
-        if !row.fixed && search.matches(&row.name) {
+        if row.search_keep || !row.fixed && search.matches(&row.name) {
             keep[i] = true;
             for &a in &ancestors {
                 keep[a] = true;
@@ -444,7 +451,7 @@ pub(crate) fn filter_rows<K: Clone>(rows: &[TreeRow<K>], search: &Search) -> Vec
         .filter(|(i, _)| keep[*i])
         .map(|(_, r)| {
             let mut r = r.clone();
-            if !search.matches(&r.name) {
+            if !r.search_keep && !search.matches(&r.name) {
                 r.style.dimmed = true;
             }
             r
@@ -692,6 +699,28 @@ pub(crate) trait TreeHooks<K> {
         false
     }
     fn empty_menu(&mut self, _ui: &mut Ui) {}
+    /// A menu on the column headers (the Channels panel's shown columns,
+    /// CHL-171), if any.
+    fn has_header_menu(&self) -> bool {
+        false
+    }
+    fn header_menu(&mut self, _ui: &mut Ui) {}
+    /// Opt-in outward drag (UIC-154, CHL-103): a drag that starts on a
+    /// row's name may carry something to another panel. The hook sets an
+    /// egui DnD payload on `response` (`dnd_set_drag_payload`) and returns
+    /// true; the list then does not start its own row drag (reorder).
+    fn outward_drag(&mut self, _key: K, _response: &Response) -> bool {
+        false
+    }
+    /// A file dragged in from the OS, for lists that accept files.
+    fn file_drag_pointer(&self) -> Option<Pos2> {
+        None
+    }
+    /// Let the panel accept or adjust the insertion point before drawing.
+    /// `center` is the row under the pointer between its insertion bands.
+    fn file_drop_target(&mut self, _at: DropAt<K>, _center: Option<K>) -> Option<DropAt<K>> {
+        None
+    }
 }
 
 /// View state of one list (not part of the document, not undone).
@@ -718,8 +747,24 @@ pub(crate) struct TreeState<K> {
     pub tool_rects: HashMap<String, Rect>,
     /// Column divider x positions from the last frame (tests).
     pub dividers: Vec<f32>,
+    /// The header row's top and bottom from the last frame (tests).
+    pub header_y: Rangef,
     /// The body's whole rect last frame (tests: lines run its height).
     pub body: Rect,
+    /// The Name column's header text instead of "Name" (the Channels
+    /// panel names its first item there, CHL-150).
+    pub name_heading: Option<String>,
+    /// Dragging a value column's header sideways moves it
+    /// ([`TreeState::moved_column`], CHL-173).
+    pub reorder_columns: bool,
+    /// The header being dragged sideways, by column index.
+    moving: Option<usize>,
+    /// Set when a header drag ends over another column (CHL-173): move
+    /// column `.0` to index `.1`. The panel takes it after drawing.
+    pub moved_column: Option<(usize, usize)>,
+    /// A row to scroll into view on the next draw (#1285: Shift+A over the
+    /// list shows the selection); taken once it is drawn.
+    pub scroll_to: Option<K>,
 }
 
 impl<K> Default for TreeState<K> {
@@ -739,7 +784,13 @@ impl<K> Default for TreeState<K> {
             cells: HashMap::new(),
             tool_rects: HashMap::new(),
             dividers: Vec::new(),
+            header_y: Rangef::new(0., 0.),
             body: Rect::NOTHING,
+            name_heading: None,
+            reorder_columns: false,
+            moving: None,
+            moved_column: None,
+            scroll_to: None,
         }
     }
 }
@@ -758,6 +809,30 @@ impl<K: Copy + Eq + Hash + Debug> TreeState<K> {
     pub(crate) fn start_rename(&mut self, key: K, name: &str) {
         self.rename = Some((key, name.to_owned()));
         self.rename_opening = true;
+    }
+    /// #1167 (provisional; UIC-39 adds it, pending the maintainer's OK):
+    /// Enter, with no modifier, on a list that has the keyboard focus
+    /// opens the in-place rename of its selected row, the same editor a
+    /// slow second click opens. With several rows selected the primary
+    /// one is renamed; a row that can't be renamed is left alone.
+    pub(crate) fn enter_renames(&mut self, ui: &Ui, rows: &[TreeRow<K>], focused: bool) {
+        if !focused || self.rename.is_some() {
+            return;
+        }
+        let selected = |r: &&TreeRow<K>| r.selected != Selected::No;
+        let row = rows
+            .iter()
+            .find(|r| r.selected == Selected::Primary)
+            .or_else(|| {
+                let mut picked = rows.iter().filter(selected);
+                picked.next().filter(|_| picked.next().is_none())
+            })
+            .filter(|r| r.renamable);
+        if let Some(row) = row
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+        {
+            self.start_rename(row.key, row.editable_name());
+        }
     }
     /// Forget rows that no longer exist.
     pub(crate) fn retain(&mut self, exists: impl Fn(K) -> bool) {
@@ -1024,7 +1099,7 @@ fn search_row<K>(ui: &mut Ui, id: &str, state: &mut TreeState<K>) -> Response {
                 .on_hover_text("* matches any run of characters, ? one character");
         });
     let search = row.add(
-        TextEdit::singleline(&mut s.text)
+        crate::controls::field_edit::singleline(&mut s.text)
             .hint_text("Search")
             .id_salt((id, "search"))
             .desired_width(row.available_width()),
@@ -1085,6 +1160,17 @@ pub(crate) fn show<K: Copy + Eq + Hash + Debug + 'static>(
         &shown[..]
     };
     let outer = ui.available_rect_before_wrap();
+    // #1468, #1473: plain arrows over the list walk its rows.
+    super::tree_list_keys::note_tree_list_rect(ui.ctx(), outer);
+    if let Some(key) = super::tree_list_keys::take_arrow(ui, outer)
+        && let Some(event) = super::tree_list_keys::arrow_event(rows, state, key)
+    {
+        if let TreeEvent::Click { key, .. } = &event {
+            state.anchor = Some(*key);
+            state.scroll_to = Some(*key);
+        }
+        events.push(event);
+    }
     let height = (outer.height()).max(HEADER + ROW);
     // One horizontal scroll for header and body together; the body scrolls
     // up and down inside it (UIC-131).
@@ -1100,7 +1186,7 @@ pub(crate) fn show<K: Copy + Eq + Hash + Debug + 'static>(
             let top = ui.cursor().top();
             let left = ui.cursor().left();
             let spans = column_spans(spec, &state.widths, left, outer.width());
-            header_row(ui, spec, state, &spans, top);
+            header_row(ui, spec, state, &spans, top, hooks);
             let body_height = (top + height - ui.cursor().top() - 12.).max(ROW);
             egui::ScrollArea::vertical()
                 .id_salt((spec.id, "v"))
@@ -1178,6 +1264,7 @@ fn header_row<K>(
     state: &mut TreeState<K>,
     spans: &[Rangef],
     top: f32,
+    hooks: &mut dyn TreeHooks<K>,
 ) {
     let right = spans.last().map_or(ui.max_rect().right(), |s| s.max);
     let left = spans.first().map_or(ui.max_rect().left(), |s| s.min);
@@ -1193,13 +1280,24 @@ fn header_row<K>(
         );
     }
     state.dividers.clear();
+    state.header_y = rect.y_range();
     for (i, (column, span)) in spec.columns.iter().zip(spans).enumerate() {
         let cell = Rect::from_x_y_ranges(*span, rect.y_range());
-        let response = ui.interact(
-            cell,
-            copy_id(ui.ctx(), (spec.id, "heading", i)),
-            Sense::hover(),
-        );
+        let movable = state.reorder_columns && column.kind == ColumnKind::Value;
+        let sense = if movable {
+            Sense::click_and_drag()
+        } else if hooks.has_header_menu() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui.interact(cell, copy_id(ui.ctx(), (spec.id, "heading", i)), sense);
+        if hooks.has_header_menu() {
+            response.context_menu(|ui| hooks.header_menu(ui));
+        }
+        if movable {
+            column_move(ui, state, spans, i, &response);
+        }
         match column.heading {
             Heading::Eye => theme::list_eye(ui, cell.shrink(1.), true, false),
             Heading::Check => paint_check(ui, cell, true, false),
@@ -1215,6 +1313,10 @@ fn header_row<K>(
                 );
             }
             Heading::Word(w) => {
+                let w = match (&state.name_heading, column.kind) {
+                    (Some(text), ColumnKind::Name) => text.as_str(),
+                    _ => w,
+                };
                 ui.painter().with_clip_rect(cell).text(
                     cell.left_center() + vec2(3., 0.),
                     Align2::LEFT_CENTER,
@@ -1254,6 +1356,44 @@ fn header_row<K>(
     }
 }
 
+/// CHL-173: a value column's header dragged sideways; on release over
+/// another value column it moves there.
+fn column_move<K>(
+    ui: &Ui,
+    state: &mut TreeState<K>,
+    spans: &[Rangef],
+    i: usize,
+    response: &Response,
+) {
+    if response.drag_started() {
+        state.moving = Some(i);
+    }
+    if state.moving != Some(i) {
+        return;
+    }
+    let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x) else {
+        return;
+    };
+    let over = spans.iter().position(|s| s.contains(x));
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if let Some(to) = over.filter(|&to| to != i) {
+            let line = if to > i { spans[to].max } else { spans[to].min };
+            ui.painter().vline(
+                line,
+                ui.max_rect().y_range(),
+                Stroke::new(2_f32, theme::orange()),
+            );
+        }
+    }
+    if response.drag_stopped() {
+        state.moving = None;
+        if let Some(to) = over.filter(|&to| to != i) {
+            state.moved_column = Some((i, to));
+        }
+    }
+}
+
 /// Draw the rows of the list and handle their clicks, drags and sweeps.
 #[allow(clippy::too_many_arguments)]
 fn body<K: Copy + Eq + Hash + Debug + 'static>(
@@ -1285,6 +1425,14 @@ fn body<K: Copy + Eq + Hash + Debug + 'static>(
             vec2(right - left, ROW),
         );
         state.rects.push((row.key, rect));
+        if state.scroll_to == Some(row.key) {
+            ui.scroll_to_rect_animation(
+                rect,
+                Some(egui::Align::Center),
+                egui::style::ScrollAnimation::none(),
+            );
+            state.scroll_to = None;
+        }
         // Rows scrolled out of sight (or past the panel) only record where
         // they are: a list of 10,000 items lays out the few dozen on screen.
         // A row being renamed keeps its editor.
@@ -1399,6 +1547,58 @@ struct RowParts {
 /// rect, and the insert line's start x and height.
 type DropLine<K> = (DropAt<K>, Rect, f32, f32);
 
+/// UIC-143: use the same zones as a row drag. A file dropped onto a
+/// container gets an indented line at its first child position.
+fn file_drop_line<K: Copy + Eq>(
+    rows: &[TreeRow<K>],
+    body: Rect,
+    name_left: f32,
+    pointer: Pos2,
+    mut target: impl FnMut(DropAt<K>, Option<K>) -> Option<DropAt<K>>,
+) -> Option<DropLine<K>> {
+    if !body.contains(pointer) {
+        return None;
+    }
+    let offset = (pointer.y - body.top()) / ROW;
+    let index = offset as usize;
+    let top = body.top() + index as f32 * ROW;
+    if let Some(row) = rows.get(index) {
+        let t = offset.fract();
+        let (at, depth) = drop_zone(rows, index, t, &[])?;
+        let center = (INSERT_BAND..=1. - INSERT_BAND)
+            .contains(&t)
+            .then_some(row.key);
+        let at = target(at, center)?;
+        let depth = depth + usize::from(matches!(at, DropAt::On(_)));
+        let y = if at == DropAt::Before(row.key) {
+            top
+        } else {
+            top + ROW
+        };
+        let rect = Rect::from_min_size(pos2(body.left(), top), vec2(body.width(), ROW));
+        return Some((at, rect, name_left + PAD + depth as f32 * INDENT, y));
+    }
+    let depth = rows
+        .iter()
+        .filter(|r| !r.fixed)
+        .map(|r| r.depth)
+        .min()
+        .unwrap_or(0);
+    let y = body.top() + rows.len() as f32 * ROW;
+    Some((
+        target(DropAt::End, None)?,
+        body,
+        name_left + PAD + depth as f32 * INDENT,
+        y,
+    ))
+}
+
+fn paint_insert_line(painter: &Painter, x: f32, right: f32, y: f32, stroke: Stroke) {
+    painter.hline(x..=right, y, stroke);
+    // A small tick at the start shows the level it lands at.
+    painter.vline(x, y - 3.0..=y + 3., stroke);
+}
+
 /// A row's background, connector, disclosure, icon and attributes toggle.
 fn row_head<K: Copy + Eq + Hash + Debug + 'static>(
     ui: &mut Ui,
@@ -1475,6 +1675,9 @@ fn row_head<K: Copy + Eq + Hash + Debug + 'static>(
     let mut name_left = icon.right() + 3.;
     match row.icon {
         RowIcon::None => name_left = disclosure.right() + 2.,
+        RowIcon::Icon(i) if row.style.dimmed && i.slug().starts_with("item-list-") => {
+            icons::paint_faded(ui, icon, i)
+        }
         RowIcon::Icon(i) => icons::paint(ui, icon, i),
         RowIcon::Locator(glyph) => camera_light_ui::paint_glyph(
             ui,
@@ -1575,7 +1778,7 @@ fn row_name<K: Copy + Eq + Hash + Debug + 'static>(
         let key = *key;
         let edit = ui.put(
             text_rect.shrink2(vec2(0., 0.5)),
-            TextEdit::singleline(text)
+            crate::controls::field_edit::singleline(text)
                 .id_salt((spec.id, "rename"))
                 .font(crate::typography::standard_font())
                 .margin(Margin::symmetric(2, 0)),
@@ -1611,7 +1814,6 @@ fn row_name<K: Copy + Eq + Hash + Debug + 'static>(
                     paint_padlock(painter, at, theme::viewport::locked());
                     x += 12.;
                 }
-                #[cfg(feature = "painting")]
                 Badge::PaintTarget => {
                     let r = egui::Rect::from_min_size(pos2(x, at.y - 7.), vec2(14., 14.));
                     icons::paint(ui, r, icons::Icon::PaintTarget);
@@ -1821,7 +2023,16 @@ fn row_actions<K: Copy + Eq + Hash + Debug + 'static>(
             events.push(TreeEvent::DoubleClick(row.key));
         }
     }
-    if response.drag_started() && row.draggable && state.sweep.is_none() {
+    let from_name = response
+        .interact_pointer_pos()
+        .is_some_and(|p| name_cell.contains(p));
+    if response.drag_started()
+        && state.sweep.is_none()
+        && from_name
+        && hooks.outward_drag(row.key, response)
+    {
+        // The hook set the payload: another panel takes the drop.
+    } else if response.drag_started() && row.draggable && state.sweep.is_none() {
         let keys = if row.selected != Selected::No {
             selected_order.clone()
         } else {
@@ -1914,6 +2125,21 @@ fn body_end<K: Copy + Eq + Hash + Debug + 'static>(
         );
     }
     // Drop feedback: an insert line between rows, an outline on a row.
+    if let Some(p) = hooks.file_drag_pointer()
+        && ui.clip_rect().contains(p)
+        && let Some((_, rect, x, y)) =
+            file_drop_line(rows, whole, name_span.min, p, |at, center| {
+                hooks.file_drop_target(at, center)
+            })
+    {
+        paint_insert_line(
+            ui.painter(),
+            x,
+            rect.right(),
+            y,
+            Stroke::new(2_f32, palette::drop_indicator()),
+        );
+    }
     if let Some((at, rect, x, y)) = drop {
         let stroke = Stroke::new(2_f32, palette::drop_indicator());
         match at {
@@ -1922,9 +2148,7 @@ fn body_end<K: Copy + Eq + Hash + Debug + 'static>(
                     .rect_stroke(rect.shrink(1.), 0., stroke, StrokeKind::Inside);
             }
             DropAt::Before(_) | DropAt::After(_) | DropAt::End => {
-                ui.painter().hline(x..=rect.right(), y, stroke);
-                // A small tick at the start shows the level it lands at.
-                ui.painter().vline(x, y - 3.0..=y + 3., stroke);
+                paint_insert_line(ui.painter(), x, rect.right(), y, stroke);
             }
         }
         state.drop = Some(at);
@@ -2098,16 +2322,36 @@ fn paint_name<K>(painter: &Painter, rect: Rect, row: &TreeRow<K>) -> (Rect, bool
     if row.style.unsaved {
         text.push_str(" *");
     }
+    // UIC-141 bold names use the font's real Bold face when it has one.
+    let bold_face = row
+        .style
+        .bold
+        .then(|| crate::typography::bold_font(painter.ctx()))
+        .flatten();
+    let fake_bold = row.style.bold && bold_face.is_none();
     // Names cut off with "…" (UIC-137).
     let mut job = egui::text::LayoutJob::single_section(
         text,
         TextFormat {
-            font_id: crate::typography::standard_font(),
+            font_id: bold_face.unwrap_or_else(crate::typography::standard_font),
             color,
             italics: row.style.italic,
             ..Default::default()
         },
     );
+    // MOL-03: a dimmed note after the name, e.g. "(Full Mesh)".
+    if let Some(suffix) = &row.suffix {
+        job.append(
+            &format!(" {suffix}"),
+            0.,
+            TextFormat {
+                font_id: crate::typography::standard_font(),
+                color: theme::weak_text(),
+                italics: row.style.italic,
+                ..Default::default()
+            },
+        );
+    }
     job.wrap = egui::text::TextWrapping {
         max_width: rect.width().max(1.),
         max_rows: 1,
@@ -2118,9 +2362,10 @@ fn paint_name<K>(painter: &Painter, rect: Rect, row: &TreeRow<K>) -> (Rect, bool
     let cut = galley.elided;
     let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.);
     let drawn = Rect::from_min_size(at, galley.size());
-    if row.style.bold {
-        // The UI font has no bold face: draw it twice, a hair apart.
-        painter.galley(at + vec2(0.6, 0.), galley.clone(), color);
+    if fake_bold {
+        // No Bold face installed: draw it twice, one screen pixel apart.
+        let pixel = 1. / painter.ctx().pixels_per_point();
+        painter.galley(at + vec2(pixel, 0.), galley.clone(), color);
     }
     painter.galley(at, galley, color);
     (drawn, cut)
@@ -2190,6 +2435,88 @@ mod tests {
             r.draggable = true;
         }
         rows
+    }
+
+    /// Runs `enter_renames` for one frame, with Enter pressed or not.
+    fn press_enter(state: &mut TreeState<u32>, rows: &[TreeRow<u32>], focused: bool, enter: bool) {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        if enter {
+            input.events.push(egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| state.enter_renames(ui, rows, focused));
+        });
+    }
+
+    #[test]
+    fn enter_on_a_focused_list_renames_its_selected_row() {
+        // #1167.
+        let mut rows = tree();
+        for r in &mut rows {
+            r.renamable = true;
+        }
+        rows[3].selected = Selected::Primary;
+        rows[3].rename_text = Some("C plain".into());
+        let mut state = TreeState::default();
+        press_enter(&mut state, &rows, true, false);
+        assert_eq!(state.rename, None, "no key, no rename");
+        press_enter(&mut state, &rows, false, true);
+        assert_eq!(state.rename, None, "the list doesn't have the focus");
+        press_enter(&mut state, &rows, true, true);
+        assert_eq!(state.rename, Some((4, "C plain".to_string())));
+
+        // Several selected: the primary one; none primary: nothing.
+        let mut state = TreeState::default();
+        rows[1].selected = Selected::Yes;
+        press_enter(&mut state, &rows, true, true);
+        assert_eq!(state.rename.map(|r| r.0), Some(4));
+        rows[3].selected = Selected::Yes;
+        let mut state = TreeState::default();
+        press_enter(&mut state, &rows, true, true);
+        assert_eq!(state.rename, None, "two rows, neither primary");
+
+        // One selected row that can't be renamed: nothing.
+        rows[1].selected = Selected::No;
+        rows[3].renamable = false;
+        let mut state = TreeState::default();
+        press_enter(&mut state, &rows, true, true);
+        assert_eq!(state.rename, None);
+    }
+
+    #[test]
+    fn shader_file_drop_line_follows_the_row_zones() {
+        let mut group = TreeRow::new(1, 1, "Group", 1);
+        group.accepts_children = true;
+        let next = TreeRow::new(2, 1, "Next", 1);
+        let rows = [group, next];
+        let body = Rect::from_min_size(pos2(10., 20.), vec2(200., 4. * ROW));
+        let line = |offset: f32| {
+            file_drop_line(
+                &rows,
+                body,
+                30.,
+                pos2(50., body.top() + offset * ROW),
+                |at, _| Some(at),
+            )
+            .map(|(at, _, x, y)| (at, x, y))
+        };
+        let x = 30. + PAD + INDENT;
+        assert_eq!(line(0.125), Some((DropAt::Before(1), x, body.top())));
+        assert_eq!(
+            line(0.5),
+            Some((DropAt::On(1), x + INDENT, body.top() + ROW))
+        );
+        assert_eq!(line(0.875), Some((DropAt::After(1), x, body.top() + ROW)));
+        assert_eq!(line(1.125), Some((DropAt::Before(2), x, body.top() + ROW)));
+        assert_eq!(line(3.), Some((DropAt::End, x, body.top() + 2. * ROW)));
+        assert_eq!(line(-0.25), None);
     }
 
     #[test]

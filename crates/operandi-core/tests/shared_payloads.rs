@@ -7,8 +7,8 @@ use operandi_core::*;
 use std::path::PathBuf;
 
 fn editor_with_untouched_item() -> Editor {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/i2/expectations/graphs/G0.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/i2/expectations/graphs/G0.json");
     let mut scene: Scene = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut other = scene.items[0].clone();
     other.id = scene.next_id;

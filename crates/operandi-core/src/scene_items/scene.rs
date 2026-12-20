@@ -100,6 +100,18 @@ impl RotationOrder {
     /// The angles (radians) giving rotation `q` in this order.
     pub fn angles(self, q: glam::DQuat) -> DVec3 {
         use glam::EulerRot as E;
+        // Allow for roundoff in rotations assembled from world matrices.
+        const GIMBAL_COS_TOLERANCE: f64 = 1e-12;
+        if self == Self::Xyz {
+            let x = q * DVec3::X;
+            if x.x * x.x + x.y * x.y <= GIMBAL_COS_TOLERANCE.powi(2) {
+                // At ±90° pitch, X and Z describe the same turn. Put it
+                // all in Z using the Y axis, which is still in the XY plane.
+                let y = q * DVec3::Y;
+                let pitch = std::f64::consts::FRAC_PI_2.copysign(-x.z);
+                return DVec3::new(0., pitch, (-y.x).atan2(y.y));
+            }
+        }
         // q = R(last)·R(middle)·R(first), which glam's intrinsic orders
         // name last axis first.
         let [first, middle, last] = self.axes();
@@ -184,6 +196,38 @@ impl Transform {
 pub struct Item(std::sync::Arc<ItemData>);
 
 impl Item {
+    /// The item's own placement in its parent's space: its transform stack
+    /// (#1074) when it has one, else the plain move · turn · shear · scale.
+    /// `Scene::local_matrix` adds the rig pivot on top.
+    pub fn placement_matrix(&self) -> DMat4 {
+        match &self.transform_stack {
+            Some(stack) => stack.matrix(&self.transform),
+            None => self.transform.matrix(),
+        }
+    }
+
+    /// For code that solves `transform` from a wanted placement: the part
+    /// of `placement` the primary channels must make, with the added stack
+    /// entries held fixed. The placement itself without a stack.
+    pub fn primaries_for_placement(&self, placement: DMat4) -> Result<DMat4> {
+        match &self.transform_stack {
+            Some(stack) => Ok(stack.primaries_for(&self.transform, placement)?),
+            None => Ok(placement),
+        }
+    }
+
+    /// [`Self::primaries_for_placement`] for a world matrix under
+    /// `parent_world`: the world matrix the primaries alone would make.
+    pub fn primaries_world(&self, parent_world: DMat4, world: DMat4) -> Result<DMat4> {
+        if self.transform_stack.is_none() {
+            return Ok(world);
+        }
+        if parent_world.determinant().abs() < 1e-12 {
+            return Err("The parent's transform can't be inverted".into());
+        }
+        let local = self.primaries_for_placement(parent_world.inverse() * world)?;
+        Ok(parent_world * local)
+    }
     /// True when both are the same data: a copy neither side has changed.
     pub fn same(a: &Self, b: &Self) -> bool {
         std::sync::Arc::ptr_eq(&a.0, &b.0)
@@ -264,6 +308,10 @@ pub struct ItemData {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hides_children: bool,
     pub transform: Transform,
+    /// Added Position / Rotation / Scale entries and their order
+    /// (transform_stack.rs, #1074); `None` is the plain stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform_stack: Option<Box<crate::scene_items::transform_stack::TransformStack>>,
     /// Packed or open (`mesh_slot.rs`). Reads and writes through it work
     /// like a `Mesh`.
     pub mesh: crate::MeshSlot,
@@ -407,6 +455,9 @@ pub struct Selection {
     /// uv_copy_selection.rs). Not saved (provisional).
     #[serde(skip)]
     pub uv_copies: Option<Box<crate::selections::uv_copy_selection::UvCopyPick>>,
+    /// The picked polygon side of UV edges, for the current selection and map.
+    #[serde(skip)]
+    pub uv_edge_picks: Option<std::sync::Arc<crate::selections::uv_copy_selection::UvEdgePicks>>,
 }
 /// How many world units one unit of an item's own space is, for turning
 /// world distances into the item's units. Uniform scale is assumed (the X
@@ -491,7 +542,6 @@ pub struct Scene {
     pub images: Vec<crate::backdrop::SceneImage>,
     /// Paintable images' pixels (paint.rs); saved as image files of their
     /// own, never in the scene file.
-    #[cfg(feature = "painting")]
     #[serde(skip)]
     pub paint: crate::paint::PaintImages,
     /// The default material's smoothing (SS-01); it shades every mesh.
@@ -571,6 +621,11 @@ pub struct Scene {
     /// never compared.
     #[serde(skip)]
     pub physics_poses: crate::physics_items::PhysicsPoses,
+    /// In the view's evaluated scene: what a drag of an Instancer moves
+    /// its kept copies by (replica_carry.rs). `world_matrix` adds it. Never
+    /// saved and never compared.
+    #[serde(skip)]
+    pub carried: crate::replica_carry::Carried,
     /// The simulated particles at the current time, shown as each
     /// Particles item's points (physics_particles.rs). Never saved and
     /// never compared.
@@ -616,7 +671,6 @@ impl Default for Scene {
             tool_curve_stack: None,
             import_source: None,
             images: Vec::new(),
-            #[cfg(feature = "painting")]
             paint: Default::default(),
             smoothing: Default::default(),
             render: Default::default(),
@@ -633,6 +687,7 @@ impl Default for Scene {
             last_mesh: Default::default(),
             index: Default::default(),
             physics_poses: Default::default(),
+            carried: Default::default(),
             particle_points: Default::default(),
             cloth_points: Default::default(),
             smoke_files: Default::default(),
@@ -700,6 +755,7 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
+            transform_stack: None,
             mesh: mesh.into(),
             parent: None,
             source_id: None,
@@ -1291,13 +1347,15 @@ impl Scene {
     pub fn owns_channels(&self, id: u64) -> bool {
         self.item(id).is_some()
             || self.animation.rig.piece(id).is_some()
+            // The Render item (RS-T10): its user channels.
+            || id == crate::layer_channels::RENDER_ITEM_KEY
             || crate::layer_channels::layer_of(id)
                 .is_some_and(|l| crate::layer_channels::exists(self, l))
     }
     /// An item's local matrix, rotating and scaling about its pivot
     /// (RG-14, rig.rs).
     pub fn local_matrix(&self, item: &Item) -> DMat4 {
-        let m = item.transform.matrix();
+        let m = item.placement_matrix();
         match self.animation.rig.pivots.get(&item.id) {
             Some(p) => p.apply(m),
             None => m,
@@ -1334,7 +1392,19 @@ impl Scene {
             None => (DVec3::ZERO, glam::DMat3::IDENTITY),
         }
     }
+    /// [`Self::world_matrix`] without what a drag carries the item by
+    /// (`carried`): where the kept items themselves say it is.
+    pub fn kept_world_matrix(&self, id: u64) -> Result<DMat4> {
+        self.placed_world(id, 0)
+    }
     pub(crate) fn world_matrix_aimed(&self, id: u64, aim_depth: u32) -> Result<DMat4> {
+        let world = self.placed_world(id, aim_depth)?;
+        Ok(match self.carried.of(id) {
+            Some(step) => step * world,
+            None => world,
+        })
+    }
+    fn placed_world(&self, id: u64, aim_depth: u32) -> Result<DMat4> {
         let mut chain: Vec<&Item> = Vec::new();
         let mut next = Some(id);
         while let Some(id) = next {
@@ -1377,13 +1447,20 @@ impl Scene {
     /// parent. Keeping the position decomposes the new local matrix into
     /// translation, rotation (in the item's rotation order) and scale; the
     /// lean a non-uniformly scaled parent leaves goes into the item's shear
-    /// (item_shear.rs).
+    /// (item_shear.rs). Keeping the position also keeps the copies of every
+    /// Instancer where they are (replica_carry.rs).
     pub fn set_parent(
         &mut self,
         item: u64,
         parent: Option<u64>,
         keep_position: bool,
     ) -> Result<()> {
+        if !keep_position {
+            return self.reparent(item, parent, false);
+        }
+        crate::replica_carry::copies_stay(self, |s| s.reparent(item, parent, true))
+    }
+    fn reparent(&mut self, item: u64, parent: Option<u64>, keep_position: bool) -> Result<()> {
         if !self.item(item).is_some() {
             return Err("Select an item to parent".into());
         }
@@ -1415,7 +1492,13 @@ impl Scene {
                 self.items[index] = previous;
                 return Err("The parent's transform can't be inverted".into());
             }
-            let local = parent_world.inverse() * world;
+            let local = match previous.primaries_for_placement(parent_world.inverse() * world) {
+                Ok(local) => local,
+                Err(e) => {
+                    self.items[index] = previous;
+                    return Err(e);
+                }
+            };
             let (scale, rotation, translation) = local.to_scale_rotation_translation();
             let transform = Transform {
                 translation,

@@ -86,11 +86,19 @@ impl Operandi {
                 .into_iter()
                 .map(|(shape, name)| {
                     let picked = profile == shape;
-                    MenuEntry::new(
+                    // Each entry shows its curve beside its name, so a
+                    // profile can be picked by shape; None shows an empty
+                    // tile so the names line up.
+                    let thumb = shape.clone().map(crate::profile_library::profile_thumb);
+                    let entry = MenuEntry::new(
                         &name,
                         picked,
                         confirmed(move |app| app.run(Command::BevelProfile(shape.clone()))),
-                    )
+                    );
+                    match thumb {
+                        Some(thumb) => entry.thumb(thumb),
+                        None => entry.thumb(std::rc::Rc::new(|_: &Ui, _: Rect, _: Color32| {})),
+                    }
                 })
                 .collect();
         let title = profile.as_ref().map_or("None", |p| p.label()).to_owned();

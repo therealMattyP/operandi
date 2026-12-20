@@ -162,6 +162,9 @@ impl Operandi {
             input::GestureKind::MeshOpHandle(grab) => {
                 self.drag_meshop_handle(grab, g.start, pos, r)
             }
+            input::GestureKind::AxisHandle(square, base) => {
+                self.drag_axis_handle(*square, *base, pos, r)
+            }
             input::GestureKind::FalloffDraw { origin } => self.falloff_draw_drag(*origin, pos, r),
             input::GestureKind::RightFalloff(drag) => {
                 self.right_falloff_drag(*drag, g.start, pos, r)
@@ -174,6 +177,7 @@ impl Operandi {
             input::GestureKind::CenterDrag { height_from } => {
                 self.center_drag_move(*height_from, pos, r)
             }
+            input::GestureKind::CenterGrip(drag) => self.center_grip_move(*drag, pos, r),
             input::GestureKind::SolidDraw {
                 cone,
                 plane,
@@ -186,7 +190,9 @@ impl Operandi {
                 self.session_handle_drag(*id, *base, g.start, pos, r)
             }
             input::GestureKind::EdgeInsert { tool, a, b, ends } => {
-                self.edge_insert_slide(*tool, *a, *b, *ends, pos)
+                if *tool != edge_panel::EdgeClick::AddLoop || pos != g.last {
+                    self.edge_insert_slide(*tool, *a, *b, *ends, pos);
+                }
             }
             input::GestureKind::Navigate(kind) => {
                 self.navigate_gesture(*kind, g.start, g.last, pos, r)
@@ -211,9 +217,7 @@ impl Operandi {
             input::GestureKind::Utility(drag) => self.utility_drag(drag, g.start, pos, r),
             input::GestureKind::Slice(drag) => self.slice_drag(drag, pos, r, g.modifiers),
             input::GestureKind::Sculpt => self.sculpt_drag(pos, r),
-            #[cfg(feature = "painting")]
             input::GestureKind::Paint => self.paint_drag(pos, r),
-            #[cfg(feature = "painting")]
             input::GestureKind::PaintSize { start } => self.paint_size_drag(*start, g.start, pos),
             input::GestureKind::SculptSize { start } => {
                 self.sculpt_adjust_drag(true, *start, g.start, pos)
@@ -312,7 +316,6 @@ impl Operandi {
         // A stroke the pointer left keeps what it did.
         self.finish_sculpt_stroke();
         self.finish_mesh_paint_stroke();
-        #[cfg(feature = "painting")]
         self.finish_paint_stroke();
         self.sculpt.adjust_at = None;
         self.release_pointer();
@@ -324,7 +327,6 @@ impl Operandi {
     /// A sculpt or paint stroke is held: the app, not core, owns its
     /// tentative points in the scene.
     pub(crate) fn app_stroke_held(&self) -> bool {
-        #[cfg(feature = "painting")]
         if self.painting.brush.live.is_some() {
             return true;
         }

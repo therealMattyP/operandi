@@ -59,6 +59,10 @@ pub struct NodeBox {
     pub role: Role,
     pub inputs: Vec<Socket>,
     pub outputs: Vec<String>,
+    /// The type its `out` carries when wires may leave it (NE-08): a free
+    /// node's MaterialX type, a kit node's port type (#1412). `None` for
+    /// boxes that stack in the Shader Tree.
+    pub output_type: Option<String>,
     /// NE-05: a mixing node.
     pub locked: bool,
     /// NE-14: a free node feeding nothing.
@@ -146,6 +150,34 @@ fn numbers(text: &str) -> Vec<f64> {
 }
 
 impl ShaderTree {
+    /// What the board's page shows (NG-201): [`ShaderTree::board`] without
+    /// the boxes taken off the page. Their links stay, so the boxes left
+    /// behind show stubs for them.
+    pub fn page_board(&self, group: NodeId) -> Option<Board> {
+        let mut board = self.board(group)?;
+        if let Some(g) = self.group_nodes(group) {
+            board.boxes.retain(|b| !g.removed.contains(&b.name));
+        }
+        Some(board)
+    }
+
+    /// The boxes taken off the board's page, with their titles, for Add to
+    /// Page (NG-201).
+    pub fn removed_boxes(&self, group: NodeId) -> Vec<(String, String)> {
+        let Some(g) = self.group_nodes(group).filter(|g| !g.removed.is_empty()) else {
+            return Vec::new();
+        };
+        self.board(group)
+            .map(|b| {
+                b.boxes
+                    .into_iter()
+                    .filter(|b| g.removed.contains(&b.name))
+                    .map(|b| (b.name, b.title))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Material Group `group`'s node view, `None` when it isn't one.
     pub fn board(&self, group: NodeId) -> Option<Board> {
         let gnode = self.get(group)?;
@@ -155,18 +187,43 @@ impl ShaderTree {
         let empty = GroupNodes::default();
         let g = self.group_nodes(group).unwrap_or(&empty);
         let mut board = Board::default();
-        let mut boxed = |b: NodeBox| board.boxes.push(b);
-        let place = |name: &str| g.places.get(name).copied();
-        let hidden = |name: &str| g.hidden.contains(name);
+        let (below, shader) = self.stack_boxes(group, g, &mut board);
+        board.boxes.extend(self.nested_kit_boxes(group, g));
+        board
+            .boxes
+            .push(output_box(g, &below, &shader, &mut board.links));
+        board.boxes.extend(free_boxes(g));
+        board.links.extend(wire_links(g));
+        Some(board)
+    }
+
+    /// Each layer's box and, for a layer that stacks, its mixing node,
+    /// bottom up, with the locked stack links. Returns the topmost mixing
+    /// node and the topmost Shader's box, which feed the Output.
+    fn stack_boxes(
+        &self,
+        group: NodeId,
+        g: &GroupNodes,
+        board: &mut Board,
+    ) -> (Option<String>, Option<String>) {
         // Top of the group first in the list; the stack runs bottom up.
         let layers: Vec<_> = self.children(Some(group)).collect();
         let mut below: Option<String> = None;
         let mut shader: Option<String> = None;
-        let mut links = Vec::new();
         for node in layers.iter().rev() {
             let name = node_view::layer_name(node.id);
+            if self.is_kit_node(node.id) {
+                // A kit node (#1412): its ports, and no mixing node.
+                board.boxes.push(self.kit_node_box(g, node));
+                continue;
+            }
             let (inputs, stacks) = match &node.kind {
-                NodeKind::Material(m) => (self.channel_rows(g, node.id, m), true),
+                NodeKind::Material(m) => {
+                    // A kit material's ports follow its channels (#1412).
+                    let mut rows = self.channel_rows(g, node.id, m);
+                    rows.extend(self.kit_rows(g, node.id));
+                    (rows, true)
+                }
                 NodeKind::Texture(t) => (self.texture_rows(g, node.id, t), true),
                 NodeKind::Group(_) | NodeKind::Folder | NodeKind::NodeMaterial(_) => {
                     (Vec::new(), true)
@@ -180,160 +237,29 @@ impl ShaderTree {
             } else {
                 format!("{} ({kind})", node.name)
             };
-            boxed(NodeBox {
+            board.boxes.push(NodeBox {
                 name: name.clone(),
                 title,
                 role: Role::Layer(node.id),
                 inputs,
                 outputs: vec!["out".into()],
+                output_type: None,
                 locked: false,
                 dimmed: !node.layer.enable,
-                hidden: hidden(&name),
-                at: place(&name),
+                hidden: g.hidden.contains(&name),
+                at: g.places.get(&name).copied(),
             });
             if !stacks {
                 // Bottom up: the last one is the topmost Shader.
                 shader = Some(name);
                 continue;
             }
-            let mix = node_view::mix_name(node.id);
-            let blend = BlendMode::ALL
-                .iter()
-                .position(|b| *b == node.layer.blend)
-                .unwrap_or(0);
-            let mut inputs = Vec::new();
-            if let Some(b) = &below {
-                inputs.push(stack_row("below", "Below"));
-                links.push(Link {
-                    from: b.clone(),
-                    output: "out".into(),
-                    to: mix.clone(),
-                    input: "below".into(),
-                    locked: true,
-                });
-            }
-            inputs.push(stack_row("layer", "Layer"));
-            links.push(Link {
-                from: name.clone(),
-                output: "out".into(),
-                to: mix.clone(),
-                input: "layer".into(),
-                locked: true,
-            });
-            inputs.push(Socket {
-                name: "opacity".into(),
-                label: "Opacity".into(),
-                ty: "float".into(),
-                value: Value::Numbers(vec![node.layer.opacity]),
-                target: None,
-                driven: false,
-            });
-            inputs.push(Socket {
-                name: "blend".into(),
-                label: "Blend".into(),
-                ty: String::new(),
-                value: Value::Choice(BlendMode::LABELS.to_vec(), blend),
-                target: None,
-                driven: false,
-            });
-            boxed(NodeBox {
-                name: mix.clone(),
-                title: format!("{} Mix", node.name),
-                role: Role::Mix(node.id),
-                inputs,
-                outputs: vec!["out".into()],
-                locked: true,
-                dimmed: !node.layer.enable,
-                hidden: hidden(&mix),
-                at: place(&mix),
-            });
-            below = Some(mix);
+            let mix = mix_box(g, node, below.as_deref(), &mut board.links);
+            below = Some(mix.name.clone());
+            board.boxes.push(mix);
         }
-        let mut out_inputs = vec![stack_row("surface", "Surface")];
-        if let Some(b) = &below {
-            links.push(Link {
-                from: b.clone(),
-                output: "out".into(),
-                to: OUTPUT.into(),
-                input: "surface".into(),
-                locked: true,
-            });
-        }
-        out_inputs.push(stack_row("shader", "Shader"));
-        if let Some(s) = &shader {
-            links.push(Link {
-                from: s.clone(),
-                output: "out".into(),
-                to: OUTPUT.into(),
-                input: "shader".into(),
-                locked: true,
-            });
-        }
-        boxed(NodeBox {
-            name: OUTPUT.into(),
-            title: "Material Output".into(),
-            role: Role::Output,
-            inputs: out_inputs,
-            outputs: Vec::new(),
-            locked: false,
-            dimmed: false,
-            hidden: hidden(OUTPUT),
-            at: place(OUTPUT),
-        });
-        for n in &g.free {
-            let inputs = n
-                .declared()
-                .into_iter()
-                .map(|(input, ty)| {
-                    let to = Target::Free {
-                        node: n.name.clone(),
-                        input: input.clone(),
-                    };
-                    let value = match n.input(&input) {
-                        Some(v) => Value::Numbers(numbers(&v.value)),
-                        None => Value::None,
-                    };
-                    Socket {
-                        label: input.clone(),
-                        name: input,
-                        ty,
-                        value,
-                        driven: g.wire_into(&to).is_some(),
-                        target: Some(to),
-                    }
-                })
-                .collect();
-            boxed(NodeBox {
-                name: n.name.clone(),
-                title: n.kind().map_or(n.category.clone(), |k| k.label.to_string()),
-                role: Role::Free,
-                inputs,
-                outputs: vec!["out".into()],
-                locked: false,
-                dimmed: !g.feeds(&n.name),
-                hidden: hidden(&n.name),
-                at: place(&n.name),
-            });
-        }
-        for w in &g.wires {
-            let (to, input) = match &w.to {
-                Target::Free { node, input } => (node.clone(), input.clone()),
-                Target::Layer { layer, channel } => {
-                    (node_view::layer_name(*layer), channel.clone())
-                }
-            };
-            links.push(Link {
-                from: w.from.clone(),
-                output: w.output.clone(),
-                to,
-                input,
-                locked: false,
-            });
-        }
-        board.links = links;
-        Some(board)
+        (below, shader)
     }
-
     /// A texture layer's plain colour or value settings (NE-03).
     fn texture_rows(
         &self,
@@ -434,6 +360,176 @@ fn stack_row(name: &str, label: &str) -> Socket {
         target: None,
         driven: false,
     }
+}
+
+/// Layer `node`'s mixing node (NE-05): the stack below, the layer, its
+/// opacity and blend mode. Adds its locked links to `links`.
+fn mix_box(
+    g: &GroupNodes,
+    node: &crate::shader_tree::Node,
+    below: Option<&str>,
+    links: &mut Vec<Link>,
+) -> NodeBox {
+    let name = node_view::layer_name(node.id);
+    let mix = node_view::mix_name(node.id);
+    let blend = BlendMode::ALL
+        .iter()
+        .position(|b| *b == node.layer.blend)
+        .unwrap_or(0);
+    let mut inputs = Vec::new();
+    if let Some(b) = below {
+        inputs.push(stack_row("below", "Below"));
+        links.push(Link {
+            from: b.to_string(),
+            output: "out".into(),
+            to: mix.clone(),
+            input: "below".into(),
+            locked: true,
+        });
+    }
+    inputs.push(stack_row("layer", "Layer"));
+    links.push(Link {
+        from: name,
+        output: "out".into(),
+        to: mix.clone(),
+        input: "layer".into(),
+        locked: true,
+    });
+    inputs.push(Socket {
+        name: "opacity".into(),
+        label: "Opacity".into(),
+        ty: "float".into(),
+        value: Value::Numbers(vec![node.layer.opacity]),
+        target: None,
+        driven: false,
+    });
+    inputs.push(Socket {
+        name: "blend".into(),
+        label: "Blend".into(),
+        ty: String::new(),
+        value: Value::Choice(BlendMode::LABELS.to_vec(), blend),
+        target: None,
+        driven: false,
+    });
+    NodeBox {
+        title: format!("{} Mix", node.name),
+        role: Role::Mix(node.id),
+        inputs,
+        outputs: vec!["out".into()],
+        output_type: None,
+        locked: true,
+        dimmed: !node.layer.enable,
+        hidden: g.hidden.contains(&mix),
+        at: g.places.get(&mix).copied(),
+        name: mix,
+    }
+}
+
+/// The Material Output: the stack's top and the topmost Shader. Adds
+/// their locked links to `links`.
+fn output_box(
+    g: &GroupNodes,
+    below: &Option<String>,
+    shader: &Option<String>,
+    links: &mut Vec<Link>,
+) -> NodeBox {
+    let mut inputs = vec![stack_row("surface", "Surface")];
+    if let Some(b) = below {
+        links.push(Link {
+            from: b.clone(),
+            output: "out".into(),
+            to: OUTPUT.into(),
+            input: "surface".into(),
+            locked: true,
+        });
+    }
+    inputs.push(stack_row("shader", "Shader"));
+    if let Some(s) = shader {
+        links.push(Link {
+            from: s.clone(),
+            output: "out".into(),
+            to: OUTPUT.into(),
+            input: "shader".into(),
+            locked: true,
+        });
+    }
+    NodeBox {
+        name: OUTPUT.into(),
+        title: "Material Output".into(),
+        role: Role::Output,
+        inputs,
+        outputs: Vec::new(),
+        output_type: None,
+        locked: false,
+        dimmed: false,
+        hidden: g.hidden.contains(OUTPUT),
+        at: g.places.get(OUTPUT).copied(),
+    }
+}
+
+/// The group's free nodes' boxes, dimmed when they feed nothing (NE-14).
+fn free_boxes(g: &GroupNodes) -> Vec<NodeBox> {
+    g.free
+        .iter()
+        .map(|n| {
+            let inputs = n
+                .declared()
+                .into_iter()
+                .map(|(input, ty)| {
+                    let to = Target::Free {
+                        node: n.name.clone(),
+                        input: input.clone(),
+                    };
+                    let value = match n.input(&input) {
+                        Some(v) => Value::Numbers(numbers(&v.value)),
+                        None => Value::None,
+                    };
+                    Socket {
+                        label: input.clone(),
+                        name: input,
+                        ty,
+                        value,
+                        driven: g.wire_into(&to).is_some(),
+                        target: Some(to),
+                    }
+                })
+                .collect();
+            NodeBox {
+                name: n.name.clone(),
+                title: n.kind().map_or(n.category.clone(), |k| k.label.to_string()),
+                role: Role::Free,
+                inputs,
+                outputs: vec!["out".into()],
+                output_type: Some(n.ty.clone()),
+                locked: false,
+                dimmed: !g.feeds(&n.name),
+                hidden: g.hidden.contains(&n.name),
+                at: g.places.get(&n.name).copied(),
+            }
+        })
+        .collect()
+}
+
+/// The group's own wires as board links.
+fn wire_links(g: &GroupNodes) -> Vec<Link> {
+    g.wires
+        .iter()
+        .map(|w| {
+            let (to, input) = match &w.to {
+                Target::Free { node, input } => (node.clone(), input.clone()),
+                Target::Layer { layer, channel } => {
+                    (node_view::layer_name(*layer), channel.clone())
+                }
+            };
+            Link {
+                from: w.from.clone(),
+                output: w.output.clone(),
+                to,
+                input,
+                locked: false,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

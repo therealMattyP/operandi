@@ -114,6 +114,33 @@ fn tp10_options_stick_within_the_session() {
     assert_eq!(p.tweak_options.range, 0.5, "the falloff drives Move");
 }
 
+/// TP-54, #1446: the pen starts on an empty mesh, and its Ctrl+click quad
+/// makes the first polygon there. Plain Tweak still refuses it.
+#[test]
+fn tp54_topology_pen_starts_on_an_empty_mesh() {
+    let (mut e, _) = scene_with(Mesh::default());
+    let err = e.dispatch(Command::Activate(Tool::Tweak)).unwrap_err();
+    assert!(err.contains("empty"), "{err}");
+    e.dispatch(Command::ActivatePreset("mesh.topology".into()))
+        .unwrap();
+    assert!(e.session.live.is_some(), "the pen is up");
+    // The app drops the pen around each edit and starts it again.
+    e.dispatch(Command::Drop).unwrap();
+    pen(
+        &mut e,
+        PenEdit::Quad {
+            center: DVec3::new(2., 0., 2.),
+            right: DVec3::X,
+            up: DVec3::NEG_Z,
+            side: 0.5,
+        },
+    )
+    .unwrap();
+    assert_eq!(mesh(&e).faces.len(), 1);
+    e.dispatch(Command::ActivatePreset("mesh.topology".into()))
+        .unwrap();
+}
+
 #[test]
 fn tp12_remove_polygon_edge_and_vertex() {
     let (mut e, id) = scene_with(grid(2, 2, 0.1));

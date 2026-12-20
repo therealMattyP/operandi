@@ -29,6 +29,7 @@ use crate::avbd_math::{System6, rotation_between, turned};
 use crate::avbd_restitution::{Moving, bounce, normal_speeds};
 use crate::error::{PhysicsError, Result};
 use crate::forces::{ForceField, Probe, WAKE_ACCELERATION};
+use crate::mpm_world::{Meeting, Mover, Pushed, find_supports};
 use crate::rapier_solver::{MIN_VOLUME, shared_shape};
 use crate::results::{BodyState, Contact, FrameState};
 use crate::setup::{
@@ -646,6 +647,65 @@ impl Solver for AvbdSolver {
             self.substep(frame, t);
         }
         Ok(self.current(frame))
+    }
+
+    fn movers(&self) -> Vec<Mover> {
+        let mut movers: Vec<Mover> = (self.bodies.iter().zip(&self.motions))
+            .filter(|(b, _)| b.kind == BodyKind::Dynamic && b.mass > 0.0)
+            .map(|(b, m)| {
+                let turn = Matrix::from_quat(m.q);
+                Mover {
+                    members: vec![b.id],
+                    mass: b.mass,
+                    com: m.x,
+                    arm: Vector::ZERO,
+                    inertia: turn * b.inertia * turn.transpose(),
+                    linear: m.v,
+                    angular: m.w,
+                    asleep: m.asleep,
+                    steps: self.substeps,
+                    supports: Vec::new(),
+                }
+            })
+            .collect();
+        let meetings = self.pairs.iter().flat_map(|pair| {
+            let [a, b] = pair.bodies.map(|i| i as usize);
+            let (ma, mb) = (&self.motions[a], &self.motions[b]);
+            pair.points.iter().map(move |p| Meeting {
+                bodies: [self.bodies[a].id, self.bodies[b].id],
+                points: [ma.x + ma.q * p.r_a, mb.x + mb.q * p.r_b],
+                // AVBD's points from B to A.
+                normal: -p.basis[0],
+                force: -p.lambda.x,
+                friction: pair.friction,
+            })
+        });
+        find_supports(&mut movers, meetings);
+        movers
+    }
+
+    fn push(&mut self, pushes: &[Pushed]) {
+        for p in pushes {
+            let Ok(i) = self.bodies.binary_search_by_key(&p.body, |b| b.id) else {
+                continue;
+            };
+            let m = &mut self.motions[i];
+            m.x += p.shift;
+            m.q = (p.turn * m.q).normalize();
+            m.v += p.linear;
+            m.w += p.angular;
+            m.asleep = false;
+            m.still = 0.0;
+            if p.shift != Vector::ZERO {
+                // Its contacts would pull it back to where it stuck.
+                let i = i as u32;
+                for pair in self.pairs.iter_mut().filter(|q| q.bodies.contains(&i)) {
+                    for point in &mut pair.points {
+                        point.stick = false;
+                    }
+                }
+            }
+        }
     }
 
     fn current(&self, frame: i32) -> SolvedFrame {

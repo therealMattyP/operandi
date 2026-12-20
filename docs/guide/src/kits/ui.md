@@ -111,6 +111,12 @@ wrap onto more rows. If the pane is also short, scroll over the controls to
 reach the last row. Scroll over the picture to zoom, or click **Fit** to
 show the whole picture again.
 
+Some buttons are pickers, such as a renderer's object or matte picker.
+Click one, and the pointer becomes a crosshair over the picture. Click
+the picture to pick there. Hold Shift or Cmd (Ctrl) while you click if
+the kit adds or removes with them. Press Esc or click the button again
+to stop picking.
+
 Kit authors can set `settings_below = true` on a `[[view]]` to move its
 choices and the **Fit**, **100%**, **To Render Window**, and **Region** controls
 below the picture. The kit's buttons stay above it.
@@ -120,12 +126,18 @@ below the picture. The kit's buttons stay above it.
 Some kits show a stack of layers, such as a renderer's compositor. Open
 the content arrow in a view area and choose the kit's stack view.
 
-- Click a tab to switch groups. Click a layer to select it, or click its
+- Click a tab to switch groups. Right-click a tab for its commands, such
+  as renaming or deleting it, when the kit offers them. Click a layer to select it, or click its
   triangle to show or hide its children.
 - Drag a layer above or below another layer to reorder it. Some kits also
   let you drag entries such as render passes from another view into the
   stack. The drop line shows where the entry will go.
-- Drag a number to change it, or click it and type a value.
+- Drag a number to change it, or click it and type a value. While you
+  drag, the kit shows the value as it goes; letting go keeps it as one
+  undo step.
+- A column with an @ has a pick whip, as in After Effects: drag the @
+  onto another layer to choose that layer, for example as a track
+  matte. The layer under the pointer is framed.
 - Right-click a layer to open its settings and commands. Click a
   setting's stopwatch to key the value at the current time. Click it
   again to remove its keys.

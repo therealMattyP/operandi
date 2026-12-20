@@ -29,6 +29,24 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .example("layout.window hash:uvEditor")
         .ui(),
+    // Tool presets (node graph plan 5.1, #1409): the Tool Presets panel's
+    // lines. User presets live in the data folder, not the scene, so
+    // these are not undo steps.
+    script("operandi.toolPreset.duplicate", Presets, "Makes an editable user copy of tool preset preset: (factory presets are read only) and selects it in the Tool Presets panel.")
+        .operandi()
+        .args(&[arg("preset", TEXT, N)])
+        .example("operandi.toolPreset.duplicate preset:xfrm.magnet")
+        .ui(),
+    script("operandi.toolPreset.save", Presets, "Replaces user tool preset preset: with row: (the whole preset as JSON, in the factory table's keys: id, label, layers, actor ...). Refused, unchanged, when the row doesn't read or its names are taken.")
+        .operandi()
+        .args(&[arg("preset", TEXT, N), arg("row", ArgType::Json, N)])
+        .example("operandi.toolPreset.save preset:user.magnet row:{\"id\":\"user.magnet\",\"label\":\"My Soft Move\",\"actor\":{\"tool\":\"Move\"}}")
+        .ui(),
+    script("operandi.toolPreset.delete", Presets, "Deletes user tool preset preset: (factory presets can't be deleted).")
+        .operandi()
+        .args(&[arg("preset", TEXT, N)])
+        .example("operandi.toolPreset.delete preset:user.magnet")
+        .ui(),
     script("operandi.layout.togglePalettes", View, "Hides every open palette, or shows them all again (Layout > Windows/Palettes > Toggle Palettes, `; LAY-53).")
         .operandi()
         .ui(),
@@ -486,9 +504,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .example("operandi.view.cyclesSettings preset:fast shadows:false")
         .ui(),
-    script("operandi.view.hydra", ViewportOptions, "Draws the active view live with Storm, the Hydra kit's renderer (Hydra H4); bare toggles.")
+    script("operandi.view.hydra", ViewportOptions, "Draws the active view live with Storm, the Hydra kit's renderer (Hydra H4), or with another kit renderer whose kit says live = true (renderer:<kit id>.<name>); bare toggles.")
         .operandi()
-        .args(&[opt("on", BOOL, N, None)])
+        .args(&[opt("on", BOOL, N, None), opt("renderer", TEXT, N, None)])
         .example("operandi.view.hydra on:true")
         .ui(),
     script("operandi.view.showLocked", ViewportOptions, "Shows locked mesh items in a colour of their own; bare toggles.")
@@ -515,9 +533,12 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .args(&[opt("on", BOOL, N, None)])
         .ui(),
-    script("operandi.mcp.bridge", Debug, "Turns the MCP bridge (scripting from outside the app) on or off; bare toggles. macOS and Linux only.")
+    script("operandi.mcp.bridge", Debug, "Turns the MCP bridge (scripting from outside the app) on or off; bare toggles. macOS, Linux and Windows.")
         .operandi()
         .args(&[opt("on", BOOL, N, None)])
+        .ui().side_effect(),
+    script("operandi.mcp.copySetup", Debug, "Turns the MCP bridge on, points the MCP helper launcher in your home folder (.operandi/bin) at this copy of Operandi, and copies the setup an AI app needs to the clipboard. macOS, Linux and Windows.")
+        .operandi()
         .ui().side_effect(),
     script("operandi.window.size", View, "Sets the main window to a standard size: compact (1100 x 720) or standard (1440 x 900).")
         .operandi()

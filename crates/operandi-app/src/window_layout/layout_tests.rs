@@ -219,7 +219,8 @@ fn m11_amendment_category_switch_preserves_task_grid_and_focus_at_both_scales() 
         let cube = a.toolbox_rects["Cube"];
         assert_eq!(cube.height(), 34.);
         let header = a.toolbox_rects["Primitives"];
-        assert_eq!(header.height(), 20.);
+        // TBH-07: a toolbox section header is 16 pt tall.
+        assert_eq!(header.height(), 16.);
         assert!((cube.width() * 4. + 6. - header.width()).abs() < 0.1);
         assert!(cube.right() <= tab.left(), "tabs on the right of the tools");
         let p = tab.center();

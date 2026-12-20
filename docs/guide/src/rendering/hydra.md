@@ -118,7 +118,10 @@ ray depths and so on).
    on the Mac, `/opt/3delight-*` on Linux, `C:\Program Files\3Delight`
    on Windows). If 3Delight is somewhere else, click **Choose...** and
    pick the folder that has `lib` in it (`bin` on Windows); **Automatic**
-   goes back to searching.
+   goes back to searching. The folder panel shows folders only, not the
+   library file, so it can look empty inside `lib` or `bin`: that's
+   normal. Picking `lib` or `bin` itself works too; Operandi uses the
+   3Delight folder above it.
 
 The note under **3Delight Folder** reads like Arnold's: "wasn't found",
 "has no lib/lib3delight.dylib" (`lib3delight.so` on Linux,
@@ -228,8 +231,9 @@ Outputs:
 | Render Output | From Storm |
 |---|---|
 | **Depth** | Distance from the camera along its view axis; the background is far away. |
-| **Shading Normal**, **Geometric Normal** | The world-space normal of the surface Storm drew. |
+| **Shading Normal**, **Geometric Normal** | The normal of the surface Storm drew, in the output's **Normal Space** (World, Camera or Image Generation). |
 | **Segment ID** | Each item's segment colour. |
+| **Diffuse Color** | The surfaces' base colour, unlit (metals included): the scene drawn a second time with no lights. Cycles writes metals dark here, as they have no diffuse colour. |
 
 Other Render Outputs are left out, with a note naming them.
 
@@ -278,6 +282,14 @@ draw on top, and they hide behind Storm's surfaces just as they hide
 behind Operandi's own. Selecting and picking work as always: they use
 Operandi's geometry, not Storm's picture.
 
+- **Selected polygons** show as a see-through tint of the selection
+  colour over Storm's surfaces, with their edges in the selection colour,
+  so Storm's own shading still shows through them.
+- **While something moves** (a drag, playback), Storm's picture can be a
+  moment behind the scene. The selection wire, points and selected
+  polygons then stay with the picture, so they don't slide off the mesh,
+  and catch up with it when it catches up.
+
 - **Tumbling** sends Storm only the camera, so it stays smooth.
   **Editing** sends only what changed: a moved item sends its place, an
   edited mesh sends that mesh, a changed light or Environment sends the
@@ -300,6 +312,23 @@ Each view has its own choice: one view can show Storm while another
 shows Wireframe. The choice isn't saved with the scene or the layout.
 `operandi.view.hydra on:true` (or `on:false`; bare toggles) does the
 same from a script for the active view.
+
+### Other kits' live renderers
+
+A renderer kit whose renderer runs live (it says `live = true` in its
+`kit.toml`, see [Renderers](../kits/renderers.md#live-sessions)) is
+listed in the Display menu right under Storm, by its own name, as soon
+as the kit is installed and on and its helper runs on this computer. It
+draws the view the same way Storm does: Operandi's grid, selection and
+handles on top, its status in the lower-left corner, a Restart button if
+it stops. Picking it in a view that shows Storm swaps the renderer;
+turning its kit off puts the view back to its shading style.
+`operandi.view.hydra on:true renderer:<kit id>.<name>` picks it from a
+script.
+
+Arnold and 3Delight, which draw through the Hydra kit, are listed the
+same way once their own kits are installed (Get Arnold Kit…, Get
+3Delight Kit…), and not before.
 
 Storm in the viewport works on the Mac and on Linux, and on Windows where
 the kit is installed; with the Hydra kit turned off, or where Storm can't

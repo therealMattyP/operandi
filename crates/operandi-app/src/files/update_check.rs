@@ -2,9 +2,11 @@
 //! Application > Updates picks the Release or Test channel; on launch (if
 //! Check for Updates on Launch is on) and from Help > Check for Updates
 //! (`operandi.update.check`) the app asks GitHub for the newest build on
-//! that channel and, when it is newer, offers it: OK downloads a test
-//! build's file for this platform in the browser, or opens a release's
-//! page. The app itself never downloads or installs anything. New installs
+//! that channel and, when it is newer, offers it. With Install Updates on
+//! (the default, Jason 2026-12-19) OK downloads the build and installs it
+//! when Operandi quits or restarts (update_install.rs); with it off, or
+//! when this copy can't replace itself, OK downloads a test build's file
+//! in the browser or opens a release's page, as before. New installs
 //! follow the Test channel for now (everyone is a tester, 2026-11-24).
 //!
 //! This file holds the parts without a window: the preferences, the feed
@@ -78,6 +80,10 @@ pub struct UpdatePreferences {
     version: u8,
     pub channel: Channel,
     pub check_on_launch: bool,
+    /// OK on the Update Available prompt downloads the build and installs
+    /// it in place (update_install.rs). Off: notify only, OK goes to the
+    /// browser as before 2026-12-19.
+    pub install: bool,
     /// The build Skip This Build answered (a release tag or a test
     /// build's commit); the launch check doesn't offer it again. Empty:
     /// none. Not shown on the page.
@@ -94,6 +100,7 @@ impl Default for UpdatePreferences {
             // (Channel::build_default, used for the User Guide link).
             channel: Channel::Test,
             check_on_launch: true,
+            install: true,
             skipped: String::new(),
         }
     }
@@ -125,7 +132,7 @@ impl Platform {
         }
     }
     /// The test build's file for this platform (scripts/test-build.sh).
-    fn test_file(self) -> &'static str {
+    pub(crate) fn test_file(self) -> &'static str {
         match self {
             Self::Mac => "Operandi-Test-macOS.zip",
             Self::Windows => "Operandi-Test-Windows-x64.zip",
@@ -265,10 +272,78 @@ pub struct Offer {
     pub tag: String,
     /// What Skip This Build remembers: the tag, or the test build's commit.
     pub key: String,
-    /// The prompt's message.
+    /// The prompt's message, without what OK does (`prompt`).
     pub message: String,
+    /// This platform's file on the release, when GitHub listed it.
+    pub asset: Option<Asset>,
 }
+
+/// One file of a release, as GitHub lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asset {
+    /// Checked to be plain (`plain_tag`): it goes into a URL.
+    pub name: String,
+    pub size: u64,
+    /// GitHub's SHA-256 of the file (the asset's `digest`), lowercase
+    /// hex. A file without one is never installed.
+    pub sha256: Option<String>,
+}
+impl Asset {
+    /// `name` among a release's `assets`.
+    pub fn find(release: &serde_json::Value, name: &str) -> Option<Self> {
+        if !plain_tag(name) {
+            return None;
+        }
+        let asset = release["assets"]
+            .as_array()?
+            .iter()
+            .find(|a| a["name"].as_str() == Some(name))?;
+        let sha256 = asset["digest"]
+            .as_str()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .filter(|h| h.len() == 64 && is_hex(h))
+            .map(str::to_ascii_lowercase);
+        Some(Self {
+            name: name.to_owned(),
+            size: asset["size"].as_u64().unwrap_or(0),
+            sha256,
+        })
+    }
+}
+
+/// The release's file for `platform`: the test build's fixed names, or
+/// release.sh's `Operandi-<version>-...` names.
+pub fn asset_name(channel: Channel, platform: Platform, tag: &str) -> String {
+    let version = tag.trim_start_matches(['v', 'V']);
+    match (channel, platform) {
+        (Channel::Test, p) => p.test_file().to_owned(),
+        (Channel::Release, Platform::Mac) => format!("Operandi-{version}-macOS.dmg"),
+        (Channel::Release, Platform::Windows) => format!("Operandi-{version}-Windows-x64.zip"),
+        (Channel::Release, Platform::Linux) => {
+            format!("Operandi-{version}-Linux-x86_64.AppImage")
+        }
+    }
+}
+
 impl Offer {
+    /// The prompt: the message and what OK does.
+    pub fn prompt(&self, installs: bool) -> String {
+        let ok = match (installs, self.channel) {
+            (true, _) => "OK downloads it, then asks to restart Operandi to install it.",
+            (false, Channel::Test) => "OK downloads it.",
+            (false, Channel::Release) => "OK opens the download page.",
+        };
+        format!("{} {ok}", self.message)
+    }
+    /// Where the installer downloads the file from: built like `url`,
+    /// from the plain tag and asset name, never a URL from the feed.
+    pub fn download_url(&self) -> Option<String> {
+        let asset = self.asset.as_ref()?;
+        Some(format!(
+            "https://github.com/{REPOSITORY}/releases/download/{}/{}",
+            self.tag, asset.name
+        ))
+    }
     /// Where OK goes. Built from the tag (checked to be plain) and fixed
     /// file names, never taken from the feed, so the browser only ever
     /// opens GitHub.
@@ -332,11 +407,11 @@ pub fn evaluate_releases(json: &str, me: &ThisBuild) -> Result<Verdict, String> 
     let newest = list
         .iter()
         .filter(|r| !r["draft"].as_bool().unwrap_or(false))
-        .filter_map(|r| r["tag_name"].as_str())
-        .filter(|tag| *tag != TEST_TAG && plain_tag(tag))
-        .filter_map(|tag| Version::parse(tag).map(|v| (v, tag)))
+        .filter_map(|r| r["tag_name"].as_str().map(|tag| (tag, r)))
+        .filter(|(tag, _)| *tag != TEST_TAG && plain_tag(tag))
+        .filter_map(|(tag, r)| Version::parse(tag).map(|v| (v, tag, r)))
         .max_by(|a, b| a.0.cmp(&b.0));
-    let Some((version, tag)) = newest else {
+    let Some((version, tag, release)) = newest else {
         return Ok(Verdict::Unknown(NO_RELEASE.into()));
     };
     let Some(mine) = Version::parse(&me.version) else {
@@ -353,9 +428,10 @@ pub fn evaluate_releases(json: &str, me: &ThisBuild) -> Result<Verdict, String> 
         channel: Channel::Release,
         tag: tag.to_owned(),
         key: tag.to_owned(),
-        message: format!(
-            "Operandi {shown} is available. You have {}. OK opens the download page.",
-            me.version
+        message: format!("Operandi {shown} is available. You have {}.", me.version),
+        asset: Asset::find(
+            release,
+            &asset_name(Channel::Release, Platform::current(), tag),
         ),
     }))
 }
@@ -424,10 +500,8 @@ pub fn evaluate_test(json: &str, me: &ThisBuild, platform: Platform) -> Result<V
             channel: Channel::Test,
             tag: tag.to_owned(),
             key: remote.to_ascii_lowercase(),
-            message: format!(
-                "A newer test build is available, {theirs}. You have {mine}. \
-                 OK downloads it."
-            ),
+            message: format!("A newer test build is available, {theirs}. You have {mine}."),
+            asset: Asset::find(&release, platform.test_file()),
         })
     };
     let pairs = build_line(body).unwrap_or_default();
@@ -588,6 +662,8 @@ pub enum Show {
     Offer(Offer),
     /// The manual check's report (no offer, or an error).
     Report(String),
+    /// The update is downloaded: restart now, or install on quit.
+    Ready,
 }
 
 /// The update check's state in the app.
@@ -599,6 +675,13 @@ pub struct UpdateCheck {
     running: Option<Running>,
     /// Waiting to be shown (after any other dialog closes).
     pub show: Option<Show>,
+    /// Install Updates' download and the update waiting for the quit.
+    pub installer: crate::update_install::Installer,
+    /// The last download percent put on the status line.
+    pub shown_percent: Option<u64>,
+    /// Restart Now was chosen: frames since, while the quit runs. Cleared
+    /// when the quit is called off (the update then waits for a quit).
+    pub restart: Option<u8>,
 }
 impl UpdateCheck {
     /// Starts a check; `wake` is called from the thread when it's done.
@@ -721,7 +804,7 @@ mod tests {
         assert_eq!(offer.tag, "v0.2.0-beta.2");
         assert_eq!(offer.key, "v0.2.0-beta.2");
         assert_eq!(
-            offer.message,
+            offer.prompt(false),
             "Operandi 0.2.0-beta.2 is available. You have 0.1.0. OK opens the download page."
         );
         assert_eq!(
@@ -784,7 +867,7 @@ mod tests {
             panic!("expected an offer");
         };
         assert_eq!(
-            offer.message,
+            offer.prompt(false),
             "A newer test build is available, built Nov 23 from 1a2b3c4d. \
              You have 9f8e7d6c, built Nov 21. OK downloads it."
         );
@@ -827,7 +910,7 @@ mod tests {
         };
         assert_eq!(offer.key, "5e6f7a8b");
         assert_eq!(
-            offer.message,
+            offer.prompt(false),
             "A newer test build is available, built from 5e6f7a8b. You have 9f8e7d6c. \
              OK downloads it."
         );
@@ -1024,6 +1107,7 @@ mod tests {
             tag: "v0.2.0".into(),
             key: "v0.2.0".into(),
             message: "m".into(),
+            asset: None,
         };
         let newer = || Ok(Verdict::Newer(offer.clone()));
         assert_eq!(decide(newer(), false, ""), Some(Show::Offer(offer.clone())));
@@ -1048,6 +1132,62 @@ mod tests {
             Some(Show::Report(
                 "Couldn't check for updates: GitHub could not be reached.".into()
             ))
+        );
+    }
+
+    #[test]
+    fn assets_carry_githubs_checksum_and_plain_names() {
+        let digest = "AB".repeat(32);
+        let release = serde_json::json!({
+            "tag_name": "test-build",
+            "assets": [
+                {"name": "Operandi-Test-macOS.zip", "size": 1234,
+                 "digest": format!("sha256:{digest}")},
+                {"name": "Operandi-Test-Windows-x64.zip", "size": 99},
+                {"name": "../evil.zip", "size": 1, "digest": format!("sha256:{digest}")}
+            ]
+        });
+        let mac = Asset::find(&release, "Operandi-Test-macOS.zip").unwrap();
+        assert_eq!(mac.size, 1234);
+        assert_eq!(
+            mac.sha256.as_deref(),
+            Some(digest.to_ascii_lowercase().as_str())
+        );
+        // No digest: listed, but without a checksum (never installed).
+        let win = Asset::find(&release, "Operandi-Test-Windows-x64.zip").unwrap();
+        assert_eq!(win.sha256, None);
+        assert_eq!(Asset::find(&release, "../evil.zip"), None);
+        assert_eq!(Asset::find(&release, "missing.zip"), None);
+        assert_eq!(
+            asset_name(Channel::Release, Platform::Windows, "v0.3.0"),
+            "Operandi-0.3.0-Windows-x64.zip"
+        );
+        assert_eq!(
+            asset_name(Channel::Release, Platform::Mac, "v0.3.0"),
+            "Operandi-0.3.0-macOS.dmg"
+        );
+        assert_eq!(
+            asset_name(Channel::Test, Platform::Linux, "test-build"),
+            "Operandi-Test-Linux-x86_64.AppImage"
+        );
+        let offer = Offer {
+            channel: Channel::Test,
+            tag: "test-build".into(),
+            key: "1a2b3c4d".into(),
+            message: "A newer test build is available.".into(),
+            asset: Some(mac),
+        };
+        assert_eq!(
+            offer.download_url().as_deref(),
+            Some(
+                "https://github.com/operandi3d/operandi/releases/download/test-build/\
+                 Operandi-Test-macOS.zip"
+            )
+        );
+        assert_eq!(
+            offer.prompt(true),
+            "A newer test build is available. OK downloads it, then asks to restart \
+             Operandi to install it."
         );
     }
 

@@ -55,6 +55,9 @@ pub(crate) struct StackInputs {
     pub(crate) rows_picked: Vec<crate::mesh_stack_ui::OpKey>,
     /// The last list row clicked: where a Shift+click range starts.
     pub(crate) rows_anchor: Option<crate::mesh_stack_ui::OpKey>,
+    /// Meshes whose own top row is folded, hiding their operators
+    /// (MOL-01). Open by default.
+    pub(crate) closed_meshes: std::collections::HashSet<u64>,
 }
 
 /// The Add browser for an op's Selection input.

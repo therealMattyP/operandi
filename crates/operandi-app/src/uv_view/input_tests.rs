@@ -271,3 +271,240 @@ fn uv_input_drags_a_clicked_element_move_handle() {
     assert_eq!(input.uv.tweak_clicked, Some(grab));
     assert_uv(input.corner(0, 0), DVec2::new(0.1, 0.05));
 }
+
+/// UVS-1 §4 Navigation: Alt+drag pans and Ctrl/Cmd+Alt+drag zooms with a
+/// tool on too; the tool leaves the UVs alone (Greg, 2026-12-17: the view
+/// couldn't move while a tool was on).
+#[test]
+fn uv_alt_drag_navigates_with_a_tool_on() {
+    for tool in [
+        Tool::Move,
+        Tool::Rotate,
+        Tool::EdgeSlide,
+        Tool::Bend,
+        Tool::Smooth,
+    ] {
+        let mut input = UvInput::new();
+        input.app.editor.scene.selection.faces = vec![0].into();
+        input.app.run(Command::Activate(tool));
+        // Smooth previews as it starts; compare against that.
+        input.frame(Modifiers::NONE, vec![]);
+        let uvs = input.app.editor.scene.active().unwrap().mesh.uv_maps["Texture"].clone();
+        let start = input.screen(0.3, 0.3);
+        let end = start + vec2(60., 30.);
+        input.press(start, PointerButton::Primary, Modifiers::ALT);
+        input.frame(Modifiers::ALT, vec![Event::PointerMoved(end)]);
+        assert!(
+            matches!(input.uv.drag, Some(Drag::Pan { .. })),
+            "{tool:?}: {:?}",
+            input.uv.drag.as_ref().map(std::mem::discriminant)
+        );
+        input.release(end, PointerButton::Primary, Modifiers::ALT);
+        assert_uv(input.uv.center, DVec2::new(0.3, 0.6));
+
+        let zoom = input.uv.zoom;
+        let zoom_mods = Modifiers::ALT | PLATFORM_CMD;
+        input.press(start, PointerButton::Primary, zoom_mods);
+        input.frame(zoom_mods, vec![Event::PointerMoved(end)]);
+        input.release(end, PointerButton::Primary, zoom_mods);
+        assert!(input.uv.zoom > zoom, "{tool:?}");
+
+        let mesh = &input.app.editor.scene.active().unwrap().mesh;
+        assert_eq!(mesh.uv_maps["Texture"], uvs, "{tool:?}");
+        assert_eq!(
+            input.app.editor.session.live.as_ref().map(|l| l.tool),
+            Some(tool)
+        );
+    }
+}
+
+/// UVT-132: a Linear falloff's Start and End drag in U and V in a UV view,
+/// as one falloff undo step, and Auto Size fits the UV selection, not the
+/// 3D mesh (Greg, 2026-12-17: falloffs couldn't be placed in UV).
+#[test]
+fn uv_linear_falloff_handles_drag_and_fit_in_uv() {
+    let mut input = UvInput::new();
+    input.app.editor.scene.selection.faces = vec![1].into();
+    input.app.run(Command::Activate(Tool::Move));
+    input.app.execute("Falloff Linear");
+    input.frame(Modifiers::NONE, vec![]);
+    let Some(Falloff::Linear(before)) = input.app.editor.spatial_falloff else {
+        panic!("no Linear falloff: {}", input.app.status);
+    };
+
+    // Drag End from its spot by (+0.1, +0.05) in UV.
+    let end = input.screen(before.end.x, before.end.y);
+    let to = input.screen(before.end.x + 0.1, before.end.y + 0.05);
+    let uvs = input.app.editor.scene.active().unwrap().mesh.uv_maps["Texture"].clone();
+    input.press(end, PointerButton::Primary, Modifiers::NONE);
+    input.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+    assert!(matches!(input.uv.drag, Some(Drag::FalloffHandle { .. })));
+    input.release(to, PointerButton::Primary, Modifiers::NONE);
+    let Some(Falloff::Linear(after)) = input.app.editor.spatial_falloff else {
+        panic!("falloff lost");
+    };
+    assert_eq!(after.start, before.start);
+    assert!((after.end - before.end - glam::DVec3::new(0.1, 0.05, 0.)).length() < 1e-9);
+    // The handle drag moved no UVs.
+    let mesh = &input.app.editor.scene.active().unwrap().mesh;
+    assert_eq!(mesh.uv_maps["Texture"], uvs);
+    input.app.run(Command::Undo);
+    assert_eq!(
+        input.app.editor.spatial_falloff,
+        Some(Falloff::Linear(before))
+    );
+
+    // Auto Size U: polygon 1's UVs span U 0.25..0.5, V 0..0.25.
+    crate::deformers::falloff_panel::auto_size_layer(&mut input.app, 0, Some(0));
+    let Some(Falloff::Linear(fit)) = input.app.editor.spatial_falloff else {
+        panic!("falloff lost: {}", input.app.status);
+    };
+    assert!(
+        (fit.start.truncate() - DVec2::new(0.25, 0.125)).length() < 1e-9,
+        "{fit:?}"
+    );
+    assert!(
+        (fit.end.truncate() - DVec2::new(0.5, 0.125)).length() < 1e-9,
+        "{fit:?}"
+    );
+}
+
+/// UVT-132: Radial's U Size handle widens it in U only.
+#[test]
+fn uv_radial_falloff_size_handle_drags_in_u() {
+    let mut input = UvInput::new();
+    input.app.run(Command::Activate(Tool::Move));
+    input.app.run(Command::SpatialFalloff(Some(Falloff::Radial(
+        operandi_core::RadialFalloff {
+            center: glam::DVec3::new(0.25, 0.25, 0.),
+            size: glam::DVec3::new(0.1, 0.1, 0.1),
+            ..Default::default()
+        },
+    ))));
+    input.frame(Modifiers::NONE, vec![]);
+    let from = input.screen(0.35, 0.25);
+    let to = input.screen(0.45, 0.3);
+    input.press(from, PointerButton::Primary, Modifiers::NONE);
+    input.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+    input.release(to, PointerButton::Primary, Modifiers::NONE);
+    let Some(Falloff::Radial(f)) = input.app.editor.spatial_falloff else {
+        panic!("falloff lost");
+    };
+    assert!(
+        (f.size - glam::DVec3::new(0.2, 0.1, 0.1)).length() < 1e-9,
+        "{f:?}"
+    );
+    assert_eq!(f.center, glam::DVec3::new(0.25, 0.25, 0.));
+}
+
+/// Bend in a UV view has the 3D view's handles, flattened (uv_bend.rs):
+/// the ring turns Angle, the marker moves the spine's end, and a press off
+/// both moves the centre (BN-10..31; Jason, 2026-12-17).
+#[test]
+fn uv_bend_ring_spine_and_centre_drag_in_uv() {
+    let bend = |input: &UvInput| input.app.editor.session.live.as_ref().unwrap().params.bend;
+    let mut input = UvInput::new();
+    input.app.editor.scene.selection.faces = vec![0, 1].into();
+    input.app.run(Command::Activate(Tool::Bend));
+    input.frame(Modifiers::NONE, vec![]);
+    let start = bend(&input);
+    let c = input.screen(start.base.x, start.base.y);
+    let uvs = input.app.editor.scene.active().unwrap().mesh.uv_maps["Texture"].clone();
+
+    // A clockwise quarter turn on screen (right to below) adds Angle.
+    let from = c + vec2(RING, 0.);
+    let to = c + vec2(0., RING);
+    input.press(from, PointerButton::Primary, Modifiers::NONE);
+    input.frame(
+        Modifiers::NONE,
+        vec![Event::PointerMoved(from + vec2(-5., 20.))],
+    );
+    assert!(matches!(input.uv.drag, Some(Drag::Bend { .. })));
+    input.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+    input.release(to, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        (bend(&input).angle - 90.).abs() < 1e-4,
+        "{:?}",
+        bend(&input)
+    );
+    assert_eq!(bend(&input).base, start.base);
+    let mesh = &input.app.editor.scene.active().unwrap().mesh;
+    assert_ne!(mesh.uv_maps["Texture"], uvs);
+
+    // The spine's end moves by the drag in UV.
+    let spine = bend(&input).spine;
+    let end = bend(&input).base + spine;
+    let from = input.screen(end.x, end.y);
+    let to = input.screen(end.x, end.y + 0.1);
+    input.press(from, PointerButton::Primary, Modifiers::NONE);
+    input.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+    input.release(to, PointerButton::Primary, Modifiers::NONE);
+    assert!((bend(&input).spine - spine - glam::DVec3::new(0., 0.1, 0.)).length() < 1e-9);
+
+    // A press off the handles moves the centre there.
+    let at = input.screen(0.4, 0.4);
+    input.press(at, PointerButton::Primary, Modifiers::NONE);
+    input.frame(
+        Modifiers::NONE,
+        vec![Event::PointerMoved(at + vec2(20., 0.))],
+    );
+    input.frame(Modifiers::NONE, vec![Event::PointerMoved(at)]);
+    input.release(at, PointerButton::Primary, Modifiers::NONE);
+    assert!(
+        (bend(&input).base.truncate() - DVec2::new(0.4, 0.4)).length() < 1e-9,
+        "{:?} {}",
+        bend(&input),
+        input.app.status
+    );
+}
+
+/// UIC-307: the UV toolbox's Delete Map and Rectangle run beside an open
+/// tool, the Unwrap tool included (Greg, 2026-12-17: both "did nothing";
+/// the refusal only showed in the status line).
+#[test]
+fn uv_seam_delete_and_rectangle_run_with_a_tool_on() {
+    let seams = |input: &UvInput| {
+        input
+            .app
+            .editor
+            .scene
+            .active()
+            .unwrap()
+            .mesh
+            .attributes
+            .edge_sets
+            .len()
+    };
+    for tool in [Tool::UvUnwrap, Tool::Move] {
+        let mut input = UvInput::new();
+        input.app.run(Command::Mode(Mode::Edge));
+        input.app.editor.scene.selection.edges = vec![(0, 1)].into();
+        input.app.execute("operandi.uv.seam action:add");
+        assert_eq!(seams(&input), 1, "{tool:?}");
+        input.app.run(Command::Activate(tool));
+        input.frame(Modifiers::NONE, vec![]);
+        input.app.execute("operandi.uv.seam action:delete");
+        assert_eq!(seams(&input), 0, "{tool:?}: {}", input.app.status);
+        assert_eq!(
+            input.app.editor.session.live.as_ref().map(|l| l.tool),
+            Some(tool)
+        );
+
+        let mut input = UvInput::new();
+        input.app.run(Command::Mode(Mode::Polygon));
+        input.app.editor.scene.selection.faces = vec![0].into();
+        {
+            let mesh = &mut input.app.editor.scene.active_mut().unwrap().mesh;
+            let rows = mesh.uv_maps.get_mut("Texture").unwrap();
+            for p in rows.iter_mut().flatten().flatten() {
+                p.x += p.y * 0.3;
+            }
+        }
+        let before = input.app.editor.scene.active().unwrap().mesh.uv_maps["Texture"].clone();
+        input.app.run(Command::Activate(tool));
+        input.frame(Modifiers::NONE, vec![]);
+        input.app.execute("operandi.uv.rectangle");
+        let after = &input.app.editor.scene.active().unwrap().mesh.uv_maps["Texture"];
+        assert_ne!(after, &before, "{tool:?}: {}", input.app.status);
+    }
+}

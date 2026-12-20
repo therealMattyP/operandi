@@ -131,8 +131,8 @@ impl SmokeGpu {
     }
 
     /// Moves `fields` with the air (`u`, `v`, `w` on the faces of box `d`)
-    /// for `dt` seconds; cell-centred ones take clean air in through
-    /// `ambient`'s open sides. `None` when the card can't (the caller then
+    /// for `dt` seconds, with clean, still air coming in through `ambient`'s
+    /// open sides. `None` when the card can't (the caller then
     /// moves them on the CPU).
     pub fn advect(
         &self,
@@ -196,8 +196,7 @@ impl SmokeGpu {
         let mut encoder = device.create_command_encoder(&Default::default());
         for (k, f) in fields.iter().enumerate() {
             let params = &buffers[7 + 2 * k];
-            let open = if f.size == d.n { ambient.bits() } else { 0 };
-            queue.write_buffer(params, 0, &params_bytes(d, f, dt, open));
+            queue.write_buffer(params, 0, &params_bytes(d, f, dt, ambient.bits()));
             let src = match (&own[k], vel.iter().position(|v| std::ptr::eq(*v, f.data))) {
                 (Some(b), _) => b,
                 (None, Some(a)) => &buffers[a],

@@ -480,13 +480,7 @@ impl Wavefront {
     }
 }
 
-/// Signed area (positive counter-clockwise).
-pub fn signed_area(ring: &[DVec2]) -> f64 {
-    (0..ring.len())
-        .map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()]))
-        .sum::<f64>()
-        / 2.
-}
+pub use crate::geometry::polygon_maths::signed_area;
 
 /// Checks the loops: the first counter-clockwise, the rest clockwise, none
 /// crossing itself or another.

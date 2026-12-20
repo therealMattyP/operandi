@@ -9,6 +9,8 @@ shortcut text, pen tablets (pressure, tilt), and 3D mice (SpaceMouse).
 - `input.rs`: translates native events. A complete fast drag can arrive
   within one frame, so events are coalesced carefully.
 - `native.rs`: platform glue.
+- `nav_pointer.rs`: the orbit, pan and zoom pointers view navigation
+  shows (#1144), drawn in code and shown through the patched egui-winit.
 - `key_toggles.rs`, `drop_keys.rs`: hold-to-use and the way out of any
   tool.
 - `tablet.rs`: pen tablet input.
@@ -36,5 +38,8 @@ The editable input map itself (shortcuts and the Input Map editor) is in
   map. Never hard-code a key in a label.
 - Shift+symbol keys arrive as the symbol on some platforms
   (`shifted_key_tests.rs`).
+- On macOS a press inside one of our windows makes Operandi the active
+  app (`native.rs`, `activate_on_click`): some pen tablet drivers let the
+  pen draw in our window while another app keeps the keyboard.
 - Keypad digits are told apart from main-row digits by our patched
   `vendor/egui-winit`.

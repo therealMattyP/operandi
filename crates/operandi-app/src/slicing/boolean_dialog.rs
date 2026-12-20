@@ -237,12 +237,7 @@ mod tests {
     use super::*;
 
     fn app() -> Operandi {
-        Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-            None,
-            None,
-            Vec::new(),
-            env!("CARGO_MANIFEST_DIR"),
-        ))
+        Operandi::empty()
     }
 
     /// Target cube -1..1 and driver cube 0..2, the target selected.

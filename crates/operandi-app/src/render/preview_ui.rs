@@ -420,6 +420,12 @@ impl PreviewState {
 }
 
 /// An orbit camera placed at `view`, aimed `distance` ahead.
+/// Room kept between a scrolling menu and the window's bottom edge
+/// (#1115), for the popup's frame and shadow.
+const MENU_EDGE_MARGIN: f32 = 12.;
+/// A scrolling menu still shows at least this much, even in a tiny window.
+const MENU_MIN_HEIGHT: f32 = 60.;
+
 fn orbit_from(view: &operandi_cycles::View, distance: f64) -> Camera {
     let toward = -view.forward.normalize_or(-DVec3::Z);
     Camera {
@@ -1115,7 +1121,7 @@ impl Operandi {
             );
             ui.menu_button("Options", |ui| self.preview_options_menu(ui));
             let effect = self.preview.effect;
-            egui::ComboBox::from_id_salt("preview-effect")
+            crate::controls::dropdown::ComboBox::from_id_salt("preview-effect")
                 .selected_text(format!("Effect: {}", effect.label()))
                 .truncate()
                 .width(130.)
@@ -1151,7 +1157,7 @@ impl Operandi {
                 self.preview_lock(ctrl);
             }
             let lut = self.preview.lut;
-            egui::ComboBox::from_id_salt("preview-lut")
+            crate::controls::dropdown::ComboBox::from_id_salt("preview-lut")
                 .selected_text(format!("LUT: {}", lut.label()))
                 .width(90.)
                 .show_ui(ui, |ui| {
@@ -1176,7 +1182,7 @@ impl Operandi {
             let name = chosen
                 .and_then(|id| cameras.iter().find(|(c, _)| *c == id))
                 .map_or("(Render Camera)".to_string(), |(_, n)| n.clone());
-            egui::ComboBox::from_id_salt("preview-camera")
+            crate::controls::dropdown::ComboBox::from_id_salt("preview-camera")
                 .selected_text(name)
                 .truncate()
                 .width(150.)
@@ -1196,7 +1202,7 @@ impl Operandi {
                     }
                 });
             let shading = self.preview.shading;
-            egui::ComboBox::from_id_salt("preview-shading")
+            crate::controls::dropdown::ComboBox::from_id_salt("preview-shading")
                 .selected_text(match shading {
                     Shading::Full => "Shading: Full",
                     Shading::Fast => "Shading: Fast",
@@ -1210,7 +1216,17 @@ impl Operandi {
         });
     }
 
+    /// The Options menu. #1115: a menu can't leave its window, so in a
+    /// small Preview window it scrolls instead of being cut off at the
+    /// window's bottom edge; every entry stays reachable.
     fn preview_options_menu(&mut self, ui: &mut Ui) {
+        let room = ui.ctx().content_rect().bottom() - ui.max_rect().top() - MENU_EDGE_MARGIN;
+        egui::ScrollArea::vertical()
+            .max_height(room.max(MENU_MIN_HEIGHT))
+            .show(ui, |ui| self.preview_options_entries(ui));
+    }
+
+    fn preview_options_entries(&mut self, ui: &mut Ui) {
         self.menu_owned_input = true;
         let later = |ui: &mut Ui, label: &str, ticked: bool| {
             let mut t = ticked;
@@ -1761,7 +1777,7 @@ impl Operandi {
         // when the bar is short of room (Jason's QA).
         let render = ui
             .add(
-                crate::icons::button_with(ui, crate::icons::Icon::Render, job.into())
+                crate::icons::mode_bar_button(ui, crate::icons::Icon::Render, job)
                     .wrap_mode(egui::TextWrapMode::Extend),
             )
             .on_hover_text(format!("Render{}", self.shortcut_hint("Render")));
@@ -1770,7 +1786,7 @@ impl Operandi {
         }
         let preview = ui
             .add(
-                crate::icons::button(ui, crate::icons::Icon::Sphere, "Preview")
+                crate::icons::mode_bar_button(ui, crate::icons::Icon::RenderPreview, "Preview")
                     .wrap_mode(egui::TextWrapMode::Extend),
             )
             .on_hover_text(format!("Preview{}", self.shortcut_hint("Preview")));

@@ -6,7 +6,7 @@
 //! threads, bodies go in in `BodyId` order, and a snapshot is Rapier's whole
 //! serialised world, so a restored run carries on exactly.
 
-use rapier3d::math::{Pose as RPose, Rotation, Vector};
+use rapier3d::math::{Matrix, Pose as RPose, Rotation, Vector};
 use rapier3d::prelude::{
     Collider, ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode,
     PairContacts, PhysicsWorld, RigidBodyBuilder, RigidBodyHandle, SharedShape,
@@ -14,6 +14,7 @@ use rapier3d::prelude::{
 
 use crate::error::{PhysicsError, Result};
 use crate::forces::{ForceField, Probe, WAKE_ACCELERATION};
+use crate::mpm_world::{Meeting, Mover, Pushed, find_supports};
 use crate::rapier_bonds::{BondSlot, BondState, break_bonds, compounds, is_compound_bond};
 use crate::rapier_joints::{
     JointSlot, WORLD_ANCHOR, break_overloaded, broken, insert_joints, rehang_joints,
@@ -297,6 +298,36 @@ impl RapierSolver {
         contacts
     }
 
+    /// Every point where two colliders touch.
+    fn meetings(&self) -> Vec<Meeting> {
+        let mut out = Vec::new();
+        for pair in self.world.contact_pairs() {
+            if !matches!(pair.contacts, PairContacts::Rigid(_)) || !pair.has_any_active_contact() {
+                continue;
+            }
+            let (Some(c1), Some(c2)) = (
+                self.world.colliders.get(pair.collider1),
+                self.world.colliders.get(pair.collider2),
+            ) else {
+                continue;
+            };
+            for manifold in pair.manifolds() {
+                out.extend(manifold.points.iter().map(|p| Meeting {
+                    bodies: [BodyId(c1.user_data as u64), BodyId(c2.user_data as u64)],
+                    points: [
+                        c1.position().transform_point(p.local_p1),
+                        c2.position().transform_point(p.local_p2),
+                    ],
+                    normal: manifold.data.normal,
+                    force: p.data.impulse / self.world.integration_parameters.dt,
+                    friction: 0.5 * (c1.friction() + c2.friction()),
+                }));
+            }
+        }
+        out.sort_by_key(|m| m.bodies);
+        out
+    }
+
     /// Broken joints and bonds, in id order.
     fn broken(&self) -> Vec<crate::constraint::ConstraintId> {
         let mut ids = broken(&self.world, &self.joints);
@@ -348,6 +379,67 @@ impl Solver for RapierSolver {
             }
         }
         Ok(self.current(frame))
+    }
+
+    fn movers(&self) -> Vec<Mover> {
+        let mut movers: Vec<(RigidBodyHandle, Mover)> = Vec::new();
+        let mut at = std::collections::HashMap::new();
+        for slot in &self.bodies {
+            if let Some(&i) = at.get(&slot.handle) {
+                let (_, mover): &mut (_, Mover) = &mut movers[i];
+                mover.members.push(slot.id);
+                continue;
+            }
+            let Some(body) = self.world.bodies.get(slot.handle) else {
+                continue;
+            };
+            let mass = body.mass();
+            if !body.is_dynamic() || !(mass.is_finite() && mass > 0.0) {
+                continue;
+            }
+            let turn = Matrix::from_quat(body.position().rotation);
+            let local = body
+                .mass_properties()
+                .local_mprops
+                .reconstruct_inertia_matrix();
+            let com = body.center_of_mass();
+            let piece = *body.position() * rapier_pose(slot.local);
+            at.insert(slot.handle, movers.len());
+            let mover = Mover {
+                members: vec![slot.id],
+                mass,
+                com,
+                arm: piece.transform_point(vector(slot.com)) - com,
+                inertia: turn * local * turn.transpose(),
+                linear: body.linvel(),
+                angular: body.angvel(),
+                asleep: body.is_sleeping(),
+                // Rapier moves bodies in small steps, one per iteration.
+                supports: Vec::new(),
+                steps: self.substeps
+                    * self.world.integration_parameters.num_solver_iterations as u32,
+            };
+            movers.push((slot.handle, mover));
+        }
+        let mut movers: Vec<Mover> = movers.into_iter().map(|(_, m)| m).collect();
+        find_supports(&mut movers, self.meetings().into_iter());
+        movers
+    }
+
+    fn push(&mut self, pushes: &[Pushed]) {
+        for p in pushes {
+            let Ok(i) = self.bodies.binary_search_by_key(&p.body, |s| s.id) else {
+                continue;
+            };
+            let Some(body) = self.world.bodies.get_mut(self.bodies[i].handle) else {
+                continue;
+            };
+            let pose = p.moved(body.center_of_mass(), *body.position());
+            let (linear, angular) = (body.linvel() + p.linear, body.angvel() + p.angular);
+            body.set_position(pose, true);
+            body.set_linvel(linear, true);
+            body.set_angvel(angular, true);
+        }
     }
 
     fn current(&self, frame: i32) -> SolvedFrame {

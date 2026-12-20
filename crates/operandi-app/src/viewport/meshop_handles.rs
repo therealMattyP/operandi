@@ -33,8 +33,6 @@ pub(crate) enum OpHandle {
     /// A handle of the op's own falloff, as the tool falloff's handles
     /// (GitHub #27): its points, their per-axis handles and Size boxes.
     Falloff(FalloffHandle),
-    /// A Lattice step's control point, by number.
-    Lattice(usize),
 }
 
 /// A drag on one handle: the op, the handle, the op's values at the press
@@ -107,13 +105,39 @@ fn moved_by(
     }
 }
 
-/// A Lattice step's values and its control points (mesh space).
+/// A Lattice step's own values.
 fn lattice_of(values: &serde_json::Value) -> Option<operandi_core::meshop_lattice::LatticeOp> {
     values.get("divX")?;
-    serde_json::from_value(values.clone()).ok()
+    operandi_core::meshop_lattice::own_values(values).ok()
 }
-fn lattice_points(values: &serde_json::Value) -> Option<Vec<DVec3>> {
-    lattice_of(values)?.control_points().ok()
+
+impl Operandi {
+    /// A Lattice step's control points in the world (MFP-05): where its
+    /// control locators are, or where a gone one rests in its effector.
+    fn lattice_points(
+        &self,
+        values: &serde_json::Value,
+        lattice: &operandi_core::meshop_lattice::LatticeOp,
+    ) -> Option<Vec<DVec3>> {
+        let scene = &self.editor.scene;
+        let effector = values
+            .get(operandi_core::meshop_effector::EFFECTOR_KEY)?
+            .as_u64()?;
+        let frame = scene.world_matrix(effector).ok()?;
+        let grid = lattice.grid().ok()?;
+        Some(
+            grid.iter()
+                .enumerate()
+                .map(|(n, &g)| {
+                    lattice
+                        .controls
+                        .get(n)
+                        .and_then(|&c| scene.world_matrix(c).ok())
+                        .map_or_else(|| frame.transform_point3(g), |m| m.w_axis.truncate())
+                })
+                .collect(),
+        )
+    }
 }
 
 /// The move arrows' length on screen, as the tool's Move handles.
@@ -194,14 +218,6 @@ impl Operandi {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if let Some(points) = lattice_points(&values) {
-            out.extend(
-                points
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, p)| (world.transform_point3(p), OpHandle::Lattice(i))),
-            );
-        }
         if let Some(centre) = centre_of(&values) {
             self.shape_handles(world, centre, &values, r, &mut out);
         }
@@ -346,16 +362,6 @@ impl Operandi {
                 let grow = if full { 2. * delta[a] } else { delta[a] };
                 changes.insert(format!("size{}", AXES[a]), (s[a] + grow).max(0.).into());
             }
-            OpHandle::Lattice(i) => {
-                let Some(lattice) = lattice_of(v) else { return };
-                let Ok(mut moves) = lattice.moves() else {
-                    return;
-                };
-                let Some(m) = moves.get_mut(i) else { return };
-                *m += delta;
-                let offsets: Vec<[f64; 3]> = moves.iter().map(|m| m.to_array()).collect();
-                changes.insert("offsets".into(), serde_json::json!(offsets));
-            }
             OpHandle::Falloff(h) => {
                 let Some(f) = &grab.falloff else {
                     return;
@@ -407,17 +413,12 @@ impl Operandi {
             self.draw_falloff_size_boxes_in(painter, r, f.layers.first, f.world);
         }
         // A Lattice step's cage: a line to each next control point.
-        if let Some((op, values)) = self.selected_primitive_op()
+        if let Some((_, values)) = self.selected_primitive_op()
             && let Some(lattice) = lattice_of(&values)
-            && let Ok(points) = lattice.control_points()
+            && let Some(points) = self.lattice_points(&values, &lattice)
             && let Ok([a, b, c]) = lattice.divisions()
-            && let Ok(world) = self.editor.scene.world_matrix(op.item)
         {
-            let q = |n: usize| {
-                self.camera
-                    .project(world.transform_point3(points[n]), r)
-                    .map(|x| x.0)
-            };
+            let q = |n: usize| self.camera.project(points[n], r).map(|x| x.0);
             let stroke = Stroke::new(self.handle_preferences.line_width, palette::selection());
             for k in 0..c {
                 for j in 0..b {
@@ -475,13 +476,6 @@ impl Operandi {
                         Rect::from_center_size(q, vec2(size * 1.2, size * 1.2)),
                         0.,
                         color,
-                    );
-                }
-                OpHandle::Lattice(_) => {
-                    painter.rect_filled(
-                        Rect::from_center_size(q, vec2(size, size)),
-                        0.,
-                        palette::selection(),
                     );
                 }
                 // Drawn with the falloff above.

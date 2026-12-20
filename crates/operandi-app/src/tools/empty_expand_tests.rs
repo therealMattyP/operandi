@@ -77,6 +77,28 @@ fn sorted<T: Ord + Clone>(v: &[T]) -> Vec<T> {
 }
 
 #[test]
+fn double_click_expands_selection_mesh_islands() {
+    let mut a = two_pieces_app();
+    let ctx = Context::default();
+    ready(&mut a, &ctx, Mode::Polygon);
+    let left = on(&a, DVec3::new(-2.5, 0., -0.5));
+    let right = on(&a, DVec3::new(1.5, 0., -0.5));
+    click(&mut a, &ctx, left, Modifiers::NONE);
+    click(&mut a, &ctx, right, Modifiers::SHIFT);
+    assert_eq!(a.editor.scene.selection.faces, vec![0, 4]);
+    pause(&mut a, &ctx);
+    click(&mut a, &ctx, right, Modifiers::NONE);
+    assert_eq!(a.editor.scene.selection.faces, vec![4]);
+    click(&mut a, &ctx, right, Modifiers::NONE);
+    assert_eq!(
+        sorted(&a.editor.scene.selection.faces),
+        (0..8).collect::<Vec<_>>()
+    );
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.selection.faces, vec![4]);
+}
+
+#[test]
 fn polygons_add_the_connected_piece_in_one_undo_step() {
     let mut a = two_pieces_app();
     let ctx = Context::default();

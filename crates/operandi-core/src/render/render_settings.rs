@@ -11,6 +11,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use crate::render::cycles_extras::{
+    CyclesExtras, MAX_CLAMP_DIRECT, MAX_EXTRA_SAMPLES, MAX_FILTER_GLOSSY, MAX_FINAL_MINUTES,
+    MAX_LIGHT_THRESHOLD, MAX_TEXTURE_LIMIT, MAX_VOLUME_STEPS, TILE_SIZE_RANGE,
+    VOLUME_STEP_RATE_RANGE,
+};
+pub use crate::render::global_illumination::{GlobalIllumination, MAX_AMBIENT_INTENSITY};
+
 /// Samples an old scene without a samples row renders with (the
 /// renderer's earlier fixed value).
 pub const DEFAULT_SAMPLES: u32 = 16;
@@ -69,41 +76,54 @@ impl Caustics {
     }
 }
 
-/// Total Photons a Direct Caustics section starts with (Direct Caustics
-/// spec v1).
-pub const DEFAULT_TOTAL_PHOTONS: u32 = 100_000;
-/// Local Photons it starts with.
-pub const DEFAULT_LOCAL_PHOTONS: u32 = 32;
-/// Most Total Photons the panel takes.
-pub const MAX_TOTAL_PHOTONS: u32 = 100_000_000;
-/// Most Local Photons the panel takes.
-pub const MAX_LOCAL_PHOTONS: u32 = 10_000;
+/// RS-S05: the shape that blends a pixel's samples (Cycles' pixel filter).
+/// Every scene renders with Gaussian 1.5 px unless it says otherwise, old
+/// ones included (Jason, RS-Q01): before this row, Cycles got its own
+/// default, a 1 px Box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PixelFilter {
+    Box,
+    #[default]
+    Gaussian,
+    BlackmanHarris,
+}
 
-/// The Global Illumination tab's Caustics section (Direct Caustics spec
-/// v1): caustics cast by the scene's own lights through glass. Operandi
-/// renders them with Cycles' manifold next event estimation, not photons,
-/// so Total Photons, Local Photons and Walkthrough Mode are stored only
-/// (provisional, DC-Q02).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+impl PixelFilter {
+    pub const ALL: [Self; 3] = [Self::Box, Self::Gaussian, Self::BlackmanHarris];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Box => "Box",
+            Self::Gaussian => "Gaussian",
+            Self::BlackmanHarris => "Blackman-Harris",
+        }
+    }
+    /// The width a file's filter word starts with (RS-S05: Box 1 px, the
+    /// others 1.5 px).
+    pub fn default_width(self) -> f64 {
+        match self {
+            Self::Box => 1.0,
+            Self::Gaussian | Self::BlackmanHarris => DEFAULT_FILTER_WIDTH,
+        }
+    }
+}
+
+/// Filter Width every scene starts with, in pixels (RS-S05).
+pub const DEFAULT_FILTER_WIDTH: f64 = 1.5;
+/// Filter Width's range, in pixels (Cycles' own panel range).
+pub const FILTER_WIDTH_RANGE: std::ops::RangeInclusive<f64> = 0.01..=10.0;
+
+/// The Global Illumination tab's Direct Caustics switch (Direct Caustics
+/// spec v1): caustics cast by the scene's own lights through glass,
+/// rendered with Cycles' manifold next event estimation. Files from
+/// before 2026-12-12 also hold photon counts and Walkthrough Mode, which
+/// nothing renders with: they are read past and dropped (Jason: no
+/// values nothing backs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DirectCaustics {
     /// Direct Caustics: lights with Affect Caustics above 0 cast caustics
     /// through see-through Glass onto the other surfaces.
     pub enabled: bool,
-    pub total_photons: u32,
-    pub local_photons: u32,
-    pub walkthrough: bool,
-}
-
-impl Default for DirectCaustics {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            total_photons: DEFAULT_TOTAL_PHOTONS,
-            local_photons: DEFAULT_LOCAL_PHOTONS,
-            walkthrough: false,
-        }
-    }
 }
 
 impl DirectCaustics {
@@ -117,6 +137,12 @@ impl DirectCaustics {
 pub struct RenderSettings {
     /// Maximum Quality: samples per pixel at most (RI-S03).
     pub samples: u32,
+    /// The scene's OCIO config (RP-01, ocio_config.rs). New scenes get
+    /// Preferences > Rendering > Default OCIO Config; files from before it
+    /// (and Standard ones, which leave it out) are Standard, the plain
+    /// sRGB picture they always had. Native version 138.
+    #[serde(skip_serializing_if = "crate::render::ocio_config::OcioConfig::is_standard")]
+    pub ocio_config: crate::render::ocio_config::OcioConfig,
     /// Denoise the finished picture: the Final Color output's Denoising
     /// row (RI-Q05, `Scene::render_denoise`).
     pub denoise: bool,
@@ -126,6 +152,12 @@ pub struct RenderSettings {
     pub adaptive_threshold: f64,
     /// Frame Width and Height in pixels (RI-F03).
     pub frame: [u32; 2],
+    /// Antialiasing Filter and Filter Width in pixels (RS-S05). Native
+    /// version 123; left out of files at Gaussian 1.5 px.
+    #[serde(skip_serializing_if = "is_default_filter")]
+    pub pixel_filter: PixelFilter,
+    #[serde(skip_serializing_if = "is_default_filter_width")]
+    pub filter_width: f64,
     /// Diffuse, Reflection and Refraction Depth (RI-S06..S08).
     pub diffuse_depth: u32,
     pub reflection_depth: u32,
@@ -135,10 +167,19 @@ pub struct RenderSettings {
     pub max_radiance: f64,
     /// Indirect Caustics (RI-S11).
     pub caustics: Caustics,
-    /// Direct Caustics and its photon rows (native version 46; left out
+    /// Direct Caustics (native version 46; left out
     /// of files while they are the defaults).
     #[serde(skip_serializing_if = "DirectCaustics::is_default")]
     pub direct_caustics: DirectCaustics,
+    /// The Global Illumination tab's ambient and indirect rows
+    /// (global_illumination.rs). Native version 122; left
+    /// out of files while they are the defaults.
+    #[serde(skip_serializing_if = "GlobalIllumination::is_default")]
+    pub gi: GlobalIllumination,
+    /// Rows only Cycles has (cycles_extras.rs, RS-C list). Native version
+    /// 124; left out of files while they are the defaults.
+    #[serde(skip_serializing_if = "CyclesExtras::is_default")]
+    pub cycles: CyclesExtras,
     /// Preview tab, Convergence Target (RI-P01) as a fraction: the Preview
     /// stops at this share of its sample target. Never used by F9.
     pub preview_convergence: f64,
@@ -208,6 +249,14 @@ impl std::fmt::Display for SettingValue {
     }
 }
 
+fn is_default_filter(f: &PixelFilter) -> bool {
+    *f == PixelFilter::default()
+}
+
+fn is_default_filter_width(w: &f64) -> bool {
+    *w == DEFAULT_FILTER_WIDTH
+}
+
 fn is_cycles(id: &String) -> bool {
     id == DEFAULT_RENDERER
 }
@@ -250,9 +299,12 @@ impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             samples: DEFAULT_SAMPLES,
+            ocio_config: Default::default(),
             denoise: true,
             adaptive_threshold: 0.0,
             frame: crate::camera_light_defaults::RENDER_FRAME,
+            pixel_filter: PixelFilter::default(),
+            filter_width: DEFAULT_FILTER_WIDTH,
             diffuse_depth: LEGACY_DEPTH,
             reflection_depth: LEGACY_DEPTH,
             refraction_depth: LEGACY_DEPTH,
@@ -260,6 +312,8 @@ impl Default for RenderSettings {
             max_radiance: 10.0,
             caustics: Caustics::Both,
             direct_caustics: DirectCaustics::default(),
+            gi: GlobalIllumination::default(),
+            cycles: CyclesExtras::default(),
             // Older scenes' Preview ran to its full sample target with no
             // time limit.
             preview_convergence: 1.0,
@@ -285,6 +339,8 @@ impl RenderSettings {
             caustics: Caustics::RefractionOnly,
             preview_convergence: 0.975,
             preview_time_limit: 5.0,
+            // RP-01: Default OCIO Config is for NEW scenes.
+            ocio_config: crate::user_defaults::current().ocio_config,
             ..Self::default()
         }
     }
@@ -314,16 +370,18 @@ impl RenderSettings {
         {
             return Err(format!("Ray depths must be 0 to {MAX_DEPTH}"));
         }
+        if !(self.filter_width.is_finite() && FILTER_WIDTH_RANGE.contains(&self.filter_width)) {
+            return Err(format!(
+                "Filter Width must be {} to {} pixels",
+                FILTER_WIDTH_RANGE.start(),
+                FILTER_WIDTH_RANGE.end()
+            ));
+        }
         if !(self.max_radiance.is_finite() && self.max_radiance >= 0.0) {
             return Err("Maximum Radiance must be 0 or more".into());
         }
-        let dc = &self.direct_caustics;
-        if !(1..=MAX_TOTAL_PHOTONS).contains(&dc.total_photons) {
-            return Err(format!("Total Photons must be 1 to {MAX_TOTAL_PHOTONS}"));
-        }
-        if !(1..=MAX_LOCAL_PHOTONS).contains(&dc.local_photons) {
-            return Err(format!("Local Photons must be 1 to {MAX_LOCAL_PHOTONS}"));
-        }
+        self.gi.validate()?;
+        self.cycles.validate()?;
         if !(self.preview_convergence.is_finite()
             && (0.0..=1.0).contains(&self.preview_convergence))
         {
@@ -370,6 +428,10 @@ impl RenderSettings {
             denoise: self.denoise,
             adaptive_threshold: self.adaptive_threshold,
             direct_caustics: self.direct_caustics.clone(),
+            gi: self.gi.clone(),
+            cycles: self.cycles.clone(),
+            pixel_filter: self.pixel_filter,
+            filter_width: self.filter_width,
             renderer: self.renderer.clone(),
             renderer_settings: self.renderer_settings.clone(),
             ..Self::default()
@@ -389,13 +451,34 @@ impl RenderSettings {
     }
 
     /// The most bounces of any kind a path may take (Cycles' total
-    /// bounce limit): the largest of the three depths, so no single limit
-    /// cuts a kind short (RI-B02: the spec's "+ 1" left out so old scenes
-    /// keep Cycles' 7).
+    /// bounce limit): Total Bounces (RS-C10) when set, otherwise the
+    /// largest of the three surface depths (Volume Depth stays under it), so no single limit cuts a kind short (RI-B02:
+    /// the spec's "+ 1" left out so old scenes keep Cycles' 7).
     pub fn max_bounces(&self) -> u32 {
+        if self.cycles.total_bounces > 0 {
+            return self.cycles.total_bounces;
+        }
+        // Indirect Illumination off cuts diffuse bounces (`diffuse_bounces`)
+        // but not the total limit, which reflection and refraction share.
         self.diffuse_depth
             .max(self.reflection_depth)
             .max(self.refraction_depth)
+    }
+
+    /// Whether the pixel filter rows leave Gaussian 1.5 px (version 123).
+    pub fn has_pixel_filter_rows(&self) -> bool {
+        !is_default_filter(&self.pixel_filter) || !is_default_filter_width(&self.filter_width)
+    }
+
+    /// The diffuse bounce limit Cycles renders with: Diffuse Depth, or 0
+    /// while Indirect Illumination is off (GI tab). The GI tab's Bounces
+    /// row is Diffuse Depth itself (plan J1).
+    pub fn diffuse_bounces(&self) -> u32 {
+        if self.gi.indirect {
+            self.diffuse_depth
+        } else {
+            0
+        }
     }
 }
 

@@ -25,13 +25,11 @@ app's [`painting_ui/`](../../../operandi-app/src/painting_ui/README.md).
 
 - `tests/paint_*.rs` (images, inks, strokes, tips, tools, uv, sculpt,
   identity), `mesh_paint_spec.rs`.
-- `scripts/check-no-painting.sh` checks that the build still works with
-  painting turned off (`--no-default-features`).
 
 ## Gotchas
 
-- Anything outside this area that names painting code needs
-  `#[cfg(feature = "painting")]`, or the no-painting build breaks.
+- Painting is always built in (2026-12-11): no `painting` feature, no
+  `#[cfg]` around painting code.
 - Spec IDs are PNT-xx.
 
 ## See also

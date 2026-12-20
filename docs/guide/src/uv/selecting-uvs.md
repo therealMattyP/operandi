@@ -11,7 +11,7 @@ and **Alt+Control** + left drag zooms. On a Mac, you can also hold **Cmd**
 with **Alt** to zoom. Other presets, including **Custom**, use their
 **Pan** and **Zoom** bindings from **Preferences > Input**. The UV view
 stays flat during a tumble gesture. The mouse wheel zooms about the
-pointer in every preset.
+pointer in every preset. Navigation works the same with a tool on.
 
 ## Points along a UV seam
 
@@ -19,7 +19,7 @@ A point on a UV seam shows up as more than one dot in the UV view, one on
 each side of the seam. Clicking a dot in the UV view selects **that dot
 only**. The point counts as selected in the 3D views too, but a UV tool
 (Move, Rotate, Scale ...) moves just the dots you picked, and the tool's
-handle sits at them.
+handle sits at them in the UV view.
 
 - **Shift**-click another dot of the same point to add it.
 - **Ctrl**-click (**Cmd**-click on a Mac) a dot to drop it.
@@ -38,7 +38,9 @@ Right-click in the UV view. In **Vertices**
 mode, the menu offers **Align Up**, **Align Down**, **Align Left** and
 **Align Right**. **Edges** adds **Sew** and **Move and Sew**. In
 **Polygons** mode, use **Flip**, **Rotate**, **Mirror**, **Cut**, **Copy**,
-**Paste** or **Delete**. Right-drag to lasso UVs.
+**Paste** or **Delete**. Right-drag to lasso UVs. The menu works with
+**Move**, **Rotate**, **Scale**, **Element Move** or **Slide** on: the
+tool closes for the edit and starts again on the result.
 
 **Flip** reverses the selected UVs left to right. **Rotate** shifts their
 values one polygon corner along. **Mirror** reflects them across U = 0.5.

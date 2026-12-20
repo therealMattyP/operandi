@@ -5,7 +5,7 @@
 //! The sculpt brushes moved their tips and dab placement here unchanged
 //! (the regression test `sculpt_dabs_are_unchanged` holds them to the old
 //! numbers). What a dab does stays with each user: `sculpt::Stroke` moves
-//! points, `paint_stroke` (painting builds) paints texels.
+//! points, `paint_stroke` paints texels.
 use glam::{DVec3, Vec2};
 use serde::{Deserialize, Serialize};
 

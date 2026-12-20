@@ -1,10 +1,10 @@
 ## empty: Select
-Vertices	1
-Edges	2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -48,12 +48,12 @@ Select More	ArrowUp
 Select Less	ArrowDown
 Select Between	Shift+G
 ## mesh: Select
-Vertices	1
-Edges	2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -97,12 +97,12 @@ Select More	ArrowUp
 Select Less	ArrowDown
 Select Between	Shift+G
 ## scenes: Select
-Vertices	1
-Edges	2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -146,12 +146,12 @@ Select More	ArrowUp
 Select Less	ArrowDown
 Select Between	Shift+G
 ## tool: Select
-Vertices	1
-Edges	2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -195,12 +195,12 @@ Select More	ArrowUp
 Select Less	ArrowDown
 Select Between	Shift+G
 ## item: Select
-Vertices	1
-Edges	2
-Polygons	3
-[x] Items	5
-Center
-Pivot
+Vertices
+Edges
+Polygons
+[x] Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -244,12 +244,12 @@ Select More	ArrowUp
 Select Less	ArrowDown
 Select Between	Shift+G
 ## session: Select
-Vertices	1
-Edges	2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material
@@ -293,12 +293,12 @@ Select More	ArrowUp (greyed: Drop or Cancel the active tool first)
 Select Less	ArrowDown (greyed: Drop or Cancel the active tool first)
 Select Between	Shift+G (greyed: Drop or Cancel the active tool first)
 ## modal: Select
-Vertices	1 (greyed: Finish the open dialog, menu or drag first)
-Edges	2 (greyed: Finish the open dialog, menu or drag first)
-[x] Polygons	3 (greyed: Finish the open dialog, menu or drag first)
-Items	5 (greyed: Finish the open dialog, menu or drag first)
-Center (greyed: Finish the open dialog, menu or drag first)
-Pivot (greyed: Finish the open dialog, menu or drag first)
+Vertices (greyed: Finish the open dialog, menu or drag first)
+Edges (greyed: Finish the open dialog, menu or drag first)
+[x] Polygons (greyed: Finish the open dialog, menu or drag first)
+Items (greyed: Finish the open dialog, menu or drag first)
+Center	7 (greyed: Finish the open dialog, menu or drag first)
+Pivot	6 (greyed: Finish the open dialog, menu or drag first)
 Materials	4 (greyed: Finish the open dialog, menu or drag first)
 > Polygon Tag Type
   [x] Material (greyed: Finish the open dialog, menu or drag first)
@@ -342,12 +342,12 @@ Select More	ArrowUp (greyed: Finish the open dialog, menu or drag first)
 Select Less	ArrowDown (greyed: Finish the open dialog, menu or drag first)
 Select Between	Shift+G (greyed: Finish the open dialog, menu or drag first)
 ## bound: Select
-Vertices	1
-Edges	Ctrl+2
-[x] Polygons	3
-Items	5
-Center
-Pivot
+Vertices
+Edges
+[x] Polygons
+Items
+Center	7
+Pivot	6
 Materials	4
 > Polygon Tag Type
   [x] Material

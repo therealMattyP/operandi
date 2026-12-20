@@ -172,7 +172,8 @@ fn drag_step(tool: Tool) -> Option<(Mode, Step)> {
         // nothing, and its cut reads background meshes, not the grid.
         Tool::Contour => return None,
         Tool::AxisSlice => (Mode::Polygon, |p, k| {
-            p.slice.axis_slice.offset.x = 0.00041666666666666664 * k
+            p.slice.axis_slice.offset.x = 0.00041666666666666664 * k;
+            p.slice.axis_slice.started = true;
         }),
         // The Duplicate tools copy the selected polygons; a drag moves the
         // placer, so only the copies' points change (no welds: the copies
@@ -1259,6 +1260,7 @@ fn image_layer_drags_compile_and_upload_nothing() {
             path: path.to_str().unwrap().into(),
             width: 64,
             height: 64,
+            colorspace: Default::default(),
         });
         a.force_resident = true;
         a.camera.view = crate::camera::View::Perspective;

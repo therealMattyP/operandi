@@ -147,93 +147,101 @@ impl Editor {
         })
     }
 
+    /// IL-03 Add Item: one new item of `kind`, placed directly after
+    /// `anchor` as its sibling (at the end of the root list without one),
+    /// alone selected. Returns the undo step's label.
+    pub(super) fn add_item_after(
+        &mut self,
+        kind: crate::item_list::AddItemKind,
+        anchor: Option<u64>,
+    ) -> Result<&'static str> {
+        use crate::item_list::AddItemKind;
+        let next = self.scene.next_id.max(self.next_item_id);
+        if next >= u64::MAX - 1 || self.scene.items.len() >= crate::MAX_SCENE_ITEMS {
+            return Err("Scene item/identity budget exhausted".into());
+        }
+        self.scene.next_id = next;
+        let render_camera = self.scene.render_camera();
+        match kind {
+            AddItemKind::Mesh => self.scene.new_mesh()?,
+            AddItemKind::Backdrop => {
+                self.scene.new_backdrop(Default::default())?;
+            }
+            AddItemKind::Camera => {
+                self.scene
+                    .add_camera(Default::default(), Default::default())?;
+            }
+            AddItemKind::Light(light) => {
+                self.scene.add_light(
+                    crate::camera_light::LightSettings::new(light),
+                    Default::default(),
+                )?;
+            }
+            AddItemKind::GroupLocator => {
+                self.scene.add_group_locator()?;
+            }
+            AddItemKind::Locator => {
+                self.scene.add_locator()?;
+            }
+            AddItemKind::Environment => {
+                self.scene.add_environment()?;
+            }
+            AddItemKind::Volume => {
+                self.scene.add_volume(Default::default())?;
+            }
+            AddItemKind::Splats => {
+                self.scene.add_splats(Default::default())?;
+            }
+            AddItemKind::Muscle => {
+                crate::muscle_commands::add_from_picked(&mut self.scene)?;
+            }
+            AddItemKind::Replicator => {
+                self.scene.add_replicator()?;
+            }
+            AddItemKind::SurfaceGenerator => {
+                self.scene
+                    .add_generator(crate::duplication::generator::GeneratorKind::Surface)?;
+            }
+            AddItemKind::CurveGenerator => {
+                self.scene
+                    .add_generator(crate::duplication::generator::GeneratorKind::Curve)?;
+            }
+            AddItemKind::PushApart => {
+                self.scene.add_push_apart()?;
+            }
+        }
+        let id = self.scene.items.last().map(|i| i.id);
+        // A muscle stays at the end, after the locators it
+        // may have made.
+        if kind != AddItemKind::Environment && kind != AddItemKind::Muscle {
+            self.scene.place_new_item(anchor, render_camera);
+        }
+        self.scene.select_item(id);
+        self.next_item_id = self.scene.next_id;
+        // The same step names as the older New commands.
+        Ok(match kind {
+            AddItemKind::Mesh => "New Mesh",
+            AddItemKind::Backdrop => "New Backdrop",
+            AddItemKind::Camera => "New Camera",
+            AddItemKind::Light(_) => "New Light",
+            AddItemKind::GroupLocator => "New Group Locator",
+            AddItemKind::Locator => "New Locator",
+            AddItemKind::Environment => "New Environment",
+            AddItemKind::Volume => "New VDB Volume",
+            AddItemKind::Splats => "New Gaussian Splats",
+            AddItemKind::Muscle => "Add Muscle",
+            AddItemKind::Replicator => "New Instancer",
+            AddItemKind::SurfaceGenerator => "New Surface Generator",
+            AddItemKind::CurveGenerator => "New Curve Generator",
+            AddItemKind::PushApart => "New Push Apart",
+        })
+    }
+
     /// Add Item and the item patterns.
     /// Returns the undo step's label.
     fn item_command_add(&mut self, cmd: Command) -> Result<&'static str> {
         Ok(match cmd {
-            Command::AddItem(kind) => {
-                use crate::item_list::AddItemKind;
-                let next = self.scene.next_id.max(self.next_item_id);
-                if next >= u64::MAX - 1 || self.scene.items.len() >= crate::MAX_SCENE_ITEMS {
-                    return Err("Scene item/identity budget exhausted".into());
-                }
-                self.scene.next_id = next;
-                let anchor = self.scene.selection.item;
-                let render_camera = self.scene.render_camera();
-                match kind {
-                    AddItemKind::Mesh => self.scene.new_mesh()?,
-                    AddItemKind::Backdrop => {
-                        self.scene.new_backdrop(Default::default())?;
-                    }
-                    AddItemKind::Camera => {
-                        self.scene
-                            .add_camera(Default::default(), Default::default())?;
-                    }
-                    AddItemKind::Light(light) => {
-                        self.scene.add_light(
-                            crate::camera_light::LightSettings::new(light),
-                            Default::default(),
-                        )?;
-                    }
-                    AddItemKind::GroupLocator => {
-                        self.scene.add_group_locator()?;
-                    }
-                    AddItemKind::Locator => {
-                        self.scene.add_locator()?;
-                    }
-                    AddItemKind::Environment => {
-                        self.scene.add_environment()?;
-                    }
-                    AddItemKind::Volume => {
-                        self.scene.add_volume(Default::default())?;
-                    }
-                    AddItemKind::Splats => {
-                        self.scene.add_splats(Default::default())?;
-                    }
-                    AddItemKind::Muscle => {
-                        crate::muscle_commands::add_from_picked(&mut self.scene)?;
-                    }
-                    AddItemKind::Replicator => {
-                        self.scene.add_replicator()?;
-                    }
-                    AddItemKind::SurfaceGenerator => {
-                        self.scene
-                            .add_generator(crate::duplication::generator::GeneratorKind::Surface)?;
-                    }
-                    AddItemKind::CurveGenerator => {
-                        self.scene
-                            .add_generator(crate::duplication::generator::GeneratorKind::Curve)?;
-                    }
-                    AddItemKind::PushApart => {
-                        self.scene.add_push_apart()?;
-                    }
-                }
-                let id = self.scene.items.last().map(|i| i.id);
-                // A muscle stays at the end, after the locators it
-                // may have made.
-                if kind != AddItemKind::Environment && kind != AddItemKind::Muscle {
-                    self.scene.place_new_item(anchor, render_camera);
-                }
-                self.scene.select_item(id);
-                self.next_item_id = self.scene.next_id;
-                // The same step names as the older New commands.
-                match kind {
-                    AddItemKind::Mesh => "New Mesh",
-                    AddItemKind::Backdrop => "New Backdrop",
-                    AddItemKind::Camera => "New Camera",
-                    AddItemKind::Light(_) => "New Light",
-                    AddItemKind::GroupLocator => "New Group Locator",
-                    AddItemKind::Locator => "New Locator",
-                    AddItemKind::Environment => "New Environment",
-                    AddItemKind::Volume => "New VDB Volume",
-                    AddItemKind::Splats => "New Gaussian Splats",
-                    AddItemKind::Muscle => "Add Muscle",
-                    AddItemKind::Replicator => "New Instancer",
-                    AddItemKind::SurfaceGenerator => "New Surface Generator",
-                    AddItemKind::CurveGenerator => "New Curve Generator",
-                    AddItemKind::PushApart => "New Push Apart",
-                }
-            }
+            Command::AddItem(kind) => self.add_item_after(kind, self.scene.selection.item)?,
             Command::ItemPattern { query, action } => {
                 use crate::item_list::PatternAction;
                 let matches = self.scene.pattern_matches(&query);
@@ -330,6 +338,10 @@ impl Editor {
                 self.scene.refuse_locked(&[item])?;
                 self.scene.set_locator_shape(item, *shape)?;
                 "Locator Shape"
+            }
+            Command::EditEffector { item, edit } => {
+                self.scene.refuse_locked(&[item])?;
+                self.scene.edit_effector(item, &edit)?
             }
             Command::EditVolume { item, volume } => {
                 self.scene.refuse_locked(&[item])?;
@@ -937,7 +949,7 @@ impl Editor {
                 }
                 "Mesh Visibility"
             }
-            cmd => self.item_command_kit(cmd)?,
+            cmd => self.item_command_script(cmd)?,
         })
     }
 }

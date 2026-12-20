@@ -125,6 +125,124 @@ fn enter_keys_pick_the_link_for_one_entry() {
     );
 }
 
+fn primitive_radius(a: &Operandi) -> DVec3 {
+    a.editor
+        .session
+        .live
+        .as_ref()
+        .unwrap()
+        .params
+        .radial
+        .unwrap()
+        .radius
+}
+
+#[test]
+fn linked_primitive_radii_keep_scaling_through_zero() {
+    // Research 2026-12-16: the radii never clamp at 0; a negative radius
+    // is kept as typed (the shape mirrors, `signed_radius`).
+    for tool in [Tool::Cylinder, Tool::Sphere] {
+        let (mut a, ctx) = app(tool);
+        let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
+        params.radial.as_mut().unwrap().radius = DVec3::new(4., 1., 3.);
+        a.run(Command::Preview(params));
+        settle(&mut a, &ctx);
+
+        a.link_modes.insert("radius".into(), LinkMode::Relative);
+        type_field(&mut a, &ctx, "radius1", "0", Modifiers::NONE);
+        assert_eq!(
+            primitive_radius(&a),
+            DVec3::new(3., 0., 2.),
+            "{tool:?}: {}",
+            a.status
+        );
+        type_field(&mut a, &ctx, "radius1", "-1", Modifiers::NONE);
+        assert_eq!(
+            primitive_radius(&a),
+            DVec3::new(2., -1., 1.),
+            "{tool:?}: {}",
+            a.status
+        );
+
+        a.link_modes.insert("radius".into(), LinkMode::Independent);
+        type_field(&mut a, &ctx, "radius1", "2", Modifiers::NONE);
+        a.link_modes.insert("radius".into(), LinkMode::Proportional);
+        type_field(&mut a, &ctx, "radius1", "-1", Modifiers::NONE);
+        assert_eq!(
+            primitive_radius(&a),
+            DVec3::new(-1., -1., -0.5),
+            "{tool:?}: {}",
+            a.status
+        );
+
+        a.link_modes.insert("radius".into(), LinkMode::Copy);
+        type_field(&mut a, &ctx, "radius0", "0", Modifiers::NONE);
+        assert_eq!(primitive_radius(&a), DVec3::ZERO, "{tool:?}: {}", a.status);
+    }
+}
+
+/// Drag `key`'s mini-slider left one point at a time for `points` points
+/// and return every radius the tool showed on the way.
+fn drag_left(a: &mut Operandi, ctx: &Context, key: &str, points: u32) -> Vec<DVec3> {
+    let at = arrows_rect(a, key).center();
+    draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
+    draw(a, ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
+    let mut seen = vec![primitive_radius(a)];
+    for pixels in 1..=points {
+        let to = at - vec2(pixels as f32, 0.);
+        draw(a, ctx, SIZE, vec![Event::PointerMoved(to)]);
+        let r = primitive_radius(a);
+        if seen.last() != Some(&r) {
+            seen.push(r);
+        }
+    }
+    let end = at - vec2(points as f32, 0.);
+    draw(a, ctx, SIZE, vec![pointer(end, false, Modifiers::NONE)]);
+    seen
+}
+
+#[test]
+fn a_linked_radius_drag_reaches_zero_and_carries_on() {
+    // Jason 2026-12-16: a linked Sphere drag stuck at its last step above
+    // 0 (0.54737 mm): 0 itself was refused and the drag snapped back.
+    for mode in [LinkMode::Copy, LinkMode::Proportional, LinkMode::Relative] {
+        let (mut a, ctx) = app(Tool::Sphere);
+        let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
+        params.radial.as_mut().unwrap().radius = DVec3::splat(0.505);
+        a.run(Command::Preview(params));
+        a.link_modes.insert("radius".into(), mode);
+        settle(&mut a, &ctx);
+        let seen = drag_left(&mut a, &ctx, "radius0", 200);
+        assert!(seen.contains(&DVec3::ZERO), "{mode:?}: {seen:?}");
+        let end = *seen.last().unwrap();
+        assert!(end.max_element() < -0.2, "{mode:?}: {end:?} {}", a.status);
+        assert!(
+            (end - DVec3::splat(end.x)).length() < 1e-9,
+            "{mode:?}: {end:?}"
+        );
+    }
+}
+
+#[test]
+fn a_proportional_radius_drag_keeps_its_ratio_through_zero() {
+    let (mut a, ctx) = app(Tool::Cylinder);
+    let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
+    params.radial.as_mut().unwrap().radius = DVec3::new(1., 0.5, 1.5);
+    a.run(Command::Preview(params));
+    a.link_modes.insert("radius".into(), LinkMode::Proportional);
+    settle(&mut a, &ctx);
+    let seen = drag_left(&mut a, &ctx, "radius1", 100);
+    assert!(seen.contains(&DVec3::ZERO), "{seen:?}");
+    let end = *seen.last().unwrap();
+    assert!(end.y < -0.3, "{end:?}: {}", a.status);
+    assert!(
+        (end - DVec3::new(2., 1., 3.) * end.y).length() < 1e-9,
+        "{end:?}"
+    );
+    // The release keeps the last value.
+    assert_eq!(primitive_radius(&a), end);
+}
+
 #[test]
 fn whole_number_groups_round_what_they_take() {
     let (mut a, ctx) = app(Tool::Box);

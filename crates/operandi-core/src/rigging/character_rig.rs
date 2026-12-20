@@ -31,6 +31,12 @@
 //! Mesh centres each guide.
 use crate::acs3_biped;
 use crate::locator::LocatorKind;
+/// The module system, for other crates and tests (the `rigging` area is
+/// private; new names stay off the crate root).
+pub use crate::rigging::acs3_modules;
+use crate::rigging::acs3_modules::ModuleInstance;
+pub use crate::rigging::acs3_samples;
+use crate::rigging::acs3_templates;
 use crate::scene::{Scene, Transform};
 use crate::{Result, rig::clean};
 use glam::{DMat4, DVec3};
@@ -155,12 +161,8 @@ impl BipedOptions {
         })
     }
     /// The options of `preset`, with their ranges.
-    pub fn fields(preset: &str) -> &'static [(&'static str, u32, u32); 6] {
-        if preset == acs3_biped::PRESET {
-            &acs3_biped::FIELDS
-        } else {
-            &Self::FIELDS
-        }
+    pub fn fields(preset: &str) -> &'static [(&'static str, u32, u32)] {
+        acs3_templates::of(preset).map_or(&Self::FIELDS, |t| t.fields)
     }
     pub fn set(&mut self, name: &str, v: u32) -> Result<()> {
         self.set_in(&Self::FIELDS, name, v)
@@ -254,6 +256,22 @@ pub struct CharacterRig {
     /// skeleton and its links. Native 87.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retarget: Option<crate::rigging::acs3_retarget::Retarget>,
+    /// The rig's own module list (acs3_modules.rs) when it is not its
+    /// preset's, as for an imported or edited rig; `None`: the preset's
+    /// list (`module_instances`), so Biped scenes keep their older
+    /// version. Native 127.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules: Option<Vec<ModuleInstance>>,
+    /// Native 129. Missing scheme data keeps the existing names and colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_names: Option<super::acs3_naming::AlternateNames>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour_scheme: Option<super::acs3_colour_scheme::ColourScheme>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub item_colours: std::collections::BTreeMap<u64, String>,
+    /// Rig Clay regions, keyed by mesh and stable polygon id. Native 130.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clay_regions: Option<crate::rigging::acs3_rig_clay::Regions>,
 }
 
 fn yes() -> bool {
@@ -294,35 +312,77 @@ impl CharacterRig {
     }
     /// The skeleton's root joint (the hips).
     pub fn root_joint(&self) -> Option<u64> {
-        self.joints.first().map(|p| p.item)
+        self.joints
+            .iter()
+            .find(|p| p.role != super::acs3_root_motion::ROLE)
+            .map(|p| p.item)
     }
-    /// Whether the rig is made from the ACS3 Biped.
+    /// Whether the rig is made from an ACS3 rig preset (Biped, Retarget
+    /// Biped ...; acs3_templates.rs).
     pub fn is_acs3(&self) -> bool {
-        self.preset == acs3_biped::PRESET
+        self.acs3_template().is_some()
+    }
+    /// Its ACS3 rig preset, `None` for the Simple Biped.
+    pub fn acs3_template(&self) -> Option<&'static acs3_templates::Template> {
+        acs3_templates::of(&self.preset)
     }
     /// Its template's guides for its options (`biped_guides` /
     /// `acs3_biped::guides`): role, parent role, place as fractions.
     pub fn template(&self) -> Vec<(String, Option<String>, DVec3)> {
-        if self.is_acs3() {
-            acs3_biped::guides(self.options.spine)
-        } else {
-            biped_guides()
+        if crate::rigging::acs3_car::is_car(self)
+            && let Some(modules) = &self.modules
+        {
+            return crate::rigging::acs3_preset_car::guides(modules);
         }
+        let mut guides = match self.acs3_template() {
+            Some(t) => (t.guides)(&self.options),
+            None => biped_guides(),
+        };
+        crate::rigging::acs3_eyelids::extend_template(self, &mut guides);
+        guides
     }
     /// The name of its guide for `role`.
     pub fn guide_name(&self, role: &str) -> String {
-        if self.is_acs3() {
+        if super::acs3_preset_quadruped::is_preset(&self.preset) {
+            super::acs3_quad_leg::guide_name(role)
+        } else if self.is_acs3() {
             acs3_biped::guide_name(role)
         } else {
             guide_name(role)
         }
     }
-    /// Its modules: kind, side, options.
-    pub fn modules(&self) -> Vec<(&'static str, Side, &'static [&'static str])> {
+    /// Its modules: name, side, options.
+    pub fn modules(&self) -> Vec<(String, Side, Vec<String>)> {
         if self.is_acs3() {
-            acs3_biped::modules()
+            self.module_instances()
+                .into_iter()
+                .map(|m| (m.name, m.side, m.options))
+                .collect()
         } else {
             biped_modules()
+                .into_iter()
+                .map(|(kind, side, opts)| {
+                    let opts = opts.iter().map(|o| (*o).to_string()).collect();
+                    (kind.to_string(), side, opts)
+                })
+                .collect()
+        }
+    }
+    /// Its modules of `kind` (`acs3_modules::ARM` ...), in list order.
+    pub fn modules_of_kind(&self, kind: &str) -> Vec<ModuleInstance> {
+        self.module_instances()
+            .into_iter()
+            .filter(|m| m.kind == kind)
+            .collect()
+    }
+    /// Its module list (acs3_modules.rs): its own when it has one,
+    /// otherwise its preset's (none for the Simple Biped).
+    pub fn module_instances(&self) -> Vec<ModuleInstance> {
+        match &self.modules {
+            Some(list) => list.clone(),
+            None => self
+                .acs3_template()
+                .map_or_else(Vec::new, |t| (t.modules)()),
         }
     }
     /// The side whose guides lead when symmetry has to pick one: ACS3's
@@ -780,7 +840,13 @@ pub fn place_template(scene: &mut Scene, root: u64) -> Result<()> {
             && scene.item(id).is_some()
         {
             let p = world.transform_point3(at * rig.reference_size);
-            set_world_pos(scene, id, p)?;
+            if super::acs3_preset_quadruped::is_preset(&rig.preset) {
+                let q = world.to_scale_rotation_translation().1
+                    * super::acs3_preset_quadruped::guide_turn(&rig.preset, &role);
+                set_world_matrix(scene, id, DMat4::from_rotation_translation(q, p))?;
+            } else {
+                set_world_pos(scene, id, p)?;
+            }
         }
     }
     Ok(())
@@ -807,12 +873,13 @@ pub fn add_biped(
         Some(root),
         position,
     )?;
-    let acs3 = preset == acs3_biped::PRESET;
-    let (template, options) = if acs3 {
-        let o = acs3_biped::default_options();
-        (acs3_biped::guides(o.spine), o)
-    } else {
-        (biped_guides(), BipedOptions::default())
+    let acs3 = acs3_templates::of(preset).is_some();
+    let (template, options) = match acs3_templates::of(preset) {
+        Some(t) => {
+            let o = (t.options)();
+            ((t.guides)(&o), o)
+        }
+        None => (biped_guides(), BipedOptions::default()),
     };
     let mut guides: Vec<Part> = Vec::new();
     for (role, parent, at) in template {
@@ -827,7 +894,9 @@ pub fn add_biped(
         let id = add_locator(
             scene,
             LocatorKind::Guide,
-            &if acs3 {
+            &if super::acs3_preset_quadruped::is_preset(preset) {
+                super::acs3_quad_leg::guide_name(&role)
+            } else if acs3 {
                 acs3_biped::guide_name(&role)
             } else {
                 guide_name(&role)
@@ -856,7 +925,16 @@ pub fn add_biped(
         resolutions: Vec::new(),
         resolution: None,
         retarget: None,
+        modules: None,
+        alternate_names: None,
+        colour_scheme: None,
+        item_colours: Default::default(),
+        clay_regions: None,
     });
+    if super::acs3_preset_quadruped::is_preset(preset) {
+        place_template(scene, root)?;
+    }
+    crate::rigging::acs3_car::guide_channels(scene, root);
     Ok(root)
 }
 
@@ -927,6 +1005,7 @@ pub fn sync(scene: &mut Scene, before: &Scene) {
         c.guides.retain(|p| exists(scene, p.item));
         c.joints.retain(|p| exists(scene, p.item));
         c.controllers.retain(|p| exists(scene, p.item));
+        c.item_colours.retain(|id, _| exists(scene, *id));
         c.bind_meshes.retain(|m| exists(scene, *m));
         crate::rigging::acs3_attach::sync(c, &|id| exists(scene, id));
         if c.controllers_group.is_some_and(|g| !exists(scene, g)) {
@@ -936,7 +1015,15 @@ pub fn sync(scene: &mut Scene, before: &Scene) {
             c.skeleton_group = None;
         }
     }
+    let alternate_roots: Vec<_> = characters
+        .iter()
+        .filter(|c| c.alternate_names.is_some())
+        .map(|c| c.root)
+        .collect();
     scene.animation.rig.characters = characters;
+    for root in alternate_roots {
+        super::acs3_naming::refresh(scene, root);
+    }
     let roots: Vec<u64> = scene
         .animation
         .rig
@@ -989,7 +1076,8 @@ pub fn hidden_by_context(scene: &Scene, id: u64) -> bool {
             || (c.context != RigContext::Animate && c.controllers.iter().any(|p| p.item == id))
             // In Animate a limb shows its IK or its FK controllers, by its
             // switch (acs3_ikfk.rs).
-            || (c.context == RigContext::Animate && crate::acs3_ikfk::off_mode(scene, c, id))
+            || (c.context == RigContext::Animate
+                && (crate::acs3_ikfk::off_mode(scene, c, id) || super::acs3_quad_leg::hidden(scene, c, id)))
             // A neck's or finger's panel can hide its own controllers
             // (ACS3's IndControllersVisible, acs3_panels.rs).
             || (c.context == RigContext::Animate
@@ -1034,27 +1122,16 @@ fn hits(scene: &Scene, mesh: u64, origin: DVec3, dir: DVec3) -> Vec<f64> {
     out
 }
 
+/// Hits strictly inside a triangle, a little in front of the eye.
+const HIT_TOLERANCE: crate::geometry::polygon_maths::RayTriangleTolerance =
+    crate::geometry::polygon_maths::RayTriangleTolerance {
+        parallel: 1e-14,
+        edge: 0.,
+        near: 1e-9,
+    };
+
 fn ray_triangle(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
-    let e1 = b - a;
-    let e2 = c - a;
-    let p = d.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-14 {
-        return None;
-    }
-    let inv = 1. / det;
-    let s = o - a;
-    let u = s.dot(p) * inv;
-    if !(0. ..=1.).contains(&u) {
-        return None;
-    }
-    let q = s.cross(e1);
-    let v = d.dot(q) * inv;
-    if v < 0. || u + v > 1. {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
-    (t > 1e-9).then_some(t)
+    crate::geometry::polygon_maths::ray_triangle(o, d, [a, b, c], HIT_TOLERANCE)
 }
 
 /// World bounds of mesh item `mesh`.
@@ -1117,11 +1194,9 @@ fn embedded(
     p: DVec3,
     size: f64,
 ) -> Option<DVec3> {
-    let how = if rig.is_acs3() {
-        acs3_biped::embed_of(role)
-    } else {
-        embed_of(role)
-    };
+    let how = rig
+        .acs3_template()
+        .map_or_else(|| embed_of(role), |t| (t.embed)(role));
     let far = size * 4.;
     let side = side_of(role);
     let outward = if side == Side::Right { -1. } else { 1. };
@@ -1230,6 +1305,9 @@ pub fn fit_to_mesh(scene: &mut Scene, root: u64, mesh: u64, embed: bool) -> Resu
 pub fn build_skeleton(scene: &mut Scene, root: u64) -> Result<(usize, usize, usize)> {
     let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
     let at = |role: &str| -> Result<DVec3> {
+        if let Some(point) = crate::rigging::acs3_car::reflected_guide(scene, &rig, role) {
+            return Ok(point);
+        }
         let id = rig
             .guide(role)
             .filter(|id| scene.item(*id).is_some())
@@ -1241,11 +1319,14 @@ pub fn build_skeleton(scene: &mut Scene, root: u64) -> Result<(usize, usize, usi
             })?;
         Ok(world_pos(scene, id))
     };
-    let plan = if rig.is_acs3() {
-        acs3_biped::joints(&rig.options, &at)?
+    let mut plan = if rig.is_acs3() {
+        let template: Vec<String> = rig.template().into_iter().map(|g| g.0).collect();
+        let guided = |role: &str| template.iter().any(|r| r == role);
+        acs3_modules::joints(&rig.module_instances(), &rig.options, &at, &guided)?
     } else {
         biped_joints(&rig.options, &at)?
     };
+    super::acs3_root_motion::plan(scene, &rig, &mut plan)?;
     // Joints no longer planned, and whether a skin uses them.
     let stale: Vec<u64> = rig
         .joints
@@ -1343,8 +1424,11 @@ pub fn build_skeleton(scene: &mut Scene, root: u64) -> Result<(usize, usize, usi
     c.skeleton_group = Some(group);
     c.joints = joints;
     if c.is_acs3() {
+        crate::rigging::acs3_car::align(scene, root)?;
         crate::acs3_controllers::build(scene, root)?;
+        super::acs3_root_motion::build(scene, root, rig.joint(super::acs3_root_motion::ROLE))?;
     }
+    super::acs3_naming::refresh(scene, root);
     Ok((made, moved, removed))
 }
 
@@ -1368,7 +1452,7 @@ pub fn bound_meshes(scene: &Scene, rig: &CharacterRig) -> Vec<u64> {
 /// from Vertebra 1 to the Chest (ACS fits the chain anew).
 pub fn sync_serial_guides(scene: &mut Scene, root: u64) -> Result<()> {
     let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
-    if !rig.is_acs3() {
+    if !rig.acs3_template().is_some_and(|t| t.serial_vertebrae) {
         return Ok(());
     }
     let n = rig.options.spine;

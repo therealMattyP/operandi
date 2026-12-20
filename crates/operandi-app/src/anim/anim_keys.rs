@@ -54,6 +54,9 @@ pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
     ),
     ("Key Scale", "operandi.key.transforms type:scale", ""),
     ("Key Transforms", "operandi.key.transforms type:all", ""),
+    // F7 opens the Graph Editor from any mode (#1204); the timeline's
+    // Graph Editor button runs the same line.
+    ("Graph Editor", "operandi.graph.open", "F7"),
 ];
 
 /// `action` is an animation key.

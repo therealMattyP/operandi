@@ -1,6 +1,6 @@
 {
   "format": "Operandi",
-  "version": 44,
+  "version": 65,
   "scene": {
     "items": [
       {
@@ -279,9 +279,9 @@
         "visible": true,
         "transform": {
           "translation": [
-            0.0,
-            0.0,
-            0.0
+            -0.027768556981377316,
+            0.025774864290203956,
+            0.0019936926911733603
           ],
           "rotation": [
             0.0,
@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.1874952992327552,
+            1.1874952992327552,
+            1.1874952992327552
           ],
           "zxy": false
         },
@@ -307,359 +307,161 @@
           },
           "vertices": [
             [
-              -0.2823445355029018,
-              -0.6304439471781897,
-              0.36867599967727016
+              -0.35717197875576373,
+              -0.5800469823513383,
+              0.6668324845941279
             ],
             [
-              0.691068873083261,
-              -0.36187560620835485,
-              -0.06760072696922272
+              0.5655176280982479,
+              -0.6589702766749449,
+              0.10722192422137321
             ],
             [
-              0.24199575357301167,
-              0.5362706328121437,
-              -0.5166738464794721
+              0.6354781190031499,
+              -0.21501975330087525,
+              -0.4887785295698084
             ],
             [
-              -0.731417655013151,
-              0.26770229184230887,
-              -0.08039711983297924
+              -0.059177698758113156,
+              0.43714612108110223,
+              -0.7967473471849582
             ],
             [
-              -0.2688949415262718,
-              -0.5990528423895077,
-              0.41800861527800415
+              -0.7487101962682274,
+              0.15676106589499486,
+              0.03898554477015074
             ],
             [
-              0.704518467059891,
-              -0.3304845014196729,
-              -0.01826811136848873
+              -0.3096017195074453,
+              -0.44229797240619445,
+              0.7645288364539798
             ],
             [
-              0.25544534754964177,
-              0.5676617376008257,
-              -0.46734123087873813
+              0.6130878873465665,
+              -0.5212212667298011,
+              0.2049182760812249
             ],
             [
-              -0.717968061036521,
-              0.2990933966309908,
-              -0.03106450423224525
+              0.6830483782514682,
+              -0.0772707433557314,
+              -0.3910821777099567
             ],
             [
-              -0.2629715747130995,
-              -0.6206146248061759,
-              0.4179514784871591
+              -0.011607439509794626,
+              0.574895131026246,
+              -0.6990509953251066
             ],
             [
-              0.7104418338730633,
-              -0.35204628383634107,
-              -0.01832524815933377
+              -0.701139937019909,
+              0.2945100758401387,
+              0.1366818966300025
             ],
             [
-              0.6941119022545087,
-              -0.319386420599232,
-              -0.034655179777888345
+              0.06545396685041376,
+              -0.5509450009100643,
+              0.6742642171426397
             ],
             [
-              -0.27930150633165396,
-              -0.5879547615690668,
-              0.4016215468686045
+              0.3731629588235307,
+              0.3596078991062951,
+              -0.6650269766917616
             ],
             [
-              -0.24503878274425944,
-              -0.5787598184212666,
-              0.4837282992881377
+              0.0732785616962828,
+              0.5093200280631102,
+              -0.6357838738190095
             ],
             [
-              0.7283746258419033,
-              -0.3101914774514318,
-              0.047451572641644874
+              -0.23443043027683402,
+              -0.40123287195324925,
+              0.7035073200153918
             ],
             [
-              0.7120446942233487,
-              -0.27753161421432265,
-              0.0311216410230903
+              0.11302422609873229,
+              -0.41319599096492043,
+              0.7719605690024913
             ],
             [
-              -0.26136871436281395,
-              -0.5460999551841575,
-              0.46739836766958315
+              0.4207332180718492,
+              0.4973569090514389,
+              -0.5673306248319099
             ],
             [
-              0.7199752936744435,
-              -0.33083329147288043,
-              -0.03442251808945637
+              0.12084882094460134,
+              0.6470690380082541,
+              -0.5380875219591579
             ],
             [
-              0.27090217416419426,
-              0.5673129475476182,
-              -0.4834956375997057
+              -0.18686017102851554,
+              -0.26348386200810525,
+              0.8012036718752436
             ],
             [
-              0.23550532294287918,
-              0.557546826057806,
-              -0.46763102935801515
+              -0.7044024412964317,
+              0.2701063418900918,
+              0.23353530899579414
             ],
             [
-              0.6845784424531285,
-              -0.34059941296269264,
-              -0.01855790984776573
+              0.7962611549978698,
+              -0.4790741556663674,
+              0.08719871948257747
             ],
             [
-              0.7379080856432836,
-              -0.2889784850879711,
-              0.03135430271152227
+              0.8577520352833368,
+              -0.29711424929683755,
+              -0.1804379002319555
             ],
             [
-              0.2888349661330343,
-              0.6091677539325275,
-              -0.4177188167987271
+              -0.6429115610109649,
+              0.45206624825962166,
+              -0.03410131071873886
             ],
             [
-              0.25343811491171925,
-              0.5994016324427154,
-              -0.4018542085570365
+              -0.6568321820481132,
+              0.4078553518352356,
+              0.33123166085564587
             ],
             [
-              0.7025112344219685,
-              -0.2987446065777833,
-              0.047218910953212914
+              0.8438314142461882,
+              -0.3413251457212236,
+              0.1848950713424292
             ],
             [
-              0.24503878274425944,
-              0.5787598184212666,
-              -0.4837282992881377
+              0.9053222945316552,
+              -0.1593652393516936,
+              -0.08274154837210387
             ],
             [
-              -0.7283746258419033,
-              0.3101914774514318,
-              -0.047451572641644874
-            ],
-            [
-              -0.7120446942233487,
-              0.27753161421432265,
-              -0.0311216410230903
-            ],
-            [
-              0.26136871436281395,
-              0.5460999551841575,
-              -0.46739836766958315
-            ],
-            [
-              0.2629715747130995,
-              0.6206146248061759,
-              -0.4179514784871591
-            ],
-            [
-              -0.7104418338730633,
-              0.35204628383634107,
-              0.01832524815933377
-            ],
-            [
-              -0.6941119022545087,
-              0.319386420599232,
-              0.034655179777888345
-            ],
-            [
-              0.27930150633165396,
-              0.5879547615690668,
-              -0.4016215468686045
-            ],
-            [
-              -0.7379080856432836,
-              0.2889784850879711,
-              -0.03135430271152227
-            ],
-            [
-              -0.2888349661330343,
-              -0.6091677539325275,
-              0.4177188167987271
-            ],
-            [
-              -0.25343811491171925,
-              -0.5994016324427154,
-              0.4018542085570365
-            ],
-            [
-              -0.7025112344219685,
-              0.2987446065777833,
-              -0.047218910953212914
-            ],
-            [
-              -0.7199752936744435,
-              0.33083329147288043,
-              0.03442251808945637
-            ],
-            [
-              -0.27090217416419426,
-              -0.5673129475476182,
-              0.4834956375997057
-            ],
-            [
-              -0.23550532294287918,
-              -0.557546826057806,
-              0.46763102935801515
-            ],
-            [
-              -0.6845784424531285,
-              0.34059941296269264,
-              0.01855790984776573
-            ],
-            [
-              -0.17197999244074547,
-              -0.27966879219247287,
-              0.20051994632376233
-            ],
-            [
-              0.33037239647483885,
-              -0.19681594693567206,
-              0.01084263248877037
-            ],
-            [
-              0.212003391311989,
-              0.1607617992886911,
-              -0.18441856186858807
-            ],
-            [
-              -0.1269576851313689,
-              0.23448527268209043,
-              -0.1389186923394036
-            ],
-            [
-              -0.331196825721652,
-              0.03876487436934023,
-              0.04130311304285575
-            ],
-            [
-              -0.14956400247969537,
-              -0.22735028421133618,
-              0.28274097232498563
-            ],
-            [
-              0.35278838643588895,
-              -0.14449743895453537,
-              0.09306365848999366
-            ],
-            [
-              0.23441938127303905,
-              0.21308030726982777,
-              -0.10219753586736477
-            ],
-            [
-              -0.10454169517031885,
-              0.28680378066322715,
-              -0.05669766633818028
-            ],
-            [
-              -0.30878083576060195,
-              0.09108338235047692,
-              0.12352413904407904
-            ],
-            [
-              -0.13051606324586285,
-              -0.3916479750964007,
-              0.10235927333510632
-            ],
-            [
-              0.13642081119278404,
-              0.20231581108049634,
-              -0.34836428470832614
-            ],
-            [
-              0.06326809336271266,
-              0.23469245115299067,
-              -0.34902235133877624
-            ],
-            [
-              -0.2036687810759342,
-              -0.3592713350239064,
-              0.1017012067046562
-            ],
-            [
-              -0.06326809336271266,
-              -0.23469245115299067,
-              0.34902235133877624
-            ],
-            [
-              0.2036687810759342,
-              0.3592713350239064,
-              -0.1017012067046562
-            ],
-            [
-              0.13051606324586285,
-              0.3916479750964007,
-              -0.10235927333510632
-            ],
-            [
-              -0.13642081119278404,
-              -0.20231581108049634,
-              0.34836428470832614
-            ],
-            [
-              -0.4091938129681124,
-              0.051778728760450116,
-              -0.1038238251875221
-            ],
-            [
-              0.31498114679006095,
-              -0.26873365570170593,
-              -0.09730929791142787
-            ],
-            [
-              0.3419458430849623,
-              -0.20873425270386015,
-              -0.1428392528161478
-            ],
-            [
-              -0.38222911667321113,
-              0.11177813175829587,
-              -0.14935378009224204
-            ],
-            [
-              -0.3419458430849623,
-              0.20873425270386015,
-              0.1428392528161478
-            ],
-            [
-              0.38222911667321113,
-              -0.11177813175829587,
-              0.14935378009224204
-            ],
-            [
-              0.4091938129681124,
-              -0.051778728760450116,
-              0.1038238251875221
-            ],
-            [
-              -0.31498114679006095,
-              0.26873365570170593,
-              0.09730929791142787
+              -0.5953413017626462,
+              0.5898152582047655,
+              0.06359504114111283
             ]
           ],
           "faces": [
             {
               "vertices": [
+                4,
                 3,
                 2,
                 1,
                 0
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
-                4,
                 5,
                 6,
-                7
+                7,
+                8,
+                9
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -668,24 +470,24 @@
               "vertices": [
                 0,
                 1,
-                5,
-                4
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                1,
-                2,
                 6,
                 5
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                1,
+                2,
+                7,
+                6
+              ],
+              "uv": null,
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -694,11 +496,11 @@
               "vertices": [
                 2,
                 3,
-                7,
-                6
+                8,
+                7
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -706,35 +508,35 @@
             {
               "vertices": [
                 3,
-                0,
                 4,
-                7
-              ],
-              "uv": null,
-              "material": "Clay",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                11,
-                10,
                 9,
                 8
               ],
               "uv": null,
-              "material": "Ink",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
             },
             {
               "vertices": [
+                4,
+                0,
+                5,
+                9
+              ],
+              "uv": null,
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                13,
                 12,
-                13,
-                14,
-                15
+                11,
+                10
               ],
               "uv": null,
               "material": "Ink",
@@ -744,23 +546,10 @@
             },
             {
               "vertices": [
-                8,
-                9,
-                13,
-                12
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                9,
-                10,
                 14,
-                13
+                15,
+                16,
+                17
               ],
               "uv": null,
               "material": "Ink",
@@ -784,8 +573,8 @@
             {
               "vertices": [
                 11,
-                8,
                 12,
+                16,
                 15
               ],
               "uv": null,
@@ -796,8 +585,8 @@
             },
             {
               "vertices": [
-                19,
-                18,
+                12,
+                13,
                 17,
                 16
               ],
@@ -809,10 +598,23 @@
             },
             {
               "vertices": [
+                13,
+                10,
+                14,
+                17
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                21,
                 20,
-                21,
-                22,
-                23
+                19,
+                18
               ],
               "uv": null,
               "material": "Ink",
@@ -822,23 +624,10 @@
             },
             {
               "vertices": [
-                16,
-                17,
-                21,
-                20
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                17,
-                18,
                 22,
-                21
+                23,
+                24,
+                25
               ],
               "uv": null,
               "material": "Ink",
@@ -862,8 +651,8 @@
             {
               "vertices": [
                 19,
-                16,
                 20,
+                24,
                 23
               ],
               "uv": null,
@@ -874,8 +663,8 @@
             },
             {
               "vertices": [
-                27,
-                26,
+                20,
+                21,
                 25,
                 24
               ],
@@ -887,389 +676,10 @@
             },
             {
               "vertices": [
-                28,
-                29,
-                30,
-                31
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                24,
-                25,
-                29,
-                28
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                25,
-                26,
-                30,
-                29
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                26,
-                27,
-                31,
-                30
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                27,
-                24,
-                28,
-                31
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                35,
-                34,
-                33,
-                32
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                36,
-                37,
-                38,
-                39
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                32,
-                33,
-                37,
-                36
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                33,
-                34,
-                38,
-                37
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                34,
-                35,
-                39,
-                38
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                35,
-                32,
-                36,
-                39
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                44,
-                43,
-                42,
-                41,
-                40
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                45,
-                46,
-                47,
-                48,
-                49
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                40,
-                41,
-                46,
-                45
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                41,
-                42,
-                47,
-                46
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                42,
-                43,
-                48,
-                47
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                43,
-                44,
-                49,
-                48
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                44,
-                40,
-                45,
-                49
-              ],
-              "uv": null,
-              "material": "Selected",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                53,
-                52,
-                51,
-                50
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                54,
-                55,
-                56,
-                57
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                50,
-                51,
-                55,
-                54
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                51,
-                52,
-                56,
-                55
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                52,
-                53,
-                57,
-                56
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                53,
-                50,
-                54,
-                57
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                61,
-                60,
-                59,
-                58
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                62,
-                63,
-                64,
-                65
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                58,
-                59,
-                63,
-                62
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                59,
-                60,
-                64,
-                63
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                60,
-                61,
-                65,
-                64
-              ],
-              "uv": null,
-              "material": "Ink",
-              "smooth": false,
-              "part": null,
-              "material_label": null
-            },
-            {
-              "vertices": [
-                61,
-                58,
-                62,
-                65
+                21,
+                18,
+                22,
+                25
               ],
               "uv": null,
               "material": "Ink",
@@ -2419,5 +1829,31 @@
       ],
       "next_id": 19
     }
+  },
+  "material_graphs": {
+    "graphs": [
+      {
+        "name": "Selected",
+        "placed": true,
+        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"1, 0.6583748172794485, 0.162029375639111\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Selected\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
+      },
+      {
+        "name": "Ink",
+        "placed": true,
+        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"0.019382360956935723, 0.03433980680868217, 0.05448027644244237\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.7, 0.7, 0.7\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Ink\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
+      }
+    ],
+    "bindings": [
+      {
+        "item": 4,
+        "material": "Selected",
+        "graph": 0
+      },
+      {
+        "item": 4,
+        "material": "Ink",
+        "graph": 1
+      }
+    ]
   }
 }

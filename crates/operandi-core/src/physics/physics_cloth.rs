@@ -78,6 +78,59 @@ pub struct ClothSettings {
     /// default.
     #[serde(skip_serializing_if = "is_default_mass_per_length")]
     pub mass_per_length: f64,
+    /// How the springs are solved each substep. Left out of the file at
+    /// its default (XPBD).
+    #[serde(skip_serializing_if = "ClothMethod::is_default")]
+    pub method: ClothMethod,
+    /// Vertex Block Descent's sweeps per substep. Left out of the file at
+    /// its default.
+    #[serde(skip_serializing_if = "is_default_passes")]
+    pub passes: u32,
+}
+
+/// How a cloth's springs are solved (`operandi_physics::ClothSolver`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClothMethod {
+    /// One projection per spring and substep: fast; stiff cloth needs
+    /// many substeps.
+    #[default]
+    Xpbd,
+    /// Vertex Block Descent: a few sweeps per substep keep stiff cloth
+    /// stiff at fewer substeps.
+    Vbd,
+}
+
+impl ClothMethod {
+    pub const ALL: [ClothMethod; 2] = [ClothMethod::Xpbd, ClothMethod::Vbd];
+    pub fn label(self) -> &'static str {
+        match self {
+            ClothMethod::Xpbd => "XPBD",
+            ClothMethod::Vbd => "VBD",
+        }
+    }
+    /// The name `operandi.physics.cloth.set attr:method` takes.
+    pub fn name(self) -> &'static str {
+        match self {
+            ClothMethod::Xpbd => "xpbd",
+            ClothMethod::Vbd => "vbd",
+        }
+    }
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
+    fn is_default(&self) -> bool {
+        *self == ClothMethod::Xpbd
+    }
+}
+
+/// VBD's sweeps per substep unless set.
+pub const PASSES: u32 = 8;
+/// The most VBD sweeps a cloth may ask for.
+pub const MAX_PASSES: u32 = 100;
+
+fn is_default_passes(v: &u32) -> bool {
+    *v == PASSES
 }
 
 /// A rope's mass per metre unless set.
@@ -127,6 +180,8 @@ impl Default for ClothSettings {
             substeps: 20,
             shape: 0.0,
             mass_per_length: MASS_PER_LENGTH,
+            method: ClothMethod::Xpbd,
+            passes: PASSES,
         }
     }
 }
@@ -153,6 +208,8 @@ pub enum ClothEdit {
     Substeps(u32),
     Shape(f64),
     MassPerLength(f64),
+    Method(ClothMethod),
+    Passes(u32),
 }
 
 /// The most substeps a cloth may ask for.
@@ -188,6 +245,8 @@ impl ClothEdit {
             ClothEdit::Substeps(_) => "Cloth Substeps",
             ClothEdit::Shape(_) => "Keep Shape",
             ClothEdit::MassPerLength(_) => "Mass per Length",
+            ClothEdit::Method(_) => "Cloth Method",
+            ClothEdit::Passes(_) => "Cloth Passes",
         }
     }
 
@@ -209,6 +268,9 @@ impl ClothEdit {
             ClothEdit::MassPerLength(v) => between("Mass per Length", *v, 1.0e-6, 1.0e4),
             ClothEdit::Substeps(v) if !(1..=MAX_SUBSTEPS).contains(v) => {
                 Err(format!("Substeps must be between 1 and {MAX_SUBSTEPS}"))
+            }
+            ClothEdit::Passes(v) if !(1..=MAX_PASSES).contains(v) => {
+                Err(format!("Passes must be between 1 and {MAX_PASSES}"))
             }
             _ => Ok(()),
         }
@@ -235,6 +297,8 @@ impl ClothEdit {
             ClothEdit::Substeps(v) => c.substeps = *v,
             ClothEdit::Shape(v) => c.shape = *v,
             ClothEdit::MassPerLength(v) => c.mass_per_length = *v,
+            ClothEdit::Method(v) => c.method = *v,
+            ClothEdit::Passes(v) => c.passes = *v,
         }
     }
 }

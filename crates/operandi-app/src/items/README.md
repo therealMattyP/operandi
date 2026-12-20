@@ -12,6 +12,7 @@ groups.
 - `items_tree.rs`: the Items list on the shared tree list (every open
   scene is a root row).
 - `item_list_ui.rs`: the list header (Add Item, Select popover).
+  `../render/item_icons.rs` matches Add Item icons to scene rows.
 - `item_common_ui.rs`, `item_extras_ui.rs`, `item_transform_ui.rs`: the
   shared item tabs.
 - `mesh_stack_ui.rs`, `mesh_stack_falloff_ui.rs`: the Mesh Stack tab. Op
@@ -20,7 +21,7 @@ groups.
 - `generator_ui.rs`, `push_apart_ui.rs`, `replicator_ui.rs`: point
   sources, Instancer Properties and the editor commands they record.
 - `meshblend_ui.rs`, `python_meshop_ui.rs`,
-  `rich_text_editor_ui.rs`, `cable_sim_ui.rs`, `cage_ui.rs`, `splat_ui.rs`,
+  `rich_text_editor_ui.rs`, `cable_sim_ui.rs`, `cage_ui.rs`, `effector_ui.rs`, `splat_ui.rs`,
   `volume_ui.rs`: per-kind Properties.
 - `statistics_ui.rs`, `vertex_maps_ui.rs`, `vertex_normal_ui.rs`,
   `groups_ui.rs`, `create_utility.rs`.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Part of the Operandi kit SDK; see LICENSE in this crate and LICENSE-SDK.
+
 //! Shared vocabulary for the API 4 host, worker and SDK.
 
 pub mod abi;

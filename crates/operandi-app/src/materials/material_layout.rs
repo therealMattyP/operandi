@@ -113,6 +113,10 @@ pub(crate) fn sections(tab: &str) -> &'static [Section] {
                     "Transparent Amount",
                     "Refraction Roughness",
                     "Absorption Distance",
+                    // Also on Material Ref (Jason 2026-12-14): people look
+                    // for it with the other see-through rows. Same channel,
+                    // see SHOWN_TWICE in the tests.
+                    "Refractive Index",
                     "Dispersion",
                     "Abbe Number",
                     "Transmission Scatter",
@@ -185,6 +189,12 @@ mod tests {
     use super::*;
     use operandi_core::shader_tree::MaterialChannels;
 
+    /// Rows that sit on two tabs on purpose (Jason 2026-12-14): Refractive
+    /// Index stays on Material Ref beside Use Refractive Index (it also sets
+    /// the specular shine) and shows again on Transparency, where it bends
+    /// light. Both edit the same channel.
+    const SHOWN_TWICE: &[&str] = &["Refractive Index"];
+
     fn placed() -> Vec<&'static str> {
         TABS.iter()
             .flat_map(|t| sections(t).iter())
@@ -198,7 +208,8 @@ mod tests {
         let mut m = MaterialChannels::default();
         for (name, _) in m.channels() {
             let n = rows.iter().filter(|r| **r == name).count();
-            assert_eq!(n, 1, "{name} placed {n} times");
+            let want = if SHOWN_TWICE.contains(&name) { 2 } else { 1 };
+            assert_eq!(n, want, "{name} placed {n} times");
         }
         assert!(rows.contains(&SHADING_MODEL));
         assert!(rows.contains(&REFLECTION_TYPE));
@@ -224,6 +235,11 @@ mod tests {
                 .contains(&"Absorption Distance")
         );
         assert!(sections(TRANSPARENCY_TAB)[0].rows.contains(&"Dispersion"));
+        assert!(
+            sections(TRANSPARENCY_TAB)[0]
+                .rows
+                .contains(&"Refractive Index")
+        );
         assert!(sections(USER_CHANNELS_TAB).is_empty());
         assert!(sections(TAGS_TAB).is_empty());
     }

@@ -41,6 +41,47 @@ fn deformed_picture(
     op_picture(y, volume, "deform.transform.item", deform)
 }
 
+/// The move and scale in `values` (`posX`.., `sclX`..), which now belong
+/// to the step's effector item (MFP-05), and the step's other values
+/// (shaping settings are flushed onto the effector after, EFX-01).
+fn effector_moves(
+    values: &serde_json::Value,
+) -> (
+    operandi_core::scene::Transform,
+    serde_json::Map<String, serde_json::Value>,
+) {
+    let mut t = operandi_core::scene::Transform::default();
+    let mut own = serde_json::Map::new();
+    for (k, v) in values.as_object().unwrap() {
+        let n = v.as_f64().unwrap_or_default();
+        match k.as_str() {
+            "posX" => t.translation.x = n,
+            "posY" => t.translation.y = n,
+            "posZ" => t.translation.z = n,
+            "sclX" => t.scale.x = n,
+            "sclY" => t.scale.y = n,
+            "sclZ" => t.scale.z = n,
+            _ => {
+                own.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    (t, own)
+}
+
+/// Puts effector `fx` at rest at the origin (where the fixture volume
+/// is), then moves it by `to`.
+fn place_effector(a: &mut Operandi, fx: u64, to: operandi_core::scene::Transform) {
+    let item = a.editor.scene.item_mut(fx).unwrap();
+    item.common.effector.as_mut().unwrap().rest = Default::default();
+    a.editor
+        .dispatch(Command::ItemTransform {
+            item: fx,
+            transform: to,
+        })
+        .unwrap();
+}
+
 /// [`deformed_picture`] with deformer `op` (a Mesh Stack op id).
 fn op_picture(
     y: f64,
@@ -65,13 +106,18 @@ fn op_picture(
         channels::set(&mut a.editor, Target::Item(id), "vdbFile", file).unwrap();
         if let Some((values, on)) = &deform {
             a.run(Command::MeshOpCreate(op.into()));
+            let (moves, own) = effector_moves(values);
             let item = a.editor.scene.item_mut(id).unwrap();
             let step = &mut item.mesh_stack.as_mut().unwrap().ops[0];
-            step.kind = operandi_core::mesh_stack::OpKind::new(op)
-                .unwrap()
-                .with_values(values.as_object().unwrap())
-                .unwrap();
+            step.kind = step.kind.with_values(&own).unwrap();
             step.enabled = *on;
+            let fx = operandi_core::meshop_effector::effector_of(&step.kind);
+            // Shaping settings (a Bend's angle) live on the effector item
+            // (EFX-01): move them there as opening or MeshOpSet would.
+            operandi_core::meshop_effector_settings::flush_all(&mut a.editor.scene);
+            if let Some(fx) = fx {
+                place_effector(&mut a, fx, moves);
+            }
         }
         // Unselected, so only the volume's smoke differs, not its box.
         a.editor.scene.selection.item = None;

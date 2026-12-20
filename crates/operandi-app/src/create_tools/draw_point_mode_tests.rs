@@ -835,3 +835,52 @@ fn dsn_tube_point_stays_snapped_while_the_pointer_moves_within_range() {
     drag_through(&mut a, &ctx, start, &[near, nearer, nearer + vec2(1., 0.)]);
     assert_eq!(tube_params(&a).points[1], target, "{}", a.status);
 }
+
+/// #1626: after a polygon is made, Pen starts again with nothing captured.
+/// Delete-mode clicks there remove nothing, and Q or Escape must still end
+/// the tool instead of leaving it stuck until Cancel.
+#[test]
+fn empty_pen_in_delete_mode_drops_with_q_and_escape() {
+    let square = vec![
+        DVec3::new(0., 0., 0.),
+        DVec3::new(2., 0., 0.),
+        DVec3::new(2., 2., 0.),
+        DVec3::new(0., 2., 0.),
+    ];
+    let key = |k| Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let faces = |a: &Operandi| a.editor.scene.active().map_or(0, |i| i.mesh.faces.len());
+    for drop_key in [Key::Q, Key::Escape] {
+        let (mut a, ctx) = pen(&square, false);
+        assert!(a.run_ok(Command::Drop), "{}", a.status);
+        assert_eq!(faces(&a), 1);
+        a.start_interactive_pen();
+        a.point_modes.pen = DrawMode::Delete;
+        frame(&mut a, &ctx, vec![]);
+        let inside = screen(&a, DVec3::new(1., 1., 0.));
+        click(&mut a, &ctx, inside);
+        assert_eq!(pen_points(&a), vec![], "{}", a.status);
+        assert_eq!(faces(&a), 1, "the polygon is still there");
+        // PDS-04: nothing outside the Pen's own points pre-highlights.
+        assert!(!a.rollovers_on());
+        a.point_modes.pen = DrawMode::Add;
+        assert!(a.rollovers_on(), "PDS-05: Add mode keeps its highlights");
+        a.point_modes.pen = DrawMode::Delete;
+        frame(&mut a, &ctx, vec![key(drop_key)]);
+        frame(&mut a, &ctx, vec![]);
+        assert!(
+            a.editor.session.pen_draft.is_none(),
+            "{drop_key:?} ends the empty Pen: {}",
+            a.status
+        );
+        assert_eq!(faces(&a), 1);
+    }
+    let (mut a, _ctx) = pen(&[], false);
+    assert!(a.run_ok(Command::Drop), "Drop button: {}", a.status);
+    assert!(a.editor.session.pen_draft.is_none());
+}

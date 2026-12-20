@@ -72,11 +72,11 @@ pub fn add(scene: &mut Scene, item: u64, cage: u64) -> Result<OpRef> {
             c.name
         ));
     }
-    let values = serde_json::to_value(CageOp {
-        cage,
-        ..Default::default()
-    })
-    .map_err(|e| e.to_string())?;
+    // The step's defaults (its Influence too, DI-02), with the cage.
+    let mut values = crate::meshop_types::op_def(CAGE_ID)
+        .ok_or("Cage Deformer isn't available")?
+        .defaults();
+    values["cage"] = cage.into();
     let stack = scene
         .item_mut(item)
         .expect("checked")
@@ -94,6 +94,8 @@ pub fn add(scene: &mut Scene, item: u64, cage: u64) -> Result<OpRef> {
         },
         selection: Vec::new(),
         falloffs: Vec::new(),
+        stash: None,
+        unplugged: false,
     });
     let rest = bind(scene, item, op)?;
     let row = scene
@@ -171,7 +173,10 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
                 if op.kind.type_id() != CAGE_ID {
                     continue;
                 }
-                let v: CageOp = serde_json::from_value(op.kind.values()).unwrap_or_default();
+                let v: CageOp = serde_json::from_value(
+                    crate::meshops::meshop_deformer_influence::own_values(&op.kind.values()),
+                )
+                .unwrap_or_default();
                 let mut row = json!({
                     "item": item.id,
                     "name": item.name,

@@ -28,8 +28,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("select.symmetrical").undo(),
     action("Selection Fill", Selection, "Explains Selection Fill (a Shift+Cmd click).")
         .operandi().undo(),
-    action("Select Through", Selection, "Explains that Select Through is unavailable.")
-        .operandi().undo(),
+    action("Select Through", Selection, "Toggles Select Through: with a transform tool on, a press on something unselected selects it and drags it.")
+        .operandi().ui(),
     action("Next Loop", Selection, "Selects the next loop.")
         .modo("select.loop next").undo(),
     action("Previous Loop", Selection, "Selects the previous loop.")
@@ -42,6 +42,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .spelled("Shortest Path").undo(),
     action("Shortest Path Mode", Selection, "Toggles Shortest Path Mode: Shift+click adds the element and the path to it.")
         .operandi().ui(),
+    script("componentMode.autoSelect", Selection, "Auto Select: with nothing selected, a click on another kind of element switches to its mode and selects it; bare toggles. Vertices, Edges or Polygons mode only.")
+        .args(&[opt("on", BOOL, N, None)])
+        .ui(),
     script("select.edgeSharp", Selection, "Selects edges whose polygons meet at a normal angle between min and max; bare, opens the dialog.")
         .aliases(&["Sharp..."])
         .args(&[opt("min", FLOAT, N, Some("89.55")), opt("max", FLOAT, N, Some("180"))])
@@ -237,7 +240,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("mix", ArgType::Choice(&["multiply", "add", "subtract", "max", "min"]), N, Some("multiply")),
         ])
         .tool(),
-    script("falloff.random", Tools, "Adds a Random falloff (beyond Modo, after Taz's RandomFalloff kit): a random weight per element, connected piece or Part tag, from Seed; Bipolar gives -1 to 1 (tool.set falloff.random on).")
+    script("falloff.random", Tools, "Adds a Random falloff (after Taz's RandomFalloff kit): a random weight per element, connected piece or Part tag, from Seed; Bipolar gives -1 to 1 (tool.set falloff.random on).")
         .operandi()
         .args(&[
             opt("source", ArgType::Choice(&["element", "island", "part"]), N, Some("element")),

@@ -11,7 +11,8 @@ use glam::DVec3;
 /// reverses the polygon; Close applies to Polyline and to walls. Wall Mode
 /// turns the clicked path into a strip of quads; Inset and Segments round
 /// its bends; Make UVs maps each corner to its world X and Y.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PenOptions {
     pub output: PenType,
     pub flip: bool,
@@ -60,7 +61,7 @@ pub struct PenOptions {
 }
 
 /// Pen Project To (PC-13): how Make UVs maps the new geometry.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PenProject {
     /// The Backdrop picture under the points when the view shows one
     /// (BD-62), else planar like Action Axis.
@@ -104,7 +105,7 @@ impl Default for PenOptions {
 /// Pen Wall Mode: the points are the centre line of a strip. Inner puts the
 /// strip on the left of the direction of travel (the line is its other
 /// edge), Outer on the right, Both centres it (2 × Offset wide).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WallMode {
     #[default]
     Off,
@@ -882,6 +883,12 @@ impl Editor {
         let mut options = draft.build_options();
         options.validate()?;
         let count = draft.points.len();
+        // Nothing captured: Drop just ends the tool (#1626: Q, Drop and Esc
+        // left an empty Pen stuck until Cancel was clicked).
+        if count == 0 {
+            self.session.pen_draft = None;
+            return Ok(());
+        }
         // Drop with too few points (draw-tools Pen, seen): a polygon of two
         // points leaves its two points; anything shorter is discarded.
         if count < options.minimum_points() && count > 0 {

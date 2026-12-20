@@ -287,15 +287,21 @@ impl Operandi {
                 child.set_clip_rect(list);
                 let form = toolbox::form_for(tab);
                 let jump = crate::toolbar_mode::take_scroll_jump(&child);
-                let mut scroll = ScrollArea::vertical()
+                let scroll = ScrollArea::vertical()
                     .id_salt("collapsed-flyout-body")
                     .auto_shrink([false, false])
-                    .max_height(list.height())
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+                    .max_height(list.height());
+                // Tool Bar Scroll Bars (off by default) adds a bar.
+                let mut scroll = crate::window_layout::toolbar_scroll_bars::configure(
+                    &mut child,
+                    scroll,
+                    egui::scroll_area::ScrollSource::ALL,
+                );
                 if let Some(offset) = jump {
                     scroll = scroll.vertical_scroll_offset(offset);
                 }
                 let scrolled = scroll.show(&mut child, |ui| {
+                    crate::window_layout::toolbar_scroll_bars::leave_room(ui);
                     // TMB-11 (the maintainer, 2026-11-30): one tool per
                     // row under the group headers, with names; icons
                     // only, it is Compact's column of cells.
@@ -351,8 +357,11 @@ impl Operandi {
     /// column. The pop-out shows no keys, so they take no room.
     pub(crate) fn collapsed_list_width(&self, ctx: &Context) -> f32 {
         let look = self.collapsed_look();
+        // Tool Bar Scroll Bars' bar gets its own room, so the icon cell
+        // and names keep theirs.
+        let bar = crate::window_layout::toolbar_scroll_bars::room();
         if look == crate::toolbar_mode::BarButtons::Icons {
-            return crate::toolbar_mode::compact_width();
+            return crate::toolbar_mode::compact_width() + bar;
         }
         let forms: Vec<&str> = self
             .layouts
@@ -363,5 +372,6 @@ impl Operandi {
             .collect();
         self.bar_fit_width(ctx, &forms, look.icon_mode(), false)
             .ceil()
+            + bar
     }
 }

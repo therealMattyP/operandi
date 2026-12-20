@@ -37,6 +37,21 @@ Shrinking a giant? Run `--update` and commit the allowlist with it, so the
 function can't grow back. Moving a function to another file (a split) is
 fine: `--check` follows it by name, and `--update` moves its line.
 
+Some functions belong together: a `match` over every command, a dispatch
+table, a long run of steps that all share one set of locals. Splitting
+those only makes the reader jump around and pass the context down as
+arguments. Such a function may carry a reviewed exemption, a comment right
+above it (attributes and doc comments may sit between):
+
+    // function-size: allow - <why this is clearer whole>
+
+The reason is required (at least MIN_REASON characters). The marker is a
+request, not a right: a reviewer must approve every new one (CI lists them
+and says which are new against the base), the script prints the full list
+every run, and the allowlist's rule is untouched. Try first to group the
+shared context into a struct and split on that. Exemptions don't lift the
+split-when-touched rule for allowlisted functions that don't carry one.
+
 It is a text scan (no build), like scripts/area-deps.py, and takes a few
 seconds. Test code is left out: `tests/` folders, `*_tests.rs`, `tests.rs`,
 `#[cfg(test)]` modules and `#[test]` functions. Long tables of test cases
@@ -62,6 +77,11 @@ ALLOWLIST_REL = "scripts/function-size-allowlist.txt"
 # this toward it once the giants are split (doing so adds allowlist lines,
 # which is the maintainer's call).
 LIMIT = 150
+
+# The exemption marker (see the docstring): `function-size: allow` then a
+# dash or colon and the reason. The reason has to say something.
+EXEMPT_RE = re.compile(r"function-size:\s*allow\b\s*(?:[-:\u2013\u2014]+\s*)?(.*)")
+MIN_REASON = 15
 
 SCAN_DIRS = ("crates", "kits", "tools")
 SKIP_PARTS = {"target", "vendor", "node_modules"}
@@ -220,8 +240,29 @@ def fn_spans(code: str) -> list:
     return out
 
 
-def measure_text(text: str) -> list:
-    """(name, code lines, first line number) for every non-test fn with a body."""
+def exemption_for(lines: list, first: int):
+    """The reason in a `function-size: allow` comment directly above the fn on
+    0-based line `first`, or None. Attributes and comments may sit between;
+    a blank line or other code ends the search. "" means a marker with no
+    reason."""
+    k = first - 1
+    while k >= 0:
+        ln = lines[k].strip()
+        m = EXEMPT_RE.search(ln) if ln.startswith("//") else None
+        if m:
+            return m.group(1).strip()
+        if not (ln.startswith("//") or ln.startswith("#[") or ln.endswith("]")):
+            return None
+        k -= 1
+    return None
+
+
+def measure_text(text: str, exempt: dict = None) -> list:
+    """(name, code lines, first line number) for every non-test fn with a body.
+    With `exempt` (a dict), functions carrying a function-size exemption
+    marker are left out of the result and filed there as
+    {(name, line): (code lines, reason)}."""
+    raw_lines = text.split("\n")
     comments, lits = blank_spans(text)
     code = blanked(text, comments + lits)
     no_comments = blanked(text, comments)
@@ -235,7 +276,12 @@ def measure_text(text: str) -> list:
     for name, start, end in fn_spans(code):
         first = bisect_right(line_starts, start) - 1
         last = bisect_right(line_starts, end - 1) - 1
-        out.append((name, counted[last + 1] - counted[first], first + 1))
+        n = counted[last + 1] - counted[first]
+        reason = exemption_for(raw_lines, first) if exempt is not None else None
+        if reason is not None:
+            exempt[(name, first + 1)] = (n, reason)
+        else:
+            out.append((name, n, first + 1))
     return out
 
 
@@ -254,8 +300,10 @@ def fn_bodies(text: str) -> dict:
     return {name: sorted(bodies) for name, bodies in out.items()}
 
 
-def scan(root: Path = REPO) -> list:
-    """(path, name, lines, line number) for every non-test fn in the repo."""
+def scan(root: Path = REPO, exempt: list = None) -> list:
+    """(path, name, lines, line number) for every non-test fn in the repo.
+    Exempted functions are left out; with `exempt` (a list) they are added
+    there as (path, name, lines, line number, reason)."""
     found = []
     for top in SCAN_DIRS:
         for p in sorted((root / top).rglob("*.rs")):
@@ -263,8 +311,11 @@ def scan(root: Path = REPO) -> list:
             if SKIP_PARTS.intersection(p.parts) or is_test_file(rel):
                 continue
             text = p.read_text(encoding="utf-8", errors="replace")
-            for name, n, line in measure_text(text):
+            ex = {} if exempt is not None else None
+            for name, n, line in measure_text(text, ex):
                 found.append((rel, name, n, line))
+            for (name, line), (n, reason) in (ex or {}).items():
+                exempt.append((rel, name, n, line, reason))
     return found
 
 
@@ -337,6 +388,37 @@ def check(found: list, allow: dict) -> list:
             problems.append(f"{where} grew to {n} code lines; the allowlist caps it at {listed}. "
                             "Split it instead of growing it.")
     return problems
+
+
+def check_exemptions(exempt: list) -> list:
+    """Problems with exemption markers: no real reason, or on a function
+    that is under the limit anyway."""
+    problems = []
+    for rel, name, n, line, reason in sorted(exempt):
+        where = f"{rel}:{line} fn {name}"
+        if len(reason) < MIN_REASON:
+            problems.append(f"{where} has a function-size exemption without a real reason. Say why it is "
+                            "clearer whole (at least a short sentence).")
+        elif n <= LIMIT:
+            problems.append(f"{where} has a function-size exemption but only {n} code lines "
+                            f"(limit {LIMIT}). Remove the marker.")
+    return problems
+
+
+def new_exemption_lines(base: str) -> list:
+    """Exemption marker lines added in this checkout compared with `base`."""
+    try:
+        diff = subprocess.run(["git", "diff", "-U0", f"{base}", "--", "*.rs"], cwd=REPO,
+                              capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+    out, cur = [], ""
+    for ln in diff.splitlines():
+        if ln.startswith("+++ "):
+            cur = ln[6:] if ln.startswith("+++ b/") else ln[4:]
+        elif ln.startswith("+") and EXEMPT_RE.search(ln) and ln.lstrip("+").strip().startswith("//"):
+            out.append(f"{cur}: {ln[1:].strip()}")
+    return out
 
 
 def shrunk(found: list, allow: dict) -> dict:
@@ -488,6 +570,19 @@ fn generic<'a, T: Fn(u8) -> [u8; 2]>(x: &'a T) -> Vec<u8> where T: Copy {
     lowered = {("a.rs", "big"): LIMIT + 10}
     assert check_touched(lowered, listed, files["head"].get, files["base"].get) == []
     assert check_touched(listed, listed, files["base"].get, files["base"].get) == []
+    # exemptions: marker with reason above the fn (attributes between are fine)
+    body = "    a();\n" * 3
+    ex = {}
+    got = measure_text("// function-size: allow - one big match, every arm is one line\n#[inline]\nfn d() {\n" + body + "}\n"
+                       "// plain comment\nfn e() {\n" + body + "}\n"
+                       "// function-size: allow\nfn f() {\n" + body + "}\n"
+                       "// function-size: allow - ok reason here yes\n\nfn g() {\n" + body + "}\n", ex)
+    assert [g[0] for g in got] == ["e", "g"], got
+    assert sorted(k[0] for k in ex) == ["d", "f"], ex
+    assert ex[("d", 3)][1].startswith("one big match"), ex
+    probs = check_exemptions([("a.rs", "f", LIMIT + 5, 1, ""), ("a.rs", "d", 3, 1, "a real reason, long enough"),
+                              ("a.rs", "ok", LIMIT + 5, 1, "a real reason, long enough")])
+    assert len(probs) == 2 and any("without a real reason" in p for p in probs) and any("Remove the marker" in p for p in probs), probs
     print("function-size self-test: ok")
     return 0
 
@@ -511,7 +606,8 @@ def main() -> int:
     if args.self_test:
         return self_test()
 
-    found = scan()
+    exempt = []
+    found = scan(exempt=exempt)
     allow = parse_allowlist(ALLOWLIST.read_text(encoding="utf-8")) if ALLOWLIST.exists() else {}
 
     if args.write_allowlist:
@@ -541,7 +637,7 @@ def main() -> int:
         return 0
 
     if args.check:
-        problems = check(found, allow)
+        problems = check(found, allow) + check_exemptions(exempt)
         if args.base:
             old = base_allowlist(args.base)
             problems += check_against_base(allow, old) if old is not None else []
@@ -551,10 +647,19 @@ def main() -> int:
         if tighter != allow:
             print(f"note: some listed functions shrank or moved. Run scripts/function-size.py --update "
                   f"and commit {ALLOWLIST_REL} so they can't grow back.")
+        if exempt:
+            fresh = new_exemption_lines(args.base) if args.base else []
+            print(f"exemptions: {len(exempt)} function(s) carry a function-size exemption (reviewer sign-off needed for each):")
+            for rel, name, n, line, reason in sorted(exempt):
+                print(f"  {rel}:{line} fn {name} ({n} code lines): {reason}")
+            for f in fresh:
+                print(f"NEW exemption in this branch, a reviewer must approve it: {f}")
         print(f"function-size: {len(found)} functions, limit {LIMIT} code lines, "
               f"{len(allow)} allowlisted, {len(problems)} problems.")
         return 1 if problems else 0
 
+    for rel, name, n, line, reason in sorted(exempt):
+        print(f"{n:6} {rel}:{line} fn {name}  (exempt: {reason})")
     for rel, name, n, line in sorted(found, key=lambda f: -f[2])[: args.top]:
         mark = "" if n <= LIMIT else f"  (allowlist {allow.get((rel, name), 'none')})"
         print(f"{n:6} {rel}:{line} fn {name}{mark}")

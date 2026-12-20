@@ -147,6 +147,10 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "reflection",
                 "solid",
                 "cel",
+                "lux",
+                "matcap",
+                "random",
+                "hidden line",
             ]),
             N,
         )])
@@ -169,6 +173,10 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "reflection",
                 "solid",
                 "cel",
+                "lux",
+                "matcap",
+                "random",
+                "hidden line",
             ]),
             N,
         )])
@@ -185,14 +193,31 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "show verts",
                 "grid",
                 "background gradient",
+                "texture locators",
+                "locators",
                 "inactive invisible",
                 "inactive same as active",
                 "show weightmaps",
+                "materials",
             ]),
             N,
         )])
         .ui()
         .example("toggle grid"),
+    // Any viewport preset by name, built-in (Lux, Quick, Matcap ...) or
+    // the user's own, so a pie slot or key can hold it (Jason 2026-12-19).
+    action("Viewport Preset", ViewportOptions, "Applies the viewport preset named name: to this view: a built-in (Wireframe, Vertex Map, Matcap, Random, Hidden Line, Lux, Quick) or one you saved.")
+        .operandi()
+        .args(&[arg("name", ArgType::Text, N)])
+        .ui()
+        .example("viewport preset Lux"),
+    // The viewport-modes trial (2026-12-19): the shading pie's Lux and
+    // Simple slots apply a Lux preset and switch the view to Lux.
+    action("Lux Preset", ViewportOptions, "Switches the active meshes to Lux with one of its presets: quality (everything on) or simple (the old Default look, nothing costly).")
+        .operandi()
+        .args(&[arg("preset", ArgType::Choice(&["quality", "simple"]), N)])
+        .ui()
+        .example("lux preset simple"),
     action("Snapping Toggle", Tools, "Toggles snapping.")
         .operandi().ui(),
     // SPEC-BACKGROUND-CONSTRAINT: the reference tool const.bg (registry
@@ -281,6 +306,8 @@ pub(super) const COMMANDS: &[Entry] = &[
     action("Key Scale", Items, "Keys the selected items' scale (TK-22; Shift+R in the Animate layout).")
         .operandi().ui(),
     action("Key Transforms", Items, "Keys the selected items' position, rotation and scale (TK-22; Shift+Y in the Animate layout).")
+        .operandi().ui(),
+    action("Graph Editor", View, "Opens or closes the Graph Editor (F7; also the timeline's Graph Editor button).")
         .operandi().ui(),
     // KD-03: Z and Shift+Z in Items mode.
     action("Select Item Channels", Items, "Selects every keyable channel of the selected items (Z).")

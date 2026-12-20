@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 pub const MISSES: &str = "Contour: the line doesn't cross a background surface.";
 
 /// Contour Type (MT13-08).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ContourKind {
     Lines,
     #[default]
@@ -27,7 +27,7 @@ pub enum ContourKind {
 }
 
 /// Slicing Side (MT13-04): which side of the slice direction stays.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SlicingSide {
     Positive,
     Negative,
@@ -36,7 +36,8 @@ pub enum SlicingSide {
 }
 
 /// Contour's settings (the spec's defaults).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ContourParameters {
     /// The drawn line's ends, world.
     pub start: DVec3,

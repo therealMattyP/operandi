@@ -49,6 +49,13 @@ checksums and sources. Upstream license texts remain in the Cargo registry sourc
 packages. A notice collection is included for the current macOS build dependencies
 and fonts under docs/licenses. Re-audit for any distribution or feature change.
 
+Pen pressure on Linux (2026-12-14, `input_devices/pen_x11.rs`) names x11rb
+0.13 (MIT OR Apache-2.0) directly on Linux with its `xinput` feature, the
+version and feature winit already uses, to read the pen's pressure from
+XInput2 raw events. No new crate. The Windows and Linux pen support follows
+the approach of TextureCraft's pen input (github.com/storytold/texturecraft,
+MIT OR Apache-2.0); no code was copied.
+
 Keypad keys on Linux and Windows (2026-11-07): egui-winit 0.33.3 (MIT OR
 Apache-2.0, Emil Ernerfeldt and the egui contributors) is vendored in
 `vendor/egui-winit` with a small patch (`operandi.patch`, explained in
@@ -99,7 +106,10 @@ Cryptomatte manifests. No new crate.
 The Windows allocator (2026-12-05, branch windows-allocator) makes
 operandi-app depend on mimalloc 0.1.52 with libmimalloc-sys 0.1.49 (both
 MIT; Microsoft's mimalloc, built from the source the crate carries), on
-Windows only, default features off.
+Windows only, default features off. Since 2026-12-19 (branch windows-mimalloc-3-7)
+libmimalloc-sys is our copy in `vendor/libmimalloc-sys` (MIT), with
+mimalloc 3.7.2's source (MIT) in place of the 3.3.2 it ships, for a
+Windows thread start-up crash; see its OPERANDI-PATCH.md. No new crate.
 
 Mapped reads of big scene files (2026-12-06, branch read-mapped) make
 operandi-files depend directly on memmap2 0.9.12 (MIT OR Apache-2.0),
@@ -154,6 +164,14 @@ their build-time schema generator. No C++ and no
 OpenUSD code; the crates are their authors' own Rust implementation of the
 USD file formats and composition.
 
+Viewport colour management (2026-12-11, Advanced viewport §6): ocio 0.3.1
+(BSD-3-Clause, <https://github.com/doubleailes/ocio-rs>) in `operandi-app`,
+a pure-Rust port of OpenColorIO that keeps OpenColorIO's BSD-3-Clause
+notice; its built-in configs are OpenColorIO's own. No C++. It brings six
+crates new to the tree: arraydeque 0.5.1, hashlink 0.10.0, md5 0.8.1,
+regex 1.13.2 and yaml-rust2 0.10.4 (MIT OR Apache-2.0), and xxhash-rust
+0.8.21 (BSL-1.0).
+
 One transitive dependency, block 0.1.6 (through Metal bindings), emits a future Rust
 compatibility warning; the current build passes. Milestone 1 had no authored unsafe Rust or FFI. Milestone 1.1 adds one bounded macOS termination adapter, described below.
 
@@ -174,6 +192,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | android-properties | 0.2.2 | MIT | [source](https://github.com/miklelappo/android-properties) |
 | android_system_properties | 0.1.6 | MIT OR Apache-2.0 | [source](https://github.com/nical/android_system_properties) |
 | arboard | 3.7.0 | MIT OR Apache-2.0 | [source](https://github.com/1Password/arboard) |
+| arraydeque | 0.5.1 | MIT OR Apache-2.0 | [source](https://github.com/andylokandy/arraydeque) |
 | arrayvec | 0.7.8 | MIT OR Apache-2.0 | [source](https://github.com/bluss/arrayvec) |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 | [source](https://github.com/psychon/as-raw-xcb-connection) |
 | ash | 0.38.0+1.3.281 | MIT OR Apache-2.0 | [source](https://github.com/ash-rs/ash) |
@@ -295,6 +314,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/hashbrown) |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/hashbrown) |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/hashbrown) |
+| hashlink | 0.10.0 | MIT OR Apache-2.0 | [source](https://github.com/kyren/hashlink) |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 | [source](https://github.com/hermit-os/hermit-rs) |
 | hex | 0.4.3 | MIT OR Apache-2.0 | [source](https://github.com/KokaKiwi/rust-hex) |
 | hexf-parse | 0.2.1 | CC0-1.0 | [source](https://github.com/lifthrasiir/hexf) |
@@ -334,6 +354,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | [source](https://github.com/Amanieu/parking_lot) |
 | log | 0.4.34 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/log) |
 | malloc_buf | 0.0.6 | MIT | [source](https://github.com/SSheldon/malloc_buf) |
+| md5 | 0.8.1 | Apache-2.0 OR MIT | [source](https://github.com/stainless-steel/md5) |
 | memchr | 2.8.3 | Unlicense OR MIT | [source](https://github.com/BurntSushi/memchr) |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | [source](https://github.com/RazrFalcon/memmap2-rs) |
 | memoffset | 0.9.1 | MIT | [source](https://github.com/Gilnaa/memoffset) |
@@ -375,6 +396,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | objc2-ui-kit | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-uniform-type-identifiers | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-user-notifications | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
+| ocio | 0.3.1 | BSD-3-Clause | [source](https://github.com/doubleailes/ocio-rs) |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | [source](https://github.com/matklad/once_cell) |
 | orbclient | 0.3.55 | MIT | [source](https://gitlab.redox-os.org/redox-os/orbclient) |
 | ordered-float | 5.5.0 | MIT | [source](https://github.com/reem/rust-ordered-float) |
@@ -423,6 +445,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | redox_syscall | 0.4.1 | MIT | [source](https://gitlab.redox-os.org/redox-os/syscall) |
 | redox_syscall | 0.5.18 | MIT | [source](https://gitlab.redox-os.org/redox-os/syscall) |
 | redox_syscall | 0.9.5 | MIT | [source](https://gitlab.redox-os.org/redox-os/kernel) |
+| regex | 1.13.2 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/regex) |
 | renderdoc-sys | 1.1.0 | MIT OR Apache-2.0 | [source](https://github.com/ebkalderon/renderdoc-rs) |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT | [source](https://github.com/rust-lang-nursery/rustc-hash) |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | [source](https://github.com/rust-lang/rustc-hash) |
@@ -560,6 +583,8 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | xkbcommon-dl | 0.4.2 | MIT | [source](https://github.com/rust-windowing/xkbcommon-dl) |
 | xkeysym | 0.2.1 | MIT OR Apache-2.0 OR Zlib | [source](https://github.com/notgull/xkeysym) |
 | xml-rs | 0.8.29 | MIT | [source](https://github.com/kornelski/xml-rs) |
+| xxhash-rust | 0.8.21 | BSL-1.0 | [source](https://github.com/DoumanAsh/xxhash-rust) |
+| yaml-rust2 | 0.10.4 | MIT OR Apache-2.0 | [source](https://github.com/Ethiraric/yaml-rust2) |
 | yoke | 0.8.3 | Unicode-3.0 | [source](https://github.com/unicode-org/icu4x) |
 | yoke-derive | 0.8.4 | Unicode-3.0 | [source](https://github.com/unicode-org/icu4x) |
 | zbus | 5.19.0 | MIT | [source](https://github.com/z-galaxy/zbus/) |
@@ -618,6 +643,9 @@ The shared icon renderer uses resvg 0.48.1 with all default features disabled.
 Only bundled admitted SVG paths/gradients are rendered; no fonts, external
 images, runtime network loading or system-font scanning is needed. This keeps
 editable SVG artwork intact and avoids a bespoke, incomplete SVG interpreter.
+
+Icon Studio also uses tiny-skia 0.12.0 (BSD-3-Clause, listed below) directly
+to rasterize main edges over its Cycles renders.
 
 ## SVG import — 2026-12-01
 
@@ -774,7 +802,7 @@ file. No ArtCraft names or logos are used.
   `interchange/threemf.rs` (structure of craft-libs `crates/mesh/src/threemf.rs`).
 - `operandi-paint/src/tile.rs` (copy-on-write 64 × 64 image tiles: the
   shared tile table, shared tiles, unallocated tiles reading zero), from
-  `parked/texture-painting/texel/src/tile.rs`, made generic over the sample
+  TextureCraft's `crates/texel/src/tile.rs` (commit 9c1b9cbc), made generic over the sample
   type and channel count (painting speed pass, 2026-11-27).
 - `operandi-core/src/anim/time_tick.rs` (exact time: `Tick`, `FrameRate`), from
   craft-libs `crates/time/src/lib.rs` at 42bb9d35, cut to the Tick and
@@ -784,9 +812,11 @@ file. No ArtCraft names or logos are used.
 - New direct core dependencies, already in the tree: `flate2` 1.1
   (MIT OR Apache-2.0) and `crc32fast` 1.5 (MIT OR Apache-2.0) for 3MF's ZIP
   packages, `png` 0.18 (MIT OR Apache-2.0) for bake output and padding.
-- `parked/texture-painting/` holds TextureCraft's `paint`, `texel` and
-  `compose` crates unchanged with their LICENSE-MIT, LICENSE-APACHE and
-  NOTICE. They are not built or linked (see its README).
+- TextureCraft's `paint`, `texel` and `compose` crates (commit 9c1b9cbc,
+  MIT OR Apache-2.0) were kept unbuilt in `parked/texture-painting/` until
+  2026-12-11, when the folder was removed: the pieces Operandi uses are
+  adapted into the files listed above, each crediting its source. The old
+  copy is in git history.
 
 ## Blender sculpt brush maths (2026-11-11)
 
@@ -953,10 +983,13 @@ TOST-1.0 is compatible with Operandi's GPL-3.0-or-later as Apache-2.0 is
 (checked upstream at the v26.08 tag, 2026-11-11; text in
 `docs/licenses/native/openusd-26.08/`, which also lists the code OpenUSD
 bundles, with Pixar's `NOTICE.txt` beside it). Both travel in every app
-bundle's `Contents/Resources/licenses/native/openusd-26.08/`; Operandi uses
-no Pixar or OpenUSD branding. `crates/operandi-usd` links it only with
-`--features usd`, which macOS QA builds turn on by default since USD import
-(2026-11-18); plain `cargo` builds contain none of it.
+bundle's `Contents/Resources/licenses/native/openusd-26.08/` (the Linux
+AppImage's `usr/share/licenses/operandi/native/openusd-26.08/`, the Windows
+zip's `licenses/native/openusd-26.08/`); Operandi uses no Pixar or OpenUSD
+branding. `crates/operandi-usd` links it only with `--features usd`, which
+macOS QA builds turn on by default since USD import (2026-11-18) and Linux
+and Windows release builds since 2026-12-19; plain `cargo` builds contain
+none of it.
 
 The bridge also ships two resource-only OpenUSD plugins from the same
 pack, `usdShaders` (the UsdPreviewSurface shader definitions) and
@@ -1161,6 +1194,10 @@ controller, the legs-IK / arms-FK defaults).
 Phase 2 step 4, `acs3_ikfk.rs` (also with the notice): the IK/FK
 switcher and its matching (`rs/ikfk.py`).
 
+Rig Clay (`acs3_rig_clay.rs`) follows Auto Setup, assignment, clearing,
+and symmetry in ACS3's `rig_clay_op.py` and `rs_cmd_rig_clay.py`.
+Operandi supplies its own polygon identity, viewport selection and highlights.
+
 ## qk screws (2026-11-30, Screw op; GitHub #185)
 
 The Screw Mesh Stack op (`operandi-core/src/meshops/meshop_screw.rs`,
@@ -1203,9 +1240,9 @@ Only builds with the app's `painting` feature link these; default
   `core_detect` 1.0.0 and `multiversion_no_op` 1.0.0 are in Cargo.lock as
   optional dependencies of `encoding_rs` that aren't built.
   `thiserror` 2 and `flate2` were already in the build.
-- `parked/texture-painting/` is still parked: stage 1 has no brushes, so
-  nothing from it was taken yet (`bake/padding.rs`, already adapted from
-  its `dilate.rs`, does Expand UV Seams).
+- Stage 1 took nothing from TextureCraft's painting engine
+  (`bake/padding.rs`, already adapted from its `dilate.rs`, does Expand UV
+  Seams).
 
 Painting stage 4: `paint_tips.rs` adapts TextureCraft's `pcg3d` hash
 (`crates/texel/src/noise.rs` at 9c1b9cbc, MIT OR Apache-2.0, credited at the
@@ -1570,6 +1607,20 @@ from its `joint.cpp` and `spring.cpp`; hinge and slider rows, limits,
 motors, spring damping, joints to the world and break torque are
 Operandi's own.
 
+## Position-based MPM (2026-12-12, `crates/operandi-physics`, branch physics-pb-mpm)
+
+No new crate. **pbmpm** (github.com/electronicarts/pbmpm, commit
+`61749b6c2d2631ed243f86882752ba43196f2de7`; Copyright (c) 2024 Electronic
+Arts Inc.; BSD-3-Clause, GPL-compatible, text in
+`LICENSES/BSD-3-Clause-pbmpm.txt`, named in NOTICE and at the top of
+`mpm_pb.rs`): EA SEED's reference for Chris Lewin's "A Position-Based
+Material Point Method" (SIGGRAPH 2024 Talks). `mpm_pb.rs` adapts its 2D
+WGSL shader (`g2p2g.wgsl`: the liquid, elastic and sand constraints, the
+volume integration, the Drucker-Prager projection) to 3D and to this
+crate's materials; the substep loop in `mpm_world.rs` follows its
+iteration order and grid-volume correction. Snow's plasticity, soil's
+cohesion and the substep limits are Operandi's own.
+
 ## Physics stage 7, particles on the graphics card (2026-12-07, `crates/operandi-physics`, branch physics-gpu)
 
 No new crate. The physics crate's `gpu` feature (on with core's `physics`
@@ -1587,3 +1638,14 @@ The kit worker uses the already locked libloading 0.8.9 (ISC) to open the
 reviewed library inside its child process. Core uses tempfile 3.27.0
 (MIT OR Apache-2.0) for private staging and zip 9.9.0 (MIT) for
 bounded inspection and decompression of API 4 packages and wheels.
+
+## Built-in updater (2026-12-19, `crates/operandi-app/src/files/update_install.rs`)
+
+The app names **sha2 0.10.9** (MIT OR Apache-2.0, RustCrypto) to check a
+downloaded update against the SHA-256 GitHub publishes for it before it is
+installed. It brings **digest 0.10.7**, **block-buffer 0.10.4**,
+**crypto-common 0.1.7**, **generic-array 0.14.7** and **cpufeatures
+0.2.17**, all MIT OR Apache-2.0; typenum and version_check were already in
+the tree. Downloading, unzipping and the Mac signature check use the
+system's own tools (`curl`, `ditto`, `hdiutil`, `codesign`, Windows'
+`tar.exe` and PowerShell), as the update check already does with `curl`.

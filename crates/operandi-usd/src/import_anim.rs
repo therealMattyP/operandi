@@ -213,12 +213,12 @@ fn add_track(scene: &mut Scene, track: &Track, tick: &dyn Fn(f64) -> Tick) -> Re
         };
         for &(t, v) in &column {
             let mut k = animation::new_key(t, v);
-            k.slope_in = if stepped { Slope::Flat } else { Slope::Linear };
-            k.slope_out = if stepped {
+            k.slope_in = if stepped {
                 Slope::Stepped
             } else {
                 Slope::Linear
             };
+            k.slope_out = if stepped { Slope::Flat } else { Slope::Linear };
             curve.keys.push(k);
         }
         let rest = rest[c].unwrap_or(v0);

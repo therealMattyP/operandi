@@ -503,6 +503,10 @@ impl Operandi {
         let response = ui.interact(rect, id, sense);
         if let Some(kind) = button.navigation() {
             self.corner_drag(ui, view, button, kind, rect, &response);
+            // NC-31: hovering a navigation icon shows its pointer.
+            if response.hovered() && self.corner.drag.is_none() {
+                crate::input_devices::nav_pointer::show(ui.ctx(), kind, CursorIcon::Default);
+            }
         }
         let lit = match button {
             // Orange whenever one view fills the frame: maximised in its
@@ -666,6 +670,7 @@ pub fn hovered_view_pie(pie: &str) -> bool {
         crate::pie_menu::VIEW
             | crate::pie_menu::SHADING
             | crate::pie_menu::INACTIVE
+            | crate::pie_menu::VIEWPORT_RESTORE
             | crate::window_pie::PIE
     )
 }
@@ -748,6 +753,7 @@ mod corners;
 #[path = "viewport_buttons/glyphs.rs"]
 mod glyphs;
 use glyphs::*;
+pub(crate) use glyphs::{Glyph, paint_glyph};
 
 #[cfg(test)]
 #[path = "viewport_buttons/tests.rs"]

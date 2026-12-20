@@ -55,6 +55,7 @@ fn arm(w: f64, interpolation: u32) -> Arm {
     let item = e.scene.item_mut(mesh).unwrap();
     item.mesh = m.into();
     item.mesh_stack = Some(MeshStack {
+        layout: Default::default(),
         ops: vec![MeshOp {
             name: None,
             id: 0,
@@ -65,6 +66,8 @@ fn arm(w: f64, interpolation: u32) -> Arm {
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         }],
         next_id: 1,
     });
@@ -266,6 +269,7 @@ fn sk52_skinning_fifty_thousand_points_on_sixty_joints() {
     let item = e.scene.item_mut(mesh).unwrap();
     item.mesh = m.into();
     item.mesh_stack = Some(MeshStack {
+        layout: Default::default(),
         ops: vec![MeshOp {
             name: None,
             id: 0,
@@ -276,6 +280,8 @@ fn sk52_skinning_fifty_thousand_points_on_sixty_joints() {
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         }],
         next_id: 1,
     });

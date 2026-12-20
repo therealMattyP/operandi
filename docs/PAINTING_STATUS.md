@@ -1,8 +1,7 @@
 # 3D painting: where it stands (2026-11-18)
 
-> **In development, on by default** (since 2026-11-19): dev, release and CI
-> builds include painting. `--no-default-features` (or
-> `OPERANDI_PAINTING=0 scripts/bundle-dev.sh`) builds without it. Buttons
+> **In development, always built in** (on since 2026-11-19, no switch
+> since 2026-12-11): dev, release and CI builds include painting. Buttons
 > for parts not built yet are greyed and say "Coming in
 > a later stage"; open choices are the PNT questions in
 > docs/SPECIFICATION_QUESTIONS.md.
@@ -77,8 +76,7 @@ The full list, with every number, is in SPECIFICATION_QUESTIONS.md.
 
 ## Safe to know
 
-- Default builds are unchanged. Their tests pass, and so does
-  `scripts/check-no-painting.sh`.
+- Default builds' tests pass.
 - Sculpting is unchanged. The shared brush engine is held by
   `tests/sculpt_brush_engine.rs`.
 - Undo takes back strokes one at a time but never deletes an image you

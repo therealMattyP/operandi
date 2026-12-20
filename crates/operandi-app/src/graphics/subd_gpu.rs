@@ -37,10 +37,10 @@ struct PatchInfo { model: mat4x4<f32>, normal: mat4x4<f32>, params: vec4<u32>, w
 // Per wire record, the surface's normal on each side of its edge
 // (subdivision::patches::PatchNet::wire_sides).
 @group(3) @binding(9) var<storage, read> p_sides: array<u32>;
-// Material programs: each patch's corner UV. Each cage polygon's patches
-// (start, end), to find its neighbours and the polygon's middle, follow
-// the patches' owners in `p_owner` (`net_bytes`; one buffer fewer keeps
-// the vertex stage under Metal's 16, gpu.rs `patch_scene_layout`).
+// Material programs: each patch's 3 × 3 UV grid. Each cage polygon's
+// patches (start, end) follow the patches' owners in `p_owner`
+// (`net_bytes`; one buffer fewer keeps the vertex stage under Metal's 16,
+// gpu.rs `patch_scene_layout`).
 @group(3) @binding(10) var<storage, read> p_uvs: array<vec2<f32>>;
 fn p_block(f: u32, k: u32) -> u32 { return p_owner[p_info.params.z + 2u * f + k]; }
 fn p_ctrl(i: u32) -> vec3<f32> {
@@ -121,21 +121,19 @@ fn p_grid_control(p: u32, g: u32) -> u32 {
   out.tint_w = p_unpack(p_looks[look + 4u]);
   out.tint_d = p_unpack(p_looks[look + 5u]);
   if (out.program != 0u) {
-    // SDV-15: bilinear over the corner's UV, its sides' middles and the
-    // polygon's middle.
-    let f = p_owner[p];
-    let s = p_block(f, 0u);
-    let n = p_block(f, 1u) - s;
-    let k = p - s;
-    let here = p_uvs[p];
-    let next = p_uvs[s + (k + 1u) % n];
-    let prev = p_uvs[s + (k + n - 1u) % n];
-    var middle = vec2<f32>(0.0);
-    for (var i = 0u; i < n; i++) { middle += p_uvs[s + i]; }
-    middle = middle / f32(n);
-    let q1 = (here + next) * 0.5;
-    let q3 = (prev + here) * 0.5;
-    out.uv = here * (1.0 - u) * (1.0 - v) + q1 * u * (1.0 - v) + middle * u * v + q3 * (1.0 - u) * v;
+    // The patch's 3 × 3 UV grid (gpu_scene.rs `PatchDraw::uvs`), sampled
+    // like the positions: a Catmull-Clark surface's sample is grid point
+    // g itself, a Subdivision one's the Bézier sum (SUV-01, SDV-15).
+    let base = p * 9u;
+    if (p_info.more.z != 0u) {
+      out.uv = p_uvs[base + g];
+    } else {
+      let bu = p_bern(u); let bv = p_bern(v);
+      let r0 = p_uvs[base] * bv.x + p_uvs[base + 1u] * bv.y + p_uvs[base + 2u] * bv.z;
+      let r1 = p_uvs[base + 3u] * bv.x + p_uvs[base + 4u] * bv.y + p_uvs[base + 5u] * bv.z;
+      let r2 = p_uvs[base + 6u] * bv.x + p_uvs[base + 7u] * bv.y + p_uvs[base + 8u] * bv.z;
+      out.uv = r0 * bu.x + r1 * bu.y + r2 * bu.z;
+    }
   }
   // VM-Q11 on the subdivided surface: the Advanced style's live
   // displacement moves each sample along its surface normal, exactly as
@@ -811,7 +809,7 @@ pub struct PatchGpu {
     wire_shown: wgpu::Buffer,
     sides: Part,
     uvs: Part,
-    uvs_data: Option<Arc<Vec<[f32; 2]>>>,
+    uvs_data: Option<Arc<Vec<[f32; crate::gpu_scene::PATCH_UV]>>>,
     /// One bind group per placement uniform the item draws through this
     /// frame (gpu.rs `Shared`: plain, whole selected fill, whole selected
     /// outline), with the buffer it was made for.

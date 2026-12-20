@@ -18,6 +18,18 @@ locators, groups) as a tree, with children under their parents. It is the
 | Target column | Next to the eye. In **Vertices**, **Edges** and **Polygons** mode it shows four squares on each mesh: the orange one is the active mesh, the one component tools work on. In **Items** mode it shows a cross on every item: the orange one is the transform target, the item the tools put their handle on and turn about. Click another to change it. |
 | Name column | The items, as a tree. The scene itself is the top row. |
 
+## Reading the icons
+
+An ice blue cube marks a mesh. Two offset cubes and an italic name mark
+a mesh instance. A gear on the cube means the mesh has operations.
+
+Look for the green four-handle icon to find an effector you can move.
+An ordinary locator has three colored axes. Violet marks an **Instancer**,
+**Curve Generator**, **Surface Generator** or **Push Apart**. A muscle
+is coral. Lights have warm details and a different shape for each type.
+
+Selecting an item highlights its name and row. Its icon keeps its color.
+
 ## Common tasks
 
 - **Select an item**: click its name. **Shift**-click selects a range;
@@ -25,6 +37,8 @@ locators, groups) as a tree, with children under their parents. It is the
 - **Rename**: double-click the name and type. The current scene's row renames
   the same way, and so does its **Rename…** in the right-click menu; both
   work while a tool is on, as does an Instancer's **Freeze Instancer**.
+  Press **Enter** to rename the selected item while the Items list has
+  focus or while your pointer is over it.
 - **Parent an item**: drag it onto another item; drag it to the top level
   to unparent it. Hold the pointer near the top or bottom of the list
   while dragging and the list scrolls, faster the nearer the edge.
@@ -63,6 +77,12 @@ locators, groups) as a tree, with children under their parents. It is the
   is the view's. Over the browser, **Enter** adds the selected entry and
   **Esc** closes it. Click the circle again to close it. Once closed, it
   opens unpinned beside the button next time.
+- **Step through the list with the arrow keys**: with the pointer over
+  the list, **Up** and **Down** select the item above or below, **Right**
+  opens a closed item (or steps into an open one) and **Left** closes it
+  (or steps out to its parent). The same keys work in the
+  [Shader Tree](shader-tree.md). Over the 3D view the arrow keys keep
+  their own jobs.
 - **Press L over the list** to add a Locator, in any selection mode. Over
   the 3D view **L** keeps its own job (**Loop** in Vertex, Edge and
   Polygon mode). The list's key also works while the list has the focus
@@ -78,13 +98,10 @@ locators, groups) as a tree, with children under their parents. It is the
   ("Bolt (2)", "Bolt (3)", ...). Right-click a row that isn't selected
   to work on just that item.
 - **Mesh steps**: a mesh with [Mesh Stack](mesh-stack-tool-steps.md)
-  steps has a small gear on its row, and its steps show under it, the
-  last one on top. Click a step to see its values in **Properties**,
-  click its eye to turn it off or on, and press **Delete** to remove
-  that step (the mesh stays). Right-click it for the same choices.
-  Selecting another item, or nothing, lets go of the step: its handles
-  leave the view and its row is no longer marked. Selecting one of the
-  step's falloffs keeps it.
+  steps has a small gear on its row. The steps themselves are listed in
+  the **Mesh Stack** panel, not here. A deformer's
+  [effector](mesh-stack-tool-steps.md#effector-items) is an item of its
+  own, listed here beside its mesh like any other item.
 - **Stack Helpers**: when a mesh's steps use
   [selections](mesh-stack-selections.md) or
   [falloffs](mesh-stack-falloffs.md), a **Stack Helpers** row follows
@@ -100,6 +117,12 @@ whole items.
 **Shift+A** (**View > Frame Selection**) then fits every selected item in
 the view, where it sits in the scene, children of a group included. A
 camera, light or locator is framed by its position.
+
+With the pointer over the **Items list**, press **F** or **Shift+A** to
+find the selected item in the list. Its parent rows open and the list
+scrolls to the item. The 3D view stays where it is. To change the list's
+**F** shortcut, edit the extra key under **Frame Selection** in the
+**Input Map**.
 
 ## Related
 

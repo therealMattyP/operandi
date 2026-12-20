@@ -122,7 +122,7 @@ Commit hashes are in the HEAD column of the tables below. `m2-edge-tools`
 (df11f02) was build-checked afterwards: `cargo build --workspace` passes.
 
 Left uncommitted on purpose: AGENTS.md in each; `.opscene` scenes
-(including `docs/i2-gap-plan/wire/`, which holds only two scenes);
+(including `fixtures/i2-gap-plan/wire/`, which holds only two scenes);
 `target-m1-scale-offset/`.
 
 **Not committed: `p01-identity`.** Its untracked files are 64 MB of old

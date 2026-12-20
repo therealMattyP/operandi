@@ -21,7 +21,8 @@ fn test_directory(label: &str) -> std::path::PathBuf {
 }
 fn scene(name: &str) -> Scene {
     serde_json::from_slice(
-        &std::fs::read(root().join(format!("docs/i2/expectations/graphs/{name}.json"))).unwrap(),
+        &std::fs::read(root().join(format!("fixtures/i2/expectations/graphs/{name}.json")))
+            .unwrap(),
     )
     .unwrap()
 }
@@ -55,7 +56,7 @@ fn ids(e: &Editor, name: &str) {
     let i = &e.identities.current.meshes[&1];
     let actual = json!({"vertices":i.vertices,"faces":i.faces,"corners":i.corners,"edges":i.edges.iter().map(|((a,b),id)|json!({"vertices":[a,b],"id":id})).collect::<Vec<_>>(),"logical_faces":i.logical_faces});
     let mut v: Value = serde_json::from_slice(
-        &std::fs::read(root().join(format!("docs/i2/expectations/identities/{name}.json")))
+        &std::fs::read(root().join(format!("fixtures/i2/expectations/identities/{name}.json")))
             .unwrap(),
     )
     .unwrap();
@@ -259,7 +260,7 @@ fn two_completed_stages_and_numeric_apply_unchanged() {
 #[test]
 fn routing_changed_noop_refusal_cone_metadata_and_other_owner() {
     let rows: Value = serde_json::from_slice(
-        &std::fs::read(root().join("docs/i2-routing-clarification/CASES-v3.json")).unwrap(),
+        &std::fs::read(root().join("fixtures/i2-routing-clarification/CASES-v3.json")).unwrap(),
     )
     .unwrap();
     // An armed Cone dropped with no preview records nothing now (Cone keeps
@@ -501,7 +502,7 @@ fn successful_active_and_parked_save_preserve_exact_authored_bytes() {
 #[test]
 fn literal_numeric_conversions_and_full_refusal_matrix() {
     let units: Value = serde_json::from_slice(
-        &std::fs::read(root().join("docs/i2/expectations/UNITS.json")).unwrap(),
+        &std::fs::read(root().join("fixtures/i2/expectations/UNITS.json")).unwrap(),
     )
     .unwrap();
     for row in units["exact_valid"].as_array().unwrap() {
@@ -596,8 +597,9 @@ fn actual_temp_collision_preserves_v0_blocker_and_both_stage_owners() {
     let directory = test_directory("save-collision");
     let path = directory.join("owned.opscene");
     let temp = directory.join(format!(".owned.opscene.{}.tmp", std::process::id()));
-    let original = std::fs::read(root().join("docs/i2/expectations/FILE_V0.opscene")).unwrap();
-    let sentinel = std::fs::read(root().join("docs/i2/expectations/BLOCKER_SENTINEL.bin")).unwrap();
+    let original = std::fs::read(root().join("fixtures/i2/expectations/FILE_V0.opscene")).unwrap();
+    let sentinel =
+        std::fs::read(root().join("fixtures/i2/expectations/BLOCKER_SENTINEL.bin")).unwrap();
     for state in 0..3 {
         std::fs::write(&path, &original).unwrap();
         std::fs::write(&temp, &sentinel).unwrap();
@@ -729,8 +731,8 @@ mod frozen_traces {
 
     fn data(path: &str) -> Value {
         let current = path.replace(
-            "docs/i2-simple/expectations/",
-            "docs/i2-initial-begin-correction/",
+            "fixtures/i2-simple/expectations/",
+            "fixtures/i2-initial-begin-correction/",
         );
         let corrected = root().join(&current);
         if current != path && corrected.is_file() {
@@ -739,13 +741,15 @@ mod frozen_traces {
         serde_json::from_slice(&std::fs::read(root().join(path)).unwrap()).unwrap()
     }
     fn state(name: &str) -> Value {
-        data(&format!("docs/i2-simple/expectations/states/{name}.json"))
+        data(&format!(
+            "fixtures/i2-simple/expectations/states/{name}.json"
+        ))
     }
     fn traces() -> Vec<Value> {
         ["TRACES.json", "TRACES_EXTRA.json", "TRACES_ZERO.json"]
             .iter()
             .flat_map(|f| {
-                data(&format!("docs/i2-simple/expectations/{f}"))
+                data(&format!("fixtures/i2-simple/expectations/{f}"))
                     .as_array()
                     .unwrap()
                     .clone()
@@ -753,8 +757,8 @@ mod frozen_traces {
             .collect()
     }
     fn actions() -> Value {
-        let mut a = data("docs/i2-simple/expectations/DOCUMENT_ACTIONS.json");
-        let b = data("docs/i2-simple/expectations/DOCUMENT_ACTIONS_EXTRA.json");
+        let mut a = data("fixtures/i2-simple/expectations/DOCUMENT_ACTIONS.json");
+        let b = data("fixtures/i2-simple/expectations/DOCUMENT_ACTIONS_EXTRA.json");
         a.as_object_mut()
             .unwrap()
             .extend(b.as_object().unwrap().clone());
@@ -770,7 +774,9 @@ mod frozen_traces {
         image_ids(&i.identities, r["identity"].as_str().unwrap());
     }
     fn check_stage(e: &Editor, s: &ExtrudeStage, name: &str, anchor: &Value) {
-        let d = data(&format!("docs/i2-simple/expectations/stages/{name}.json"));
+        let d = data(&format!(
+            "fixtures/i2-simple/expectations/stages/{name}.json"
+        ));
         assert_eq!(s.key, d["stage_key"].as_u64().unwrap());
         assert_eq!(s.cursor as u64, d["local_cursor"].as_u64().unwrap());
         assert_eq!(s.ever_parked, d["has_ever_parked"].as_bool().unwrap());
@@ -789,7 +795,7 @@ mod frozen_traces {
             );
         }
         let arm = data(&format!(
-            "docs/i2/expectations/sessions/{}.json",
+            "fixtures/i2/expectations/sessions/{}.json",
             d["roots"]["base"]["session"].as_str().unwrap()
         ));
         let xyz: [f64; 3] =
@@ -817,7 +823,7 @@ mod frozen_traces {
             .as_str()
             .or_else(|| d["roots"]["begun"]["session_projection"]["roles"].as_str())
             .unwrap_or("A");
-        let role = data(&format!("docs/i2/expectations/roles/{role}.json"));
+        let role = data(&format!("fixtures/i2/expectations/roles/{role}.json"));
         assert_eq!(json!(s.plan.source_layout), role["source_layout"]);
         assert_eq!(
             json!(s.plan.source_vertex_count),
@@ -865,7 +871,7 @@ mod frozen_traces {
             "{name} preset"
         );
         let doc = data(&format!(
-            "docs/i2-simple/expectations/documents/{}.json",
+            "fixtures/i2-simple/expectations/documents/{}.json",
             s["document"].as_str().unwrap()
         ));
         let cursor = doc["cursor"].as_u64().unwrap() as usize;
@@ -972,8 +978,8 @@ mod frozen_traces {
         let live = usize::from(e.session.live.is_some());
         let inventory = json!({"completed_entries":e.history.undo.len()+e.history.redo.len(),"completed_applied":e.history.undo.len(),"completed_redo":e.history.redo.len(),"selected_stage_objects":usize::from(e.i2.selected.is_some()),"saved_prior_stage_objects":usize::from(e.i2.prior.is_some()),"external_reader_stage_objects":readers.iter().filter(|r|r.selected.is_some()).count(),"retained_stage_objects_total":usize::from(e.i2.selected.is_some())+usize::from(e.i2.prior.is_some())+readers.iter().filter(|r|r.selected.is_some()).count(),"selected_local_entries":entries(&e.i2.selected),"selected_local_cursor":e.i2.selected.as_ref().map(|s|s.cursor),"prior_local_entries":entries(&e.i2.prior),"document_snapshot_pairs":document,"current_visible_snapshot_pairs":1,"selected_stage_snapshot_pairs":selected,"prior_stage_snapshot_pairs":prior,"legacy_live_base_pairs":live,"external_reader_snapshot_pairs":external,"full_snapshot_control_pairs_total":document+1+selected+prior+live+external});
         assert_eq!(&inventory, count, "{name} complete logical root inventory");
-        let definitions = data("docs/i2-simple/expectations/READERS.json");
-        let anchors = data("docs/i2-simple/expectations/READER_ANCHOR_BINDINGS.json");
+        let definitions = data("fixtures/i2-simple/expectations/READERS.json");
+        let anchors = data("fixtures/i2-simple/expectations/READER_ANCHOR_BINDINGS.json");
         for (reader, id) in readers.iter().zip(s["readers"].as_array().unwrap()) {
             let id = id.as_str().unwrap();
             let d = &definitions[id];
@@ -996,7 +1002,7 @@ mod frozen_traces {
     }
     pub(super) fn with_document(e: &mut Editor, name: &str) {
         let d = data(&format!(
-            "docs/i2-simple/expectations/documents/{name}.json"
+            "fixtures/i2-simple/expectations/documents/{name}.json"
         ));
         let a = actions();
         let all = d["entries"]
@@ -1232,7 +1238,7 @@ fn wrong_stage_and_changed_source_layout_refuse_fresh_capture() {
 #[test]
 fn frozen_malformed_and_unsupported_sources_refuse_before_begin_without_reservations() {
     let rows: Value = serde_json::from_slice(
-        &std::fs::read(root().join("docs/i2-simple/expectations/NEGATIVE_CASES.json")).unwrap(),
+        &std::fs::read(root().join("fixtures/i2-simple/expectations/NEGATIVE_CASES.json")).unwrap(),
     )
     .unwrap();
     for row in rows

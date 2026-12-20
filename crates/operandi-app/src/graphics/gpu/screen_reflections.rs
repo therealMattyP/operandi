@@ -222,7 +222,12 @@ impl ViewportGpu {
                 &self.shadow_sampler,
                 &self.materials,
                 &self.matcaps,
-                (&self.env_light, &self.behind.view, snapshot),
+                (
+                    &self.env_light,
+                    &self.behind.view,
+                    snapshot,
+                    &self.colour_lut,
+                ),
             )
         });
         // Reuse the opaque fill shaders and their exact material normals,

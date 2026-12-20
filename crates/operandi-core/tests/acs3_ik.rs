@@ -3,6 +3,7 @@
 //! Build Skeleton on top of the FK controllers.
 use glam::{DMat4, DQuat, DVec3};
 use operandi_core::character_rig::CharacterRig;
+use operandi_core::scene::RotationOrder;
 use operandi_core::*;
 
 fn ok(e: &mut Editor, text: &str) {
@@ -33,6 +34,50 @@ fn built() -> Editor {
     ok(&mut e, "operandi.acs.build");
     ok(&mut e, "operandi.acs.context context:animate");
     e
+}
+
+#[test]
+fn biped_ik_hands_align_with_the_wrist_bone() {
+    // At rest the goal shares the joint frame: Z follows the wrist-to-tip
+    // vector, and X points along the character's front/back axis.
+    const TOLERANCE: f64 = 1e-6;
+    let e = built();
+    let r = rig(&e);
+    for (side, x) in [("L", DVec3::NEG_Z), ("R", DVec3::Z)] {
+        let j = r.joint(&format!("arm.{side}.hand")).unwrap();
+        let tip = r.joint(&format!("arm.{side}.handTip")).unwrap();
+        let c = r.controller(&format!("arm.{side}.ikHand")).unwrap();
+        let world = |id| e.scene.world_matrix(id).unwrap();
+        let wrist = world(j).w_axis.truncate();
+        let z = (world(tip).w_axis.truncate() - wrist).normalize();
+        let goal = world(c);
+        near(goal.w_axis.truncate(), wrist, TOLERANCE);
+        near(goal.x_axis.truncate(), x, TOLERANCE);
+        near(goal.y_axis.truncate(), z.cross(x), TOLERANCE);
+        near(goal.z_axis.truncate(), z, TOLERANCE);
+    }
+}
+
+#[test]
+fn xyz_angles_keep_the_wrist_turn_at_gimbal_lock() {
+    // A last-bit perturbation of the left wrist's local rotation that
+    // made the generic Euler decomposition drift by about 1.8 degrees.
+    let wrist = DQuat::from_xyzw(
+        0.1859923502839605,
+        0.6822073333201916,
+        -0.1859923502839599,
+        0.6822073333201942,
+    );
+    // The right wrist is the corresponding mirror across X.
+    let mirrored = DQuat::from_xyzw(wrist.x, -wrist.y, -wrist.z, wrist.w);
+    const TOLERANCE: f64 = 1e-12;
+    let order = RotationOrder::Xyz;
+    for q in [wrist, mirrored] {
+        let round_trip = order.quat(order.angles(q));
+        for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
+            near(round_trip * axis, q * axis, TOLERANCE);
+        }
+    }
 }
 
 /// Moves item `id` by `by` in world space (its parent's axes are square

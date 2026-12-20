@@ -7,8 +7,11 @@
 //! removed unless another polygon uses them.
 //!
 //! Filled and Make UVs (spec pen-curves-2026-12-02, PC-04, PC-05): a
-//! closed curve can carry a fill polygon over its points, rebuilt just
-//! before the curve on every edit; Make UVs writes the "Texture" map.
+//! closed curve can carry a fill polygon, rebuilt just before the curve on
+//! every edit; Make UVs writes the "Texture" map. The fill follows the
+//! curve's shape (CC-10), so a Bezier or B-Spline, which doesn't pass
+//! through its stored points, fills on new points along its outline, the
+//! same as Make Curve Fill (#1789).
 use crate::clipboard::{KeptFace, subset};
 use crate::curves::CurveKind;
 use crate::{Editor, Face, Mesh, PolygonRepresentation, Result};
@@ -34,7 +37,8 @@ pub struct CurveEdit {
 /// A drawn curve's Filled and Make UVs options (PC-04, PC-05).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CurveFill {
-    /// Add a polygon over the curve's points, in order. Needs Closed.
+    /// Add a polygon filling the curve (over its points, or along the
+    /// outline of a Bezier or B-Spline). Needs Closed.
     pub filled: bool,
     /// Write the "Texture" UV map: along the curve (u 0, v from 0 to 1)
     /// and planar X and Y on the fill polygon (provisional).
@@ -98,29 +102,58 @@ pub fn filled_curve_mesh(
         return Err(CANT_FILL_OPEN.into());
     }
     let mut m = curve_mesh(points, closed, kind);
+    let curve_points = m.vertices.len();
     if fill.filled {
         let mut polygon = m.faces[0].clone();
-        polygon.vertices = (0..m.vertices.len() as u32).collect();
+        polygon.vertices = fill_corners(&mut m.vertices, kind);
         m.faces.insert(0, polygon);
         m.attributes
             .representations
             .insert(0, PolygonRepresentation::Face);
     }
     if fill.make_uvs {
-        let n = m.vertices.len();
         // v = i / (n - 1) along an open curve, i / n round a closed one.
-        let steps = if closed { n } else { n.saturating_sub(1) }.max(1) as f64;
-        let along: Vec<Option<DVec2>> = (0..n)
+        let steps = if closed {
+            curve_points
+        } else {
+            curve_points.saturating_sub(1)
+        }
+        .max(1) as f64;
+        let along: Vec<Option<DVec2>> = (0..curve_points)
             .map(|i| Some(DVec2::new(0., i as f64 / steps)))
             .collect();
         let mut rows = Vec::new();
         if fill.filled {
-            rows.push(m.vertices.iter().map(|p| Some(p.truncate())).collect());
+            let corners = &m.faces[0].vertices;
+            rows.push(
+                corners
+                    .iter()
+                    .map(|&v| Some(m.vertices[v as usize].truncate()))
+                    .collect(),
+            );
         }
         rows.push(along);
         m.uv_maps.insert("Texture".into(), rows);
     }
     Ok(m)
+}
+
+/// The fill polygon's corners for a closed curve over `vertices`. A Curve
+/// or polyline fills on its own points (CC-10, observed); a Bezier or
+/// B-Spline fills on new points appended along its outline, so the fill
+/// follows the drawn shape instead of the handles (CC-10, #1789).
+fn fill_corners(vertices: &mut Vec<DVec3>, kind: CurveKind) -> Vec<u32> {
+    let own = (0..vertices.len() as u32).collect();
+    if !matches!(kind, CurveKind::Bezier | CurveKind::BSpline) {
+        return own;
+    }
+    let outline = crate::curves::sample(vertices, kind, true, crate::curve_commands::FILL_STEPS);
+    if outline.len() < 3 {
+        return own;
+    }
+    let first = vertices.len() as u32;
+    vertices.extend(outline);
+    (first..vertices.len() as u32).collect()
 }
 
 /// World-space geometry to add to the active mesh (or a new one) as one
@@ -154,7 +187,8 @@ struct CurveFaces {
 impl CurveFaces {
     /// `mesh` without the curve and its fill (the higher index first, so
     /// the other stays put). The fill goes only if it's still a plain
-    /// polygon over exactly the curve's points.
+    /// polygon over exactly the curve's points, or (a Bezier or B-Spline
+    /// fill) over points of its own that no other polygon uses.
     fn removed_from(self, mut mesh: Mesh) -> Result<Mesh> {
         let Some(curve) = self.curve.map(|f| f as usize) else {
             return Ok(mesh);
@@ -166,7 +200,8 @@ impl CurveFaces {
             f < mesh.faces.len()
                 && f != curve
                 && !mesh.is_polyline(f)
-                && mesh.faces[f].vertices == mesh.faces[curve].vertices
+                && (mesh.faces[f].vertices == mesh.faces[curve].vertices
+                    || is_outline_fill(&mesh, f, curve))
         });
         let mut order = vec![curve];
         order.extend(fill);
@@ -176,6 +211,50 @@ impl CurveFaces {
         }
         Ok(mesh)
     }
+}
+
+/// How far (relative to the curve's size) a stored outline point may sit
+/// from the recomputed one and still count as the curve's fill.
+const OUTLINE_MATCH: f64 = 1e-9;
+
+/// True when `face` is the outline fill [`fill_corners`] made for closed
+/// `curve`: its corners sit exactly on the curve's outline and no other
+/// polygon uses them, so a polygon of the model is never taken for it.
+fn is_outline_fill(mesh: &Mesh, face: usize, curve: usize) -> bool {
+    let Some(kind) = crate::curve_commands::closed_curve(mesh, curve) else {
+        return false;
+    };
+    let mut vertices: Vec<DVec3> = mesh.faces[curve]
+        .vertices
+        .iter()
+        .map(|&v| mesh.vertices[v as usize])
+        .collect();
+    let n = vertices.len() as u32;
+    let corners = fill_corners(&mut vertices, kind);
+    let expected: Vec<DVec3> = corners
+        .iter()
+        .filter(|&&c| c >= n)
+        .map(|&c| vertices[c as usize])
+        .collect();
+    let own = &mesh.faces[face].vertices;
+    let found: Vec<DVec3> = own.iter().map(|&v| mesh.vertices[v as usize]).collect();
+    // Sampled in world space, stored in item space: equal up to rounding.
+    let size = expected
+        .iter()
+        .fold(0f64, |m, p| m.max(p.abs().max_element()))
+        .max(1.);
+    let close = |a: &DVec3, b: &DVec3| (*a - *b).abs().max_element() <= OUTLINE_MATCH * size;
+    if expected.is_empty()
+        || found.len() != expected.len()
+        || !found.iter().zip(&expected).all(|(a, b)| close(a, b))
+    {
+        return false;
+    }
+    let own: BTreeSet<u32> = own.iter().copied().collect();
+    mesh.faces
+        .iter()
+        .enumerate()
+        .all(|(f, other)| f == face || other.vertices.iter().all(|v| !own.contains(v)))
 }
 
 impl Editor {

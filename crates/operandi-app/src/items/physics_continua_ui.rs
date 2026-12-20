@@ -1,7 +1,7 @@
 //! Sand, snow, soil and liquids in the app (physics stages 8 and 10, app
 //! side): the Material tab of a material body. The simulated grains show
-//! through the evaluated scene as points, like a Particles item's, so
-//! there is nothing extra to draw.
+//! through the evaluated scene as points, like a Particles item's; a
+//! selected material body also shows its domain as a box.
 //!
 //! Every edit goes through `Command::Physics(PhysicsCommand::Continuum)`,
 //! the same operations `operandi.physics.continuum.*` run (UIC-225).
@@ -10,10 +10,11 @@ use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::physics_commands::PhysicsCommand;
 use operandi_core::physics_continua::{
-    CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumPreset, ContinuumSettings,
-    MAX_NARROW_BAND, MAX_POISSON_RATIO, MAX_SURFACE_TENSION,
+    CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumMethod, ContinuumPreset,
+    ContinuumSettings, MAX_ITERATIONS, MAX_NARROW_BAND, MAX_POISSON_RATIO, MAX_SURFACE_TENSION,
 };
 use operandi_core::physics_continua_commands::ContinuumCommand;
+use operandi_core::physics_smoke::{MAX_CFL, MAX_SUBSTEPS, MIN_CFL};
 
 /// The Properties tab of a sand, snow, soil or liquid mesh.
 pub(crate) const MATERIAL_TAB: &str = "Material Body";
@@ -27,6 +28,9 @@ const NOT_LIQUID: &str = "Only Liquid (FLIP) has these";
 const KEEPS_SWIRLS: &str = "Switch Keep Swirls off first";
 const NOT_SNOW: &str = "Only snow has these";
 const NOT_MPM: &str = "Liquid (FLIP) has no material values yet";
+const FLIP_HAS_NO_METHOD: &str = "Liquid (FLIP) has its own solver";
+const MLS_HAS_NO_ITERATIONS: &str = "Only Position Based relaxes in iterations";
+const PB_HAS_NO_STIFFNESS: &str = "Position Based leaves stiffness aside";
 /// The Preset row's text when the values match no preset.
 const CUSTOM: &str = "Custom";
 
@@ -55,6 +59,7 @@ impl Operandi {
         let mut preset = None;
         crate::form::rows::section(ui, "Material", false, |ui| {
             material_rows(ui, item.id, &mut next, &solvers);
+            method_rows(ui, item.id, &mut next);
             preset = preset_row(ui, item.id, &old);
         });
         crate::form::rows::section(ui, "Material Values", false, |ui| {
@@ -98,6 +103,46 @@ impl Operandi {
                 }
             }
         }
+    }
+
+    /// The box `item`'s material is simulated in, while it is selected, as a
+    /// Smoke Domain shows its own (Leo, 2026-12-18). Without a simulation
+    /// (the solver refused it, say a domain too big) the box its Domain
+    /// rows ask for, dashed. One that grows follows the material.
+    pub(crate) fn draw_material_domain(
+        &self,
+        painter: &egui::Painter,
+        r: Rect,
+        item: &operandi_core::Item,
+    ) {
+        let scene = &self.editor.scene;
+        if !scene.selection.has_item(item.id)
+            || !scene.drawn_in_viewport(item.id, self.display.settings.drawing.locators)
+        {
+            return;
+        }
+        let Some((corners, simulated)) = self.material_domain(item) else {
+            return;
+        };
+        let stroke = Stroke::new(1.0f32, theme::viewport::selection());
+        let world = glam::DMat4::IDENTITY;
+        self.draw_box_edges(painter, r, corners, world, stroke, !simulated);
+    }
+
+    /// `item`'s domain in world space, and whether it is the simulated one.
+    pub(crate) fn material_domain(&self, item: &operandi_core::Item) -> Option<([DVec3; 2], bool)> {
+        let settings = item.continuum()?;
+        if settings.grow
+            && let Some(shown) = self.editor.scene.particle_points.get(item.id)
+        {
+            return shown.bounds().map(|corners| (corners, true));
+        }
+        if let Some(corners) = self.editor.physics_material_domains().get(&item.id) {
+            return Some((*corners, true));
+        }
+        let (lo, hi) = world_bounds(&self.editor.scene, item);
+        let (lo, hi) = settings.domain(lo, hi);
+        (lo.is_finite() && hi.is_finite()).then_some(([lo, hi], false))
     }
 }
 
@@ -202,6 +247,45 @@ fn material_rows(
     );
 }
 
+/// Method and Iterations: how the material-point solver solves the body
+/// (greyed for Liquid, which runs on FLIP; Iterations greyed with MLS,
+/// UIC-92).
+fn method_rows(ui: &mut Ui, id: u64, next: &mut ContinuumSettings) {
+    ui.gated_ui(next.kind.is_flip().then_some(FLIP_HAS_NO_METHOD), |ui| {
+        let methods: Vec<(ContinuumMethod, &str)> = ContinuumMethod::ALL
+            .iter()
+            .map(|m| (*m, m.label()))
+            .collect();
+        crate::option_row::choice(
+            ui,
+            &format!("continuum-method-{id}"),
+            "Method",
+            &mut next.method,
+            &methods,
+        )
+        .response
+        .on_hover_text(
+            "MLS: stiffness-based, many short steps. Position Based: relaxes the \
+             material's shape a few times a step, so steps can be far longer; \
+             faster for sand and soil, a little softer",
+        );
+        let pb = next.method == ContinuumMethod::PositionBased;
+        ui.gated_ui((!pb).then_some(MLS_HAS_NO_ITERATIONS), |ui| {
+            crate::option_row::field_row(ui, "Iterations", |ui| {
+                let mut n = f64::from(next.iterations);
+                ui.add(
+                    crate::numeric_tab::DragValue::new(&mut n)
+                        .speed(0.1)
+                        .range(1.0..=f64::from(MAX_ITERATIONS))
+                        .max_decimals(0),
+                )
+                .on_hover_text("Relaxations a step: more is stiffer and slower");
+                next.iterations = n.round() as u32;
+            });
+        });
+    });
+}
+
 /// Density, Stiffness, Poisson's Ratio, Friction Angle, Cohesion, snow's
 /// Critical Compression, Critical Stretch and Hardening, Bulk Modulus and
 /// Viscosity: the material law's numbers, each greyed where the type's law
@@ -221,7 +305,13 @@ fn material_value_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
             .on_hover_text("Mass per cubic metre; heavier material hits harder");
         });
     });
-    ui.gated_ui((!solid).then_some(NOT_SOLID), |ui| {
+    let pb = next.method == ContinuumMethod::PositionBased;
+    let stiffness = if !solid {
+        Some(NOT_SOLID)
+    } else {
+        pb.then_some(PB_HAS_NO_STIFFNESS)
+    };
+    ui.gated_ui(stiffness, |ui| {
         crate::option_row::field_row(ui, "Stiffness", |ui| {
             ui.add(
                 crate::numeric_tab::DragValue::new(&mut next.stiffness)
@@ -334,8 +424,14 @@ fn optional_number(
     });
 }
 
-/// Automatic, Margin, or the box's corners.
+/// Grow, or the box: Automatic with Margin, or its corners.
 fn domain_rows(ui: &mut Ui, next: &mut ContinuumSettings, bounds: (DVec3, DVec3)) {
+    crate::option_row::check(ui, "Grow", &mut next.grow).on_hover_text(
+        "The material moves freely and the solver follows it; off holds it in a box with walls",
+    );
+    if next.grow {
+        return;
+    }
     let mut auto = next.domain_min.is_none();
     crate::option_row::check(ui, "Automatic", &mut auto)
         .on_hover_text("The box the material moves in: the mesh's bounds grown by Margin");
@@ -377,7 +473,16 @@ fn behaviour_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
     let flip = next.kind.is_flip();
     let mpm = !flip;
     crate::option_row::check(ui, "Collide", &mut next.collide)
-        .on_hover_text("Bodies push the material aside (one way: it doesn't push them)");
+        .on_hover_text("Bodies push the material aside");
+    ui.gated_ui((!next.collide).then_some(COLLIDE_OFF), |ui| {
+        crate::option_row::check(ui, "Push Bodies", &mut next.push_bodies).on_hover_text(if flip {
+            "The liquid pushes the Dynamic bodies it touches: they float, sink or are \
+             carried along"
+        } else {
+            "The material pushes the Dynamic bodies it touches: they land on it, \
+             are carried along or buried"
+        });
+    });
     ui.gated_ui(
         (!next.collide || flip).then_some(if flip { NOT_LIQUID } else { COLLIDE_OFF }),
         |ui| {
@@ -388,7 +493,7 @@ fn behaviour_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
 }
 
 /// Keep Swirls, Splashiness, Even Particles, Surface Tension, Narrow
-/// Band, Sticky Walls, Open Top (Liquid).
+/// Band, Max Substeps, CFL Number, Sticky Walls, Open Top (Liquid).
 fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
     crate::option_row::check(ui, "Keep Swirls", &mut next.apic).on_hover_text(
         "Carries the liquid's turning between particles and grid (APIC): \
@@ -434,10 +539,38 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
         );
         next.narrow_band = narrow_band(next.narrow_band, band);
     });
+    crate::option_row::field_row(ui, "Max Substeps", |ui| {
+        let mut most = f64::from(next.max_substeps);
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut most)
+                .speed(0.1)
+                .range(1.0..=f64::from(MAX_SUBSTEPS))
+                .max_decimals(0),
+        )
+        .on_hover_text(
+            "The most steps per frame, however fast the liquid: fewer is \
+             faster, more is finer",
+        );
+        next.max_substeps = most.round() as u32;
+    });
+    crate::option_row::field_row(ui, "CFL Number", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.cfl)
+                .speed(0.1)
+                .range(MIN_CFL..=MAX_CFL)
+                .max_decimals(2),
+        )
+        .on_hover_text(
+            "Fast liquid takes more steps, up to Max Substeps: none moves it \
+             further than this many voxels. Higher is faster and coarser",
+        );
+    });
     crate::option_row::check(ui, "Sticky Walls", &mut next.no_slip)
         .on_hover_text("The liquid sticks to bodies instead of sliding along them");
-    crate::option_row::check(ui, "Open Top", &mut next.open_top)
-        .on_hover_text("Liquid that leaves through the domain's top is gone");
+    if !next.grow {
+        crate::option_row::check(ui, "Open Top", &mut next.open_top)
+            .on_hover_text("Liquid that leaves through the domain's top is gone");
+    }
 }
 
 /// The band a drag left: whole voxels, and 1 (too thin to find the
@@ -504,7 +637,9 @@ pub(crate) fn continuum_change(
         (domain(old) != domain(new)).then_some(ContinuumEdit::Domain(domain(new))),
         (old.domain_margin != new.domain_margin)
             .then_some(ContinuumEdit::DomainMargin(new.domain_margin)),
+        (old.grow != new.grow).then_some(ContinuumEdit::Grow(new.grow)),
         (old.collide != new.collide).then_some(ContinuumEdit::Collide(new.collide)),
+        (old.push_bodies != new.push_bodies).then_some(ContinuumEdit::PushBodies(new.push_bodies)),
         (old.friction != new.friction).then_some(ContinuumEdit::Friction(new.friction)),
         (old.friction_angle != new.friction_angle)
             .then_some(ContinuumEdit::FrictionAngle(new.friction_angle)),
@@ -529,6 +664,11 @@ pub(crate) fn continuum_change(
         (old.surface_tension != new.surface_tension)
             .then_some(ContinuumEdit::SurfaceTension(new.surface_tension)),
         (old.narrow_band != new.narrow_band).then_some(ContinuumEdit::NarrowBand(new.narrow_band)),
+        (old.max_substeps != new.max_substeps)
+            .then_some(ContinuumEdit::MaxSubsteps(new.max_substeps)),
+        (old.cfl != new.cfl).then_some(ContinuumEdit::Cfl(new.cfl)),
+        (old.method != new.method).then_some(ContinuumEdit::Method(new.method)),
+        (old.iterations != new.iterations).then_some(ContinuumEdit::Iterations(new.iterations)),
     ];
     edits.into_iter().flatten().next()
 }

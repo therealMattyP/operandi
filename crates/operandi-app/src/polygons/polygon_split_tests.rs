@@ -109,9 +109,9 @@ fn split_focus_modal_remap_and_invalid_command_are_atomic() {
     a.execute("poly.split");
     assert_eq!(a.editor.scene, before);
     a.show_bindings = false;
-    a.bindings.insert("Split".into(), "C".into());
+    a.bindings.insert("Split".into(), "F12".into());
     let p = a.viewport_rect.center();
-    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+    frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
     assert_eq!(a.editor.scene, expected(&before));
 }
 #[test]

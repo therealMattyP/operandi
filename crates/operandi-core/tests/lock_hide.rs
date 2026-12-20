@@ -458,3 +458,68 @@ fn geometry_lock_is_native_version_28() {
     let text = String::from_utf8(persistence::encode(&e.scene).unwrap()).unwrap();
     assert!(!text.contains("\"version\": 28"));
 }
+
+/// #1517 (monkey seeds 2661, 2838): a script that replaces the whole mesh
+/// (Set Mesh Data with polygons, Set Point Cloud) drops the locked and
+/// hidden sets, which numbered the old elements; kept, the scene could not
+/// be saved. Points alone keep them.
+#[test]
+fn replacing_a_mesh_by_script_drops_its_lock_and_hide() {
+    type Replace = fn(&mut Editor, u64);
+    let replacements: [(&str, Replace); 2] = [
+        ("setData", |e, id| {
+            e.set_mesh_data(
+                Some(id),
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                Some(vec![vec![0, 1, 2]]),
+            )
+            .unwrap()
+        }),
+        ("cloud.set", |e, id| {
+            e.set_cloud(Some(id), vec![[0., 0., 0.], [1., 0., 0.]], None, None)
+                .unwrap()
+        }),
+    ];
+    for (name, replace) in replacements {
+        for kind in [ElementKind::Lock, ElementKind::Hide] {
+            let (mut e, id) = cube();
+            select_faces(&mut e, id, &[0, 1]);
+            e.dispatch(Command::EditElements {
+                kind,
+                op: ElementOp::Unselected,
+            })
+            .unwrap();
+            assert!(!elements(&e).is_empty());
+            replace(&mut e, id);
+            let item = e.scene.item(id).unwrap();
+            assert!(item.elements.is_empty(), "{name} {kind:?}");
+            item.elements.validate(&item.mesh).unwrap();
+            let bytes = persistence::encode(&e.scene)
+                .unwrap_or_else(|err| panic!("{name} {kind:?}: can't save: {err}"));
+            persistence::decode(&bytes).unwrap();
+            // Undo brings the old mesh back with its sets.
+            e.dispatch(Command::Undo).unwrap();
+            assert!(!elements(&e).is_empty(), "{name} {kind:?} undo");
+        }
+    }
+}
+
+/// Points alone keep the topology, so lock and hide stay.
+#[test]
+fn setting_points_alone_keeps_lock_and_hide() {
+    let (mut e, id) = cube();
+    select_faces(&mut e, id, &[0]);
+    hide(&mut e, ElementOp::Selected);
+    let before = elements(&e).clone();
+    let points: Vec<[f64; 3]> = e
+        .scene
+        .item(id)
+        .unwrap()
+        .mesh
+        .vertices
+        .iter()
+        .map(|v| v.to_array())
+        .collect();
+    e.set_mesh_data(Some(id), points, None).unwrap();
+    assert_eq!(*elements(&e), before);
+}

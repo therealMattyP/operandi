@@ -10,6 +10,8 @@ use crate::Tool;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct ToolSession {
+    /// Whether Animate viewport clicks can select controllers through mesh regions.
+    pub rig_clay: bool,
     /// The open tool: its base scene, parameters and preview (editor.rs).
     pub live: Option<crate::Live>,
     pub(crate) relax_preview: Option<crate::uv_relax::RelaxDisplay>,
@@ -50,11 +52,17 @@ pub struct ToolSession {
     pub spike: Option<crate::NumericSpike>,
     /// MP-T11 Polygon Reduction session; `None` when the tool is off.
     pub reduction: Option<crate::NumericReduction>,
+    /// The open Channel Haul tool (channel_haul_session.rs); `None` when off.
+    pub channel_haul: Option<crate::channel_haul_session::ChannelHaulSession>,
     pub ellipsoid: Option<crate::NumericEllipsoid>,
     /// Torus, Capsule, Arc or Tube numeric session (NPR), and each one's
     /// last settings.
     pub shape: Option<crate::NumericShape>,
     pub cone: Option<crate::NumericCone>,
+    /// The Mesh item a primitive made because no mesh was there to build
+    /// in (primitive_target.rs); it goes again if the tool closes with
+    /// nothing drawn in it.
+    pub primitive_mesh: Option<u64>,
     pub pen_draft: Option<crate::PenDraft>,
     /// The open Solid Sketch session (solid_sketch_editor.rs).
     pub solid_sketch: Option<crate::SketchSession>,

@@ -1474,7 +1474,7 @@ impl Operandi {
         ui.horizontal(|ui| {
             ui.label(label);
             let edit = ui.add(
-                TextEdit::singleline(&mut text)
+                crate::controls::field_edit::singleline(&mut text)
                     .id(Id::new(("workbench-field", form, index, attr)))
                     .desired_width(160.),
             );

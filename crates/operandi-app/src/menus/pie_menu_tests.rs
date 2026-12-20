@@ -158,7 +158,7 @@ fn toggle_entries_show_and_flip_their_state() {
     a.display.settings.drawing.show_verts = true;
     let pie = built_in(pie_menu::TOGGLES);
     let vertices = pie.slot(3).unwrap();
-    assert_eq!(vertices.label, "Vertices");
+    assert_eq!(vertices.label, "Toggle Verts");
     assert_eq!(a.pie_status(&vertices.command).mark, Mark::Toggle(true));
     let undo = a.editor.history.undo.len();
     a.bindings
@@ -212,8 +212,8 @@ fn choice_entries_mark_the_active_one() {
             .collect::<Vec<_>>()
     };
     assert_eq!(on(marks(&a, pie_menu::VIEW)), vec![1], "Perspective");
-    a.display.set_style(view_display::Style::Gooch, false);
-    assert_eq!(on(marks(&a, pie_menu::SHADING)), vec![5], "Gooch");
+    a.execute("Viewport Preset Random");
+    assert_eq!(on(marks(&a, pie_menu::SHADING)), vec![5], "Random");
     a.run(Command::Mode(Mode::Edge));
     assert_eq!(on(marks(&a, pie_menu::SELECTION)), vec![0], "Edges");
     // Running a shading entry sets the active meshes' style.

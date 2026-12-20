@@ -10,6 +10,7 @@ const SETTINGS: JsonArg = jreq(
 );
 
 pub(super) const COMMANDS: &[Entry] = &[
+    super::cloud_set::ENTRY,
     script("operandi.generator.set", Items, "Replaces a Surface or Curve Generator's settings.")
         .on_editor("Sets kind (surface or curve, matching the item), source mesh ID, spacing in metres, seed and align.", &[ITEM, SETTINGS], command)
         .operandi()

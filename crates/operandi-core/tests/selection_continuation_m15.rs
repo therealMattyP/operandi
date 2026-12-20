@@ -45,6 +45,72 @@ fn run(e: &mut Editor, op: SelectionOperation) -> Result<()> {
 }
 
 #[test]
+fn polygon_selection_with_a_disconnected_curve() {
+    let mut e = grid();
+    let item = e.scene.selection.item.unwrap();
+    let mut surface = e.scene.clone();
+    let mesh = &mut e.scene.active_mut().unwrap().mesh;
+    let first = mesh.vertices.len() as u32;
+    mesh.vertices.extend([
+        DVec3::new(0., 0., 0.),
+        DVec3::new(1., 1., 1.),
+        DVec3::new(2., 0., 1.),
+        DVec3::new(3., 1., 0.),
+    ]);
+    let mut curve = mesh.faces[0].clone();
+    curve.vertices = (first..first + 4).collect();
+    mesh.attributes.representations = vec![PolygonRepresentation::Face; mesh.faces.len()];
+    mesh.attributes
+        .representations
+        .push(PolygonRepresentation::Polyline {
+            closed: false,
+            curve: CurveKind::Curve {
+                start_control: false,
+                end_control: false,
+            },
+        });
+    mesh.faces.push(curve);
+    let mixed_mesh = mesh.clone();
+
+    assert_eq!(
+        e.scene.select_connected_polygons(item, 0, false).unwrap(),
+        surface.select_connected_polygons(item, 0, false).unwrap()
+    );
+    assert_eq!(e.scene.selection, surface.selection);
+
+    e.scene.selection.mode = Mode::Edge;
+    surface.selection.mode = Mode::Edge;
+    let seed = edge(vertex(1, 1), vertex(2, 1));
+    assert!(e.scene.select_edge_loop(item, seed, false).unwrap());
+    assert!(surface.select_edge_loop(item, seed, false).unwrap());
+    assert_eq!(e.scene.selection, surface.selection);
+
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon] {
+        surface.selection.mode = mode;
+        surface.selection.vertices = vec![vertex(0, 1)].into();
+        surface.selection.edges = vec![seed].into();
+        surface.selection.faces = vec![face(1, 1)].into();
+        e.scene.selection = surface.selection.clone();
+        run(&mut e, SelectionOperation::Grow).unwrap();
+        surface
+            .selection_operation(SelectionOperation::Grow)
+            .unwrap();
+        assert_eq!(e.scene.selection, surface.selection);
+
+        surface.selection.vertices = vec![vertex(0, 1), vertex(2, 1)].into();
+        surface.selection.edges = vec![edge(vertex(0, 1), vertex(1, 1)), seed].into();
+        surface.selection.faces = vec![face(0, 1), face(2, 1)].into();
+        e.scene.selection = surface.selection.clone();
+        run(&mut e, SelectionOperation::More).unwrap();
+        surface
+            .selection_operation(SelectionOperation::More)
+            .unwrap();
+        assert_eq!(e.scene.selection, surface.selection);
+    }
+    assert_eq!(e.scene.active().unwrap().mesh, mixed_mesh);
+}
+
+#[test]
 fn more_repeats_the_stride_of_the_last_two_picks() {
     let mut e = grid();
     let mesh = e.scene.active().unwrap().mesh.clone();

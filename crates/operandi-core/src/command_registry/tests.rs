@@ -103,8 +103,10 @@ fn map_names() -> BTreeSet<String> {
 /// transform.reset and transform.freeze are named by the admitted spec
 /// freeze-transforms-2026-11-14 (section 8); layout.restore by
 /// layouts-2026-11-16 (LAY-30); the history commands by
-/// ui-architecture-2026-11-16 (CMD-40, HIS-11, HIS-22, HIS-50).
+/// ui-architecture-2026-11-16 (CMD-40, HIS-11, HIS-22, HIS-50);
+/// componentMode.autoSelect by selection-mode-buttons-2026-12-20 (SMB-40).
 const RECORDED: &[&str] = &[
+    "componentMode.autoSelect",
     "transform.reset",
     "transform.freeze",
     "layout.restore",
@@ -253,7 +255,33 @@ fn headless_entries_carry_their_arguments() {
     // Asleep). Falloff Curve adds its setter and query (#28).
     // API 4 adds operandi.kit.edit, driverStack and driverWire.
     // operandi.physics.surface.add / set / freeze (stage 11).
-    assert_eq!(crate::command_exec::specs().count(), 546);
+    // Six operandi.transform.*Entry commands (transform stacks, #1074).
+    // operandi.channel.haulAssign / haulClear (Channel Haul assignments).
+    // operandi.acs.skeletonBake (ACS3 Skeleton Bake).
+    // operandi.acs.retargetSkeletonAttach / Detach (Retarget Biped).
+    // Six operandi.acs.module* commands (ACS3 lane 2f).
+    // operandi.cloud.set, operandi.scene.import and layer.mergeMeshes
+    // (scene building from scripts).
+    // operandi.acs.guideFlip (Quadruped/Rex).
+    // operandi.acs.eyelids / muscleDeform (Biped variants).
+    // Four operandi.acs.car* commands (Car).
+    // Includes Auto Rig Root Motion, schemes and four operandi.acs.clay* commands (Rig Clay).
+    // operandi.graph.map (node graph 2.2a, item nodes' channel maps).
+    // Ten operandi.graph.ngPort* commands (node graph 1.4, nodegraph ports).
+    // operandi.effector.mode / setRest (effector items).
+    // Nine operandi.graph.group* commands (node graph 1.3, groups).
+    // MDD playback adds operandi.mdd.attach, .relink and .export.
+    // operandi.graph.pin (node graph 1.7, pinned nodes).
+    // operandi.graph.noteAdd / noteSet / noteRemove (node graph 1.8, notes).
+    // operandi.graph.wireElbows (node graph 1.8, wire elbows).
+    // operandi.graph.levels / query / kinds / types / canConnect (node graph 1.9a).
+    // Twelve operandi.graph.* edits: add, delete, connect... (node graph 1.9b).
+    // operandi.statistics.move (vertex map order).
+    // operandi.uv.straighten (Straighten UV edges).
+    // operandi.nodes.addToPage / removeFromPage (material board pages, #1398).
+    // deformer.stash (node graph 4.5, the Stash step).
+    // operandi.meshStack.place / unplug (node graph 4.6, stack graph layout).
+    assert_eq!(crate::command_exec::specs().count(), 644);
 }
 
 #[test]

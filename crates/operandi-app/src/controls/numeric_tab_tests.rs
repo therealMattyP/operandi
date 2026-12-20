@@ -59,6 +59,8 @@ fn click(a: &mut Operandi, ctx: &Context, key: &str) {
             pointer(pos, false, Modifiers::NONE),
         ],
     );
+    // A still click opens the box on release; focus lands next frame.
+    let _ = draw(a, ctx, SIZE, vec![]);
 }
 
 /// The Tool Properties field that has keyboard focus.
@@ -171,4 +173,34 @@ fn tool_properties_fields_stay_clear_of_the_scroll_bar() {
             panel.right() - room
         );
     }
+}
+
+/// Jason 2026-12-11: dragging a Tool Properties value itself (not only its
+/// arrows) scrubs it, and doesn't open it for typing.
+#[test]
+fn dragging_a_tool_properties_value_scrubs_it() {
+    let ctx = Context::default();
+    let (mut a, keys) = bevel(&ctx);
+    let first = keys[0].clone();
+    let before = a.fields[&first].clone();
+    let r = a.field_rects[&first];
+    let at = egui::pos2(r.left() + 10., r.center().y);
+    let _ = draw(&mut a, &ctx, SIZE, vec![egui::Event::PointerMoved(at)]);
+    let _ = draw(&mut a, &ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
+    let mut x = at.x;
+    for _ in 0..10 {
+        x += 10.;
+        let to = egui::pos2(x, at.y);
+        let _ = draw(&mut a, &ctx, SIZE, vec![egui::Event::PointerMoved(to)]);
+    }
+    let end = egui::pos2(x, at.y);
+    let _ = draw(
+        &mut a,
+        &ctx,
+        SIZE,
+        vec![pointer(end, false, Modifiers::NONE)],
+    );
+    let _ = draw(&mut a, &ctx, SIZE, vec![]);
+    assert_ne!(a.fields[&first], before, "the drag changed the value");
+    assert_eq!(focused_field(&a, &ctx), None, "a drag doesn't open typing");
 }

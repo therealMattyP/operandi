@@ -25,6 +25,9 @@ use serde::{Deserialize, Serialize};
 pub const STREAK_CHOICES: [u32; 4] = [2, 4, 6, 8];
 /// Largest Intensity (as a factor; 10 = 1000 %).
 pub const MAX_INTENSITY: f64 = 10.0;
+/// Largest Intensity a typed or scripted value may have (1000 = 100,000 %).
+/// `MAX_INTENSITY` stays the slider's range.
+pub const INTENSITY_LIMIT: f64 = 1000.0;
 /// Largest Threshold (linear brightness).
 pub const MAX_THRESHOLD: f64 = 1000.0;
 /// Bloom Radius range, as a fraction of the picture's width.
@@ -118,10 +121,10 @@ impl PostEffects {
         if !fine(b.threshold, 0.0, MAX_THRESHOLD) || !fine(g.threshold, 0.0, MAX_THRESHOLD) {
             return Err(format!("Threshold must be 0 to {MAX_THRESHOLD}"));
         }
-        if !fine(b.intensity, 0.0, MAX_INTENSITY) || !fine(g.intensity, 0.0, MAX_INTENSITY) {
+        if !fine(b.intensity, 0.0, INTENSITY_LIMIT) || !fine(g.intensity, 0.0, INTENSITY_LIMIT) {
             return Err(format!(
                 "Intensity must be 0 to {} %",
-                MAX_INTENSITY * 100.0
+                INTENSITY_LIMIT * 100.0
             ));
         }
         if !fine(b.radius, *RADIUS_RANGE.start(), *RADIUS_RANGE.end()) {

@@ -17,6 +17,8 @@ pub enum ActiveTask {
     Spike,
     Bridge,
     Reduction,
+    /// Channel Haul (channel_haul_session.rs).
+    ChannelHaul,
     Pen,
     SolidSketch,
 }
@@ -38,6 +40,8 @@ impl crate::ToolSession {
             Some(ActiveTask::Bridge)
         } else if self.reduction.is_some() {
             Some(ActiveTask::Reduction)
+        } else if self.channel_haul.is_some() {
+            Some(ActiveTask::ChannelHaul)
         } else if self.pen_draft.is_some() {
             Some(ActiveTask::Pen)
         } else if self.solid_sketch.is_some() {
@@ -63,6 +67,7 @@ impl crate::ToolSession {
             self.spike.is_some(),
             self.bridge.is_some(),
             self.reduction.is_some(),
+            self.channel_haul.is_some(),
             self.pen_draft.is_some(),
             self.solid_sketch.is_some(),
         ]
@@ -97,6 +102,7 @@ impl Editor {
                 | Command::ArmSpike
                 | Command::ArmBridge
                 | Command::ArmReduction
+                | Command::ArmChannelHaul
                 | Command::PenStart
                 | Command::SolidSketchStart { .. }
         );
@@ -123,7 +129,8 @@ impl Editor {
             | (Command::ArmEllipsoid, ActiveTask::Ellipsoid)
             | (Command::ArmSpike, ActiveTask::Spike)
             | (Command::ArmBridge, ActiveTask::Bridge)
-            | (Command::ArmReduction, ActiveTask::Reduction) => true,
+            | (Command::ArmReduction, ActiveTask::Reduction)
+            | (Command::ArmChannelHaul, ActiveTask::ChannelHaul) => true,
             (Command::ArmShape(k), ActiveTask::Shape(open)) => *k == open,
             // Pen Start with a draft open keeps drawing (no-op in the Pen
             // route), as before.

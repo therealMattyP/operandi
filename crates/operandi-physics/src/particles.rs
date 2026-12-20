@@ -87,6 +87,10 @@ pub struct EmitterDesc {
     pub track_first_frame: i32,
     /// Particles per second (per event for event sources).
     pub rate: f32,
+    /// Its rate per whole frame from `track_first_frame` when keyed (an
+    /// animated Emission Rate channel); empty: `rate` throughout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rates: Vec<f32>,
     /// Particles at once on the first frame it emits.
     #[serde(default)]
     pub burst: u32,
@@ -178,6 +182,7 @@ impl EmitterDesc {
             track: Vec::new(),
             track_first_frame: start,
             rate: 50.0,
+            rates: Vec::new(),
             burst: 0,
             start,
             end,
@@ -201,6 +206,15 @@ impl EmitterDesc {
         };
         let i = (i64::from(frame) - i64::from(self.track_first_frame)).clamp(0, last as i64);
         self.track[i as usize]
+    }
+
+    /// The rate at a whole frame, held at either end of `rates`.
+    pub(crate) fn rate_at(&self, frame: i32) -> f32 {
+        let Some(last) = self.rates.len().checked_sub(1) else {
+            return self.rate;
+        };
+        let i = (i64::from(frame) - i64::from(self.track_first_frame)).clamp(0, last as i64);
+        self.rates[i as usize]
     }
 }
 
@@ -341,7 +355,8 @@ fn validate_emitter(
     if !pose_ok(&e.frame) || e.track.iter().any(|p| !pose_ok(p)) {
         return bad(format!("emitter {id} has a bad frame"));
     }
-    if !(e.rate >= 0.0 && e.rate <= MAX_RATE) || e.end < e.start {
+    let rate_ok = |r: f32| (0.0..=MAX_RATE).contains(&r);
+    if !rate_ok(e.rate) || !e.rates.iter().all(|&r| rate_ok(r)) || e.end < e.start {
         return bad(format!(
             "emitter {id}: rate is 0 or more and it ends after it starts"
         ));

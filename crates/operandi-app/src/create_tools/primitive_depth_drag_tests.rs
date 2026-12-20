@@ -253,3 +253,50 @@ fn cube_depth_drags_zoomed_far_out() {
 fn cylinder_depth_drags_zoomed_far_out() {
     zoomed_out_depth(Tool::Cylinder);
 }
+
+/// Jason 2026-12-18: a flat Sphere or Cylinder base draws as its one disc
+/// polygon. A leftover stand-in disc (from before the flat base was real
+/// geometry) used to be painted over it as well, so the two fought: a
+/// speckled mess from above, a solid disc from below where the real
+/// one-sided polygon shows nothing.
+fn flat_base_draws_once(tool: Tool) {
+    let (mut a, ctx) = setup(tool);
+    let faces = a.editor.scene.active().map_or(0, |i| i.mesh.faces.len());
+    let c = a.viewport_rect.center();
+    drag(&mut a, &ctx, c, c + vec2(80., 60.));
+    let mesh = &a.editor.scene.active().expect("a mesh").mesh;
+    assert_eq!(mesh.faces.len(), faces + 1, "{}: one disc", tool.label());
+    let sides = mesh.faces[faces].vertices.len();
+    crate::viewport::PROJECTED_VERTEX_COUNTS.set(Some([0, 0]));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let [triangles, _] = crate::viewport::PROJECTED_VERTEX_COUNTS
+        .take()
+        .expect("the view drew");
+    crate::viewport::PROJECTED_VERTEX_COUNTS.set(None);
+    // The disc's own fill: at most a triangle per side, three corners each.
+    assert!(
+        triangles <= 3 * sides,
+        "{}: {triangles} fill corners for one {sides}-sided disc",
+        tool.label()
+    );
+    // Dropping the tool keeps the disc (drag-creation-2026-11-06 rule 4).
+    a.run(Command::Drop);
+    assert_eq!(live_tool(&a), None, "{}: dropped", tool.label());
+    let mesh = &a.editor.scene.active().expect("a mesh").mesh;
+    assert_eq!(
+        mesh.faces.len(),
+        faces + 1,
+        "{}: Drop keeps the disc",
+        tool.label()
+    );
+}
+
+#[test]
+fn flat_sphere_base_draws_once() {
+    flat_base_draws_once(Tool::Sphere);
+}
+
+#[test]
+fn flat_cylinder_base_draws_once() {
+    flat_base_draws_once(Tool::Cylinder);
+}

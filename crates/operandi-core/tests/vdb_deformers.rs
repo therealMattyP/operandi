@@ -4,7 +4,7 @@
 //! back to the texel it came from; falloffs weight it; a proxy mesh
 //! drives it for Skin and Wrap; turning the steps off shows the volume as
 //! read; undo, redo and save/reopen keep the steps and the proxy.
-use crate::mesh_stack_tools::{add, add_falloff};
+use crate::mesh_stack_tools::{add, add_effector, add_falloff};
 use glam::{DMat4, DQuat, DVec3};
 use operandi_core::channels::{self, Target};
 use operandi_core::item_list::AddItemKind;
@@ -99,7 +99,7 @@ fn a_volume_stack_takes_deformers_only() {
 fn no_steps_or_only_disabled_ones_leave_the_volume_as_read() {
     let (mut e, id) = volume_item();
     assert!(drive(&e, id).is_empty());
-    let op = add(&mut e, id, TRANSFORM, json!({ "posY": 2.0 }));
+    let op = add_effector(&mut e, id, TRANSFORM, json!({ "posY": 2.0 }));
     assert!(!drive(&e, id).is_empty());
     // Off: nothing moves it, so the viewport draws the voxels as read.
     e.dispatch(Command::MeshOpEnable { op, on: false }).unwrap();
@@ -135,7 +135,7 @@ fn a_step_that_moves_nothing_maps_every_point_to_itself() {
 #[test]
 fn transform_moves_and_stretches_the_volume() {
     let (mut e, id) = volume_item();
-    add(&mut e, id, TRANSFORM, json!({ "posY": 2.0, "sclX": 2.0 }));
+    add_effector(&mut e, id, TRANSFORM, json!({ "posY": 2.0, "sclX": 2.0 }));
     let (f, _, m) = field(&e, id);
     // A point of the smoke shows 2 m up and twice as far out along X.
     for p in [DVec3::new(0.2, 0.1, -0.3), DVec3::new(-0.4, -0.3, 0.2)] {
@@ -151,12 +151,12 @@ fn transform_moves_and_stretches_the_volume() {
 #[test]
 fn twist_turns_the_smoke_with_its_height() {
     let (mut e, id) = volume_item();
-    // 90° about Y at Length 1, from the origin: at y the angle is 90° y.
+    // 90° about Y per metre, from the origin: at y the angle is 90° y.
     add(
         &mut e,
         id,
         TWIST,
-        json!({ "angle": std::f64::consts::FRAC_PI_2 }),
+        json!({ "twistPerUnit": std::f64::consts::FRAC_PI_2 }),
     );
     let (f, statuses, m) = field(&e, id);
     assert_eq!(statuses, vec![OpStatus::Ok]);
@@ -177,7 +177,7 @@ fn twist_turns_the_smoke_with_its_height() {
 #[test]
 fn a_deformers_falloff_weights_the_part_of_the_volume_it_moves() {
     let (mut e, id) = volume_item();
-    let op = add(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
+    let op = add_effector(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
     // Full at y = 0.5, nothing at y = -0.5.
     add_falloff(
         &mut e,
@@ -217,7 +217,7 @@ fn a_still_deformer_keeps_its_field_from_frame_to_frame() {
         .unwrap();
     assert!(at_start.same(&drive(&e, id)));
     // A changed value does.
-    add(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
+    add_effector(&mut e, id, TRANSFORM, json!({ "posY": 1.0 }));
     assert!(!at_start.same(&drive(&e, id)));
 }
 
@@ -243,14 +243,15 @@ fn a_proxy_drives_the_volume_and_survives_undo_and_save() {
     let inside = DVec3::new(0.1, 0.2, -0.1);
     near(came_from(&f, m, inside).unwrap(), inside, 1e-3);
     // A step on the proxy (a skin or Wrap in real use) moves it along.
-    add(&mut e, proxy, TRANSFORM, json!({ "posZ": 1.0 }));
+    add_effector(&mut e, proxy, TRANSFORM, json!({ "posZ": 1.0 }));
     let (f, _, m) = field(&e, id);
     near(came_from(&f, m, inside + DVec3::Z).unwrap(), inside, 1e-3);
-    // Save and reopen keep the link and the proxy's stack, at version 81,
-    // which a version 80 reader refuses.
+    // Save and reopen keep the link and the proxy's stack, at version 81
+    // or later (the effector item needs 136), which a version 80 reader
+    // refuses.
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 81);
+    assert!(doc["version"].as_u64().unwrap() >= 81);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(
         back.item(id).unwrap().volume.as_deref().unwrap().proxy,
@@ -260,7 +261,7 @@ fn a_proxy_drives_the_volume_and_survives_undo_and_save() {
     let mut old = doc.clone();
     old["version"] = 80.into();
     let err = persistence::decode(&serde_json::to_vec(&old).unwrap()).unwrap_err();
-    assert!(err.contains("version 81"), "{err}");
+    assert!(err.contains("require native version"), "{err}");
     // Undo the step (made and set: two steps) and the proxy: the link
     // goes with it.
     for _ in 0..3 {
@@ -283,7 +284,7 @@ fn a_volume_stack_saves_and_reopens_and_a_plain_volume_keeps_version_71() {
         !String::from_utf8_lossy(&plain).contains("\"proxy\""),
         "no proxy is written"
     );
-    add(&mut e, id, TWIST, json!({ "angle": 0.5 }));
+    add(&mut e, id, TWIST, json!({ "twistPerUnit": 0.5 }));
     let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
     assert_eq!(
         back.item(id).unwrap().mesh_stack,

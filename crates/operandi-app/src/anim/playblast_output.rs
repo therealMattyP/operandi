@@ -205,11 +205,12 @@ fn encoders(ffmpeg: &Path) -> Vec<String> {
     if let Some(found) = cache.lock().ok().and_then(|c| c.get(ffmpeg).cloned()) {
         return found;
     }
-    let names = std::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-encoders"])
-        .output()
-        .map(|o| parse_encoders(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default();
+    let names =
+        operandi_core::kits::no_console::no_console_window(&mut std::process::Command::new(ffmpeg))
+            .args(["-hide_banner", "-encoders"])
+            .output()
+            .map(|o| parse_encoders(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default();
     if let Ok(mut c) = cache.lock() {
         c.insert(ffmpeg.to_path_buf(), names.clone());
     }
@@ -423,10 +424,12 @@ pub(crate) fn encode(
             codec,
             EncodeOptions { burn_in, ..options },
         );
-        let out = std::process::Command::new(ffmpeg)
-            .args(&args)
-            .output()
-            .map_err(|e| format!("ffmpeg: {e}"))?;
+        let out = operandi_core::kits::no_console::no_console_window(
+            &mut std::process::Command::new(ffmpeg),
+        )
+        .args(&args)
+        .output()
+        .map_err(|e| format!("ffmpeg: {e}"))?;
         text.push_str(&format!(
             "{} {}\n\n",
             ffmpeg.display(),

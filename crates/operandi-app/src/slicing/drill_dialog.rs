@@ -289,12 +289,7 @@ mod tests {
     use super::*;
 
     fn app() -> Operandi {
-        Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-            None,
-            None,
-            Vec::new(),
-            env!("CARGO_MANIFEST_DIR"),
-        ))
+        Operandi::empty()
     }
 
     /// Target: a 4x4 grid (-2..2, Z 0); driver: cube -1..1; target selected.

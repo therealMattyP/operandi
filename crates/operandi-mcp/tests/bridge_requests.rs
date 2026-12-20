@@ -1495,3 +1495,48 @@ fn thicken_tool_with_thicken_off_drops_the_originals() {
         assert_eq!(faces(&mut b), polygons, "thicken {thicken}");
     }
 }
+
+/// MCP report 2026-12-13: command_run's item.create makes the item at the
+/// scene root unless given a parent, and item.delete item:<id> deletes
+/// that item, not the selection.
+#[test]
+fn scripted_item_create_and_delete_aim_at_exact_items() {
+    let mut b = Bridge::new();
+    let selected =
+        |b: &mut Bridge| call(b, "scene_info", json!({})).unwrap()["selection"]["item"].clone();
+    command(&mut b, "item.create", json!({"type": "locator"})).unwrap();
+    let group = selected(&mut b);
+    command(
+        &mut b,
+        "item.create",
+        json!({"type": "mesh", "parent": group}),
+    )
+    .unwrap();
+    let child = selected(&mut b);
+    // The child is selected; a new item still goes to the root.
+    command(&mut b, "item.create", json!({"type": "light.point"})).unwrap();
+    let light = selected(&mut b);
+    let info = call(&mut b, "scene_info", json!({})).unwrap();
+    let parent_of = |id: &Value| {
+        info["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| &i["id"] == id)
+            .unwrap()["parent"]
+            .clone()
+    };
+    assert_eq!(parent_of(&child), group);
+    assert_eq!(parent_of(&light), Value::Null);
+    // Delete the child while the light is selected.
+    command(&mut b, "item.delete", json!({"item": child})).unwrap();
+    let info = call(&mut b, "scene_info", json!({})).unwrap();
+    let ids: Vec<Value> = info["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].clone())
+        .collect();
+    assert!(!ids.contains(&child) && ids.contains(&light) && ids.contains(&group));
+    assert_eq!(info["selection"]["item"], light);
+}

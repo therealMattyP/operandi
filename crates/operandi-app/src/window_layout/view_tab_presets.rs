@@ -133,6 +133,7 @@ pub fn copy_tab(tab: Tab, from: &Settings, to: &mut Settings) {
             t.meshes = f.meshes;
             t.grid = f.grid;
             t.backdrops = f.backdrops;
+            t.backdrop_overlay = f.backdrop_overlay;
             t.symmetry_plane = f.symmetry_plane;
             t.rollovers = f.rollovers;
             t.smoothing = f.smoothing;

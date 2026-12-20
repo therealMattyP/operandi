@@ -75,6 +75,9 @@ Each line: do this → expect that.
 12. Click four points inside one face of a cube and close on the first →
     the outline stays a polygon of its own, linked to two corners; Q keeps
     it (SL-Q16).
+13. Multi Slice on, cut across a polygon, then Shift+click a different
+    edge → the first cut stays and a new path starts at that edge. Click
+    another edge → a separate cut appears (#1671).
 
 ## Polygon Slice (Shift+C)
 

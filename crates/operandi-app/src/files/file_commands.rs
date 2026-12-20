@@ -7,7 +7,7 @@ use operandi_core::interchange::ExportFormat;
 
 /// scene.saveAs `format:` values, in `command_registry::EXPORT_FORMATS`
 /// order (core's table, shared with the headless runner).
-pub(crate) const EXPORT_FORMATS: [ExportFormat; 21] =
+pub(crate) const EXPORT_FORMATS: [ExportFormat; 22] =
     operandi_core::interchange::SCRIPT_EXPORT_FORMATS;
 
 /// The export format a file name's extension names (.stl and .ply mean
@@ -43,7 +43,11 @@ impl Operandi {
             self.request_file(FileAction::Open);
             return true;
         }
+        if self.mdd_canonical(&first, &args[1..]) {
+            return true;
+        }
         let name = match first.as_str() {
+            "operandi.lwfile" => "operandi.lwFile",
             "scene.new" => "scene.new",
             "scene.save" => "scene.save",
             "scene.saveas" => "scene.saveAs",
@@ -60,6 +64,7 @@ impl Operandi {
 
     fn file_command(&mut self, name: &str, args: &[String]) -> std::result::Result<(), String> {
         match name {
+            "operandi.lwFile" => self.lw_file_command(args)?,
             "scene.new" => {
                 command_args::bind(name, args, &[])?;
                 self.request_file(FileAction::New);

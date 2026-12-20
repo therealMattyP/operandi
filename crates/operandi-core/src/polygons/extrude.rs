@@ -5,14 +5,14 @@ use crate::*;
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExtrudeMode {
     #[default]
     Auto,
     Thick,
     Shift,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExtrudeUvs {
     None,
     #[default]
@@ -1084,11 +1084,13 @@ fn set_profile_supported(
 /// PolyHaul's last-used values (preset_store.rs).
 pub enum PolyHaulPreset {}
 impl crate::PresetKey for PolyHaulPreset {
+    const NAME: &str = "PolyHaulPreset";
     type Value = f64;
 }
 
 /// SketchPrecision's last-used values (preset_store.rs).
 pub enum SketchPrecisionPreset {}
 impl crate::PresetKey for SketchPrecisionPreset {
+    const NAME: &str = "SketchPrecisionPreset";
     type Value = Option<f64>;
 }

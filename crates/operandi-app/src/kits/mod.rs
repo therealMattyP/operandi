@@ -19,6 +19,7 @@ pub(crate) mod kit_material_ui;
 pub(crate) mod kit_picture;
 #[cfg(test)]
 pub(crate) mod kit_reference_tests;
+pub(crate) mod kit_shared_frame;
 pub(crate) mod kit_stack;
 pub(crate) mod kit_ui;
 pub(crate) mod kit_view;

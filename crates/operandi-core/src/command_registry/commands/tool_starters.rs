@@ -117,6 +117,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.reset").undo(),
     action("Polygon Reduction", Tools, "Arms Polygon Reduction.")
         .modo("tool.set poly.reduct on").tool(),
+    action("Channel Haul", Tools, "Turns Channel Haul on or off (C in a 3D view): a drag with a channel's assigned mouse button changes the selected channels.")
+        .operandi().tool(),
     action("Polygon Pen", Tools, "Starts the interactive Polygon Pen.")
         .modo("tool.set prim.pen on")
         .aliases(&["Pen Interactive"])

@@ -30,8 +30,9 @@ const WELD_TOLERANCE: f64 = 1e-9;
 /// `2 / (2 + bulge)` must stay positive).
 pub const BULGE_LIMIT: f64 = 10.;
 pub const BULGE_FLOOR: f64 = -1.;
-/// The Cube's interactive polygon budget (as `segmented_cube`).
-const FACE_BUDGET: usize = 250_000;
+/// The Cube's polygon budget: the mesh size limit, so memory is the only
+/// thing that stops a big rounded Cube.
+const FACE_BUDGET: usize = crate::MAX_MESH_ELEMENTS;
 
 /// The corner profile from the side's tangent point (1, 0) to the cap's
 /// (0, 1), in units of Radius around the rounding's centre: `x` is
@@ -89,8 +90,7 @@ pub(crate) fn rounded_cube(
     let layout = Layout::new(half, segments, rounding, axis);
     if layout.face_estimate() > FACE_BUDGET {
         return Err(
-            "Cube preview exceeds the 250,000-face interactive allocation budget; reduce Segments or Radius Segments"
-                .into(),
+            "Cube would exceed the mesh size limit; reduce Segments or Radius Segments".into(),
         );
     }
     let mut builder = Builder::new(position, half.max_element() * 2.);

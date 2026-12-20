@@ -20,13 +20,11 @@ parts on sculpt brushes, and Mesh Paint. Core is
 
 Many `painting_*_tests.rs`, driven through real frames and pointer
 events. `painting_drive_tests.rs` runs the GUI checklist gestures;
-`painting_speed_tests.rs` times a stroke's start. `no_painting_tests.rs`
-plus `scripts/check-no-painting.sh` keep the build working without the
-feature.
+`painting_speed_tests.rs` times a stroke's start.
 
 ## Gotchas
 
-- Everything here is behind the `painting` feature (on by default). Code
-  outside this area that names it needs `#[cfg(feature = "painting")]`.
+- Painting is always built in (2026-12-11): no feature switch, no
+  `#[cfg]` around it.
 - While a paint tool is on, element highlighting must not draw
   (`painting_highlight_tests.rs`).

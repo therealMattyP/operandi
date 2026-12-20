@@ -6,7 +6,10 @@ use crate::tests::{box_app, draw, pointer};
 use crate::window_layout::mode_bar_overflow::ModeBarPart;
 use crate::*;
 
-const WIDE: Vec2 = vec2(1440., 900.);
+// Jason, 2026-12-17: the mode bar now starts with the tool sets and ends
+// with the zone toggles, so a 1440-wide window sends Render and the
+// timeline button into "»"; 1800 still fits the whole bar.
+const WIDE: Vec2 = vec2(1800., 900.);
 const NARROW: Vec2 = vec2(532., 700.);
 
 fn settle(a: &mut Operandi, ctx: &Context, size: Vec2) {

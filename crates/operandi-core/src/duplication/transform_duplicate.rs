@@ -18,7 +18,7 @@ use crate::{Result, Scene};
 use std::collections::BTreeSet;
 
 /// What a Ctrl+Shift handle drag copies the selected items as.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TransformDuplicate {
     /// Ordinary copies.
     #[default]
@@ -42,6 +42,7 @@ impl TransformDuplicate {
 /// starts.
 pub enum TransformDuplicatePreset {}
 impl crate::PresetKey for TransformDuplicatePreset {
+    const NAME: &str = "TransformDuplicatePreset";
     type Value = TransformDuplicate;
 }
 

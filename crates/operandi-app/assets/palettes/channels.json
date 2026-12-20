@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "name": "Channels",
+  "order": 6,
+  "palette": { "hash": "channels", "size": [400, 600] },
+  "frame": { "type": "panel", "kind": "Channels" }
+}

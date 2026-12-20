@@ -35,6 +35,16 @@ pub const POINT_RANGE: std::ops::RangeInclusive<f32> = 2.0..=40.0;
 pub const SMALL_SCALE_RANGE: std::ops::RangeInclusive<u32> = 10..=400;
 pub const PLANE_RATIO_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 pub const SNAP_ANGLE_RANGE: std::ops::RangeInclusive<f64> = 0.1..=180.0;
+/// DF-01: how many times up/down travel counts on a tool's drag off the
+/// handles.
+pub const VERTICAL_GAIN_RANGE: std::ops::RangeInclusive<f32> = 1.0..=3.0;
+/// DF-02: how many pixels the drag's other direction ignores.
+pub const DRAG_SLIP_RANGE: std::ops::RangeInclusive<f32> = 0.0..=60.0;
+/// DF-02: the cone, in degrees off the drag's main direction, inside which
+/// the other direction is ignored.
+pub const DRAG_SLIP_DEG_RANGE: std::ops::RangeInclusive<f32> = 0.0..=45.0;
+/// Channel Haul panel opacity, percent: never so faint it can't be read.
+pub const HAUL_PANEL_OPACITY_RANGE: std::ops::RangeInclusive<u8> = 20..=100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -74,6 +84,23 @@ pub struct HandlePreferences {
     /// Rotation Snap Angle, degrees: Rotate handle steps while Ctrl is
     /// held. Provisional: 15.
     pub rotation_snap: f64,
+    /// Vertical Drag Boost (DF-01, Jason 2026-12-14, approved departure):
+    /// forward/back mouse travel on a tool's drag off the handles counts
+    /// this many times, since it is harder than left/right. 1.75: Jason's
+    /// pick after tuning, 2026-12-14.
+    pub vertical_drag_gain: f32,
+    /// Drag Slip Tolerance (DF-02, same): once such a drag has a main
+    /// direction, the other ignores its first this many points (logical,
+    /// so screen scale doesn't change the feel). 40: Jason's pick.
+    pub drag_slip_px: f32,
+    /// Drag Slip Angle (DF-02, Jason 2026-12-14 round 2): the other
+    /// direction is also ignored while the pointer stays within this many
+    /// degrees of the main direction, so the allowance grows with a long
+    /// drag. 20: Jason's pick.
+    pub drag_slip_deg: f32,
+    /// Channel Haul panel opacity, percent (UIC-66; Jason 2026-12-16: see
+    /// the view through it, 60 by default, adjustable here).
+    pub haul_panel_opacity: u8,
 }
 impl Default for HandlePreferences {
     fn default() -> Self {
@@ -92,6 +119,10 @@ impl Default for HandlePreferences {
             plane_ratio: 1.,
             unselected: HandleDetail::Basic,
             rotation_snap: 15.,
+            vertical_drag_gain: 1.75,
+            drag_slip_px: 40.,
+            drag_slip_deg: 20.,
+            haul_panel_opacity: 60,
         }
     }
 }
@@ -127,6 +158,10 @@ impl HandlePreferences {
             degrees
         }
     }
+    /// The Channel Haul panel's opacity, 0 to 1.
+    pub fn haul_panel_alpha(&self) -> f32 {
+        f32::from(self.haul_panel_opacity.min(100)) / 100.
+    }
     pub fn xray_opacity(&self) -> f32 {
         f32::from(self.handle_xray.min(100)) / 100.
     }
@@ -146,6 +181,10 @@ impl crate::prefs_file::PrefsFile for HandlePreferences {
             && SMALL_SCALE_RANGE.contains(&self.small_scale)
             && PLANE_RATIO_RANGE.contains(&self.plane_ratio)
             && SNAP_ANGLE_RANGE.contains(&self.rotation_snap)
+            && VERTICAL_GAIN_RANGE.contains(&self.vertical_drag_gain)
+            && DRAG_SLIP_RANGE.contains(&self.drag_slip_px)
+            && DRAG_SLIP_DEG_RANGE.contains(&self.drag_slip_deg)
+            && HAUL_PANEL_OPACITY_RANGE.contains(&self.haul_panel_opacity)
     }
 }
 
@@ -274,6 +313,7 @@ impl crate::Operandi {
                 "Rotate handle steps while Ctrl is held as the drag starts",
             );
         });
+        tool_drag_rows(ui, &mut self.handle_preferences);
         let snapping = &mut self.snapping;
         let snap_before = snapping.clone();
         rows::section(ui, "Handle Snapping", false, |ui| snapping.range_rows(ui));
@@ -285,14 +325,68 @@ impl crate::Operandi {
             "Not built: Auto-Haul Display. The - and = keys step Handle Scale: Standard. \
              Basic and Advanced draw alike (Operandi's tools have one level of handles).",
         );
-        if self.handle_preferences != before
-            && let Err(error) = self
-                .handle_preferences
-                .save(&self.environment.paths().handle_preferences())
+        if self.handle_preferences != before {
+            self.save_handle_preferences();
+        }
+    }
+
+    /// Writes the tool handle preferences to disk, telling the user if
+    /// that fails.
+    pub(crate) fn save_handle_preferences(&mut self) {
+        if let Err(error) = self
+            .handle_preferences
+            .save(&self.environment.paths().handle_preferences())
         {
             self.status = format!("Preference changed; could not save it: {error}");
         }
     }
+}
+
+/// The "Tool Drags" rows (DF-01, DF-02).
+fn tool_drag_rows(ui: &mut egui::Ui, h: &mut HandlePreferences) {
+    use crate::form::{Unit, rows};
+    let d = HandlePreferences::default();
+    rows::section(ui, "Tool Drags", false, |ui| {
+        rows::number_d(
+            ui,
+            "Vertical Drag Boost",
+            &mut h.vertical_drag_gain,
+            d.vertical_drag_gain,
+            Unit::Suffix("×"),
+            VERTICAL_GAIN_RANGE,
+            "Up/down mouse travel counts this many times when dragging a tool off its handles (Bevel, Extrude, Shift ...)",
+        );
+        rows::number_d(
+            ui,
+            "Drag Slip Tolerance",
+            &mut h.drag_slip_px,
+            d.drag_slip_px,
+            Unit::Suffix(" px"),
+            DRAG_SLIP_RANGE,
+            "Once a two-value tool drag heads one way, small moves the other way are ignored up to this many pixels",
+        );
+        rows::number_d(
+            ui,
+            "Drag Slip Angle",
+            &mut h.drag_slip_deg,
+            d.drag_slip_deg,
+            // A plain number of degrees, not a scripted angle value.
+            Unit::Suffix("°"),
+            DRAG_SLIP_DEG_RANGE,
+            "Moves the other way are also ignored while the drag stays within this angle of its main direction, so long drags don't drift into it",
+        );
+    });
+    rows::section(ui, "Channel Haul", false, |ui| {
+        rows::number_d(
+            ui,
+            "Panel Opacity",
+            &mut h.haul_panel_opacity,
+            d.haul_panel_opacity,
+            Unit::Percent,
+            HAUL_PANEL_OPACITY_RANGE,
+            "How solid the Channel Haul panel that C opens is; lower lets the 3D view show through",
+        );
+    });
 }
 
 #[cfg(test)]

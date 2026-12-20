@@ -1,6 +1,17 @@
---- src/native/wgpu_integration.rs.orig	2026-12-07 12:23:07.827004420 +0000
-+++ src/native/wgpu_integration.rs	2026-12-07 12:23:07.837437456 +0000
-@@ -799,8 +799,16 @@
+--- src/native/wgpu_integration.rs.orig	2026-12-11 22:56:38.477554585 +0000
++++ src/native/wgpu_integration.rs	2026-12-11 22:56:38.479585054 +0000
+@@ -390,6 +390,10 @@
+         window_id: WindowId,
+     ) -> Result<EventResult> {
+         self.initialized_all_windows(event_loop);
++        // OPERANDI PATCH (custom pointers, #1144): winit makes custom
++        // pointers only from the event loop; egui-winit makes the app's
++        // once, here.
++        egui_winit::operandi_cursor::prepare(event_loop);
+ 
+         if let Some(running) = &mut self.running {
+             running.run_ui_and_paint(window_id)
+@@ -799,8 +803,16 @@
          // is ok, state will switch back upon next resize event.
          //
          // See: https://github.com/emilk/egui/issues/903

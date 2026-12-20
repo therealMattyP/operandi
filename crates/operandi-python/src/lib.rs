@@ -103,9 +103,14 @@ pub enum Request {
         item: Option<u64>,
         points: Vec<[f64; 3]>,
         polygons: Option<Vec<Vec<u32>>>,
+        /// Per-polygon data (`operandi_core::script_mesh::POLYGON_DATA`).
+        data: serde_json::Map<String, serde_json::Value>,
     },
     /// `operandi.put_items`: many items as one undo step (item_put.rs).
     PutItems(String, operandi_core::item_put::PreparedPuts),
+    /// One of the MCP bridge's own calls (`item_get`, `select`,
+    /// `tool_run` ...) by name, with its arguments as a JSON object.
+    Bridge(String, serde_json::Map<String, serde_json::Value>),
 }
 
 /// The answer to a [`Request`].
@@ -135,6 +140,19 @@ pub trait Host {
     /// Answers a query line; refuses a line that isn't one.
     fn query(&mut self, line: &str) -> Result<String, String> {
         query_editor(self.editor(), line)
+    }
+    /// Runs one of the MCP bridge's calls (`operandi.item_get`,
+    /// `operandi.select`, `operandi.tool_run` ...) and returns its JSON
+    /// answer. Only hosts that carry the bridge's calls answer; the rest
+    /// refuse.
+    fn bridge(
+        &mut self,
+        name: &str,
+        _args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        Err(format!(
+            "{name} isn't available here: run the script through the MCP bridge (python_run) or the app"
+        ))
     }
 }
 
@@ -514,8 +532,16 @@ impl Script {
                 item,
                 points,
                 polygons,
-            } => match host.editor().set_mesh_data(item, points, polygons) {
+                data,
+            } => match host
+                .editor()
+                .set_mesh_data_with(item, points, polygons, &data)
+            {
                 Ok(()) => Reply::Text(None),
+                Err(e) => Reply::Failed(e),
+            },
+            Request::Bridge(name, args) => match host.bridge(&name, &args) {
+                Ok(answer) => Reply::Text(Some(answer.to_string())),
                 Err(e) => Reply::Failed(e),
             },
             Request::PutItems(label, puts) => match host.editor().put_prepared(&label, puts) {

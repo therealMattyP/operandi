@@ -53,7 +53,7 @@ fn rows_select_and_show_their_properties() {
     a.select_environment_row(EnvironmentRow::Material(id));
     assert_eq!(a.property_tabs(), vec![ENVIRONMENT_MATERIAL_TAB]);
     a.select_environment_row(EnvironmentRow::Item(id));
-    assert_eq!(a.property_tabs(), vec![ENVIRONMENT_TAB]);
+    assert_eq!(a.property_tabs(), environment_tabs());
     assert_eq!(
         a.editor.scene.selection.item,
         Some(id),
@@ -62,12 +62,12 @@ fn rows_select_and_show_their_properties() {
     // A layer click takes the selection back.
     a.shading.selected = vec![4];
     a.shading.environment = None;
-    assert_ne!(a.property_tabs(), vec![ENVIRONMENT_TAB]);
+    assert_ne!(a.property_tabs(), environment_tabs());
     // ENVIRONMENT-PLACEMENT §2: from the Items side too it is the
     // Environment tab alone (no Transform, no shared item tabs).
     a.upper_frame.show_page(0);
     draw(&mut a, &ctx, SIZE, vec![]);
-    assert_eq!(a.property_tabs(), vec![ENVIRONMENT_TAB]);
+    assert_eq!(a.property_tabs(), environment_tabs());
 }
 
 #[test]
@@ -456,13 +456,13 @@ fn environment_rows_select_like_the_shader_tree() {
         !a.editor.scene.selected_items().contains(&ids[1]),
         "Cmd: off"
     );
-    assert_eq!(a.property_tabs(), vec![ENVIRONMENT_TAB]);
+    assert_eq!(a.property_tabs(), environment_tabs());
     a.click_environment_row(ids[1], ClickHow::Only);
     assert_eq!(a.editor.scene.selected_items(), vec![ids[1]]);
     // The same tab alone from the Items side too.
     a.shading.environment = None;
     a.upper_frame.show_page(0);
-    assert_eq!(a.property_tabs(), vec![ENVIRONMENT_TAB]);
+    assert_eq!(a.property_tabs(), environment_tabs());
 }
 
 #[test]
@@ -511,4 +511,11 @@ fn properties_rows_arent_greyed_while_a_tool_is_on() {
     a.run(Command::Activate(operandi_core::Tool::Move));
     assert!(a.editor.session.live.is_some());
     assert_eq!(frames(&mut a), idle);
+}
+
+/// The Environment's tabs (ENVIRONMENT-PLACEMENT §2; RS-T10 adds User
+/// Channels and Tags).
+fn environment_tabs() -> Vec<&'static str> {
+    use crate::item_extras_ui::{CHANNELS_TAB, TAGS_TAB};
+    vec![ENVIRONMENT_TAB, CHANNELS_TAB, TAGS_TAB]
 }

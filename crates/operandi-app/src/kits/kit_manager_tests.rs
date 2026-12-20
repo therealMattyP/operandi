@@ -537,8 +537,17 @@ fn kit_view_tool_row_reads_states_and_choices() {
     assert_eq!(items[1], ("Z-Depth".to_string(), "Z-Depth".to_string()));
     assert_eq!(current, None);
     assert_eq!(
-        pick_line("kit.pick ", egui::pos2(0.25, 0.5)),
+        pick_line("kit.pick ", egui::pos2(0.25, 0.5), egui::Modifiers::NONE),
         "kit.pick x:0.2500 y:0.5000"
+    );
+    let both = egui::Modifiers {
+        shift: true,
+        command: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        pick_line("kit.pick", egui::pos2(0.25, 0.5), both),
+        "kit.pick x:0.2500 y:0.5000 with:shift+command"
     );
 }
 
@@ -994,4 +1003,82 @@ fn kit_worker_kit_manager_installs_off_and_requires_review_of_current_bytes() {
     a.enable_reviewed_worker("loom_manager_test".into(), reviewed.digest);
     assert!(a.status.contains("review") || a.status.contains("Review"));
     assert!(!a.kit_pythons.workers.status("loom_manager_test").0);
+}
+
+/// `navigate`: the 3D view's own navigation drag (Alt+drag orbits) on the
+/// picture turns the active 3D view, which a renderer that follows it then
+/// shows; the picture itself doesn't pan (Leo, 2026-12-17). Without
+/// `navigate` the same drag pans the picture as before.
+#[test]
+fn alt_drag_on_a_navigate_kit_view_orbits_the_3d_view() {
+    for navigate in [true, false] {
+        let kit = if navigate { "kv_nav" } else { "kv_nonav" };
+        let folder = std::env::temp_dir().join(kit);
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbaImage::from_pixel(64, 36, image::Rgba([90, 90, 90, 255]))
+            .save(folder.join("a.png"))
+            .unwrap();
+        let text = manifest(kit, "1.0.0").replace(
+            "network = [\"localhost:9100\"]",
+            &format!("network = [\"localhost:9100\"]\nfolders = [\"{{temp}}/{kit}\"]"),
+        ) + &format!(
+            "\n[[view]]\nid = \"pic\"\nlabel = \"Picture\"\nimage = \"{{temp}}/{kit}/a.png\"\nnavigate = {navigate}\n"
+        );
+        let m = operandi_core::kit_manifest::KitManifest::parse(&text).unwrap();
+        assert_eq!(m.views[0].navigate, navigate);
+        operandi_core::kit_panel::set_kit_views(kit, "KV Nav", &m.views);
+        let root = temp(kit);
+        let (mut a, _) = app(&root);
+        let yaw = a.camera.yaw;
+        let ctx = egui::Context::default();
+        let key = 779u32;
+        let id = format!("{kit}.pic");
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: alt,
+        };
+        let frames: Vec<Vec<egui::Event>> = vec![
+            vec![],
+            vec![egui::Event::PointerMoved(egui::pos2(400., 250.))],
+            vec![press(egui::pos2(400., 250.), true)],
+            vec![egui::Event::PointerMoved(egui::pos2(420., 250.))],
+            vec![egui::Event::PointerMoved(egui::pos2(460., 250.))],
+            vec![egui::Event::PointerMoved(egui::pos2(500., 250.))],
+            vec![press(egui::pos2(500., 250.), false)],
+            vec![],
+        ];
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 500.),
+                )),
+                modifiers: alt,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| a.kit_view_pane(ui, key, &id));
+            });
+        }
+        let pan = crate::kits::kit_view::state_of(key).pan;
+        if navigate {
+            assert!((a.camera.yaw - yaw).abs() > 1e-3, "the 3D view turned");
+            assert_eq!(pan, egui::Vec2::ZERO, "the picture stayed put");
+            assert!(
+                crate::kits::kit_view::state_of(key).nav.is_none(),
+                "the drag ended"
+            );
+        } else {
+            assert_eq!(a.camera.yaw, yaw, "the 3D view stays");
+            assert!(pan.x > 10., "the picture panned: {pan:?}");
+        }
+        operandi_core::kit_panel::forget_kit_views(kit);
+    }
 }

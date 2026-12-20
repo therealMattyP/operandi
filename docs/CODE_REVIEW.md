@@ -23,6 +23,17 @@ breaks a rule isn't the contributor's job to fix.
 - [ ] **Function size.** CI's "Function size" step is green. A function
       close to 150 code lines that will obviously grow next time: suggest
       splitting it now.
+- [ ] **Splits that don't pay.** Don't ask for a split when the helper
+      would need most of the caller's context passed in as arguments. Ask
+      first for that context to be grouped into a struct, then for the
+      split. A `match` over many cases or a dispatch table that reads best
+      whole is fine with a `// function-size: allow - <reason>` comment.
+- [ ] **New exemptions.** CI prints "NEW exemption in this branch" for each
+      added `function-size: allow` marker. Approve it only if the reason
+      is real (the function is one job, and splitting would scatter it or
+      need most of its context passed down). Several hard-to-explain
+      markers in one PR: ask for splits instead. Exemptions are never a
+      way around the allowlist or "split when touched" for other functions.
 - [ ] **Allowlist only shrinks.** `scripts/function-size-allowlist.txt`
       changes only by removing lines or lowering numbers (or moving a line
       to a function's new file). CI checks this; flag any line that was

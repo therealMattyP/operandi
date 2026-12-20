@@ -233,6 +233,7 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
+            transform_stack: None,
             mesh: crate::Mesh::default().into(),
             parent: None,
             source_id: None,
@@ -331,6 +332,7 @@ mod tests {
             max: None,
             choices: vec!["Sun".into(), "Sky".into()],
             hint: None,
+            port: None,
         }
     }
 

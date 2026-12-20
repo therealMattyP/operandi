@@ -20,6 +20,8 @@
 //! visible and are reported (Q-LX-06).
 use super::wire::{Chunk, Reader};
 use super::{Candidate, Control, Error, MAX_LAYER_SETTINGS_BYTES, Report, Result};
+use crate::scene_items::transform_stack::{StackKind, TransformStack};
+use crate::statistics::MapKind;
 use crate::{
     Face,
     Mesh,
@@ -125,6 +127,8 @@ struct Layer {
     /// LXA-90, offsets with Z negated like the points).
     weights: BTreeMap<String, BTreeMap<u32, f64>>,
     morphs: BTreeMap<String, BTreeMap<u32, DVec3>>,
+    /// Every read map in file order, which the mesh keeps (VMO-02).
+    map_order: Vec<(MapKind, String)>,
 }
 
 /// A channel value: the type's low 4 bits give the kind (1 integer, 2
@@ -142,8 +146,15 @@ pub(super) fn value(r: &mut Reader<'_>, kind: u16, c: &mut Control<'_>) -> Resul
 /// `decode`/`convert` read).
 /// `preset`: the file is a mesh preset (`LXPM`), whose layers may have no
 /// mesh item; each such layer then imports as a mesh of its own.
-pub(super) fn read(chunks: &[Chunk<'_>], c: &mut Control<'_>, preset: bool) -> Result<Candidate> {
-    let (layers, items, mut extras, mut report) = gather(chunks, c)?;
+pub(super) fn read(
+    chunks: &[Chunk<'_>],
+    c: &mut Control<'_>,
+    preset: bool,
+    bytes: &[u8],
+) -> Result<Candidate> {
+    let (layers, mut items, mut extras, mut report) = gather(chunks, c)?;
+    // ACS3 rigs are rebuilt as Auto Rigs, not copied (spec lxo-acs3-rigs).
+    let acs3 = super::acs3_import::plan(bytes, &mut items, &mut report, false);
     let shaders = if preset {
         None
     } else {
@@ -152,13 +163,33 @@ pub(super) fn read(chunks: &[Chunk<'_>], c: &mut Control<'_>, preset: bool) -> R
     // Render passes are planned while the file's items are at hand (the
     // scene conversion consumes them) and added once the scene exists.
     let passes = super::render_pass_import::plan(&items, &mut extras, shaders.as_ref(), c)?;
+    let frame = super::render_settings_import::frame(&items);
+    // The Render item, kept for its Settings and GI rows (the scene
+    // conversion consumes `items`).
+    let render_items: BTreeMap<u32, RawItem> = items
+        .iter()
+        .filter(|(_, i)| i.kind == "polyRender")
+        .map(|(k, i)| (*k, i.clone()))
+        .collect();
     let mut candidate = scene(layers, items, extras, report, c, preset)?;
+    if !preset {
+        // RI-05: a scene made from a file starts from the new-scene
+        // render settings; the file's own rows then go on top.
+        candidate.scene.use_new_scene_render_settings();
+        let render = &mut candidate.scene.render;
+        if let Some(frame) = frame {
+            render.frame = frame;
+        }
+        let notes = super::render_settings_import::settings(&render_items, render);
+        candidate.report.notes.extend(notes);
+    }
     if let Some(shaders) = shaders {
         // The tree was validated separately. Item masks name the same
         // mesh IDs as the scene conversion above.
         candidate.scene.shader_tree = shaders.tree;
     }
     super::render_pass_import::apply(&mut candidate.scene, passes, &mut candidate.report);
+    super::acs3_import::rebuild(&mut candidate, acs3);
     Ok(candidate)
 }
 
@@ -394,6 +425,7 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
                 let layer = layers
                     .last_mut()
                     .ok_or_else(|| r.error("missing_geometry_scope", "Geometry before any LAYR"))?;
+                note_map_order(ch, layer, c);
                 geometry(
                     layer,
                     ch,
@@ -840,12 +872,17 @@ fn instance_source(item: &RawItem, items: &BTreeMap<u32, RawItem>) -> Option<u64
 /// item of that kind; other transforms in the stack (zeroed transforms,
 /// shear) are left out, with a note when they aren't identity
 /// (provisional, LXO-AN-Q02).
-fn item_transform(stack: &[(u32, &RawItem)], report: &mut Report) -> Transform {
+fn item_transform(
+    stack: &[(u32, &RawItem)],
+    report: &mut Report,
+) -> (Transform, Option<TransformStack>) {
     let mut transform = Transform {
         zxy: true,
         order: None,
         ..Default::default()
     };
+    // Which transform item stands for each primary (ITS-03), by pointer.
+    let mut mains: Vec<*const RawItem> = Vec::new();
     for kind in ["translation", "rotation", "scale"] {
         let all: Vec<&RawItem> = stack
             .iter()
@@ -872,7 +909,13 @@ fn item_transform(stack: &[(u32, &RawItem)], report: &mut Report) -> Transform {
                 number(t, &format!("{base}.Z")).unwrap_or(default),
             )
         };
+        mains.push(main as *const RawItem);
         for other in all.iter().filter(|t| !std::ptr::eq(**t, main)) {
+            // Entries the file adds become stack entries (ITS-61); only
+            // zero and pivot ones are still left out with the note.
+            if added_entry_type(other) {
+                continue;
+            }
             if (read(other) - DVec3::splat(default)).abs().max_element() > 1e-9 {
                 report.omit(format!("extra {kind} transforms not combined"));
             }
@@ -902,7 +945,40 @@ fn item_transform(stack: &[(u32, &RawItem)], report: &mut Report) -> Transform {
     if sheared {
         report.omit("shear transforms not imported");
     }
-    transform
+    let stack = item_stack(stack, &mains);
+    (transform, stack)
+}
+
+/// True for a transform item whose `type` word marks an added entry rather
+/// (provisional, see `transform_stack_import`).
+fn added_entry_type(t: &RawItem) -> bool {
+    text(t, "type") == Some(super::transform_stack_import::ADDED_TYPE)
+}
+
+/// The item's `TransformStack` when the file adds entries (ITS-61).
+fn item_stack(stack: &[(u32, &RawItem)], mains: &[*const RawItem]) -> Option<TransformStack> {
+    use super::transform_stack_import::{FileEntry, build};
+    let entries: Vec<(FileEntry, bool)> = stack
+        .iter()
+        .filter_map(|(_, t)| {
+            let (kind, base, default) = match t.kind.as_str() {
+                "translation" => (StackKind::Position, "pos", 0.),
+                "rotation" => (StackKind::Rotation, "rot", 0.),
+                "scale" => (StackKind::Scale, "scl", 1.),
+                _ => return None,
+            };
+            let at = |axis: &str| number(t, &format!("{base}.{axis}")).unwrap_or(default);
+            let entry = FileEntry {
+                kind,
+                // Added entries keep their visible name (VNAM), not the empty header name.
+                name: t.visible_name.clone().unwrap_or_else(|| t.name.clone()),
+                type_word: text(t, "type").map(str::to_string),
+                value: DVec3::new(at("X"), at("Y"), at("Z")),
+            };
+            Some((entry, mains.contains(&(*t as *const RawItem))))
+        })
+        .collect();
+    build(&entries)
 }
 
 /// A Modo rotation order word (`zxy`).
@@ -921,7 +997,7 @@ fn rotation_order(word: &str) -> Option<crate::scene::RotationOrder> {
 
 /// A plain mesh item `id` named `name`, as a layer without an item
 /// imports (the converted items start from it too).
-fn layer_item(id: u64, name: String, mesh: Mesh) -> Item {
+pub(super) fn layer_item(id: u64, name: String, mesh: Mesh) -> Item {
     Item {
         id,
         name,
@@ -951,6 +1027,7 @@ fn layer_item(id: u64, name: String, mesh: Mesh) -> Item {
         reference: None,
         visible: true,
         parent: None,
+        transform_stack: None,
         transform: Transform {
             zxy: true,
             order: None,
@@ -1068,7 +1145,8 @@ fn scene(
     for &id in &imported {
         c.check("scene conversion")?;
         let item = &items[&id];
-        let transform = item_transform(stacks.get(&id).map_or(&[][..], |s| s), &mut report);
+        let (transform, transform_stack) =
+            item_transform(stacks.get(&id).map_or(&[][..], |s| s), &mut report);
         // `allOff` hides the item and everything under it (GV-01).
         let eye = super::import_extras::eye(id, &items, &extras);
         let (visible, hides_children) = match eye {
@@ -1130,6 +1208,7 @@ fn scene(
         out.visible = visible;
         out.parent = parent;
         out.transform = transform;
+        out.transform_stack = transform_stack.map(Box::new);
         scene.items.push(out);
     }
     // A mesh preset's layers without an item: meshes in place, named after
@@ -1201,12 +1280,58 @@ fn scene(
     Ok(Candidate { scene, report })
 }
 
+/// Turns polygons of one or two points into open lines (#1145). The file
+/// may store them as ordinary polygons, but a polygon needs three points;
+/// as lines they keep their points, tags and place in the list (a copied
+/// edge pastes the same way, CLP-04). Provisional: no spec covers them.
+/// Returns how many were turned.
+fn short_polygons_as_lines(faces: &[Face], representations: &mut [PolygonRepresentation]) -> usize {
+    /// A polygon needs this many points; fewer make a line.
+    const POLYGON_POINTS: usize = 3;
+    let mut turned = 0;
+    for (face, representation) in faces.iter().zip(representations.iter_mut()) {
+        let n = face.vertices.len();
+        if (1..POLYGON_POINTS).contains(&n) {
+            *representation = PolygonRepresentation::Polyline {
+                closed: false,
+                curve: crate::CurveKind::Line,
+            };
+            turned += 1;
+        }
+    }
+    turned
+}
+
+/// A UV, weight or morph map chunk's name joins the layer's file order
+/// (VMO-02), with the kinds `geometry` reads. `geometry` reads and checks
+/// the chunk itself.
+fn note_map_order(ch: &Chunk<'_>, layer: &mut Layer, c: &mut Control<'_>) {
+    if ch.id != *b"VMAP" && ch.id != *b"VMAD" {
+        return;
+    }
+    let mut r = Reader::new(ch.data, ch.offset);
+    let (Ok(kind), Ok(dimension), Ok(name)) = (r.id(), r.u16(), r.string(c)) else {
+        return;
+    };
+    let point_map = ch.id == *b"VMAP";
+    let kind = match (&kind, dimension) {
+        (b"TXUV", 2) => MapKind::Uv,
+        (b"WGHT", 1) if point_map => MapKind::Weight,
+        (b"MORF", 3) if point_map => MapKind::Morph,
+        _ => return,
+    };
+    if !layer.map_order.contains(&(kind, name.clone())) {
+        layer.map_order.push((kind, name));
+    }
+}
+
 /// Builds one layer's mesh, with notes on what was dropped or marked.
 fn build_mesh(
-    layer: Layer,
+    mut layer: Layer,
     name: &str,
     renames: Option<&BTreeMap<String, String>>,
 ) -> Result<(Mesh, Vec<String>)> {
+    let lines = short_polygons_as_lines(&layer.faces, &mut layer.representations);
     let mut mesh = Mesh {
         vertices: layer.points,
         faces: layer.faces.into(),
@@ -1218,6 +1343,12 @@ fn build_mesh(
         let map = renames.and_then(|r| r.get(&map)).cloned().unwrap_or(map);
         mesh.attributes.point_weights.insert(map, values);
     }
+    let file_order: Vec<(MapKind, String)> = (layer.map_order.into_iter())
+        .map(|(k, n)| match (k, renames.and_then(|r| r.get(&n))) {
+            (MapKind::Weight, Some(to)) => (k, to.clone()),
+            _ => (k, n),
+        })
+        .collect();
     mesh.attributes.relative_morphs = layer.morphs;
     // Every mesh carries a "Texture" UV map, empty when the file has none.
     let mut maps: BTreeSet<String> = layer.point_uvs.keys().cloned().collect();
@@ -1244,6 +1375,7 @@ fn build_mesh(
             .collect();
         mesh.uv_maps.insert(name, rows);
     }
+    crate::scene_items::vertex_map_order::record_file_orders(&mut mesh, &file_order);
     if mesh
         .faces
         .iter()
@@ -1275,6 +1407,11 @@ fn build_mesh(
     // Modo keeps zero-area polygons and non-manifold edges; so does
     // Operandi, marked the way every other importer marks them.
     let mut notes = Vec::new();
+    if lines > 0 {
+        notes.push(format!(
+            "{name}: {lines} polygon(s) with only one or two points imported as lines"
+        ));
+    }
     if stray > 0 {
         notes.push(format!(
             "{name}: {stray} edge weights on edges no polygon has were not imported"

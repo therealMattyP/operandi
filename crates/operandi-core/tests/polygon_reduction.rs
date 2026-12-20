@@ -270,3 +270,49 @@ fn reduction_hole_is_not_a_planar_disk_but_general_path_keeps_boundary() {
         );
     }
 }
+
+/// Jason, 2026-12-14: Reduction did nothing on any mesh with UVs (every
+/// primitive, most imports): it refused corner maps. Now every output
+/// corner carries a source corner of the same point, seam points stay put,
+/// and the mesh really gets fewer polygons.
+#[test]
+fn reduction_keeps_uvs_and_reduces_a_uv_mapped_primitive() {
+    let torus = torus_mesh(&TorusParameters {
+        make_uvs: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!torus.uv_maps.is_empty(), "the torus should carry UVs");
+    let all: Vec<u32> = (0..torus.faces.len() as u32).collect();
+    let count = reduction_source_count(&torus, &all).unwrap();
+    let target = count / 2;
+    let p = ReductionParameters {
+        number: target,
+        ..Default::default()
+    };
+    let out = reduce_polygons(&torus, &all, target, &p).unwrap();
+    out.mesh.validate().unwrap();
+    assert!(
+        (out.mesh.faces.len() as u32) < count,
+        "{} of {count} polygons",
+        out.mesh.faces.len()
+    );
+    // Every output corner's UV is one the same source point had.
+    for (name, rows) in out.mesh.uv_maps.iter() {
+        let source = &torus.uv_maps[name];
+        for (f, face) in out.mesh.faces.iter().enumerate() {
+            for (c, &v) in face.vertices.iter().enumerate() {
+                let point = out.correspondence.vertex_sources[v as usize];
+                let uv = rows[f][c].expect("a UV on every reduced corner");
+                let known = torus.faces.iter().enumerate().any(|(sf, sface)| {
+                    sface
+                        .vertices
+                        .iter()
+                        .enumerate()
+                        .any(|(sc, &sv)| sv == point && source[sf][sc] == Some(uv))
+                });
+                assert!(known, "corner {f}/{c} got a UV its point never had");
+            }
+        }
+    }
+}

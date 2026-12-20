@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1,
+            1,
+            1
           ],
           "zxy": false
         },
@@ -307,84 +307,84 @@
           },
           "vertices": [
             [
-              -0.55,
-              -0.5,
-              -0.55
+              -0.56980117,
+              -0.205502061,
+              -0.56980117
             ],
             [
-              0.55,
-              -0.5,
-              -0.55
+              0.663211198,
+              -0.205502061,
+              -0.56980117
             ],
             [
-              0.55,
-              -0.4,
-              -0.55
+              0.663211198,
+              -0.093410028,
+              -0.56980117
             ],
             [
-              -0.55,
-              -0.4,
-              -0.55
+              -0.56980117,
+              -0.093410028,
+              -0.56980117
             ],
             [
-              -0.55,
-              -0.5,
-              0.55
+              -0.56980117,
+              -0.205502061,
+              0.663211198
             ],
             [
-              0.55,
-              -0.5,
-              0.55
+              0.663211198,
+              -0.205502061,
+              0.663211198
             ],
             [
-              0.55,
-              -0.4,
-              0.55
+              0.663211198,
+              -0.093410028,
+              0.663211198
             ],
             [
-              -0.55,
-              -0.4,
-              0.55
+              -0.56980117,
+              -0.093410028,
+              0.663211198
             ],
             [
-              -0.3,
-              -0.4,
-              -0.3
+              -0.289571086,
+              -0.093410028,
+              -0.289571086
             ],
             [
-              0.3,
-              -0.4,
-              -0.3
+              0.382981114,
+              -0.093410028,
+              -0.289571086
             ],
             [
-              0.3,
-              0.19999999999999996,
-              -0.3
+              0.382981114,
+              0.579142173,
+              -0.289571086
             ],
             [
-              -0.3,
-              0.19999999999999996,
-              -0.3
+              -0.289571086,
+              0.579142173,
+              -0.289571086
             ],
             [
-              -0.3,
-              -0.4,
-              0.3
+              -0.289571086,
+              -0.093410028,
+              0.382981114
             ],
             [
-              0.3,
-              -0.4,
-              0.3
+              0.382981114,
+              -0.093410028,
+              0.382981114
             ],
             [
-              0.3,
-              0.19999999999999996,
-              0.3
+              0.382981114,
+              0.579142173,
+              0.382981114
             ],
             [
-              -0.3,
-              0.19999999999999996,
-              0.3
+              -0.289571086,
+              0.579142173,
+              0.382981114
             ]
           ],
           "faces": [
@@ -395,9 +395,9 @@
                 2,
                 1
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -408,9 +408,9 @@
                 6,
                 7
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -421,9 +421,9 @@
                 7,
                 3
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -434,9 +434,9 @@
                 6,
                 5
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -447,9 +447,9 @@
                 5,
                 4
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -460,9 +460,9 @@
                 6,
                 2
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -473,9 +473,9 @@
                 10,
                 9
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -486,9 +486,9 @@
                 14,
                 15
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -499,9 +499,9 @@
                 15,
                 11
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -512,9 +512,9 @@
                 14,
                 13
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -525,9 +525,9 @@
                 13,
                 12
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             },
@@ -538,9 +538,9 @@
                 14,
                 10
               ],
-              "uv": null,
               "material": "Clay",
               "smooth": false,
+              "uv": null,
               "part": null,
               "material_label": null
             }

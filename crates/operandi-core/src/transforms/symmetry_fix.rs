@@ -14,7 +14,8 @@ use crate::{Mesh, Result};
 use glam::DVec3;
 
 /// The Symmetry Tool's options.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SymmetryFix {
     /// World distance (metres).
     pub threshold: f64,

@@ -24,15 +24,33 @@ pub(super) struct ComponentOverlay<'a> {
     /// The picking surface, built on first use.
     pub surface: &'a dyn Fn() -> std::sync::Arc<picking::Surface>,
     /// Items the graphics card draws: it drew their points and edges too.
-    pub resident: &'a std::collections::BTreeSet<u64>,
+    pub resident: &'a operandi_core::fxhash::FxHashSet<u64>,
     /// The symmetry half of the selected points, drawn dimmer.
     pub mirror_vertices: &'a std::collections::BTreeSet<u32>,
     pub hover_pos: Option<Pos2>,
     /// Off during a playblast: nothing draws.
     pub hud: bool,
+    /// The graphics card drew the simulated points (particle_gpu.rs).
+    pub points_drawn: bool,
 }
 
 impl Operandi {
+    /// Whether this frame looks for the point or edge under the pointer.
+    /// Item and Polygon modes draw neither here (`view_hover` lights their
+    /// rollover), and nothing pre-highlights while the view orbits, pans or
+    /// zooms. The search ran on every frame anyway, so an orbit without a
+    /// tool dropped from 10 to 90 ms a frame wherever the pointer passed
+    /// over the copies of a scene with 88,667 of them.
+    pub(super) fn hovers_points_or_edges(&self) -> bool {
+        let mode = self.editor.scene.selection.mode;
+        (matches!(mode, Mode::Vertex | Mode::Edge) || self.closest_rollovers())
+            && self.editor.session.live.is_none()
+            && self.rollovers_on()
+            && !self
+                .navigation
+                .as_ref()
+                .is_some_and(|g| matches!(g.kind, input::GestureKind::Navigate(_)))
+    }
     /// Every shown active mesh's points and edges (multi_active.rs).
     pub(super) fn draw_component_overlays(&self, frame: &ComponentOverlay) {
         if self.advanced_widgets_hidden() || self.cycles_hides_overlays() {
@@ -46,7 +64,7 @@ impl Operandi {
             hud,
             ..
         } = *frame;
-        let hovered_component = if self.editor.session.live.is_none() && self.rollovers_on() {
+        let hovered_component = if self.hovers_points_or_edges() {
             hover_pos.and_then(|p| self.rollover_component_on(p, r, &surface()))
         } else {
             None
@@ -136,11 +154,17 @@ impl Operandi {
                 around.as_ref().is_some_and(|a| !a.of(i as u32).is_empty())
             }
         };
+        // The point selection is remembered outside Vertex mode (SEL-017/018).
+        let selected = if s.mode == Mode::Vertex {
+            s.vertices_of(item.id)
+        } else {
+            &[]
+        };
         let selected_mask =
-            needs_masks.then(|| selected_vertex_mask(count, s.vertices_of(item.id)));
+            (needs_masks && !selected.is_empty()).then(|| selected_vertex_mask(count, selected));
         let is_selected = |i: usize| match &selected_mask {
             Some(mask) => mask[i],
-            None => s.vertices_of(item.id).contains(&(i as u32)),
+            None => selected.contains(&(i as u32)),
         };
         let shown = (!candidates.is_empty()).then(|| self.shown_points(item));
         for i in candidates {
@@ -171,7 +195,7 @@ impl Operandi {
                         } else if selected_i {
                             palette::selection()
                         } else {
-                            palette::wireframe()
+                            palette::vertex()
                         },
                     );
             }

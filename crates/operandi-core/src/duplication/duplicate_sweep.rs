@@ -210,11 +210,7 @@ pub fn profile(scene: &Scene, full_turn: bool) -> Profile {
 }
 
 fn newell(points: &[DVec3]) -> DVec3 {
-    let mut n = DVec3::ZERO;
-    for i in 0..points.len() {
-        n += points[i].cross(points[(i + 1) % points.len()]);
-    }
-    n
+    crate::geometry::polygon_maths::cross_sum(points)
 }
 
 /// One new polygon before it's added: its points (generated-mesh indices)

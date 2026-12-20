@@ -388,6 +388,8 @@ pub fn command_for(
     given: &str,
     given_args: &Map<String, Value>,
 ) -> Result<Option<Command>> {
+    // A held Channel Haul drag is cancelled before anything else runs.
+    e.cancel_channel_haul_drag();
     let (name, resolved) = resolve_command(given, given_args);
     // The registry decides what runs without a window (L6), and with what.
     let Some(headless) = crate::command_registry::find(&name).and_then(|e| e.json) else {
@@ -398,6 +400,7 @@ pub fn command_for(
         return Err(format!("Unknown command {name}"));
     };
     check_args(&name, &resolved)?;
+    crate::channel_lock::check_setter(e, &name, &resolved)?;
     (headless.run)(e, &name, &resolved)
 }
 
@@ -422,6 +425,9 @@ pub fn built_in(e: &mut Editor, name: &str, a: &Map<String, Value>) -> Result<Op
     }
     if let Some(cmd) = crate::node_view_commands::script_command(e, name, a)? {
         return Ok(Some(cmd));
+    }
+    if let Some(ran) = crate::reference_item::script_command(e, name, a)? {
+        return Ok(ran);
     }
     // The command names are matched in groups, each handing a name it
     // doesn't know to the next (`built_in_scene_items` first, ending in
@@ -477,12 +483,18 @@ fn built_in_scene_items(
         // unselect or hide; `pattern` defaults to "*".
         "item.create" => {
             let kind = req_str(a, "type")?;
-            match crate::item_list::AddItemKind::from_key(kind) {
-                Some(k) => Command::AddItem(k),
-                None if crate::kits::kit_items::kind(kind).is_some() => {
-                    Command::AddKitItem(kind.into())
-                }
-                None => return Err(format!("Unknown item type {kind}")),
+            let known = crate::item_list::AddItemKind::from_key(kind);
+            if known.is_none() && crate::kits::kit_items::kind(kind).is_none() {
+                return Err(format!("Unknown item type {kind}"));
+            }
+            match (known, create_parent(a)?) {
+                // No parent: after the selected item, as Add Item.
+                (Some(k), None) => Command::AddItem(k),
+                (None, None) => Command::AddKitItem(kind.into()),
+                (_, Some(parent)) => Command::AddItemUnder {
+                    kind: kind.into(),
+                    parent,
+                },
             }
         }
         "item.pattern" => {
@@ -500,9 +512,8 @@ fn built_in_scene_items(
                 },
             }
         }
-        // The map's Select Item; mode and mask are accepted, not used yet
-        // (PD-Q12).
-        "select.item" => Command::SelectItem(opt_u64(a, "item")?),
+        // The map's Select Item (PD-Q12): mode set, add, remove, toggle.
+        "select.item" => crate::commands::select_item_mode::command(e, a)?,
         // The map's Transform Channel (PD-Q12): one channel, through Item
         // Transform, which the core routes into a live item tool's tweak on
         // its Texture Locator (planar_texture.rs).
@@ -522,13 +533,23 @@ fn built_in_scene_items(
         // `children`: "delete" deletes them too, "root" moves them to the
         // root in place (the default, GL-Q6); either deletes every
         // selected item. Without it only the current item goes.
-        "item.delete" => match opt_str(a, "children")? {
-            None => Command::DeleteItem,
-            Some(key) => Command::DeleteItems(
-                crate::item_delete::ChildrenOnDelete::from_key(key)
-                    .ok_or(format!("Unknown children mode {key}; use delete or root"))?,
-            ),
-        },
+        "item.delete" => {
+            let children = opt_str(a, "children")?
+                .map(|key| {
+                    crate::item_delete::ChildrenOnDelete::from_key(key)
+                        .ok_or(format!("Unknown children mode {key}; use delete or root"))
+                })
+                .transpose()?;
+            // An op (op:<item>:<op>) was taken by the Mesh Stack's parser.
+            match (item_id(a, "item")?, children) {
+                (Some(id), children) => Command::DeleteGivenItems {
+                    items: vec![id],
+                    children: children.unwrap_or_default(),
+                },
+                (None, None) => Command::DeleteItem,
+                (None, Some(children)) => Command::DeleteItems(children),
+            }
+        }
         "item.name" if opt_str(a, "item")?.is_some() => Command::MeshOpRename {
             target: crate::meshops::meshop_rename::OpNameTarget::parse(req_str(a, "item")?)?,
             name: req_str(a, "name")?.into(),
@@ -677,10 +698,21 @@ fn built_in_item_edits(
                 edit: crate::environment::EnvironmentEdit::SunLight(sun),
             }
         }
-        "item.visibility" => Command::Visibility(match opt_u64(a, "item")? {
-            Some(id) => id,
-            None => active(e)?,
-        }),
+        // `visible` sets the eye (without it the eye toggles); a hidden
+        // item hides its children too unless `children` is false, as the
+        // Items list's eye does with Auto Hide Child Items on (GV-01).
+        "item.visibility" => {
+            let id = match opt_u64(a, "item")? {
+                Some(id) => id,
+                None => active(e)?,
+            };
+            let now = e.scene.item(id).ok_or(format!("No item {id}"))?.visible;
+            Command::SetItemsVisible {
+                items: vec![id],
+                visible: opt_bool(a, "visible")?.unwrap_or(!now),
+                hides_children: opt_bool(a, "children")?.unwrap_or(true),
+            }
+        }
         "item.parent" => Command::SetParent {
             item: match opt_u64(a, "item")? {
                 Some(id) => id,
@@ -691,6 +723,10 @@ fn built_in_item_edits(
         },
         // Drop Action (drop-action-2026-11-06); see `drop_action_command`.
         "item.drop" => drop_action_command(e, a)?,
+        "layer.mergeMeshes" if e.scene.selected_items().len() < 2 => {
+            return Err("Merge: select two or more meshes (select.item mode:add)".into());
+        }
+        "layer.mergeMeshes" => Command::MergeItems,
         "item.transform" => {
             let id = match opt_u64(a, "item")? {
                 Some(id) => id,
@@ -1541,6 +1577,29 @@ pub fn req_num(m: &Map<String, Value>, k: &str) -> Result<f64> {
 pub fn req_u32(m: &Map<String, Value>, k: &str) -> Result<u32> {
     as_u32(m.get(k).ok_or_else(|| format!("{k} is required"))?)
 }
+/// An item id given as a number or as its text (a typed line's
+/// `item:12`); `None` when left out.
+pub fn item_id(m: &Map<String, Value>, k: &str) -> Result<Option<u64>> {
+    match m.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+            .map(Some)
+            .ok_or_else(|| format!("{k} must be an item id (scene_info lists them), not {v}")),
+    }
+}
+
+/// `item.create`'s `parent`: `Some(Some(id))` under that item,
+/// `Some(None)` at the root (`parent:root`), `None` when left out.
+fn create_parent(a: &Map<String, Value>) -> Result<Option<Option<u64>>> {
+    match a.get("parent") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(t)) if t.trim().eq_ignore_ascii_case("root") => Ok(Some(None)),
+        Some(_) => item_id(a, "parent").map(Some),
+    }
+}
+
 pub fn opt_u64(m: &Map<String, Value>, k: &str) -> Result<Option<u64>> {
     m.get(k)
         .filter(|v| !v.is_null())
@@ -1919,6 +1978,15 @@ pub fn answer(e: &Editor, given: &str, given_args: &Map<String, Value>) -> Optio
         return Some(answer);
     }
     if let Some(answer) = crate::channel_state::answer(e, &name, &a) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::rigging::graph_groups::answer(e, &name, &a) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::rigging::graph_ports::answer(e, &name, &a) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::rigging::graph_query::answer(e, &name, &a) {
         return Some(answer);
     }
     if let Some(answer) = crate::schematic_pages::answer(e, &name, &a) {

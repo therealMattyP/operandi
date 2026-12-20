@@ -92,9 +92,14 @@ fn value(name: &str, kind: &str, text: &str) -> Result<Value> {
     };
     Ok(match kind {
         "integer" => integer(text)?,
-        "item reference" if crate::mesh_stack_editor::OpRef::parse(text).is_some() => {
-            Value::String(text.to_owned())
-        }
+        "signed integer" => text
+            .trim()
+            .parse::<i64>()
+            .map(Value::from)
+            .map_err(|_| bad("a whole number"))?,
+        // A Mesh Stack row (op:<item>:<op>, op:<item>:base): the command
+        // checks it.
+        "item reference" if text.trim().starts_with("op:") => Value::String(text.trim().to_owned()),
         "item reference" => integer(text)?,
         "number" => number(text)?,
         "boolean" => boolean(text)?,
@@ -119,6 +124,12 @@ fn value(name: &str, kind: &str, text: &str) -> Result<Value> {
                 .collect::<Result<_>>()?,
         ),
         "array of strings" => Value::Array(list(text).into_iter().map(Value::String).collect()),
+        // JSON lists and objects (operandi.mesh.setData points:[[0,0,0],...],
+        // as scripts' run() writes them); other text stays text.
+        "array" | "object" => match serde_json::from_str::<Value>(text.trim()) {
+            Ok(v @ (Value::Array(_) | Value::Object(_))) => v,
+            _ => Value::String(text.to_owned()),
+        },
         _ => Value::String(text.to_owned()),
     })
 }

@@ -77,6 +77,22 @@ fn ramp(plot: Rect, point: Pos2) -> [f32; 2] {
     ]
 }
 
+/// Relative brightness (0..1) above which the plot background counts as light.
+const LIGHT_BACKGROUND: f32 = 0.5;
+
+/// The curve line is white on a dark plot background and black on a light one,
+/// chosen from the background's brightness, not from a fixed theme (UIC-120:
+/// same colours as the rest of the UI, so it follows the theme).
+fn curve_line_colour(background: egui::Color32) -> egui::Color32 {
+    let [r, g, b, _] = background.to_array();
+    let brightness = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.;
+    if brightness > LIGHT_BACKGROUND {
+        egui::Color32::BLACK
+    } else {
+        egui::Color32::WHITE
+    }
+}
+
 fn paint(ui: &Ui, rect: Rect, plot: Rect, curve: FalloffCurve) {
     let style = ui.visuals();
     let painter = ui.painter();
@@ -97,7 +113,11 @@ fn paint(ui: &Ui, rect: Rect, plot: Rect, curve: FalloffCurve) {
         })
         .collect();
     let accent = style.selection.stroke.color;
-    painter.add(egui::Shape::line(points, Stroke::new(CURVE_STROKE, accent)));
+    let line_colour = curve_line_colour(style.extreme_bg_color);
+    painter.add(egui::Shape::line(
+        points,
+        Stroke::new(CURVE_STROKE, line_colour),
+    ));
     for &key in curve.keys() {
         let pos = screen(plot, key);
         painter.circle_filled(pos, KEY_RADIUS, accent);
@@ -417,6 +437,18 @@ mod tests {
     use crate::{Command, Operandi};
     use egui::{Context, Event, Modifiers, RawInput};
     use operandi_core::{Falloff, FalloffShape, LinearFalloff, ShapeWeights};
+
+    #[test]
+    fn curve_line_is_white_on_dark_and_black_on_light() {
+        assert_eq!(
+            curve_line_colour(egui::Color32::from_gray(30)),
+            egui::Color32::WHITE
+        );
+        assert_eq!(
+            curve_line_colour(egui::Color32::from_gray(220)),
+            egui::Color32::BLACK
+        );
+    }
 
     fn changed() -> FalloffCurve {
         FalloffCurve::new(&[[0., 1.], [0.5, 0.75], [1., 0.]]).unwrap()

@@ -1,0 +1,63 @@
+Operandi Kit Exception, version 1.0
+===================================
+
+Additional permission under section 7 of the GNU General Public License,
+version 3 ("GPL").
+
+Plain-language summary (not part of the permission): you may write a kit
+for Operandi and release it under any licence you like, including closed
+source and commercial, as long as the kit only talks to Operandi through
+the public kit interface. Operandi itself stays GPL: if you change
+Operandi, or copy its GPL code into your kit, the GPL applies to that.
+
+0. Definitions.
+
+"Operandi" means the program in this repository and any covered work
+based on it whose copyright holders have released it under the GPL with
+this exception.
+
+A "Kit" is a work that is packaged and installed as an Operandi kit,
+described by a kit.toml manifest, and that is loaded, started or run by
+Operandi (inside the Operandi application, inside an Operandi kit worker
+process, or as a helper program Operandi starts).
+
+The "Public Kit Interface" is:
+  a) the files listed in LICENSE-SDK, which are under the MIT licence;
+  b) the kit.toml manifest format, the helper and worker protocols, the
+     render snapshot format, the C/C++ functions and tables declared in
+     the Kit API headers, the Python `operandi` module's documented
+     functions, and the commands those run, each as described in
+     Operandi's published kit and scripting documentation.
+
+1. Permission.
+
+As a special exception, the copyright holders of Operandi give you
+permission to make, use, convey and sell a Kit under terms of your
+choice, and to combine it with Operandi, including by Operandi loading
+the Kit's Python code or native library into an Operandi process, even
+though the GPL would otherwise require the combination to be conveyed
+under the GPL. This permission applies only if the Kit:
+
+  a) interacts with Operandi only through the Public Kit Interface; and
+  b) contains no part of Operandi other than material under LICENSE-SDK
+     (which you may include under its MIT terms).
+
+You must still follow the GPL for Operandi itself, and for any part of
+Operandi you convey with the Kit.
+
+2. What this does not cover.
+
+This exception does not let you convey a modified Operandi under terms
+other than the GPL; reach undocumented internals (for example names in
+the private `_operandi` module, or Rust crates other than
+operandi-kit-api); or relicense code of third parties included in
+Operandi under their own terms (for example the Blender-derived modules
+listed in CONTRIBUTING.md), which this exception cannot speak for.
+
+3. Versions of this exception and modified versions of Operandi.
+
+If you modify Operandi, you may extend this exception to your version,
+but you are not obliged to. If you do not wish to do so, delete this
+exception from your version. Future versions of the Public Kit Interface
+published by the Operandi project are covered by this exception from the
+day they are documented.

@@ -83,6 +83,22 @@ operandi.undo(); operandi.redo()                     # CommandError when there's
   `instances=True` copies among the meshes (same polygons, points turned,
   moved, scaled or mirrored) become Mesh Instances of the first.
 
+The MCP bridge's own calls, for agents and scripts that work on an
+existing scene (`crates/operandi-mcp/src/script_host.rs`; in the app and
+in the bridge's `python_run`, refused elsewhere):
+
+```python
+operandi.item_get(item)                    # name, kind, parent, local transform, Mesh Operations
+operandi.select("edge", item=cube, edges=[[4, 5], [5, 6]])
+operandi.tool_run("edge.chamfer", {"chamfer": {"offset": 0.01}})
+operandi.selection_op("loop"); operandi.meshop_set("op:2:1", {"inset": 0.02})
+```
+
+They run the same functions as the MCP tools of the same names, so a
+script reaches transforms, component selection and interactive tools
+(Bevel, Chamfer, Extrude ...) without leaving Python, and the whole script
+is still one undo step.
+
 Items and tags, and kits' own Python (kit API 2, docs/KITS.md):
 
 ```python

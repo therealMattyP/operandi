@@ -279,16 +279,13 @@ fn convert(
         key.manual_out = k.outgoing.slope;
         key.weight_out = relative_weight(k.outgoing.weight, k.outgoing.slope, after);
         // LXA-16: a Stepped *outgoing* type does nothing; an incoming one
-        // holds the previous key's value up to this key, which Operandi
-        // writes on the previous key's out side.
+        // holds the previous key's value up to this key. Operandi reads a
+        // Stepped incoming side the same way (#1215).
         if k.outgoing.slope_type == STEPPED {
             key.slope_out = Slope::Manual;
         }
         if k.incoming.slope_type == STEPPED {
-            key.slope_in = Slope::Manual;
-            if let Some(prev) = curve.keys.last_mut() {
-                prev.slope_out = Slope::Stepped;
-            }
+            key.slope_in = Slope::Stepped;
         }
         key.broken = k.broken != 0
             || key.slope_in != key.slope_out
@@ -302,11 +299,11 @@ fn convert(
             let mut out = key.clone();
             out.time = Tick(key.time.0 + 1);
             out.value = k.out_value;
-            out.slope_in = Slope::Flat;
+            out.slope_in = Slope::Stepped;
             out.manual_in = 0.;
             out.weight_in = 1.;
             out.broken = true;
-            key.slope_out = Slope::Stepped;
+            key.slope_out = Slope::Flat;
             key.manual_out = 0.;
             key.weight_out = 1.;
             key.broken = true;
@@ -337,7 +334,7 @@ fn keep_stored_slopes(curve: &mut Curve, stored: &[(f64, f64)]) -> usize {
     for _ in 0..4 {
         let mut flips: Vec<(usize, bool)> = Vec::new();
         for i in 0..n - 1 {
-            if curve.keys[i].slope_out == Slope::Stepped {
+            if curve.keys[i + 1].slope_in == Slope::Stepped {
                 continue;
             }
             let (m0, m1) = curve.segment_slopes(i);

@@ -26,17 +26,33 @@ pub(crate) const SPACE_LINE: &str =
     "attr.formPopover form:MiniProps proficiency:mini lockProficiency:true pin:true";
 
 /// About the Tool Properties panel's width (MP-03).
-const WIDTH: f32 = 300.;
+pub(crate) const WIDTH: f32 = 300.;
 /// Most height the rows take before they scroll; shorter content leaves
 /// the pop-over just tall enough for its rows (MP-03).
 const MAX_HEIGHT: f32 = 480.;
 /// MP-04: the pop-over's bottom-right corner sits this far above and left
 /// of the pointer.
-const OFFSET: f32 = 8.;
+pub(crate) const OFFSET: f32 = 8.;
 /// The resize corner's size (UIC-66).
 const CORNER: f32 = 14.;
 /// The smallest a resize leaves it.
 const MIN_SIZE: Vec2 = vec2(200., 120.);
+
+/// The Channel Haul panel's width against [`WIDTH`] (UIC-66; Jason
+/// 2026-12-16: about 30% narrower than Mini Properties).
+const HAUL_WIDTH_SCALE: f32 = 0.7;
+
+/// Its width: [`WIDTH`] (narrower as the Channel Haul panel), or what its
+/// corner was dragged to (UIC-66).
+pub(crate) fn width(app: &Operandi) -> f32 {
+    let by_haul = app.mini_properties.is_some_and(|m| m.by_haul);
+    let start = if by_haul {
+        WIDTH * HAUL_WIDTH_SCALE
+    } else {
+        WIDTH
+    };
+    app.until_quit.mini_properties_size.map_or(start, |s| s.x)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MiniProperties {
@@ -47,6 +63,9 @@ pub struct MiniProperties {
     /// Set once its corner is dragged: from then on it keeps this top-left
     /// corner (plus `moved`) instead of hanging from the pointer.
     pub top_left: Option<Pos2>,
+    /// C (Channel Haul) opened it: it closes when Channel Haul turns off
+    /// (`channel_haul_panel.rs`).
+    pub by_haul: bool,
 }
 
 impl Operandi {
@@ -112,6 +131,7 @@ impl Operandi {
             at: anchor.unwrap_or_else(|| self.viewport_rect.center()),
             moved: Vec2::ZERO,
             top_left: None,
+            by_haul: false,
         });
         if open && anchor.is_some() {
             self.mini_properties_opened_by_key();
@@ -119,8 +139,16 @@ impl Operandi {
         Ok(())
     }
 
-    /// MP-02: whether the active tool marks fields for the short view.
+    /// PF-03: with any tool on, Mini Properties is the tool's, never the
+    /// item's Name and Transform. Channel Haul's are the channels it hauls,
+    /// with their values (Jason 2026-12-16).
     pub(crate) fn mini_shows_tool(&self) -> bool {
+        use panels::ToolPanel as T;
+        !matches!(self.tool_panel_kind(), T::None)
+    }
+
+    /// MP-02: whether the active tool has fields for the short view.
+    fn mini_tool_has_rows(&self) -> bool {
         use panels::ToolPanel as T;
         match self.tool_panel_kind() {
             T::Utility => self.tool_has_mini::<create_utility::UtilityFields>(),
@@ -138,6 +166,7 @@ impl Operandi {
             T::Primitive => self.tool_has_mini::<primitive_panel::PrimitiveFields>(),
             T::Live => self.tool_has_mini::<live_fields::LiveFields>(),
             T::EdgeInsert => self.tool_has_mini::<edge_panel::EdgeInsertFields>(),
+            T::ChannelHaul => true,
             T::None => false,
         }
     }
@@ -160,18 +189,33 @@ impl Operandi {
             T::Primitive => self.tool_panel_mini::<primitive_panel::PrimitiveFields>(ui),
             T::Live => self.tool_panel_mini::<live_fields::LiveFields>(ui),
             T::EdgeInsert => self.tool_panel_mini::<edge_panel::EdgeInsertFields>(ui),
+            T::ChannelHaul => self.channel_haul_properties(ui),
             T::None => {}
+        }
+    }
+
+    /// Its background: see-through as the Channel Haul panel (UIC-66,
+    /// Preferences > Display > Tool Handles > Panel Opacity).
+    pub(crate) fn mini_properties_fill(&self) -> egui::Color32 {
+        let fill = theme::popup_fill();
+        if self.mini_properties.is_some_and(|m| m.by_haul) {
+            fill.gamma_multiply(self.handle_preferences.haul_panel_alpha())
+        } else {
+            fill
         }
     }
 
     /// Draws the pop-over when open; returns where it was drawn.
     pub(crate) fn mini_properties_window(&mut self, ctx: &Context) -> Option<Rect> {
+        self.channel_haul_panel_frame();
         let MiniProperties {
             at,
             moved,
             top_left,
+            ..
         } = self.mini_properties?;
         let tool = self.mini_shows_tool();
+        let fill = self.mini_properties_fill();
         let screen = ctx.content_rect();
         let room = (screen.height() - 60.).max(MIN_SIZE.y);
         // Issue #8: an Area's content gets last frame's size as its room,
@@ -181,7 +225,7 @@ impl Operandi {
         // to MAX_HEIGHT (or the size dragged with the corner) and what
         // fits on screen, and scroll past that.
         let size = self.until_quit.mini_properties_size;
-        let width = size.map_or(WIDTH, |s| s.x).min(screen.width() - 16.);
+        let width = width(self).min(screen.width() - 16.);
         let rows_height = size.map_or(MAX_HEIGHT, |s| s.y).min(room);
         // Opened, it hangs above-left of the pointer (MP-04); once resized
         // it keeps its top-left corner, so the corner follows the pointer.
@@ -195,44 +239,43 @@ impl Operandi {
             .pivot(pivot)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                let frame = egui::Frame::popup(&ctx.style())
-                    .fill(theme::popup_fill())
-                    .show(ui, |ui| {
-                        ui.set_width(width);
-                        // N07: the standard popover header (UIC-64/181):
-                        // no title, the pin circle at the top right. Mini
-                        // Properties opens pinned (MP-06), so the circle
-                        // closes it and the strip drags it (MP-07).
-                        let action = crate::snapping::popover_header(ui, true);
-                        let rows = ScrollArea::vertical()
-                            .id_salt("mini-properties-rows")
-                            .max_height(rows_height)
-                            .min_scrolled_height(rows_height)
-                            .show(ui, |ui| {
-                                // A dragged size holds even when the rows
-                                // are fewer.
-                                if size.is_some() {
-                                    ui.set_min_height(rows_height);
+                let frame = egui::Frame::popup(&ctx.style()).fill(fill).show(ui, |ui| {
+                    ui.set_width(width);
+                    // N07: the standard popover header (UIC-64/181):
+                    // no title, the pin circle at the top right. Mini
+                    // Properties opens pinned (MP-06), so the circle
+                    // closes it and the strip drags it (MP-07).
+                    let action = crate::snapping::popover_header(ui, true);
+                    let rows = ScrollArea::vertical()
+                        .id_salt("mini-properties-rows")
+                        .max_height(rows_height)
+                        .min_scrolled_height(rows_height)
+                        .show(ui, |ui| {
+                            // A dragged size holds even when the rows
+                            // are fewer.
+                            if size.is_some() {
+                                ui.set_min_height(rows_height);
+                            }
+                            ui.spacing_mut().item_spacing.y = crate::form::layout::panel::ROW_GAP;
+                            // GitHub #31: rows stop short of the
+                            // scroll bar so it never covers a field's
+                            // slide arrows.
+                            let room = crate::form::layout::scroll_bar_room(ui);
+                            ui.set_max_width((ui.available_width() - room).max(0.));
+                            crate::form::rows::scope(ui, "mini-properties", |ui| {
+                                if tool && self.mini_tool_has_rows() {
+                                    self.mini_tool_rows(ui);
+                                } else if tool {
+                                    ui.weak("This tool has no properties.");
+                                } else if self.editor.scene.active().is_some() {
+                                    self.item_mini_properties(ui);
+                                } else {
+                                    ui.weak("Select an item or a tool.");
                                 }
-                                ui.spacing_mut().item_spacing.y =
-                                    crate::form::layout::panel::ROW_GAP;
-                                // GitHub #31: rows stop short of the
-                                // scroll bar so it never covers a field's
-                                // slide arrows.
-                                let room = crate::form::layout::scroll_bar_room(ui);
-                                ui.set_max_width((ui.available_width() - room).max(0.));
-                                crate::form::rows::scope(ui, "mini-properties", |ui| {
-                                    if tool {
-                                        self.mini_tool_rows(ui);
-                                    } else if self.editor.scene.active().is_some() {
-                                        self.item_mini_properties(ui);
-                                    } else {
-                                        ui.weak("Select an item or a tool.");
-                                    }
-                                });
                             });
-                        (action, rows.content_size.y.min(rows.inner_rect.height()))
-                    });
+                        });
+                    (action, rows.content_size.y.min(rows.inner_rect.height()))
+                });
                 // UIC-66 (the maintainer, 2026-11-24, issue #8): the
                 // bottom-right corner drags to resize it.
                 let corner = Rect::from_min_max(

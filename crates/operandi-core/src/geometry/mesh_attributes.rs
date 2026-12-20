@@ -26,6 +26,9 @@ pub struct TypedMap {
     pub points: BTreeMap<u32, Vec<f64>>,
     pub corners: Vec<Vec<Option<Vec<f64>>>>,
 }
+/// Internal corner record backing a durable polygon id for Rig Clay.
+pub(crate) const CLAY_POLYGON_ID: &str = "operandi.clayPolygonId";
+
 impl TypedMap {
     pub fn effective(&self, mesh: &Mesh, f: usize, c: usize) -> Option<Vec<f64>> {
         self.corners
@@ -109,6 +112,12 @@ pub struct MeshAttributes {
     /// Native version 47.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_uv_map: Option<String>,
+    /// The kept order of vertex maps, per kind (`MapKind::word`: "uv",
+    /// "weight" ...): the order a file listed them in, or a person moved
+    /// them to (vertex_map_order.rs, VMO-01..08). Maps it doesn't name come
+    /// after, by name. Native version 144.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_order: BTreeMap<String, Vec<String>>,
 }
 impl MeshAttributes {
     pub fn has_typed_data(&self) -> bool {
@@ -162,7 +171,9 @@ impl MeshAttributes {
 
     /// Typed maps, and how many maps and sets a mesh may hold.
     fn validate_typed_maps(&self, mesh: &(impl MeshRead + ?Sized)) -> Result<()> {
-        if self.typed_maps.len() > 64
+        let user_maps =
+            self.typed_maps.len() - usize::from(self.typed_maps.contains_key(CLAY_POLYGON_ID));
+        if user_maps > 64
             || self.vertex_sets.len() > 1024
             || self.polygon_sets.len() > 1024
             || self.edge_sets.len() > 1024
@@ -174,7 +185,7 @@ impl MeshAttributes {
             let dimension = match m.kind.as_str() {
                 "uv2" => 2,
                 "weight1" => 1,
-                "rgba4" => 4,
+                "rgba4" | CLAY_POLYGON_ID => 4,
                 "normal3" | "relative_morph3" | "rgb3" | "vector3" | "absolute_position3"
                 | "pose_shape3" => 3,
                 "tangent_basis6" | "position_derivative6" => 6,
@@ -183,6 +194,8 @@ impl MeshAttributes {
             let valid = |v: &Vec<f64>| v.len() == dimension && v.iter().all(|x| x.is_finite());
             if name.len() > 1_048_576
                 || m.dimension as usize != dimension
+                || ((name == CLAY_POLYGON_ID || m.kind == CLAY_POLYGON_ID)
+                    && (name != &m.kind || !m.points.is_empty() || m.zero_default))
                 || m.points
                     .iter()
                     .any(|(&v, x)| v as usize >= mesh.point_count() || !valid(x))
@@ -415,423 +428,12 @@ impl MeshAttributes {
     }
 }
 
-/// UV maps: a map only one side has gets empty rows for the other.
-fn append_uv_maps(target: &Mesh, generated: &Mesh, out: &mut Mesh) {
-    for name in generated.uv_maps.keys() {
-        out.uv_maps.entry(name.clone()).or_insert_with(|| {
-            target
-                .faces
-                .iter()
-                .map(|f| vec![None; f.vertices.len()])
-                .collect()
-        });
-    }
-    for (name, map) in &mut out.uv_maps {
-        match generated.uv_maps.get(name) {
-            Some(new) => map.extend(new.clone()),
-            None => map.extend(generated.faces.iter().map(|f| vec![None; f.vertices.len()])),
-        }
-    }
-}
-
-/// Named sets, renumbered; groups of the same name combine.
-fn append_sets(generated: &Mesh, attr: &mut MeshAttributes, start: u32, face_start: usize) {
-    for (name, set) in &generated.attributes.vertex_sets {
-        attr.vertex_sets
-            .entry(name.clone())
-            .or_default()
-            .extend(set.iter().map(|v| v + start));
-    }
-    for (name, set) in &generated.attributes.polygon_sets {
-        attr.polygon_sets
-            .entry(name.clone())
-            .or_default()
-            .extend(set.iter().map(|v| v + face_start as u32));
-    }
-    for (name, set) in &generated.attributes.edge_sets {
-        attr.edge_sets
-            .entry(name.clone())
-            .or_default()
-            .extend(set.iter().map(|&(a, b)| (a + start, b + start)));
-    }
-    // Groups of the same name combine: the union of their members, in
-    // order, each once (Jason, 2026-11-22).
-    for (name, members) in &generated.attributes.set_groups {
-        let group = attr.set_groups.entry(name.clone()).or_default();
-        for m in members {
-            if !group.contains(m) {
-                group.push(m.clone());
-            }
-        }
-    }
-}
-
-/// Typed maps: refuses a map whose kind differs between the two.
-fn append_typed_maps(
-    target: &Mesh,
-    generated: &Mesh,
-    attr: &mut MeshAttributes,
-    start: u32,
-) -> Result<()> {
-    for (name, map) in &generated.attributes.typed_maps {
-        if let Some(old) = attr.typed_maps.get(name)
-            && (old.kind != map.kind
-                || old.dimension != map.dimension
-                || old.zero_default != map.zero_default)
-        {
-            return Err(format!("Incompatible typed map {name}"));
-        }
-        attr.typed_maps
-            .entry(name.clone())
-            .or_insert_with(|| TypedMap {
-                kind: map.kind.clone(),
-                dimension: map.dimension,
-                zero_default: map.zero_default,
-                points: BTreeMap::new(),
-                corners: target
-                    .faces
-                    .iter()
-                    .map(|f| vec![None; f.vertices.len()])
-                    .collect(),
-            });
-    }
-    for (name, map) in &mut attr.typed_maps {
-        let new = generated.attributes.typed_maps.get(name);
-        let needs_corners = !map.corners.is_empty() || new.is_some_and(|m| !m.corners.is_empty());
-        if map.corners.is_empty() && needs_corners {
-            map.corners = target
-                .faces
-                .iter()
-                .map(|f| vec![None; f.vertices.len()])
-                .collect();
-        }
-        if let Some(new) = generated.attributes.typed_maps.get(name) {
-            map.points
-                .extend(new.points.iter().map(|(&v, x)| (v + start, x.clone())));
-            if needs_corners {
-                map.corners.extend(if new.corners.is_empty() {
-                    generated
-                        .faces
-                        .iter()
-                        .map(|f| vec![None; f.vertices.len()])
-                        .collect()
-                } else {
-                    new.corners.clone()
-                });
-            }
-        } else if needs_corners {
-            map.corners
-                .extend(generated.faces.iter().map(|f| vec![None; f.vertices.len()]));
-        }
-    }
-    Ok(())
-}
-
-/// Point UVs and the exceptional edge-use ledger, renumbered.
-fn append_point_uvs_and_edge_uses(
-    generated: &Mesh,
-    attr: &mut MeshAttributes,
-    start: u32,
-    face_start: usize,
-) -> Result<()> {
-    for (name, map) in &generated.attributes.point_uvs {
-        attr.point_uvs
-            .entry(name.clone())
-            .or_default()
-            .extend(map.iter().map(|(&v, &p)| (v + start, p)));
-    }
-    for (name, uses) in &generated.attributes.extrude_edge_uses {
-        let (a, b) = name.split_once(':').ok_or("Invalid extrusion edge")?;
-        let a: u32 = a.parse().map_err(|_| "Invalid extrusion edge")?;
-        let b: u32 = b.parse().map_err(|_| "Invalid extrusion edge")?;
-        attr.extrude_edge_uses.insert(
-            format!("{}:{}", a + start, b + start),
-            uses.iter()
-                .map(|[f, a, b]| [f + face_start as u32, a + start, b + start])
-                .collect(),
-        );
-    }
-    Ok(())
-}
-
-/// Corner weight and colour maps.
-fn append_corner_weights_and_colors(target: &Mesh, generated: &Mesh, attr: &mut MeshAttributes) {
-    for name in generated.attributes.corner_weights.keys() {
-        attr.corner_weights.entry(name.clone()).or_insert_with(|| {
-            target
-                .faces
-                .iter()
-                .map(|f| vec![None; f.vertices.len()])
-                .collect()
-        });
-    }
-    for (name, map) in &mut attr.corner_weights {
-        map.extend(
-            generated
-                .attributes
-                .corner_weights
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| {
-                    generated
-                        .faces
-                        .iter()
-                        .map(|f| vec![None; f.vertices.len()])
-                        .collect()
-                }),
-        );
-    }
-    for name in generated.attributes.corner_colors.keys() {
-        attr.corner_colors.entry(name.clone()).or_insert_with(|| {
-            target
-                .faces
-                .iter()
-                .map(|f| vec![None; f.vertices.len()])
-                .collect()
-        });
-    }
-    for (name, map) in &mut attr.corner_colors {
-        map.extend(
-            generated
-                .attributes
-                .corner_colors
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| {
-                    generated
-                        .faces
-                        .iter()
-                        .map(|f| vec![None; f.vertices.len()])
-                        .collect()
-                }),
-        );
-    }
-}
-
-/// Morphs and smoothing labels.
-fn append_morphs_and_labels(
-    generated: &Mesh,
-    attr: &mut MeshAttributes,
-    start: u32,
-    face_start: usize,
-) {
-    for (name, map) in &generated.attributes.relative_morphs {
-        attr.relative_morphs
-            .entry(name.clone())
-            .or_default()
-            .extend(map.iter().map(|(&i, &delta)| (i + start, delta)));
-    }
-    if !attr.smoothing_labels.is_empty() || !generated.attributes.smoothing_labels.is_empty() {
-        if attr.smoothing_labels.is_empty() {
-            attr.smoothing_labels.resize(face_start, None);
-        }
-        if generated.attributes.smoothing_labels.is_empty() {
-            attr.smoothing_labels
-                .extend(vec![None; generated.faces.len()]);
-        } else {
-            attr.smoothing_labels
-                .extend(generated.attributes.smoothing_labels.clone());
-        }
-    }
-}
-
-/// UV record identities: the new records are offset past the old ones.
-fn append_uv_records(target: &Mesh, generated: &Mesh, attr: &mut MeshAttributes) -> Result<()> {
-    for name in generated.attributes.uv_records.keys() {
-        attr.uv_records.entry(name.clone()).or_insert_with(|| {
-            target
-                .faces
-                .iter()
-                .map(|f| vec![None; f.vertices.len()])
-                .collect()
-        });
-    }
-    for (name, records) in &mut attr.uv_records {
-        if let Some(new) = generated.attributes.uv_records.get(name) {
-            // Source IDs remain byte-for-byte unchanged; offset only new records.
-            // Missing legacy identity stays unknown, rather than inferring a seam.
-            let offset = match records.iter().flatten().flatten().max() {
-                Some(id) => id
-                    .checked_add(1)
-                    .ok_or("UV record identity budget exhausted")?,
-                None => 0,
-            };
-            for face in new {
-                let ids = face
-                    .iter()
-                    .map(|id| {
-                        id.map(|id| {
-                            id.checked_add(offset)
-                                .ok_or("UV record identity budget exhausted")
-                        })
-                        .transpose()
-                    })
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                records.push(ids);
-            }
-        } else {
-            records.extend(generated.faces.iter().map(|f| vec![None; f.vertices.len()]));
-        }
-    }
-    Ok(())
-}
-
-/// Polygon representations.
-fn append_representations(generated: &Mesh, attr: &mut MeshAttributes, face_start: usize) {
-    if !attr.representations.is_empty() || !generated.attributes.representations.is_empty() {
-        if attr.representations.is_empty() {
-            attr.representations
-                .resize(face_start, PolygonRepresentation::Face);
-        }
-        if generated.attributes.representations.is_empty() {
-            attr.representations
-                .extend(vec![PolygonRepresentation::Face; generated.faces.len()]);
-        } else {
-            attr.representations
-                .extend(&generated.attributes.representations);
-        }
-    }
-}
-
-/// Normal maps and their creation order.
-fn append_normals(target: &Mesh, generated: &Mesh, attr: &mut MeshAttributes) -> Result<()> {
-    if !attr.normal_map_order.is_empty() || !generated.attributes.normal_map_order.is_empty() {
-        if attr.normal_map_order.is_empty() {
-            if attr.corner_normals.len() > 1 {
-                return Err("Normal-map creation order is unknown in destination".into());
-            }
-            attr.normal_map_order = attr.corner_normals.keys().cloned().collect();
-        }
-        let names: Vec<_> = if generated.attributes.normal_map_order.is_empty() {
-            generated
-                .attributes
-                .corner_normals
-                .keys()
-                .cloned()
-                .collect()
-        } else {
-            generated.attributes.normal_map_order.clone()
-        };
-        if generated.attributes.normal_map_order.is_empty() && names.len() > 1 {
-            return Err("Normal-map creation order is unknown in appended mesh".into());
-        }
-        for n in names {
-            if !attr.normal_map_order.contains(&n) {
-                attr.normal_map_order.push(n);
-            }
-        }
-    }
-    for name in generated.attributes.corner_normals.keys() {
-        attr.corner_normals
-            .entry(name.clone())
-            .or_insert_with(|| absent_normal_rows(&target.faces));
-    }
-    for (name, map) in &mut attr.corner_normals {
-        match generated.attributes.corner_normals.get(name) {
-            Some(new) => map.extend(new.iter().cloned()),
-            None => map.extend(absent_normal_rows(&generated.faces)),
-        }
-    }
-    Ok(())
-}
-
-/// Creases, point weights and colours, and degenerate faces, renumbered.
-fn append_point_data(generated: &Mesh, attr: &mut MeshAttributes, start: u32, face_start: usize) {
-    attr.creases
-        .extend(generated.attributes.creases.iter().map(|c| MeshCrease {
-            a: c.a + start,
-            b: c.b + start,
-            weight: c.weight,
-        }));
-    for (name, map) in &generated.attributes.point_weights {
-        attr.point_weights
-            .entry(name.clone())
-            .or_default()
-            .extend(map.iter().map(|(&i, &w)| (i + start, w)));
-    }
-    for (name, map) in &generated.attributes.point_colors {
-        attr.point_colors
-            .entry(name.clone())
-            .or_default()
-            .extend(map.iter().map(|(&i, &c)| (i + start, c)));
-    }
-    attr.degenerate_faces.extend(
-        generated
-            .attributes
-            .degenerate_faces
-            .iter()
-            .map(|&i| i + face_start as u32),
-    );
-}
-
 /// Atomic append preserving all original vertex IDs, cycles, tags and assignments.
 /// New map/normal slots on existing geometry are absent; equal UV coordinates
 /// never merge corners. Crease IDs are offset, not regenerated from edge order.
+/// The rules live in the shared mesh-data helper (`mesh_carry/append.rs`).
 pub fn append_mesh(target: &mut Mesh, generated: Mesh) -> Result<()> {
-    target.validate()?;
-    generated.validate()?;
-    // Every attribute named, with no `..`: a field added to MeshAttributes
-    // doesn't build until it is handled below (Astra P3-002: edge sets and
-    // selection-set groups were silently dropped, which lost named
-    // selections on Merge Items, Paste and duplicate).
-    let MeshAttributes {
-        typed_maps: _,
-        vertex_sets: _,
-        polygon_sets: _,
-        edge_sets: _,
-        set_groups: _,
-        point_uvs: _,
-        corner_weights: _,
-        corner_colors: _,
-        extrude_edge_uses: _,
-        relative_morphs: _,
-        smoothing_labels: _,
-        representations: _,
-        creases: _,
-        uv_records: _,
-        normal_map_order: _,
-        corner_normals: _,
-        point_weights: _,
-        point_colors: _,
-        degenerate_faces: _,
-        // The target's own sketch stays; a Solid Sketch belongs to the
-        // mesh it was drawn on.
-        solid_sketch: _,
-        current_uv_map: _,
-    } = &*generated.attributes;
-    if target
-        .vertices
-        .len()
-        .saturating_add(generated.vertices.len())
-        > crate::MAX_MESH_ELEMENTS
-        || target.faces.len().saturating_add(generated.faces.len()) > crate::MAX_MESH_ELEMENTS
-    {
-        return Err("Mesh append budget exceeded".into());
-    }
-    let mut out = target.clone();
-    let start = out.vertices.len() as u32;
-    let face_start = out.faces.len();
-    append_uv_maps(target, &generated, &mut out);
-    let attr = &mut out.attributes;
-    append_sets(&generated, attr, start, face_start);
-    append_typed_maps(target, &generated, attr, start)?;
-    append_point_uvs_and_edge_uses(&generated, attr, start, face_start)?;
-    append_corner_weights_and_colors(target, &generated, attr);
-    append_morphs_and_labels(&generated, attr, start, face_start);
-    append_uv_records(target, &generated, attr)?;
-    append_representations(&generated, attr, face_start);
-    append_normals(target, &generated, attr)?;
-    append_point_data(&generated, attr, start, face_start);
-    out.vertices.extend(generated.vertices);
-    out.faces.extend(generated.faces.into_iter().map(|mut f| {
-        for i in &mut f.vertices {
-            *i += start;
-        }
-        f
-    }));
-    out.validate()?;
-    *target = out;
-    Ok(())
+    crate::geometry::mesh_carry::append(target, generated)
 }
 
 #[cfg(test)]

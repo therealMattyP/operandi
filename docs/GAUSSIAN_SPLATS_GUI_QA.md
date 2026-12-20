@@ -35,11 +35,11 @@ thousand to a few million splats) and an ordinary mesh `.ply`.
     capture twists; splats along the twist turn with it, no gaps or
     smeared streaks. Drag Angle: the view stays responsive and catches up.
     Add Polygon Bevel instead: refused with a message.
-12. Transform Effector with Scale X 3: splats get longer along X, not
-    sparser. Turn the step's eye off: the capture is back as read.
+12. Transform Effector, then scale its effector item 3 times along X:
+    splats get longer along X, not sparser. Turn the step's eye off: the capture is back as read.
 13. Make Proxy: a "... Proxy" point mesh appears under the item. Put a
     Transform Effector (or bind a skeleton with Rigid bind) on the proxy
-    and move it: the splats follow and turn. Clear Proxy: they stop.
+    and move its effector item: the splats follow and turn. Clear Proxy: they stop.
     Undo brings each step back.
 14. Bake with a deformer on: the new file shows the deformed capture when
     loaded on its own (Add Item > Gaussian Splats, pick the baked file).

@@ -212,7 +212,8 @@ fn falloff(f: &PhysicsForce, scale: DVec3) -> Option<op::ForceFalloff> {
 }
 
 /// Samples animated force and goal items once per frame and gives the
-/// ones that move a track. Nothing to do when the scene has no animation.
+/// ones that move, or whose keyed strength changes, a track. Nothing to
+/// do when the scene has no animation.
 fn add_tracks(
     scene: &Scene,
     out: &mut SolverSetup,
@@ -225,20 +226,31 @@ fn add_tracks(
     let settings = &out.setup.settings;
     let rate = scene.time.rate;
     let mut poses: BTreeMap<u64, Vec<op::Pose>> = BTreeMap::new();
+    let mut strengths: BTreeMap<u64, Vec<f32>> = BTreeMap::new();
     for frame in settings.frame_start..=settings.frame_end {
         let posed = crate::animation::evaluate_at(scene, rate.tick_of(frame.into()));
         for &id in items {
             let (_, rotation, position) = frame_parts(&posed, id)?;
             poses.entry(id).or_default().push(pose(position, rotation));
         }
+        // A keyed Strength channel (physics_channels.rs) is read per frame.
+        for force in &out.setup.forces {
+            let strength = posed
+                .item(force.id.0)
+                .and_then(|i| i.physics_force())
+                .map_or(force.strength, |f| f.strength as f32);
+            strengths.entry(force.id.0).or_default().push(strength);
+        }
     }
     let first = settings.frame_start;
     for force in &mut out.setup.forces {
-        if let Some(track) = poses.get(&force.id.0).filter(|t| moves(t)) {
+        let frames = poses.get(&force.id.0).filter(|t| moves(t));
+        let strengths = strengths.remove(&force.id.0).filter(|s| varies(s));
+        if frames.is_some() || strengths.is_some() {
             force.track = Some(op::ForceTrack {
                 first_frame: first,
-                frames: track.clone(),
-                strengths: Vec::new(),
+                frames: frames.cloned().unwrap_or_default(),
+                strengths: strengths.unwrap_or_default(),
             });
         }
     }
@@ -256,4 +268,8 @@ fn add_tracks(
 
 fn moves(track: &[op::Pose]) -> bool {
     track.windows(2).any(|w| w[0] != w[1])
+}
+
+fn varies(strengths: &[f32]) -> bool {
+    strengths.windows(2).any(|w| w[0] != w[1])
 }

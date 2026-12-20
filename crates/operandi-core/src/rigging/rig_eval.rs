@@ -66,7 +66,7 @@ fn dependencies(scene: &Scene, item: u64, broken: &BTreeSet<u64>) -> Vec<u64> {
             continue;
         }
         out.extend(p.targets.iter().copied());
-        out.extend(p.refs.values().copied());
+        out.extend(crate::rigging::acs3_car::transform_refs(p));
     }
     out.retain(|d| scene.item(*d).is_some());
     out
@@ -122,10 +122,11 @@ pub fn broken_pieces(scene: &Scene) -> BTreeSet<u64> {
             }
             continue;
         }
-        let reads: Vec<u64> = p.targets.iter().chain(p.refs.values()).copied().collect();
-        if reads
+        if p.targets
             .iter()
-            .any(|&t| t == p.item || depends_on(scene, t, p.item, &none))
+            .copied()
+            .chain(crate::rigging::acs3_car::transform_refs(p))
+            .any(|t| t == p.item || depends_on(scene, t, p.item, &none))
         {
             broken.insert(p.id);
         }
@@ -282,6 +283,7 @@ impl Eval<'_> {
                 k.hash(&mut h);
                 v.hash(&mut h);
             }
+            crate::rigging::acs3_car::inputs(self.scene, p, &mut h);
             // Paths read the curves' shapes.
             if p.kind.starts_with("path") {
                 for t in &p.targets {
@@ -310,6 +312,8 @@ impl Eval<'_> {
         self.cache.computed += 1;
         let worlds: HashMap<u64, DMat4> = dep_worlds.into_iter().collect();
         let look = |t: u64| worlds.get(&t).copied().unwrap_or(DMat4::IDENTITY);
+        // Retarget drives (acs3_retarget_skeleton.rs) add to the local pose.
+        let local = crate::rigging::acs3_retarget_skeleton::apply(self.scene, id, local, &look);
         // Parent space: a dynamic parent (RG-20) or the static parent.
         let dynamic = pieces.iter().find(|p| p.kind == "dynamicParent");
         let mut w = match dynamic {
@@ -332,6 +336,7 @@ impl Eval<'_> {
         for p in pieces.iter().filter(|p| {
             p.kind != "dynamicParent"
                 && p.kind != crate::rigging::acs3_isolate::KIND
+                && p.kind != crate::rigging::acs3_retarget_skeleton::KIND
                 && !crate::ik::is_ik(&p.kind)
         }) {
             w = constrain(self.scene, p, w, &look);
@@ -558,8 +563,14 @@ fn constrain(scene: &Scene, p: &Piece, w: DMat4, look: &dyn Fn(u64) -> DMat4) ->
                 _ => mix(p, own, (s, rot, pos), [true, true, false]),
             }
         }
+        crate::rigging::acs3_car::KIND | crate::rigging::acs3_car::BODY_PIVOT => {
+            crate::rigging::acs3_car::constrain(scene, p, w, look)
+        }
+        super::acs3_root_motion::KIND => super::acs3_root_motion::counter(p, w, look),
         "twist" => crate::rigging::acs3_twist::constrain(p, w, look),
         "aimStretch" => crate::rigging::acs3_aim::stretch(p, w, look),
+        super::acs3_eyelids::CONSTRAINT => super::acs3_eyelids::constrain(p, w, look),
+        super::acs3_muscle_joint::CONSTRAINT => super::acs3_muscle_joint::constrain(p, w, look),
         _ => w,
     }
 }
@@ -611,12 +622,8 @@ pub(crate) fn aim_rotation(aim: DVec3, up: DVec3, p: &Piece) -> Option<DQuat> {
     Some(basis * DQuat::from_axis_angle(roll_axis, p.num("roll")))
 }
 
-/// The point and direction at Percent + Offset along a curve item, by arc
-/// length, in world space (RG-46). Wrap goes round (200% = twice);
-/// without it the ends hold.
-fn path_point(scene: &Scene, curve: u64, world: DMat4, p: &Piece) -> Option<(DVec3, DVec3)> {
-    let item = scene.item(curve)?;
-    let mesh = item.mesh.open();
+/// The first curve polygon sampled into world-space points.
+pub(crate) fn path_samples(mesh: &crate::Mesh, world: DMat4) -> Option<Vec<DVec3>> {
     let (face, closed, kind) = mesh.faces.iter().enumerate().find_map(|(i, f)| {
         match mesh.attributes.representations.get(i) {
             Some(crate::PolygonRepresentation::Polyline { closed, curve }) => {
@@ -638,7 +645,14 @@ fn path_point(scene: &Scene, curve: u64, world: DMat4, p: &Piece) -> Option<(DVe
     if closed && samples.first() != samples.last() {
         samples.push(samples[0]);
     }
-    let samples: Vec<DVec3> = samples.iter().map(|v| world.transform_point3(*v)).collect();
+    Some(samples.iter().map(|v| world.transform_point3(*v)).collect())
+}
+
+/// The point and direction at Percent + Offset along a curve item, by arc
+/// length, in world space (RG-46). Wrap goes round (200% = twice);
+/// without it the ends hold.
+fn path_point(scene: &Scene, curve: u64, world: DMat4, p: &Piece) -> Option<(DVec3, DVec3)> {
+    let samples = path_samples(scene.item(curve)?.mesh.open(), world)?;
     let mut lengths = vec![0.];
     for pair in samples.windows(2) {
         lengths.push(lengths.last().unwrap() + pair[0].distance(pair[1]));

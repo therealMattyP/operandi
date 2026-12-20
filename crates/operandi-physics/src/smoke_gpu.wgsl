@@ -6,9 +6,8 @@
 // one's result at other nodes.
 
 struct Params {
-    // The box's voxels along x, y, z (w: the sides clean air comes in
-    // through, bit s for side s = -x, +x, -y, +y, -z, +z; 0 for velocity),
-    // and the field's nodes.
+    // The box's voxels along x, y, z (w: the sides clean, still air comes
+    // in through, bit s for side s = -x, +x, -y, +y, -z, +z), and the field's nodes.
     n: vec4<u32>,
     size: vec4<u32>,
     // Where node 0 sits, in voxels; w: the step in seconds.

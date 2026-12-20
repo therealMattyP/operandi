@@ -29,6 +29,7 @@ The entries of the **Layout** menu, in order. A **▸** opens a submenu. Keys in
   - **Shading** · `layout.window hash:shading`
   - **Groups** · `layout.window hash:groups`
   - **Vertex Maps** · `layout.window hash:vertexMaps`
+  - **Channels** · `layout.window hash:channels`
   - **Command History** · `layout.window hash:commandHistory`
   - **Preset Browser** · `layout.window hash:presetBrowser`
   - **UV Editor** · `layout.window hash:uvEditor`

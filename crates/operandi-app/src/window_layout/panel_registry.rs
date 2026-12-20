@@ -65,6 +65,12 @@ pub enum PanelKind {
     VertexMaps,
     /// A Timeline hosted in the Lower Viewport.
     Timeline,
+    /// Every channel of the selected items (channels_list_ui.rs).
+    Channels,
+    /// Tool presets and their recipes (tool_presets_panel.rs, #1409).
+    ToolPresets,
+    /// Every image in the scene (images_panel.rs, #1743).
+    Images,
     /// A tab whose kind a layout file names but this build doesn't have
     /// (LAY-49, UIC-209): an empty panel showing the name its group keeps
     /// at this index (`PanelGroup::missing`). Never offered by "+".
@@ -152,6 +158,12 @@ pub static REGISTRY: &[PanelType] = &[
         draw: |a, ui, rect| a.mesh_stack_section(ui, rect),
     },
     PanelType {
+        kind: PanelKind::Images,
+        name: "Images",
+        category: Category::DataLists,
+        draw: |a, ui, rect| a.images_panel(ui, rect),
+    },
+    PanelType {
         kind: PanelKind::UvMaps,
         name: "UV Maps",
         category: Category::DataLists,
@@ -162,6 +174,17 @@ pub static REGISTRY: &[PanelType] = &[
         name: "Vertex Maps",
         category: Category::DataLists,
         draw: |a, ui, rect| a.vertex_maps_panel(ui, rect),
+    },
+    PanelType {
+        kind: PanelKind::Channels,
+        name: "Channels",
+        category: Category::DataLists,
+        // The panel keys (CHL) act while the pointer is over it; noted
+        // here so anim doesn't reach back into input_devices.
+        draw: |a, ui, rect| {
+            crate::input_devices::key_dispatch::note_channels_list_rect(ui.ctx(), ui.clip_rect());
+            a.channels_list_panel(ui, rect)
+        },
     },
     PanelType {
         kind: PanelKind::PresetBrowser,
@@ -188,6 +211,12 @@ pub static REGISTRY: &[PanelType] = &[
         draw: |a, ui, rect| a.statistics_panel(ui, rect),
     },
     PanelType {
+        kind: PanelKind::ToolPresets,
+        name: "Tool Presets",
+        category: Category::Editors,
+        draw: |a, ui, rect| a.tool_presets_panel(ui, rect),
+    },
+    PanelType {
         kind: PanelKind::ImportStructure,
         name: "Import Structure",
         category: Category::Utilities,
@@ -209,13 +238,13 @@ pub static REGISTRY: &[PanelType] = &[
         kind: PanelKind::NodeView,
         name: "Node View",
         category: Category::Editors,
-        draw: |a, ui, rect| a.node_view_body(ui, rect),
+        draw: |a, ui, _| a.node_view_tab(ui),
     },
     PanelType {
         kind: PanelKind::Schematic,
         name: "Schematic",
         category: Category::Editors,
-        draw: |a, ui, _| a.schematic_panel(ui),
+        draw: |a, ui, _| a.schematic_docked_panel(ui),
     },
     PanelType {
         kind: PanelKind::Preview,
@@ -634,6 +663,8 @@ mod tests {
             PanelKind::ImportStructure,
             PanelKind::RenderPasses,
             PanelKind::ToolProperties,
+            PanelKind::Channels,
+            PanelKind::ToolPresets,
         ] {
             assert_eq!(REGISTRY.iter().filter(|t| t.kind == kind).count(), 1);
         }
@@ -656,8 +687,10 @@ mod tests {
                 "Shader Tree",
                 "Groups",
                 "Mesh Stack",
+                "Images",
                 "UV Maps",
-                "Vertex Maps"
+                "Vertex Maps",
+                "Channels"
             ]
         );
     }

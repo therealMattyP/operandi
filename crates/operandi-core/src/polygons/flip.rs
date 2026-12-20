@@ -52,7 +52,7 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     if selected.len() != chosen.len() || selected.iter().any(|&f| f >= mesh.faces.len()) {
         return Err("Invalid or duplicate Flip selection".into());
     }
-    let mut affected = BTreeSet::new();
+    let mut affected: Vec<(u32, u32)> = Vec::new();
     for &fi in &selected {
         // Sub-D (Subdivs / Catmull-Clark) faces are ordinary polygons
         // drawn smoothed, so their winding flips like any face. Only
@@ -77,22 +77,15 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
         for i in 0..face.vertices.len() {
             let a = face.vertices[i];
             let b = face.vertices[(i + 1) % face.vertices.len()];
-            affected.insert((a.min(b), a.max(b)));
+            affected.push((a.min(b), a.max(b)));
         }
     }
-    let mut uses: BTreeMap<(u32, u32), Vec<[u32; 3]>> = BTreeMap::new();
-    for (fi, face) in mesh.faces.iter().enumerate() {
-        if mesh.is_polyline(fi) {
-            continue;
-        }
-        for i in 0..face.vertices.len() {
-            let a = face.vertices[i];
-            let b = face.vertices[(i + 1) % face.vertices.len()];
-            let k = (a.min(b), a.max(b));
-            if affected.contains(&k) {
-                uses.entry(k).or_default().push([fi as u32, a, b]);
-            }
-        }
+    affected.sort_unstable();
+    affected.dedup();
+    let mut uses = edge_uses_near(mesh, &affected);
+    let mut is_selected = vec![false; mesh.faces.len()];
+    for &fi in &selected {
+        is_selected[fi] = true;
     }
     if uses.values().any(|v| v.len() > 2) {
         return Err("Flip on nonmanifold edge is unsupported".into());
@@ -133,7 +126,7 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     }
     for (edge, records) in &mut uses {
         for record in records.iter_mut() {
-            if selected.contains(&(record[0] as usize)) {
+            if is_selected[record[0] as usize] {
                 record.swap(1, 2);
             }
         }
@@ -148,4 +141,91 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     }
     candidate.validate()?;
     Ok(candidate)
+}
+
+/// Every polygon side on the `affected` edges (sorted, unique, low point
+/// first), as `[polygon, from, to]` in polygon order, then side order;
+/// lines are left out. Only the polygons around each edge's low point are
+/// read (the shared per-topology point list), so a small Flip on a huge
+/// mesh no longer walks every side of the mesh ("Fast drags" in AGENTS.md).
+fn edge_uses_near(mesh: &Mesh, affected: &[(u32, u32)]) -> BTreeMap<(u32, u32), Vec<[u32; 3]>> {
+    let point_faces = mesh.point_faces();
+    let mut uses: BTreeMap<(u32, u32), Vec<[u32; 3]>> = BTreeMap::new();
+    let mut around: Vec<u32> = Vec::new();
+    for &k in affected {
+        around.clear();
+        around.extend_from_slice(point_faces.of(k.0));
+        // A polygon using the point twice is listed twice.
+        around.dedup();
+        for &fi in &around {
+            if mesh.is_polyline(fi as usize) {
+                continue;
+            }
+            let v = &mesh.faces[fi as usize].vertices;
+            for i in 0..v.len() {
+                let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                if (a.min(b), a.max(b)) == k {
+                    uses.entry(k).or_default().push([fi, a, b]);
+                }
+            }
+        }
+    }
+    uses
+}
+
+#[cfg(test)]
+mod edge_uses_near_tests {
+    use super::*;
+    use crate::geometry::mesh_carry::test_meshes::{Random, valid_mesh};
+
+    /// The whole-mesh scan Flip used before `edge_uses_near`, kept verbatim.
+    fn old_scan(
+        mesh: &Mesh,
+        affected: &BTreeSet<(u32, u32)>,
+    ) -> BTreeMap<(u32, u32), Vec<[u32; 3]>> {
+        let mut uses: BTreeMap<(u32, u32), Vec<[u32; 3]>> = BTreeMap::new();
+        for (fi, face) in mesh.faces.iter().enumerate() {
+            if mesh.is_polyline(fi) {
+                continue;
+            }
+            for i in 0..face.vertices.len() {
+                let a = face.vertices[i];
+                let b = face.vertices[(i + 1) % face.vertices.len()];
+                let k = (a.min(b), a.max(b));
+                if affected.contains(&k) {
+                    uses.entry(k).or_default().push([fi as u32, a, b]);
+                }
+            }
+        }
+        uses
+    }
+
+    /// Old and new agree on 600 random meshes (lines, fins, loose points),
+    /// for the sides of a random choice of polygons, as Flip asks.
+    #[test]
+    fn local_lookup_matches_the_whole_mesh_scan() {
+        let mut r = Random(0x0f11b);
+        for round in 0..600 {
+            let mesh = valid_mesh(&mut r);
+            let mut affected = BTreeSet::new();
+            for (fi, face) in mesh.faces.iter().enumerate() {
+                if mesh.is_polyline(fi) || !r.chance(40) {
+                    continue;
+                }
+                for i in 0..face.vertices.len() {
+                    let (a, b) = (
+                        face.vertices[i],
+                        face.vertices[(i + 1) % face.vertices.len()],
+                    );
+                    affected.insert((a.min(b), a.max(b)));
+                }
+            }
+            let list: Vec<(u32, u32)> = affected.iter().copied().collect();
+            assert_eq!(
+                edge_uses_near(&mesh, &list),
+                old_scan(&mesh, &affected),
+                "round {round}"
+            );
+        }
+    }
 }

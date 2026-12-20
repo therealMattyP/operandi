@@ -14,7 +14,8 @@ workbenches, per-layout keys, viewport zones and the Windows pie.
   work ends up here.
 - `tool_form.rs`: data-driven Tool Properties (the field lists).
 - `form/command_form.rs`, `toolbox_form.rs`, `toolbox.rs`: toolbox tabs
-  drawn from `assets/forms/*.json`.
+  drawn from `assets/forms/*.json`; `toolbox_rhythm.rs`: an Open form's
+  row gaps, groups, dividers and section headers (TBH-05..07).
 - `panel_registry.rs`, `panels.rs`, `panel_docking.rs`, `panel_dot.rs`,
   `panel_close.rs`, `panel_popover.rs`, `panel_maximize.rs`: panels.
 - `workspace.rs`, `views.rs`, `floating.rs`, `floating_level.rs`,
@@ -24,6 +25,8 @@ workbenches, per-layout keys, viewport zones and the Windows pie.
   buttons for the Left, Lower and Right Viewport (#809).
 - `form_editor.rs`, `form_editor_pie.rs`, `form_icons.rs`: the Form Editor.
 - `toolbar_mode.rs`, `toolbar_collapsed.rs`: the three-mode tool bar.
+  `toolbox_flick.rs`: the tool list's drag and flick scrolling;
+  `toolbar_scroll_bars.rs`: the opt-in Tool Bar Scroll Bars preference.
   `tool_tab_order.rs` handles tab drags and the saved order for each tool set.
 
 ## Testing

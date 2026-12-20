@@ -1,16 +1,19 @@
-<!-- help-ids: view3d.shadingStyle, view3d.showGnzShadows, operandi.view3d.advancedAmbientOcclusion, operandi.view3d.advancedAnisotropic, operandi.view3d.advancedAoBlurRadius, operandi.view3d.advancedAoIntensity, operandi.view3d.advancedAoRadius, operandi.view3d.advancedAreaLightSamples, operandi.view3d.advancedBumpMaps, operandi.view3d.advancedCurvatureDisplay, operandi.view3d.advancedCurvatureIntensity, operandi.view3d.advancedCurvatureMode, operandi.view3d.advancedDetail, operandi.view3d.advancedDisplay, operandi.view3d.advancedDither, operandi.view3d.advancedEnvironmentReflections, operandi.view3d.advancedLighting, operandi.view3d.advancedMultisampleCount, operandi.view3d.advancedNormalMaps, operandi.view3d.advancedPreset, operandi.view3d.advancedProgressiveAa, operandi.view3d.advancedProgressiveDof, operandi.view3d.advancedScreenSpaceReflections, operandi.view3d.advancedShadowCascades, operandi.view3d.advancedShadowFilter, operandi.view3d.advancedShadowResolution, operandi.view3d.advancedSurfaceAa, operandi.view3d.advancedTextures, operandi.view3d.advancedWireframeAa ; template: panel ; since: 0.1.0 -->
-# Advanced viewport shading
+<!-- help-ids: view3d.shadingStyle, view3d.showGnzShadows, operandi.view3d.advancedAmbientOcclusion, operandi.view3d.advancedAnisotropic, operandi.view3d.advancedAoBlurRadius, operandi.view3d.advancedAoIntensity, operandi.view3d.advancedAoRadius, operandi.view3d.advancedAreaLightSamples, operandi.view3d.advancedBumpMaps, operandi.view3d.advancedColorSpace, operandi.view3d.advancedCurvatureDisplay, operandi.view3d.advancedCurvatureIntensity, operandi.view3d.advancedCurvatureMode, operandi.view3d.advancedDetail, operandi.view3d.advancedDisplay, operandi.view3d.advancedDither, operandi.view3d.advancedEnvironmentReflections, operandi.view3d.advancedLighting, operandi.view3d.advancedMultisampleCount, operandi.view3d.advancedNormalMaps, operandi.view3d.advancedPreset, operandi.view3d.advancedProgressiveAa, operandi.view3d.advancedProgressiveDof, operandi.view3d.advancedScreenSpaceReflections, operandi.view3d.advancedShadowCascades, operandi.view3d.advancedShadowFilter, operandi.view3d.advancedShadowResolution, operandi.view3d.advancedSurfaceAa, operandi.view3d.advancedTextures, operandi.view3d.advancedWireframeAa ; template: panel ; since: 0.1.0 -->
+# Lux viewport shading
 
-Advanced shading shows materials and lighting as you work in a 3D view.
+Lux (named Advanced before) shows materials and lighting as you work in a
+3D view.
 
-1. Choose **Advanced** from the view header's **Display** menu to use Advanced shading.
+1. Choose **Lux** from the view header's **Display** menu, or **Lux** or
+   **Quick** from the **Shading Style** pie (**Control+2**).
 2. Press **O** over the view to open **Viewport Properties**, then choose
-   **Advanced Options**. You can edit these settings before choosing **Advanced**.
+   **Lux Options**, the tab just above **Cycles Options**. You can edit
+   these settings before choosing **Lux**.
 
 If the panel is short, use the mouse wheel or press and drag the settings
 up or down. Scroll over the tab strip to reach tabs below its edge.
 
-You can also choose **Advanced** for **Inactive Meshes** to give unselected
+You can also choose **Lux** for **Inactive Meshes** to give unselected
 meshes the same shading. Each viewport keeps its choices in its layout.
 In **Polygons** mode, hovering over a polygon lightly tints it so you can
 still see its material and texture.
@@ -18,7 +21,7 @@ still see its material and texture.
 | Setting | What it does |
 | --- | --- |
 | **Materials** | **Simple** shows base colour with flat shading. **Basic** adds diffuse and specular lighting, environment lighting and shadows. **Full** evaluates the viewport's material layers. |
-| **Use Textures** | Switches material textures on or off in Advanced shading. |
+| **Use Textures** | Switches material textures on or off in Lux shading. |
 | **Use Normal Maps**, **Use Bump Maps** | Control each kind of surface detail independently in Basic and Full. |
 | **Lighting Source** | **Default Viewport** combines the built-in light, the scene lights and the environment. **Scene** uses the scene lights. **Environment** uses the environment. **Scene + Environment** combines those two sources. **Default + Environment** combines the built-in light with the environment. |
 | **Area Light Samples** | Controls how many points the viewport samples across each area or cylinder light. Higher values give smoother highlights and take longer to draw. Material roughness changes the shape of the highlight. |
@@ -27,16 +30,17 @@ still see its material and texture.
 | **Show Shadows** | Draws shadows from direct lights in Basic and Full. Set a light’s **Shadow Type** to **None** to keep its light without its shadow. |
 | **Shadow Cascades** | Splits directional shadow maps by distance so surfaces near the camera get more detail. **Off** uses one map for each directional light. **x2**, **x3** and **x4** use more graphics memory. |
 | **Shadow Resolution**, **Filter Shadows** | Low, Mid and High use shadow maps up to 1024, 2048 and 4096 pixels square. Higher resolutions use more graphics memory. Filtering smooths the edges. |
-| **Ambient Occlusion** | **Off** by default. Choose **Hybrid** to darken contacts and creases on opaque meshes in Advanced shading. |
+| **Ambient Occlusion** | **Off** by default. Choose **Hybrid** to darken contacts and creases on opaque meshes in Lux shading. |
 | **AO Radius**, **AO Intensity**, **AO Blur Radius** | Set how far surfaces affect each other, how dark the effect is, and how much the edges soften. |
 | **Dither** | **Ordered** reduces banding across smooth surfaces. |
+| **Color Space** | How the view shows the colour of its Lux surfaces. **OCIO** is the default: it shows them through an OCIO colour configuration's default display and view (see below), which without a configuration of your own is the usual sRGB look. **sRGB** shows them with the standard sRGB curve. **Linear** shows the raw linear values without display encoding, so the picture looks darker. Each view keeps its own choice. |
 | **Anisotropic Filtering** | **GPU Max** keeps textures sharper at shallow viewing angles, where supported by the GPU. |
 | **Surface Anti-Aliasing** | **System** uses the viewport’s standard sample count. **Off** uses one sample. Choose **MSAA** to pick the **Multisample Count** directly. **4x** uses more graphics memory and falls back to one sample on graphics cards that lack support. |
 | **Progressive AA Frames** | Refines mesh edges while the view holds still. Set it to **1** to turn it off. Moving the camera, editing the scene or resizing the view starts the refinement over. When graphics memory is tight, the view can skip refinement. |
 | **Progressive Depth of Field** | Previews a perspective camera’s focus blur while the view holds still. Off by default. Enable the camera’s **Depth of Field** and look through it to use this setting. |
 | **Wireframe Anti-Aliasing** | **System** uses the graphics card’s standard coverage for strokes and is the default. **Full** smooths strokes in the shader. **Off** uses hard stroke edges. Use this control independently of **Progressive AA Frames**. |
 | **Display Override** | **Without Wireframe** hides mesh wires. **Without Wireframe and Widgets** also hides grids and scene overlays. The view header remains available for changing settings. |
-| **Curvature Display** | **Off** is the default. **Viewport** shows curvature on Advanced shaded surfaces. Screen-space modes apply to opaque surfaces. **Material** limits the effect to surfaces with an enabled Occlusion layer set to **Curvature** in the Shader Tree. |
+| **Curvature Display** | **Off** is the default. **Viewport** shows curvature on Lux shaded surfaces. Screen-space modes apply to opaque surfaces. **Material** limits the effect to surfaces with an enabled Occlusion layer set to **Curvature** in the Shader Tree. |
 | **Curvature Mode** | **Fast** uses derivatives of the mesh normals. **Screen-Space Geometric** emphasizes polygon edges and creases. **Screen-Space Normals** emphasizes smooth changes in the visible shape by estimating its normals over a wider area. |
 | **Curvature Intensity** | Convex areas brighten and concave areas darken. Set this to 0% for no effect. |
 
@@ -44,19 +48,38 @@ Under graphics memory pressure, the viewport can temporarily skip screen-space
 curvature to keep meshes visible.
 
 Choose **Quality** from **Presets** for Full materials, filtered High shadows
-with **x2** cascades, both kinds of surface detail and **Full** wireframe anti-aliasing. Choose **Simplified Modelling**
+with **x2** cascades, both kinds of surface detail, **Full** wireframe anti-aliasing
+and the **OCIO** color space (every preset uses **OCIO**). Choose **Simplified Modelling**
 for Basic materials with shadows, normal maps and bump maps switched off and
 **Screen-Space Normals** curvature and 16 progressive AA frames enabled.
 
 **Topology (AVP)** and **Topology Intersection (AVP)** both give active meshes
-the Advanced style with **Ghost** transparency and **Overlay** on.
+the Lux style with **Ghost** transparency and **Overlay** on.
 **Flat Shaded** is off. Both presets currently apply the same settings.
+
+## View through OCIO
+
+With **Color Space** set to **OCIO**, the view uses the scene's OCIO
+configuration. A new scene takes it from **Default OCIO Config** in
+Preferences > Rendering (see [Color
+management](../panels/preferences.md#color-management)); the `OCIO`
+environment variable wins over both when it is set. The default,
+**Standard (sRGB)**, is the usual sRGB curve with anything brighter than
+white shown as white: the same picture as **sRGB**.
+
+The configuration's default display and view are used. The Operandi log
+names them the first time a view uses OCIO. If the configuration can't be
+read, OCIO views look the same as **sRGB** and the log says why. When
+graphics memory is tight, OCIO views can also show **sRGB** for a while.
+
+Color Space affects Lux surfaces only: wireframes, grids, the
+background and other overlays keep their usual colours.
 
 ## Preview a camera’s depth of field
 
 1. Turn on **Enable** in the **Depth of Field** section of a perspective camera’s properties.
 2. Choose that camera from the viewport header’s **Camera** menu.
-3. In **Advanced Options**, enable **Progressive Depth of Field**.
+3. In **Lux Options**, enable **Progressive Depth of Field**.
 4. Pause movement to let the picture refine. Adjust the camera’s
    **Focus Distance** to choose what stays sharp and lower its **F-Stop**
    for stronger blur. You can also use the camera’s focus target and iris
@@ -108,7 +131,7 @@ for meshes.
 
 ## Screen-space reflections
 
-In an Advanced view, choose **Fast** or **Blurry** and look at a reflective
+In a Lux view, choose **Fast** or **Blurry** and look at a reflective
 surface near another object. Orbit the view to see how the reflection changes.
 The viewport can reflect the parts of opaque objects it can see. Where the ray
 has no visible surface to reflect, the usual environment reflection takes over.

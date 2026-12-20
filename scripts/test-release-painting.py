@@ -33,6 +33,7 @@ def test_release_painting():
         stub(tools / "security", 'printf \'"%s"\\n\' "$OPERANDI_SIGN_IDENTITY"\n')
         stub(tools / "cargo", 'printf "%s\\n" "$@" > "$TEST_CARGO_ARGS"\nexit 73\n')
         stub(tools / "cmake", "exit 0\n")
+        stub(tools / "cygpath", 'for last; do :; done; printf "%s\\n" "$last"\n')
         stub(scripts / "build-cycles.sh", "exit 0\n")
         stub(scripts / "build-usd.sh", "exit 0\n")
         stub(
@@ -62,41 +63,34 @@ def test_release_painting():
             ("Darwin", "release-macos.sh", ("0", "1")),
         ):
             for usd in usd_values:
-                for painting in (None, "0", "1"):
-                    run_env = dict(env, TEST_PLATFORM=platform, OPERANDI_USD=usd)
-                    run_env.pop("OPERANDI_PAINTING", None)
-                    if painting is not None:
-                        run_env["OPERANDI_PAINTING"] = painting
-                    result = subprocess.run(
-                        ["sh", scripts / script], env=run_env, capture_output=True, text=True
-                    )
-                    assert result.returncode == 73, result.stdout + result.stderr
-                    actual = args_path.read_text().splitlines()
-                    features = ["cycles", "physics"]
-                    if painting != "0":
-                        features.append("painting")
-                    if script == "release-macos.sh":
-                        features.append("python")
-                    if usd == "1":
-                        features.append("usd")
-                    expected = [
-                        "build", "--locked", "--release", "-p", "operandi-app",
-                        "--features", ",".join(features), "--no-default-features",
-                    ]
-                    assert actual == expected, (platform, usd, painting, actual)
+                run_env = dict(env, TEST_PLATFORM=platform, OPERANDI_USD=usd)
+                result = subprocess.run(
+                    ["sh", scripts / script], env=run_env, capture_output=True, text=True
+                )
+                assert result.returncode == 73, result.stdout + result.stderr
+                actual = args_path.read_text().splitlines()
+                features = ["cycles", "python", "physics"]
+                if script == "release-macos.sh":
+                    features = ["cycles", "physics", "python"]
+                if usd == "1":
+                    features.append("usd")
+                expected = [
+                    "build", "--locked", "--release", "-p", "operandi-app",
+                    "--features", ",".join(features), "--no-default-features",
+                ]
+                assert actual == expected, (platform, usd, actual)
 
-                    graph = subprocess.check_output(
-                        ["cargo", "tree", actual[1], *actual[3:], "-e", "normal", "--prefix", "none"],
-                        cwd=ROOT,
-                        text=True,
+                # Painting is always built in (2026-12-11); physics ships too.
+                graph = subprocess.check_output(
+                    ["cargo", "tree", actual[1], *actual[3:], "-e", "normal", "--prefix", "none"],
+                    cwd=ROOT,
+                    text=True,
+                )
+                packages = graph.splitlines()
+                for crate in ("operandi-paint", "operandi-physics"):
+                    assert any(line.startswith(f"{crate} v") for line in packages), (
+                        platform, usd, crate
                     )
-                    packages = graph.splitlines()
-                    has_painting = any(line.startswith("operandi-paint v") for line in packages)
-                    assert has_painting == (painting != "0"), (platform, usd, painting)
-                    assert any(line.startswith("operandi-physics v") for line in packages), (
-                        platform, usd, painting
-                    )
-
 
 if __name__ == "__main__":
     test_release_painting()

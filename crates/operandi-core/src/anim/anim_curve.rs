@@ -77,6 +77,42 @@ fn one() -> f64 {
     1.
 }
 
+/// How a weighted segment inverts its time controls. Native keys use
+/// full precision. Imported keys can require the original time tolerance
+/// for playback to agree with their authoring application.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BezierTime {
+    #[default]
+    Precise,
+    Layout2025,
+}
+
+impl BezierTime {
+    fn is_precise(&self) -> bool {
+        *self == Self::Precise
+    }
+
+    pub(crate) fn parameter(self, w0: f64, w1: f64, span: f64, fraction: f64) -> f64 {
+        let x1 = w0.clamp(0.01, 3.) / 3.;
+        let x2 = 1. - w1.clamp(0.01, 3.) / 3.;
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..60 {
+            let u = 0.5 * (lo + hi);
+            let v = 1. - u;
+            let x = 3. * v * v * u * x1 + 3. * v * u * u * x2 + u * u * u;
+            if self == Self::Layout2025 && (x - fraction).abs() * span <= 1e-6 {
+                return u;
+            }
+            if x < fraction {
+                lo = u;
+            } else {
+                hi = u;
+            }
+        }
+        0.5 * (lo + hi)
+    }
+}
+
 /// One key (TK-11): a value pinned to a time, and how the curve leaves and
 /// arrives at it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,6 +134,9 @@ pub struct Key {
     pub weight_in: f64,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub weight_out: f64,
+    /// Time interpolation of the span ending here. Absent for native keys.
+    #[serde(default, skip_serializing_if = "BezierTime::is_precise")]
+    pub bezier_time_in: BezierTime,
     /// In and out handles move separately.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
@@ -115,6 +154,7 @@ impl Key {
             manual_out: 0.,
             weight_in: 1.,
             weight_out: 1.,
+            bezier_time_in: BezierTime::Precise,
             broken: false,
         }
     }
@@ -138,6 +178,23 @@ pub struct Curve {
     /// loop is seamless (its own value is kept, shown as a ghost).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cycle: bool,
+    /// Imported Layout curves start Repeat and Reset at the exact last
+    /// key. The authored key and its incoming slope still govern the
+    /// preceding span. Native curves keep their inclusive last key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_boundary: Option<LayoutBoundary>,
+}
+
+/// Reset returns the pivot position to zero in Layout. In a native
+/// translation channel this can require a nonzero value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutBoundary {
+    pub reset_value: f64,
+    /// A linear first key followed by a step has a measured, nonzero
+    /// extrapolation before the first key. Its interior is still held.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear_into_step: bool,
 }
 
 /// GE-61: a curve's behaviour outside its keys.
@@ -302,6 +359,13 @@ impl Curve {
             return first.value;
         }
         if t == last.time {
+            if let Some(boundary) = self.layout_boundary {
+                match self.post {
+                    Behavior::Repeat => return first.value,
+                    Behavior::Reset => return boundary.reset_value,
+                    _ => {}
+                }
+            }
             return last.value;
         }
         self.inside(t)
@@ -323,10 +387,27 @@ impl Curve {
                     last.value
                 }
             }
-            Behavior::Reset => 0.,
+            Behavior::Reset => self.layout_boundary.map_or(0., |b| b.reset_value),
+            Behavior::Repeat if self.layout_boundary.is_some() && last.time > first.time => {
+                // A full period before the first key starts on the
+                // first value too. Work in ticks to keep exact joins
+                // exact even for negative and fractional key times.
+                let start = i128::from(first.time.0);
+                let period = i128::from(last.time.0) - start;
+                let delta = (i128::from(t.0) - start).rem_euclid(period);
+                self.inside_or_end(Tick((start + delta) as i64))
+            }
             Behavior::Linear => {
                 if before {
-                    let m = self.side_slope(0, first.slope_out, false);
+                    let m = if self.layout_boundary.is_some_and(|b| b.linear_into_step)
+                        && let Some(next) = keys.get(1)
+                        && next.slope_in == Slope::Stepped
+                    {
+                        let dt = (next.time - first.time).seconds();
+                        (next.value - first.value) * dt / (dt + 1. / 3600.)
+                    } else {
+                        self.side_slope(0, first.slope_out, false)
+                    };
                     first.value + m * (ts - f0)
                 } else {
                     let n = keys.len() - 1;
@@ -394,7 +475,10 @@ impl Curve {
             Err(i) => i - 1,
         };
         let (a, b) = (&keys[i], &keys[i + 1]);
-        if self.stepped || a.slope_out == Slope::Stepped {
+        // #1215: the segment is a step when the LATER key's incoming side
+        // is Stepped (hold A's value, jump at B). A Stepped outgoing side on
+        // its own changes nothing but its own slope (flat).
+        if self.stepped || b.slope_in == Slope::Stepped {
             return a.value;
         }
         let h = (b.time - a.time).seconds();
@@ -403,8 +487,14 @@ impl Curve {
         // GE-50: weighted handles make the segment a Bezier in time and
         // value; plain weights (1) are the same curve as Hermite.
         let (w0, w1) = (a.weight_out, b.weight_in);
-        if (w0 - 1.).abs() > 1e-9 || (w1 - 1.).abs() > 1e-9 {
-            return weighted(a.value, b.value, m0 * h, m1 * h, w0, w1, s);
+        let solver = if a.slope_out == Slope::Manual && b.slope_in == Slope::Manual {
+            b.bezier_time_in
+        } else {
+            BezierTime::Precise
+        };
+        if solver != BezierTime::Precise || (w0 - 1.).abs() > 1e-9 || (w1 - 1.).abs() > 1e-9 {
+            let u = solver.parameter(w0, w1, h, s);
+            return weighted(a.value, b.value, m0 * h, m1 * h, w0, w1, u);
         }
         hermite(a.value, b.value, m0 * h, m1 * h, s)
     }
@@ -512,28 +602,12 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.)
 }
 
-/// A weighted segment (GE-50): the Bezier with handles `w/3` of the
-/// segment long along tangents `m0`, `m1` (scaled to the segment), solved
-/// for the point at time fraction `s`.
-fn weighted(p0: f64, p1: f64, m0: f64, m1: f64, w0: f64, w1: f64, s: f64) -> f64 {
+/// Value of the weighted segment (GE-50) at its solved parameter.
+fn weighted(p0: f64, p1: f64, m0: f64, m1: f64, w0: f64, w1: f64, u: f64) -> f64 {
     let (w0, w1) = (w0.clamp(0.01, 3.), w1.clamp(0.01, 3.));
-    let (x1, x2) = (w0 / 3., 1. - w1 / 3.);
     let (y1, y2) = (p0 + m0 * w0 / 3., p1 - m1 * w1 / 3.);
-    let bez = |a: f64, b: f64, c: f64, d: f64, u: f64| {
-        let v = 1. - u;
-        v * v * v * a + 3. * v * v * u * b + 3. * v * u * u * c + u * u * u * d
-    };
-    // x(u) is monotone for weights up to 3: bisection.
-    let (mut lo, mut hi) = (0f64, 1f64);
-    for _ in 0..60 {
-        let mid = 0.5 * (lo + hi);
-        if bez(0., x1, x2, 1., mid) < s {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    bez(p0, y1, y2, p1, 0.5 * (lo + hi))
+    let v = 1. - u;
+    v * v * v * p0 + 3. * v * v * u * y1 + 3. * v * u * u * y2 + u * u * u * p1
 }
 
 /// Cubic Hermite from `p0` to `p1` with end tangents `m0`, `m1` (already
@@ -628,7 +702,7 @@ mod tests {
         // tangent, so the curve is sharp at f12 (in slope -2/12 per frame).
         let m_in = c.side_slope(1, Slope::Linear, true);
         near(m_in, (0. - 2.) / 0.5);
-        c.keys[0].slope_out = Slope::Stepped;
+        c.keys[1].slope_in = Slope::Stepped;
         near(c.value_at(r.tick_of(11)), 2.);
         near(c.value_at(r.tick_of(12)), 0.);
         let mut choice = Curve {
@@ -639,6 +713,56 @@ mod tests {
         choice.set(r.tick_of(10), 3.);
         near(choice.value_at(r.tick_of(9)), 1.);
         near(choice.value_at(r.tick_of(10)), 3.);
+    }
+
+    /// #1215: three keys 0, 0.78, 0 at 0, 1, 2 s (24 fps), middle key Stepped.
+    fn three_keys() -> (Curve, FrameRate) {
+        let r = FrameRate::FPS_24;
+        let mut c = Curve::default();
+        c.set(r.tick_of(0), 0.);
+        c.set(r.tick_of(24), 0.78);
+        c.set(r.tick_of(48), 0.);
+        (c, r)
+    }
+
+    #[test]
+    fn stepped_incoming_side_holds_then_jumps_at_the_key() {
+        let (mut c, r) = three_keys();
+        c.keys[1].slope_in = Slope::Stepped;
+        c.keys[1].slope_out = Slope::Stepped;
+        let at = |f: i64| c.value_at(r.tick_of(f));
+        near(at(12), 0.);
+        near(at(23), 0.);
+        near(at(24), 0.78);
+        // The segment after the key is a smooth ease, not a step.
+        near(at(36), 0.39);
+        assert!((at(30) - 0.6581).abs() < 1e-3);
+        near(at(48), 0.);
+    }
+
+    #[test]
+    fn stepped_outgoing_side_alone_makes_no_jump() {
+        let (mut c, r) = three_keys();
+        let before = c.value_at(r.tick_of(23));
+        c.keys[1].slope_out = Slope::Stepped;
+        near(c.value_at(r.tick_of(23)), before);
+        assert!(
+            c.value_at(r.tick_of(25)) > 0.7,
+            "the later segment stays smooth"
+        );
+    }
+
+    #[test]
+    fn stepped_incoming_only_gives_the_same_curve() {
+        let (mut a, r) = three_keys();
+        let (mut b, _) = three_keys();
+        a.keys[1].slope_in = Slope::Stepped;
+        a.keys[1].slope_out = Slope::Stepped;
+        b.keys[1].slope_in = Slope::Stepped;
+        b.keys[1].slope_out = Slope::Flat;
+        for f in 0..=48 {
+            near(a.value_at(r.tick_of(f)), b.value_at(r.tick_of(f)));
+        }
     }
 
     #[test]

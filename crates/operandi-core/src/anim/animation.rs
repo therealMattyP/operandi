@@ -23,12 +23,13 @@
 //! `transform.channel` names; rotations stored in radians, keyed per Euler
 //! axis in the item's order, TK-15); every other keyable channel is an
 //! `item.channel` name (colours by component, `color.r`).
+pub use crate::anim::channel_haul_drag::{HaulRate, HaulTarget};
 use crate::anim_curve::{Curve, Key};
 use crate::channels::{self, ChannelType, ChannelValue, Target};
 use crate::time_tick::{FrameRate, Tick};
 use crate::{Result, Scene};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One animated scalar channel: an item and a channel name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,7 +80,7 @@ impl ChannelKey {
     }
     /// The transform group (`pos`, `rot`, `scl`) and axis, for those.
     pub fn transform_part(&self) -> Option<(&str, usize)> {
-        transform_part(&self.channel)
+        transform_part(&self.channel).or_else(|| stack_part(&self.channel).map(|(_, g, a)| (g, a)))
     }
 }
 
@@ -100,6 +101,22 @@ pub(crate) fn transform_part(name: &str) -> Option<(&str, usize)> {
         _ => return None,
     };
     Some((group, axis))
+}
+
+/// An added transform entry's channel, `xfrm<id>.pos.X`: the entry's
+/// stable id, group and axis (transform_stack.rs; ITS-50).
+pub(crate) fn stack_part(name: &str) -> Option<(u32, &str, usize)> {
+    let (id, tail) = name.strip_prefix("xfrm")?.split_once('.')?;
+    let (group, axis) = transform_part(tail)?;
+    Some((id.parse().ok()?, group, axis))
+}
+
+/// The value slot of stack channel `name` on item `id`, when the entry is
+/// still there and is of that channel's kind.
+fn stack_value<'a>(scene: &'a Scene, id: u64, name: &str) -> Option<(&'a glam::DVec3, usize)> {
+    let (eid, group, axis) = stack_part(name)?;
+    let entry = scene.item(id)?.transform_stack.as_ref()?.entry_by_id(eid)?;
+    (entry.kind.channel_group() == group).then_some((&entry.value, axis))
 }
 
 /// A channel's keys and its rest (setup) value.
@@ -363,6 +380,56 @@ pub struct Animation {
     /// Phase 4: rig pieces and pivots (rig.rs; saved, native v62).
     #[serde(default, skip_serializing_if = "crate::rig::Rig::is_default")]
     pub rig: crate::rig::Rig,
+    /// CHL-84, 97: locked (read-only) channels (channel_lock.rs; saved,
+    /// native v118).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub locked: BTreeSet<ChannelKey>,
+    /// CHL-183: explicit Haul column assignments, one mouse button and
+    /// direction per channel (haul_assign.rs; saved as a list, native
+    /// v121). A channel with none hauls with `Slot::IMPLICIT` (CHL-181).
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "haul_list"
+    )]
+    pub hauls: BTreeMap<ChannelKey, crate::haul::Slot>,
+}
+
+mod haul_list {
+    use super::ChannelKey;
+    use crate::haul::Slot;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        item: u64,
+        channel: String,
+        #[serde(flatten)]
+        slot: Slot,
+    }
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<ChannelKey, Slot>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        map.iter()
+            .map(|(k, slot)| Entry {
+                item: k.item,
+                channel: k.channel.clone(),
+                slot: *slot,
+            })
+            .collect::<Vec<_>>()
+            .serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<ChannelKey, Slot>, D::Error> {
+        Ok(Vec::<Entry>::deserialize(d)?
+            .into_iter()
+            .map(|e| (ChannelKey::new(e.item, &e.channel), e.slot))
+            .collect())
+    }
 }
 
 mod shadow_list {
@@ -545,6 +612,9 @@ impl Animation {
 /// of its `item.channel` tables whose setter posing can apply.
 pub fn keyable(scene: &Scene, id: u64, name: &str) -> bool {
     if let Some(layer) = crate::layer_channels::layer_of(id) {
+        if let Some(u) = scene.animation.rig.user_channel(id, name) {
+            return u.get(name).is_some();
+        }
         return crate::layer_channels::keyable(scene, layer, name);
     }
     // Rig piece and pivot channels (rig.rs).
@@ -555,7 +625,7 @@ pub fn keyable(scene: &Scene, id: u64, name: &str) -> bool {
     if let Some(v) = crate::rig::read(scene, id, name) {
         return v.is_some();
     }
-    if transform_part(name).is_some() {
+    if transform_part(name).is_some() || stack_part(name).is_some() {
         return read(scene, &ChannelKey::new(id, name)).is_some();
     }
     let (base, part) = split_component(name);
@@ -602,6 +672,7 @@ fn posable(c: &crate::Command) -> bool {
     ) || crate::layer_channels::posable(c)
         || muscle_values(c)
         || c.sets_falloff_values()
+        || crate::physics::physics_channels::posable(c)
 }
 
 /// MU-14, MU-70: one keyable value of a Muscle step (Tension or Bulge).
@@ -707,9 +778,24 @@ pub fn channel_of_command(scene: &Scene, command: &crate::Command) -> Option<(u6
 }
 
 /// Every keyable channel of item `id`, transforms first.
+/// The channel names of `id`'s user channels (a layer key's, here).
+fn user_channel_names(scene: &Scene, id: u64) -> Vec<String> {
+    scene
+        .animation
+        .rig
+        .user
+        .iter()
+        .filter(|u| u.item == id)
+        .flat_map(|u| u.channel_names())
+        .collect()
+}
+
 pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
     if let Some(layer) = crate::layer_channels::layer_of(id) {
-        return crate::layer_channels::names(scene, layer);
+        // A layer's own channels, then its user channels.
+        let mut out = crate::layer_channels::names(scene, layer);
+        out.extend(user_channel_names(scene, id));
+        return out;
     }
     if let Some(piece) = scene.animation.rig.piece(id) {
         return crate::rig::channel_names(piece);
@@ -720,6 +806,10 @@ pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if item.environment.is_none() {
         out.extend(TRANSFORM_CHANNELS.iter().map(|s| s.to_string()));
+        // Added transform entries, in stack order (ITS-50).
+        if let Some(stack) = &item.transform_stack {
+            out.extend(stack.extra_channel_names());
+        }
     }
     for c in channels::TABLES.iter().flat_map(|t| t.iter()) {
         if !(c.applies)(scene, Target::Item(id)) || c.name == "rotOrder" {
@@ -740,7 +830,9 @@ pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
         out.extend(u.channel_names());
     }
     out.extend(crate::rig::PIVOT_CHANNELS.iter().map(|s| s.to_string()));
-    out.retain(|n| transform_part(n).is_some() || keyable(scene, id, n));
+    // Mesh Stack op values (rig.rs reads and writes them).
+    out.extend(crate::rig::op_channel_names(scene, id));
+    out.retain(|n| transform_part(n).is_some() || stack_part(n).is_some() || keyable(scene, id, n));
     out.dedup();
     out
 }
@@ -748,9 +840,13 @@ pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
 /// Choice and on/off channels are stepped (TK-14).
 pub fn is_stepped(scene: &Scene, key: &ChannelKey) -> bool {
     if let Some(layer) = key.layer_id() {
+        if let Some(u) = scene.animation.rig.user_channel(key.item, &key.channel) {
+            use crate::rig::UserType as T;
+            return matches!(u.ty, T::Integer | T::Boolean | T::Choice);
+        }
         return crate::layer_channels::is_stepped(scene, layer, &key.channel);
     }
-    if transform_part(&key.channel).is_some() {
+    if transform_part(&key.channel).is_some() || stack_part(&key.channel).is_some() {
         return false;
     }
     let base = key.channel.split('.').next().unwrap_or("");
@@ -780,10 +876,16 @@ pub fn default_value(scene: &Scene, key: &ChannelKey) -> f64 {
 /// any pending edit).
 pub fn read(scene: &Scene, key: &ChannelKey) -> Option<f64> {
     if let Some(layer) = key.layer_id() {
+        if let Some(u) = scene.animation.rig.user_channel(key.item, &key.channel) {
+            return u.get(&key.channel);
+        }
         return crate::layer_channels::read(scene, layer, &key.channel);
     }
     if let Some(v) = crate::rig::read(scene, key.item, &key.channel) {
         return v;
+    }
+    if stack_part(&key.channel).is_some() {
+        return stack_value(scene, key.item, &key.channel).map(|(v, axis)| v[axis]);
     }
     let item = scene.item(key.item)?;
     if let Some((group, axis)) = transform_part(&key.channel) {
@@ -828,10 +930,23 @@ pub fn write(scene: &mut Scene, key: &ChannelKey, value: f64) -> Result<()> {
         return Err("Not a number".into());
     }
     if let Some(layer) = key.layer_id() {
+        if let Some(u) = scene.animation.rig.user_channel_mut(key.item, &key.channel) {
+            return u.set(&key.channel, value);
+        }
         return crate::layer_channels::write(scene, layer, &key.channel, value);
     }
     if let Some(r) = crate::rig::write(scene, key.item, &key.channel, value) {
         return r;
+    }
+    if let Some((eid, group, axis)) = stack_part(&key.channel) {
+        let entry = scene
+            .item_mut(key.item)
+            .and_then(|i| i.transform_stack.as_mut())
+            .and_then(|s| s.entry_by_id_mut(eid))
+            .filter(|e| e.kind.channel_group() == group)
+            .ok_or("No such transform entry")?;
+        entry.value[axis] = value;
+        return Ok(());
     }
     if let Some((group, axis)) = transform_part(&key.channel) {
         let item = scene.item_mut(key.item).ok_or("Missing item")?;
@@ -890,6 +1005,7 @@ fn apply_quietly(scene: &mut Scene, command: crate::Command) -> Result<()> {
         Command::EditItemCommon { items, edit } => scene.apply_item_common(&items, &edit),
         Command::MeshOpSet { op, values } => crate::muscle::pose_values(scene, op, &values),
         edit @ Command::MeshOpFalloff(_) => edit.pose_falloff_values(scene),
+        Command::Physics(p) => crate::physics::physics_channels::pose(scene, p),
         other => crate::layer_channels::apply_quietly(scene, other),
     }
 }
@@ -1192,6 +1308,9 @@ pub struct AnimSession {
     pub selected_channels: std::collections::BTreeSet<ChannelKey>,
     /// #54: the channels last copied, by name, with their values.
     pub channel_clipboard: Vec<(String, f64)>,
+    /// CHL-80: each copied channel's kind (`channel_kind`), in order, so
+    /// Paste only goes between compatible channels.
+    pub channel_clipboard_kinds: Vec<String>,
     /// TL-41: selected keys in the track row.
     pub selected_keys: std::collections::BTreeSet<(ChannelKey, Tick)>,
     /// TL-52: selected markers.
@@ -1221,6 +1340,8 @@ pub struct AnimSession {
     /// A one-off message for the status line (the app takes it), e.g.
     /// RG-24's Compensation hint.
     pub note: Option<String>,
+    /// The held Channel Haul drag, if any (channel_haul_drag.rs).
+    pub channel_haul_drag: Option<crate::anim::channel_haul_drag::ChannelDrag>,
     /// RG-24: the Compensation hint was shown this session.
     pub warned_compensation: bool,
 }
@@ -1393,6 +1514,8 @@ impl crate::Editor {
         }
         // CP-24: and leaves every channel set.
         scene.prune_channel_sets();
+        // CHL-183: and loses its Haul column assignment.
+        scene.prune_hauls();
         // SK-01: in Setup mode an edit changes the setup values of the
         // animated channels it touched; nothing is keyed.
         // Setup channels with no keys (a bound joint's, skin.rs) count too.

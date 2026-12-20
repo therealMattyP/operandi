@@ -52,6 +52,17 @@ const KEEP_UNUSED: usize = 4;
 /// Sequence frames read ahead of the shown one.
 const READ_AHEAD: i64 = 2;
 
+/// Which read frame holds the screen while `now` loads, lower first: the
+/// nearest frame before it, then the nearest after it (a frame read ahead
+/// only when nothing earlier is read).
+fn held_rank(now: Option<i64>, file: &str) -> (bool, i64) {
+    let number = SequenceName::split(file).map(|n| n.number);
+    match (now, number) {
+        (Some(now), Some(n)) => (n > now, (n - now).abs()),
+        _ => (true, i64::MAX),
+    }
+}
+
 /// Where one source is.
 #[derive(Clone, Debug)]
 pub enum VolumeState {
@@ -232,16 +243,34 @@ impl VolumeCache {
         }
     }
 
-    /// A simulation publishes the exact file for the current frame. Hold
-    /// the last read frame of this domain and setup while its replacement
-    /// loads, without applying an imported sequence's frame offset.
+    /// A simulation publishes the exact file for the current frame. The
+    /// next frames already written beside it are read ahead, as for a
+    /// sequence, so playing a cached simulation doesn't wait for each
+    /// frame to be read (#1078). While the frame loads, the read frame of
+    /// this domain and setup nearest before it stays on screen (never one
+    /// read ahead), without applying an imported sequence's frame offset.
     pub fn shown_simulated(&mut self, volume: &Volume) -> Option<VolumeState> {
         let source = volume.source_key();
         let state = self.get(&source);
+        let name = SequenceName::split(&source.file);
+        if let Some(name) = &name {
+            for ahead in 1..=READ_AHEAD {
+                let file = name.frame_path(name.number + ahead);
+                // Frames are renamed into place once written whole, so a
+                // file there can be read; one not written yet is skipped.
+                if Path::new(&file).exists() {
+                    self.get(&VolumeSource {
+                        file,
+                        ..source.clone()
+                    });
+                }
+            }
+        }
         if !matches!(state, Some(VolumeState::Loading)) {
             return state;
         }
         let folder = Path::new(&source.file).parent()?;
+        let now = name.as_ref().map(|n| n.number);
         let ready = self
             .entries
             .iter_mut()
@@ -253,7 +282,7 @@ impl VolumeCache {
                     && key.cutoff_bits == source.cutoff_bits
                     && key.max_memory == source.max_memory
             })
-            .max_by_key(|(_, entry)| entry.used);
+            .min_by_key(|(key, _)| held_rank(now, &key.file));
         if let Some((_, entry)) = ready {
             entry.used = self.frame;
             return Some(entry.state.clone());
@@ -389,6 +418,64 @@ mod tests {
         cache.reload(&volume);
         assert!(cache.peek_shown(&volume, 2).is_none());
         let _ = std::fs::remove_dir_all(first.parent().unwrap());
+    }
+
+    /// A simulated domain shows one written file at a time: the next
+    /// frames on disk are read ahead, so playing the cache finds each
+    /// frame read (#1078), and a frame still loading holds the nearest
+    /// earlier one.
+    #[test]
+    fn a_simulated_domain_reads_ahead_and_holds_the_frame_before() {
+        let first = sequence("simulated-ahead");
+        let dir = first.parent().unwrap().to_owned();
+        let at = |n: u32| dir.join(format!("smoke.{n:04}.vdb"));
+        let mut volume = Volume {
+            file: first.to_string_lossy().into_owned(),
+            sequence: false,
+            ..Volume::default()
+        };
+        let mut cache = VolumeCache::default();
+        cache.shown_simulated(&volume);
+        wait(&mut cache);
+        // Frames 2 and 3 were read with frame 1, so they show at once.
+        volume.file = at(2).to_string_lossy().into_owned();
+        assert!(matches!(
+            cache.shown_simulated(&volume),
+            Some(VolumeState::Ready(_))
+        ));
+        // Frame 4 is written now and is still loading when shown: frame 3,
+        // the nearest before it, holds the screen.
+        for n in 4..=5 {
+            std::fs::copy(fixture(), at(n)).unwrap();
+        }
+        let three = match cache.peek(&volume_source(&volume, &at(3))) {
+            Some(VolumeState::Ready(b)) => b.clone(),
+            other => panic!("frame 3 was read ahead: {other:?}"),
+        };
+        volume.file = at(4).to_string_lossy().into_owned();
+        match cache.shown_simulated(&volume) {
+            Some(VolumeState::Ready(b)) => assert!(Arc::ptr_eq(&b, &three)),
+            other => panic!("frame 3 should hold: {other:?}"),
+        }
+        // A file not written yet is not read (it would fail and stick).
+        assert!(cache.peek(&volume_source(&volume, &at(6))).is_none());
+        wait(&mut cache);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn volume_source(volume: &Volume, file: &std::path::Path) -> VolumeSource {
+        VolumeSource {
+            file: file.to_string_lossy().into_owned(),
+            ..volume.source_key()
+        }
+    }
+
+    #[test]
+    fn a_frame_read_ahead_holds_only_when_nothing_earlier_is_read() {
+        let rank = |n: i64| held_rank(Some(5), &format!("/tmp/smoke.{n:04}.vdb"));
+        assert!(rank(4) < rank(3));
+        assert!(rank(3) < rank(6), "an earlier frame beats one read ahead");
+        assert!(rank(6) < rank(7));
     }
 
     #[test]

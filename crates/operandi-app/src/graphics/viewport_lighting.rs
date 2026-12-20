@@ -84,10 +84,17 @@ fn scene_light(light: &LightSettings, world: DMat4) -> Option<Light> {
         LightFalloff::InverseDistance => 1.,
         LightFalloff::InverseDistanceSquared => 2.,
     };
+    // The two half-axes the shader reads: Area is Width along X and Height
+    // along Y; a Cylinder's tube runs along Z with its diameter along Y.
     let (width, height) = match light.kind {
         LightKind::Area => (light.width, light.height),
         LightKind::Cylinder => (light.length, 2. * light.radius),
         _ => (0., 0.),
+    };
+    let length_axis = if light.kind == LightKind::Cylinder {
+        DVec3::Z
+    } else {
+        DVec3::X
     };
     let half_axis = |axis: DVec3, size: f64| world.transform_vector3(axis * (size * 0.5)).as_vec3();
     let half_cone = light.cone_angle * 0.5;
@@ -101,7 +108,7 @@ fn scene_light(light: &LightSettings, world: DMat4) -> Option<Light> {
             row(origin, kind),
             row(facing, falloff),
             row(radiance, outer),
-            row(half_axis(DVec3::X, width), inner),
+            row(half_axis(length_axis, width), inner),
             row(
                 half_axis(DVec3::Y, height),
                 if light.shape == AreaShape::Elliptical {

@@ -86,11 +86,42 @@ impl Operandi {
         }
         Some(input::GestureKind::Blocked)
     }
-    /// Polygon mode: the second press of a double-click on a polygon selects
-    /// every polygon connected to it (Shift adds that piece to the
-    /// selection). Like the edge-loop double-click, the first press was an
-    /// ordinary click and its own undo step; the piece is one more "Select
-    /// Connected" step. Any other press falls through to ordinary picking.
+    /// A single click still replaces the selection immediately. Remember
+    /// the previous polygon seeds in case that click starts a double-click.
+    pub(crate) fn remember_polygon_click_seeds(&mut self) {
+        let selection = &self.editor.scene.selection;
+        self.polygon_click_seeds = (selection.mode == Mode::Polygon
+            && selection.component_count() > 1)
+            .then(|| crate::PolygonClickSeeds {
+                selection: Box::new(selection.clone()),
+                view: self.active_view,
+                tab: self.scenes.active_tab().id,
+                revision: self.editor.revision,
+            });
+    }
+
+    pub(crate) fn finish_polygon_click(&mut self) {
+        if let Some(seeds) = &mut self.polygon_click_seeds {
+            seeds.revision = self.editor.revision;
+        }
+    }
+
+    pub(crate) fn take_polygon_click_seeds(
+        &mut self,
+        item: u64,
+        face: u32,
+    ) -> Option<Box<operandi_core::Selection>> {
+        let seeds = self.polygon_click_seeds.take()?;
+        (seeds.view == self.active_view
+            && seeds.tab == self.scenes.active_tab().id
+            && seeds.revision == self.editor.revision
+            && seeds.selection.faces_of(item).contains(&face)
+            && self.editor.scene.selection.faces_of(item).contains(&face))
+        .then_some(seeds.selection)
+    }
+
+    /// The second press selects the clicked piece or expands the polygon
+    /// selection when the double-click lands on one of its seeds.
     pub(crate) fn polygon_connected_double_click(
         &mut self,
         pos: Pos2,
@@ -119,19 +150,26 @@ impl Operandi {
             return None;
         };
         // UIC-160: report the result of the same command the gesture dispatches.
-        if self.run_ok(Command::SelectConnectedPolygons {
-            item,
-            face,
-            add: mods.shift,
-        }) {
-            let total = self.editor.scene.selection.faces_of(item).len();
+        let command = match self.take_polygon_click_seeds(item, face) {
+            Some(seeds) => Command::SelectPolygonIslands {
+                seeds,
+                uv_map: None,
+            },
+            None => Command::SelectConnectedPolygons {
+                item,
+                face,
+                add: mods.shift,
+            },
+        };
+        if self.run_ok(command) {
+            let total = self.editor.scene.selection.component_count();
             self.status = format!("Select Connected: {total} selected Polygons");
         }
         Some(input::GestureKind::Blocked)
     }
     /// Edge mode: the second press of a double-click on an edge selects
-    /// that edge's loop (Shift adds the loop to the selection). The first
-    /// press was an ordinary click, so it already picked the edge as its own
+    /// that edge's loop. With Shift, every selected edge expands into its
+    /// loop. The first press was an ordinary click and picked its edge as its own
     /// undo step; the loop is one more "Select Loop" step. Returns the
     /// gesture when the press is that second press; any other press falls
     /// through to ordinary picking (and the caller remembers it as a
@@ -161,14 +199,19 @@ impl Operandi {
         let Some((item, Component::Edge(a, b))) = self.pick_component(pos, r) else {
             return None;
         };
-        let before = self.editor.scene.selection.edges_of(item).len();
-        self.run(Command::SelectEdgeLoop {
-            item,
-            a,
-            b,
-            add: mods.shift,
-        });
-        let after = self.editor.scene.selection.edges_of(item).len();
+        let selection = &self.editor.scene.selection;
+        let before = selection.component_count();
+        if mods.shift && before > 1 && selection.edges_of(item).contains(&(a.min(b), a.max(b))) {
+            self.run(Command::Selection(SelectionOperation::Loop));
+        } else {
+            self.run(Command::SelectEdgeLoop {
+                item,
+                a,
+                b,
+                add: mods.shift,
+            });
+        }
+        let after = self.editor.scene.selection.component_count();
         // With Shift the first press already added the clicked edge.
         let grew = if mods.shift {
             after > before
@@ -237,14 +280,22 @@ impl Operandi {
         r: Rect,
         mods: Modifiers,
     ) -> bool {
-        let mut copy_hit = None;
-        let hit = self.pick_component(p, r).or_else(|| {
-            copy_hit = self.pick_replica_copy(p, r);
-            copy_hit
-                .map(|(rep, _)| rep)
-                .or_else(|| self.pick_reference_member(p, r))
-                .map(|rep| (rep, Component::Item))
-        });
+        // A copy in front of the meshes wins the click; a glyph, drawn over
+        // everything, still wins over the copy.
+        let copy_hit = self
+            .glyph_at(p, r)
+            .is_none()
+            .then(|| self.pick_replica_copy(p, r))
+            .flatten();
+        let hit = copy_hit
+            .map(|(rep, _)| (rep, Component::Item))
+            .or_else(|| self.pick_component(p, r))
+            .or_else(|| {
+                self.pick_reference_member(p, r)
+                    .map(|id| (id, Component::Item))
+            })
+            // UIC-243: Backdrops go through the same click selection service.
+            .or_else(|| self.pick_backdrop(p, r).map(|id| (id, Component::Item)));
         if let Some(ctx) = ctx {
             let copy = copy_hit.and_then(|(rep, i)| i.map(|i| (rep, i)));
             crate::items::replicator_ui::remember_picked_copy(

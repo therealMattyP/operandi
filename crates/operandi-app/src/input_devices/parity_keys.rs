@@ -60,6 +60,8 @@ const ADDED: &[&str] = &[
     "Rotate Work Plane X",
     "Rotate Work Plane Z",
     "Offset Work Plane to Surface",
+    // #1204: F7.
+    "Graph Editor",
 ];
 
 /// Give a map saved before these keys existed (`stored`) the new factory
@@ -162,6 +164,7 @@ mod tests {
             ("Toggle Handles", "Ctrl+0"),
             ("Repeat Last Command", "Alt+R"),
             ("Repeat Last Edit", "Ctrl+R"),
+            ("Graph Editor", "F7"),
         ] {
             assert_eq!(factory(action), chord, "{action}");
         }

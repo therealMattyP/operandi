@@ -92,7 +92,7 @@
                      return;
                  }
              }
-@@ -947,6 +981,16 @@
+@@ -947,13 +981,35 @@
      }
  
      fn set_cursor_icon(&mut self, window: &Window, cursor_icon: egui::CursorIcon) {
@@ -106,10 +106,30 @@
 +            operandi_cursor::unstick_ibeam();
 +        }
 +
++        // OPERANDI PATCH (custom pointers, #1144): a pointer image the app
++        // asked for this frame wins over egui's icon (`operandi_cursor`).
++        let is_pointer_in_window = self.pointer_pos_in_points.is_some();
++        if let Some(custom) = operandi_cursor::take(is_pointer_in_window) {
++            if let Some(cursor) = custom {
++                window.set_cursor_visible(true);
++                window.set_cursor(cursor);
++            }
++            // egui's icon goes back on once the custom pointer is let go.
++            self.current_cursor_icon = None;
++            return;
++        }
++
          if self.current_cursor_icon == Some(cursor_icon) {
              // Prevent flickering near frame boundary when Windows OS tries to control cursor icon for window resizing.
              // On other platforms: just early-out to save CPU.
-@@ -1920,3 +1964,163 @@
+             return;
+         }
+ 
+-        let is_pointer_in_window = self.pointer_pos_in_points.is_some();
+         if is_pointer_in_window {
+             self.current_cursor_icon = Some(cursor_icon);
+ 
+@@ -1920,3 +1976,280 @@
          WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
      }
  }
@@ -241,6 +261,103 @@
 +            && last_set == Some(egui::CursorIcon::Default)
 +    }
 +
++    // OPERANDI PATCH (custom pointers, #1144, 2026-12-11): the app can ask
++    // for one of its own pointer images instead of egui's cursor icon.
++    // winit makes a custom pointer only from the event loop, so eframe
++    // calls `prepare` with it each frame; the images come from the app
++    // (`set_images`) and the app asks for one per frame (`request`).
++    // Everything runs on the main thread, so the state is thread-local.
++
++    /// One pointer image: straight RGBA, `width` × `height` pixels, the
++    /// hot spot in pixels from the top left.
++    #[derive(Clone)]
++    pub struct CursorImage {
++        pub rgba: Vec<u8>,
++        pub width: u16,
++        pub height: u16,
++        pub hotspot_x: u16,
++        pub hotspot_y: u16,
++    }
++
++    #[derive(Default)]
++    struct Custom {
++        images: Vec<CursorImage>,
++        made: Vec<winit::window::CustomCursor>,
++        /// The image asked for this frame (taken when applied).
++        wanted: Option<usize>,
++        /// The image last put on the window.
++        shown: Option<usize>,
++    }
++
++    thread_local! {
++        static CUSTOM: std::cell::RefCell<Custom> = std::cell::RefCell::new(Custom::default());
++    }
++
++    /// Hands over the app's pointer images, once at start-up.
++    pub fn set_images(images: Vec<CursorImage>) {
++        CUSTOM.with_borrow_mut(|c| {
++            c.images = images;
++            c.made.clear();
++            c.shown = None;
++        });
++    }
++
++    /// Makes the pointers from the images, once (eframe calls this each
++    /// frame with the event loop). An image winit refuses is left out, and
++    /// asking for it then shows egui's icon instead.
++    pub fn prepare(event_loop: &winit::event_loop::ActiveEventLoop) {
++        CUSTOM.with_borrow_mut(|c| {
++            if !c.made.is_empty() || c.images.is_empty() {
++                return;
++            }
++            let made: Option<Vec<_>> = c
++                .images
++                .iter()
++                .map(|i| {
++                    winit::window::CustomCursor::from_rgba(
++                        i.rgba.clone(),
++                        i.width,
++                        i.height,
++                        i.hotspot_x,
++                        i.hotspot_y,
++                    )
++                    .ok()
++                    .map(|source| event_loop.create_custom_cursor(source))
++                })
++                .collect();
++            if let Some(made) = made {
++                c.made = made;
++            } else {
++                c.images.clear();
++            }
++        });
++    }
++
++    /// Asks for image `index` this frame (`None`: egui's icon). Ask again
++    /// every frame it should stay.
++    pub fn request(index: Option<usize>) {
++        CUSTOM.with_borrow_mut(|c| c.wanted = index);
++    }
++
++    /// The pointer asked for this frame, if it was made and the pointer is
++    /// in the window: `Some(None)` when it is already showing, `None` when
++    /// egui's icon applies. Takes the request.
++    pub(crate) fn take(pointer_in_window: bool) -> Option<Option<winit::window::CustomCursor>> {
++        CUSTOM.with_borrow_mut(|c| {
++            let wanted = c
++                .wanted
++                .take()
++                .filter(|&i| pointer_in_window && i < c.made.len());
++            let Some(i) = wanted else {
++                c.shown = None;
++                return None;
++            };
++            let change = c.shown != Some(i);
++            c.shown = Some(i);
++            Some(change.then(|| c.made[i].clone()))
++        })
++    }
++
 +    /// If macOS is still showing the I-beam, put the arrow back.
 +    #[cfg(target_os = "macos")]
 +    #[expect(unsafe_code, reason = "AppKit's NSCursor calls are unsafe in objc2")]
@@ -259,6 +376,26 @@
 +    mod tests {
 +        use super::should_unstick;
 +        use egui::CursorIcon::{Default, Text};
++
++        /// #1144: a request lasts one frame, nothing is asked of winit while
++        /// the same pointer stays, and a pointer outside the window is left
++        /// alone. (No pointers are made without an event loop, so this
++        /// checks the bookkeeping on a hand-filled state.)
++        #[test]
++        fn a_custom_pointer_request_lasts_one_frame() {
++            use super::{CUSTOM, request, take};
++            // Nothing made: egui's icon applies.
++            request(Some(0));
++            assert!(take(true).is_none());
++            CUSTOM.with_borrow_mut(|c| c.shown = Some(0));
++            // Not asked again: egui's icon, and the shown one is forgotten.
++            assert!(take(true).is_none());
++            assert_eq!(CUSTOM.with_borrow(|c| c.shown), None);
++            // Outside the window the request is dropped.
++            request(Some(0));
++            assert!(take(false).is_none());
++            assert_eq!(CUSTOM.with_borrow(|c| c.wanted), None);
++        }
 +
 +        #[test]
 +        fn checks_only_when_the_arrow_is_wanted_and_already_set() {

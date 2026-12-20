@@ -12,12 +12,14 @@
 //!   quads around a centre point back into one quad and (Flat off) undoes the
 //!   Catmull-Clark move of the corners.
 //! * **Center** (`vert.center`, CEN-01..04): moves the selected elements so
-//!   their world bounding-box centre sits at 0 on the chosen axes.
+//!   their bounding-box centre sits at 0 on the chosen axes of the fixed
+//!   work plane or world.
 //!
 //! The geometry functions take a mesh and return a new one; the `Editor`
 //! methods at the end publish them as one undo step each.
-use crate::edge_commands::{CornerBlend, OutFace, finish, rebuild};
+use crate::edge_commands::finish;
 use crate::fxhash::FxHashMap;
+use crate::geometry::mesh_carry::{self, CornerBlend, OutFace, PointOrigin};
 use crate::topology::edge_key;
 use crate::{Mesh, Mode, Result};
 use glam::{DMat4, DVec2, DVec3};
@@ -399,6 +401,25 @@ struct NewPoint {
     sources: Vec<u32>,
     /// The polygon it was made in (Fractal's size reference).
     face: usize,
+}
+
+/// The new points, numbered from `first`, as the shared helper reads
+/// them: each the average of its sources.
+struct Averages<'a> {
+    first: u32,
+    points: &'a [NewPoint],
+}
+
+impl mesh_carry::NewPoints for Averages<'_> {
+    fn count(&self) -> usize {
+        self.points.len()
+    }
+    fn origin(&self, i: usize) -> (u32, PointOrigin<'_>) {
+        (
+            self.first + i as u32,
+            PointOrigin::Average(&self.points[i].sources),
+        )
+    }
 }
 
 /// Memory one polygon costs the app once it is in a scene: the mesh, its
@@ -1047,7 +1068,13 @@ pub fn subdivide_polygons(
         pass.add_new_points(&centres, &edge_points, &mut vertices)?;
     let (out_faces, new_faces, recipes) =
         pass.out_faces(corners, &patch_index, &centre_id, edge_base);
-    let mut out = rebuild(mesh, vertices, out_faces, &[], "Subdivide")?;
+    // The shared helper carries every kind of data; new points take the
+    // average of their sources' point data (its default rule).
+    let origins = Averages {
+        first: n_points as u32,
+        points: &new_points,
+    };
+    let mut out = mesh_carry::rebuilt(mesh, vertices, out_faces, &origins, "Subdivide")?;
     pass.split_edge_weights(edge_base, &mut out);
 
     // SUB-32: Linear UVs off smooths the UVs with the same Catmull-Clark
@@ -1055,7 +1082,6 @@ pub fn subdivide_polygons(
     if pass.catmull && !options.linear_uvs {
         smooth_uvs(mesh, &patch, &new_faces, &recipes, &mut out);
     }
-    interpolate_point_data(&mut out, n_points, &new_points);
     pass.fractal(seed, n_points, &new_points, &mut out);
     let out = finish(out, "Subdivide")?;
     Ok(SubdivideOutcome {
@@ -1063,6 +1089,10 @@ pub fn subdivide_polygons(
         new_faces,
     })
 }
+
+/// The function before it moved onto the shared helper, against the new.
+#[cfg(test)]
+mod subdivide_old_vs_new_tests;
 
 /// One corner of a piece of a patch polygon: an original corner i, the edge
 /// point of side i, or the polygon's centre point.
@@ -1225,66 +1255,6 @@ fn smooth_uvs(
                 if let (Some(uv), Some(slot)) = (uv, row.get_mut(c)) {
                     *slot = Some(uv);
                 }
-            }
-        }
-    }
-}
-
-/// New points take the average of their source points' point data (weights,
-/// colours, morph deltas, continuous UVs, typed point maps) when every
-/// source has a value, and join a point set when every source is in it.
-fn interpolate_point_data(out: &mut Mesh, first_new: usize, new_points: &[NewPoint]) {
-    fn blend<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f64, Output = T>>(
-        map: &mut BTreeMap<u32, T>,
-        first_new: usize,
-        new_points: &[NewPoint],
-    ) {
-        for (k, np) in new_points.iter().enumerate() {
-            let values: Option<Vec<T>> = np.sources.iter().map(|s| map.get(s).copied()).collect();
-            if let Some(values) = values
-                && let Some((first, rest)) = values.split_first()
-            {
-                let w = 1. / values.len() as f64;
-                let sum = rest.iter().fold(*first * w, |acc, v| acc + *v * w);
-                map.insert((first_new + k) as u32, sum);
-            }
-        }
-    }
-    let a = &mut out.attributes;
-    for m in a.point_weights.values_mut() {
-        blend(m, first_new, new_points);
-    }
-    for m in a.point_colors.values_mut() {
-        blend(m, first_new, new_points);
-    }
-    for m in a.relative_morphs.values_mut() {
-        blend(m, first_new, new_points);
-    }
-    for m in a.point_uvs.values_mut() {
-        blend(m, first_new, new_points);
-    }
-    for map in a.typed_maps.values_mut() {
-        for (k, np) in new_points.iter().enumerate() {
-            let values: Option<Vec<&Vec<f64>>> =
-                np.sources.iter().map(|s| map.points.get(s)).collect();
-            if let Some(values) = values
-                && let Some(first) = values.first()
-                && values.iter().all(|v| v.len() == first.len())
-            {
-                let mut sum = vec![0.; first.len()];
-                for v in &values {
-                    for (s, x) in sum.iter_mut().zip(v.iter()) {
-                        *s += x / values.len() as f64;
-                    }
-                }
-                map.points.insert((first_new + k) as u32, sum);
-            }
-        }
-    }
-    for set in a.vertex_sets.values_mut() {
-        for (k, np) in new_points.iter().enumerate() {
-            if np.sources.iter().all(|s| set.contains(s)) {
-                set.insert((first_new + k) as u32);
             }
         }
     }
@@ -1767,7 +1737,13 @@ fn unsubdivide_once(
     unsub.label()?;
     let mut vertices = unsub.restored_points();
     let (out_faces, merged, gone) = unsub.merge_groups(&mut vertices)?;
-    let mut out = rebuild(mesh, vertices, out_faces, &[], "UnSubdivide")?;
+    let mut out = mesh_carry::rebuilt(
+        mesh,
+        vertices,
+        out_faces,
+        mesh_carry::NO_NEW_POINTS,
+        "UnSubdivide",
+    )?;
     unsub.restore_creases(&mut out, &merged);
     out.validate()
         .map_err(|e| format!("UnSubdivide produced an invalid mesh ({e}); nothing changed"))?;
@@ -1938,10 +1914,10 @@ fn uv_continuous(mesh: &Mesh, faces: &[usize]) -> bool {
 // Center
 // ---------------------------------------------------------------------------
 
-/// CEN-01..03: move `points` (every used point when empty) so their world
-/// bounding-box centre is 0 on the `axes` that are on. `world` is the mesh
-/// item's world matrix.
-pub fn center_points(mesh: &Mesh, world: DMat4, points: &[u32], axes: [bool; 3]) -> Result<Mesh> {
+/// CEN-01..03: move `points` (every used point when empty) so their
+/// bounding-box centre is 0 on the `axes` that are on. `frame` maps mesh
+/// points into the coordinate system in which the bounds are measured.
+pub fn center_points(mesh: &Mesh, frame: DMat4, points: &[u32], axes: [bool; 3]) -> Result<Mesh> {
     let points: Vec<u32> = if points.is_empty() {
         let used = mesh.used_points();
         (0..mesh.vertices.len() as u32)
@@ -1956,14 +1932,14 @@ pub fn center_points(mesh: &Mesh, world: DMat4, points: &[u32], axes: [bool; 3])
     let mut lo = DVec3::INFINITY;
     let mut hi = DVec3::NEG_INFINITY;
     for &v in &points {
-        let w = world.transform_point3(
+        let p = frame.transform_point3(
             *mesh
                 .vertices
                 .get(v as usize)
                 .ok_or("A selected point no longer exists")?,
         );
-        lo = lo.min(w);
-        hi = hi.max(w);
+        lo = lo.min(p);
+        hi = hi.max(p);
     }
     let centre = (lo + hi) / 2.;
     let mask = DVec3::new(
@@ -1971,12 +1947,11 @@ pub fn center_points(mesh: &Mesh, world: DMat4, points: &[u32], axes: [bool; 3])
         f64::from(u8::from(axes[1])),
         f64::from(u8::from(axes[2])),
     );
-    let world_delta = -centre * mask;
-    let inverse = world.inverse();
+    let inverse = frame.inverse();
     if !inverse.is_finite() {
         return Err("Center: the item's transform can't be inverted".into());
     }
-    let local = inverse.transform_vector3(world_delta);
+    let local = inverse.transform_vector3(-centre * mask);
     let mut out = mesh.clone();
     let mut moved = BTreeSet::new();
     for &v in &points {
@@ -2261,7 +2236,7 @@ impl crate::Editor {
         )
     }
 
-    /// CEN-01..04 Center on the chosen world axes, one undo step.
+    /// CEN-01..04 Center on the chosen axes of the work plane or world.
     pub(crate) fn center_selection(&mut self, axes: [bool; 3]) -> Result<()> {
         let item = self.edge_insert_target("Center")?;
         let selection = &self.scene.selection;
@@ -2285,8 +2260,9 @@ impl crate::Editor {
             }
         };
         let world = self.scene.world_matrix(item)?;
+        let frame = self.scene.workplane_origin_frame().inverse() * world;
         let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
-        let out = center_points(mesh, world, &points, axes)?;
+        let out = center_points(mesh, frame, &points, axes)?;
         if out == **mesh {
             return Ok(());
         }
@@ -2305,11 +2281,13 @@ impl crate::Editor {
 /// the Method and reuse the rest.
 pub enum SubdividePreset {}
 impl crate::PresetKey for SubdividePreset {
+    const NAME: &str = "SubdividePreset";
     type Value = SubdivideOptions;
 }
 
 /// UnSubdivide's last-used options (SUB-40).
 pub enum UnsubdividePreset {}
 impl crate::PresetKey for UnsubdividePreset {
+    const NAME: &str = "UnsubdividePreset";
     type Value = UnsubdivideOptions;
 }

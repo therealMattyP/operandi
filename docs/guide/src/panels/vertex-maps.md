@@ -11,12 +11,14 @@ Maps**, **Normal Maps** and **Other Maps**. Add it to a panel group with
 | Part | What it does |
 |---|---|
 | Kind rows | One row per kind the mesh has. Click the triangle to close or open the kind. |
-| Map rows | The maps of that kind, by name. The selected weight map and the current UV map are highlighted. |
+| Map rows | The maps of that kind, in their list order. The selected weight map and the current UV map are highlighted. |
 
 ## Common tasks
 
 - **Select a weight map**: click it. Vertex Map falloffs and the weight
-  tools use it.
+  tools use it. You can also pick it without this panel: open the mode
+  bar's **Falloff** menu and choose a map under **Weight Map** at the
+  bottom.
 - **See painted weights on the surface**: select a weight map, then choose
   **Vertex Map** from the 3D viewport’s **Display** menu. This shading
   style colours the surface from the weights and updates as you paint or
@@ -30,6 +32,22 @@ Maps**, **Normal Maps** and **Other Maps**. Add it to a panel group with
   and choose **Rename…**. One **Undo** takes it back.
 - **Delete a map**: right-click it and choose **Delete**. The mesh's
   points stay; only the map goes.
+- **Change the order of maps**: drag a map up or down within its kind, or
+  right-click it and choose **Move Up** or **Move Down**. One **Undo**
+  takes a move back. The order is saved with the scene and used when you
+  export.
+
+## Map order
+
+Maps keep the order a file gave them. A mesh imported from an FBX, LXO
+or LWO file lists its maps as the file did, and saving, reopening
+and exporting to FBX, LXO or LWO keep that order. A mesh with no order of
+its own lists its maps by name; new maps go after the ones already in
+order.
+
+When no UV map is picked, UV tools use **Texture** if the mesh has one,
+otherwise the first UV map in the list. A texture with no UV map set uses
+the first UV map in the list.
 - **Copy UVs from one map to another**: in the **UV Maps** panel,
   right-click a map and choose **Copy**, then right-click the other map
   and choose **Paste**. Copy always takes the whole map. Paste writes it

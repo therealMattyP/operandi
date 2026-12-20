@@ -1,6 +1,6 @@
-//! Select More/Less, Select Between and Polygon Selection Fill. All traversal is topological: loops continue
-//! straight through four-edge vertices, rings and polygon loops cross quads to
-//! the opposite edge, and nothing is decided by spatial proximity.
+//! Select More/Less, Select Between and Polygon Selection Fill. All traversal is
+//! topological: loops follow edges through vertices, and rings and polygon loops
+//! cross quads to the opposite edge.
 use crate::{Mesh, Mode, Result};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -41,6 +41,9 @@ impl Topology {
             .iter()
             .enumerate()
             .map(|(f, face)| {
+                if mesh.is_polyline(f) {
+                    return Vec::new();
+                }
                 let n = face.vertices.len();
                 (0..n)
                     .map(|k| {
@@ -82,15 +85,25 @@ impl Topology {
         }
     }
 
-    /// Straight continuation of an edge loop at `vertex`: the single edge there
-    /// that shares no polygon with `edge`. Poles and ambiguous fans stop the loop.
+    /// Straight continuation of an edge loop at `vertex`: follow a two-edge
+    /// interior chain or take the unique edge that shares no polygon with `edge`.
     fn continue_loop(&self, edge: usize, vertex: u32) -> Option<usize> {
-        let mut candidates = self.vertex_edges[vertex as usize].iter().filter(|&&e| {
-            e != edge
-                && !self.edge_faces[e]
-                    .iter()
-                    .any(|f| self.edge_faces[edge].contains(f))
-        });
+        let incident = &self.vertex_edges[vertex as usize];
+        let faces = &self.edge_faces[edge];
+        // An inside Edge Slice point has two edges with the same polygon on
+        // each side. Those shared polygons still leave one way forward.
+        if let &[first, second] = incident.as_slice()
+            && let [a, b] = faces.as_slice()
+            && a != b
+        {
+            let next = if first == edge { second } else { first };
+            if &self.edge_faces[next] == faces {
+                return Some(next);
+            }
+        }
+        let mut candidates = incident
+            .iter()
+            .filter(|&&e| e != edge && !self.edge_faces[e].iter().any(|f| faces.contains(f)));
         let first = candidates.next().copied();
         if candidates.next().is_some() {
             None

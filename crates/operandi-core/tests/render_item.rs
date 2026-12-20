@@ -2,7 +2,9 @@
 //! old-scene values, Denoise on the Final Color output (RI-Q05), the frame
 //! size and the camera override, invalid values, undo and save/reopen.
 use operandi_core::camera_light_defaults::RENDER_FRAME;
-use operandi_core::render_settings::{Caustics, DirectCaustics, RenderSettings};
+use operandi_core::render_settings::{
+    Caustics, DirectCaustics, GlobalIllumination, PixelFilter, RenderSettings,
+};
 use operandi_core::*;
 
 /// What `Operandi::initialize_new_document` builds.
@@ -76,6 +78,7 @@ fn every_row_saves_and_reopens() {
     let mut e = new_scene();
     let settings = RenderSettings {
         samples: 1024,
+        ocio_config: Default::default(),
         denoise: true,
         adaptive_threshold: 0.05,
         frame: [1000, 500],
@@ -85,6 +88,10 @@ fn every_row_saves_and_reopens() {
         max_radiance: 0.0,
         caustics: Caustics::RefractionOnly,
         direct_caustics: Default::default(),
+        gi: Default::default(),
+        cycles: Default::default(),
+        pixel_filter: Default::default(),
+        filter_width: 1.5,
         preview_convergence: 0.5,
         preview_time_limit: 0.25,
         post: Default::default(),
@@ -233,9 +240,10 @@ fn max_bounces_is_the_largest_depth() {
     }
 }
 
-/// Direct Caustics spec v1: the Caustics section saves and reopens at
-/// version 46; at its defaults it is left out, so the file keeps the
-/// older version; bad photon counts are refused.
+/// Direct Caustics spec v1: the switch saves and reopens at version 46;
+/// off, it is left out, so the file keeps the older version. A file
+/// holding the photon rows nothing rendered with (before 2026-12-12)
+/// still opens, and they are dropped.
 #[test]
 fn direct_caustics_saves_and_reopens() {
     let mut e = new_scene();
@@ -243,12 +251,7 @@ fn direct_caustics_saves_and_reopens() {
     assert!(version(&plain) < 46);
     assert!(!String::from_utf8_lossy(&plain).contains("direct_caustics"));
     let on = RenderSettings {
-        direct_caustics: DirectCaustics {
-            enabled: true,
-            total_photons: 2_000_000,
-            local_photons: 64,
-            walkthrough: true,
-        },
+        direct_caustics: DirectCaustics { enabled: true },
         ..e.scene.render.clone()
     };
     e.dispatch(Command::SetRenderSettings(on.clone())).unwrap();
@@ -258,16 +261,15 @@ fn direct_caustics_saves_and_reopens() {
     assert_eq!(back.render, on);
     let err = persistence::decode(&as_version(&bytes, 45)).unwrap_err();
     assert!(err.contains("version 46"), "{err}");
+    let mut doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let dc = doc.pointer_mut("/scene/render/direct_caustics").unwrap();
+    dc["total_photons"] = 2_000_000.into();
+    dc["local_photons"] = 64.into();
+    dc["walkthrough"] = true.into();
+    let old = persistence::decode(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert_eq!(old.render, on);
     e.dispatch(Command::Undo).unwrap();
     assert!(!e.scene.render.direct_caustics.enabled);
-    for bad in [0, 100_000_001] {
-        let mut s = on.clone();
-        s.direct_caustics.total_photons = bad;
-        assert!(e.dispatch(Command::SetRenderSettings(s)).is_err());
-    }
-    let mut s = on;
-    s.direct_caustics.local_photons = 0;
-    assert!(e.dispatch(Command::SetRenderSettings(s)).is_err());
 }
 
 /// A light's Affect Caustics is one undo step, kept 0..1, and saved.
@@ -295,4 +297,171 @@ fn affect_caustics_edits_undo_and_save() {
     assert!(e.dispatch(edit(1.5)).is_err());
     e.dispatch(Command::Undo).unwrap();
     assert_eq!(caustics(&e), 1.0);
+}
+
+/// Global Illumination tab (mapping plan 2026-12-12): its rows save and
+/// reopen at version 122, are left out of files at their defaults (old
+/// scenes keep their version and render), an older-version file holding
+/// them is refused, and bad values are refused.
+#[test]
+fn global_illumination_rows_save_and_reopen() {
+    let mut e = new_scene();
+    let plain = persistence::encode(&e.scene).unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("\"gi\""));
+    let back = persistence::decode(&plain).unwrap();
+    assert!(back.render.gi.is_default());
+    let gi = GlobalIllumination {
+        ambient_intensity: 0.25,
+        ambient_color: [1.0, 0.5, 0.25],
+        indirect: false,
+    };
+    let on = RenderSettings {
+        gi: gi.clone(),
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(on.clone())).unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 122);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(back.render, on);
+    let err = persistence::decode(&as_version(&bytes, 119)).unwrap_err();
+    assert!(err.contains("version 122"), "{err}");
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.render.gi.is_default());
+    for bad in [
+        GlobalIllumination {
+            ambient_intensity: -1.0,
+            ..gi.clone()
+        },
+        GlobalIllumination {
+            ambient_color: [-1.0, 0.0, 0.0],
+            ..gi.clone()
+        },
+    ] {
+        let s = RenderSettings {
+            gi: bad,
+            ..on.clone()
+        };
+        assert!(e.dispatch(Command::SetRenderSettings(s)).is_err());
+    }
+}
+
+/// Indirect Illumination off cuts diffuse bounces only; Bounces is
+/// Diffuse Depth itself (plan J1).
+#[test]
+fn indirect_illumination_off_cuts_diffuse_bounces() {
+    let mut r = RenderSettings::new_scene();
+    assert_eq!(r.diffuse_bounces(), r.diffuse_depth);
+    r.gi.indirect = false;
+    assert_eq!(r.diffuse_bounces(), 0);
+    assert_eq!(r.max_bounces(), 8, "reflection and refraction keep theirs");
+}
+
+/// RS-S05: every scene renders with Gaussian 1.5 px unless it says
+/// otherwise, old files included; other filters save and reopen at
+/// version 123; a bad width is refused.
+#[test]
+fn pixel_filter_saves_and_reopens() {
+    let mut e = new_scene();
+    let plain = persistence::encode(&e.scene).unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("pixel_filter"));
+    let back = persistence::decode(&plain).unwrap();
+    assert_eq!(
+        (back.render.pixel_filter, back.render.filter_width),
+        (PixelFilter::Gaussian, 1.5)
+    );
+    assert_eq!(
+        RenderSettings::default().pixel_filter,
+        PixelFilter::Gaussian
+    );
+    let boxed = RenderSettings {
+        pixel_filter: PixelFilter::Box,
+        filter_width: 1.0,
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(boxed.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 123);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, boxed);
+    let err = persistence::decode(&as_version(&bytes, 122)).unwrap_err();
+    assert!(err.contains("version 123"), "{err}");
+    for bad in [0.0, 11.0, f64::NAN] {
+        let s = RenderSettings {
+            filter_width: bad,
+            ..boxed.clone()
+        };
+        assert!(e.dispatch(Command::SetRenderSettings(s)).is_err());
+    }
+}
+
+#[test]
+fn cycles_only_rows_save_and_reopen() {
+    use operandi_core::render_settings::CyclesExtras;
+    let mut e = new_scene();
+    let plain = persistence::encode(&e.scene).unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("\"cycles\""));
+    let tuned = RenderSettings {
+        cycles: CyclesExtras {
+            min_samples: 16,
+            seed: 7,
+            animate_seed: true,
+            clamp_direct: 4.0,
+            time_limit: 2.5,
+            total_bounces: 3,
+            volume_depth: 2,
+            transparency_depth: 32,
+            light_tree: false,
+            light_threshold: 0.01,
+            filter_glossy: 0.5,
+            path_guiding: true,
+            surface_guiding: false,
+            volume_guiding: true,
+            training_samples: 64,
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    // Total Bounces, when set, caps every kind of bounce.
+    assert_eq!(e.scene.render.max_bounces(), 3);
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 124);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 123)).unwrap_err();
+    assert!(err.contains("version 124"), "{err}");
+    let bad = RenderSettings {
+        cycles: CyclesExtras {
+            training_samples: 0,
+            ..tuned.cycles.clone()
+        },
+        ..tuned
+    };
+    assert!(e.dispatch(Command::SetRenderSettings(bad)).is_err());
+}
+
+#[test]
+fn performance_and_volume_rows_save_and_reopen() {
+    use operandi_core::render_settings::CyclesExtras;
+    let mut e = new_scene();
+    let tuned = RenderSettings {
+        cycles: CyclesExtras {
+            transparent_background: true,
+            volume_step_rate: 4.0,
+            max_volume_steps: 256,
+            use_tiling: false,
+            tile_size: 512,
+            texture_limit: 1024,
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 125);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 124)).unwrap_err();
+    assert!(err.contains("version 125"), "{err}");
 }

@@ -537,8 +537,9 @@ impl Mesh {
         }
         Ok(())
     }
-    /// Why polygon `fi` makes the mesh invalid, if it does (`validate`).
-    fn face_error(&self, fi: usize, f: &Face) -> Option<String> {
+    /// Whether polygon `fi` has a point count or a point number no mesh
+    /// can hold (`validate`); importers skip such polygons (#1145).
+    pub fn face_shape_is_invalid(&self, fi: usize, f: &Face) -> bool {
         // A polygon needs three points, a line two (copied edges paste
         // as two-point lines, CLP-04), except a one-point polygon:
         // Make Polygon from one point (make-split-2026-11-05 rule 2,
@@ -552,11 +553,15 @@ impl Mesh {
             Some(crate::PolygonRepresentation::Polyline { .. }) => 2,
             _ => 3,
         };
-        if f.vertices.len() < min
+        f.vertices.len() < min
             || f.vertices.len() > 4096
             || f.vertices
                 .iter()
                 .any(|&i| i as usize >= self.vertices.len())
+    }
+    /// Why polygon `fi` makes the mesh invalid, if it does (`validate`).
+    pub(crate) fn face_error(&self, fi: usize, f: &Face) -> Option<String> {
+        if self.face_shape_is_invalid(fi, f)
             || (repeats(&f.vertices) && !self.attributes.degenerate_faces.contains(&(fi as u32)))
         {
             return Some(format!("Invalid face {fi}"));
@@ -761,117 +766,16 @@ impl Mesh {
         if remove.is_empty() {
             return Ok(());
         }
-        let n = self.faces.len();
-        if remove.iter().any(|&f| f >= n) {
-            return Err("Invalid face removal".into());
-        }
-        // Move the removed faces to the end, then truncate.
-        let kept = n - remove.len();
-        let mut next_kept = 0;
-        let mut next_removed = kept;
-        let new_of_old: Vec<usize> = (0..n)
-            .map(|f| {
-                let slot = if remove.contains(&f) {
-                    &mut next_removed
-                } else {
-                    &mut next_kept
-                };
-                *slot += 1;
-                *slot - 1
-            })
-            .collect();
-        self.permute_faces(&new_of_old)?;
-        self.faces.truncate(kept);
-        for corners in self.uv_maps.values_mut() {
-            corners.truncate(kept);
-        }
-        let a = &mut self.attributes;
-        for m in a.typed_maps.values_mut() {
-            m.corners.truncate(kept);
-        }
-        for set in a.polygon_sets.values_mut() {
-            set.retain(|&f| (f as usize) < kept);
-        }
-        for m in a.corner_weights.values_mut() {
-            m.truncate(kept);
-        }
-        for m in a.corner_colors.values_mut() {
-            m.truncate(kept);
-        }
-        for m in a.corner_normals.values_mut() {
-            m.truncate(kept);
-        }
-        for m in a.uv_records.values_mut() {
-            m.truncate(kept);
-        }
-        for uses in a.extrude_edge_uses.values_mut() {
-            uses.retain(|u| (u[0] as usize) < kept);
-        }
-        a.extrude_edge_uses.retain(|_, uses| !uses.is_empty());
-        if a.smoothing_labels.len() == n {
-            a.smoothing_labels.truncate(kept);
-        }
-        if a.representations.len() == n {
-            a.representations.truncate(kept);
-        }
-        a.degenerate_faces.retain(|&f| (f as usize) < kept);
+        let map = super::mesh_carry::FaceMap::removal(self.faces.len(), remove)?;
+        super::mesh_carry::carry_faces(self, &map);
         Ok(())
     }
     /// Move face `old` to index `new_of_old[old]`, carrying every per-face
     /// and per-corner record and every face reference with it.
     /// `new_of_old` must be a permutation of `0..faces.len()`.
     pub fn permute_faces(&mut self, new_of_old: &[usize]) -> Result<()> {
-        let n = self.faces.len();
-        let mut check = vec![false; n];
-        if new_of_old.len() != n
-            || new_of_old
-                .iter()
-                .any(|&j| j >= n || std::mem::replace(&mut check[j], true))
-        {
-            return Err("Invalid face permutation".into());
-        }
-        fn apply<T>(items: &mut Vec<T>, new_of_old: &[usize]) {
-            if items.len() != new_of_old.len() {
-                return;
-            }
-            let mut slots: Vec<Option<T>> = (0..items.len()).map(|_| None).collect();
-            for (old, item) in items.drain(..).enumerate() {
-                slots[new_of_old[old]] = Some(item);
-            }
-            items.extend(slots.into_iter().flatten());
-        }
-        let map = |f: u32| new_of_old.get(f as usize).map_or(f, |&j| j as u32);
-        apply(&mut self.faces, new_of_old);
-        for corners in self.uv_maps.values_mut() {
-            apply(corners, new_of_old);
-        }
-        let a = &mut self.attributes;
-        for m in a.typed_maps.values_mut() {
-            apply(&mut m.corners, new_of_old);
-        }
-        for set in a.polygon_sets.values_mut() {
-            *set = set.iter().map(|&f| map(f)).collect();
-        }
-        for m in a.corner_weights.values_mut() {
-            apply(m, new_of_old);
-        }
-        for m in a.corner_colors.values_mut() {
-            apply(m, new_of_old);
-        }
-        for m in a.corner_normals.values_mut() {
-            apply(m, new_of_old);
-        }
-        for m in a.uv_records.values_mut() {
-            apply(m, new_of_old);
-        }
-        for uses in a.extrude_edge_uses.values_mut() {
-            for u in uses.iter_mut() {
-                u[0] = map(u[0]);
-            }
-        }
-        apply(&mut a.smoothing_labels, new_of_old);
-        apply(&mut a.representations, new_of_old);
-        a.degenerate_faces = a.degenerate_faces.iter().map(|&f| map(f)).collect();
+        let map = super::mesh_carry::FaceMap::permutation(self.faces.len(), new_of_old)?;
+        super::mesh_carry::carry_faces(self, &map);
         Ok(())
     }
 }

@@ -18,6 +18,10 @@ pub(crate) mod preset_ui_tests;
 pub(crate) mod profile_browser;
 pub(crate) mod profile_library;
 pub(crate) mod project_presets;
+pub(crate) mod tool_presets_form;
+pub(crate) mod tool_presets_panel;
+#[cfg(test)]
+pub(crate) mod tool_presets_panel_tests;
 #[cfg(test)]
 pub(crate) mod tool_presets_tests;
 pub(crate) mod value_presets;

@@ -11,7 +11,7 @@
     {
       "command": "Polygon Pen",
       "label": "Pen",
-      "icon": "pen",
+      "icon": "poly-pen",
       "tooltip": "Polygon Pen · {shortcut}"
     },
     {
@@ -55,9 +55,6 @@
       "command": "Polygon Reduction",
       "icon": "poly-reduct",
       "tooltip": "Polygon Reduction · reduce the selected polygons toward Number polygons while keeping their shape · tool.set poly.reduct on · Shortcut: {shortcut}"
-    },
-    {
-      "space": 4
     },
     {
       "heading": "Commands"

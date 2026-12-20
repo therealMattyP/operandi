@@ -252,7 +252,7 @@ fn projected_velocity_is_divergence_free() {
     };
     let mut particles = world.start(&state);
     for frame in 2..=8 {
-        world.step(&mut particles, &state, &state, frame);
+        world.step(&mut particles, (&state, &state), Vec::new(), frame);
     }
     let run = &world.runs[0];
     let d = run.d;
@@ -565,4 +565,76 @@ fn sheet_probe() {
             .collect();
         eprintln!("keep {keep}: {v:?}");
     }
+}
+
+#[test]
+fn empty_room_beside_the_liquid_changes_nothing() {
+    // A step works on the box around the liquid, so a tank twice as deep
+    // gives the same liquid, bit for bit, while it hasn't got there.
+    // (Deeper, not taller: the seeding's hash counts voxels x, y, z.)
+    let tank = |depth: f32| {
+        let mut desc = dam();
+        desc.domain_max[2] = depth;
+        run(scene(desc, 12), 12)
+    };
+    let (near, far) = (tank(2.0), tank(4.0));
+    for frame in [2, 12] {
+        let (a, b) = (liquid(&near, frame), liquid(&far, frame));
+        assert_eq!(a.positions, b.positions, "frame {frame}");
+        assert_eq!(a.velocities, b.velocities, "frame {frame}");
+    }
+}
+
+/// What empty room costs. Opt-in:
+/// `cargo test --release -p operandi-physics flip_room_probe -- --ignored --nocapture`
+#[test]
+#[ignore = "timing probe; run with --release --ignored"]
+fn flip_room_probe() {
+    for taller in [1.0f32, 4.0, 16.0] {
+        let mut desc = dam();
+        desc.voxel_size = 1.0 / 48.0;
+        desc.domain_max[1] =
+            desc.domain_min[1] + taller * (desc.domain_max[1] - desc.domain_min[1]);
+        let t = std::time::Instant::now();
+        run(scene(desc, 25), 25);
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / 24.0;
+        println!("{taller} times as tall: {ms:.1} ms a frame");
+    }
+}
+
+/// A block of water dropped onto a floor (a body) in a wide, closed box:
+/// it splashes up the walls and settles into a puddle thinner than a voxel.
+fn puddle() -> Simulation {
+    let (lo, hi) = ([-1.3, -0.7, -1.3], [1.3, 1.9, 1.3]);
+    let mut desc = FlipDesc::new(FlipId(LIQUID), lo, hi, 0.05);
+    desc.fills
+        .push(block_fill([-0.3, 0.3, -0.3], [0.3, 0.9, 0.3]));
+    desc.transfer = crate::flip::FlipTransfer::Apic;
+    desc.reseed = true;
+    desc.keep_sheets = true;
+    let floor = with_block(scene(desc, 72), [0.0, -0.1, 0.0], [3.0, 0.1, 3.0]);
+    run(floor, 72)
+}
+
+#[test]
+fn a_puddle_keeps_its_volume_and_no_drop_hangs_in_the_air() {
+    let sim = puddle();
+    let start = liquid(&sim, 1).len() as f32;
+    for frame in [24, 48, 72] {
+        let n = liquid(&sim, frame).len() as f32;
+        // Reseeding used to add to it for as long as it ran.
+        assert!(
+            (n / start - 1.0).abs() < 0.03,
+            "frame {frame}: {start} to {n}"
+        );
+    }
+    // Lone drops used to stop dead where they were, off the ground.
+    let (before, end) = (liquid(&sim, 71), liquid(&sim, 72));
+    let hanging = (end.ids.iter().zip(&end.positions).zip(&end.velocities))
+        .filter(|((id, p), v)| {
+            let was = before.ids.iter().position(|b| b == *id);
+            p[1] > 0.2 && **v == [0.0; 3] && was.is_some_and(|i| before.positions[i] == **p)
+        })
+        .count();
+    assert_eq!(hanging, 0, "drops hanging in the air");
 }

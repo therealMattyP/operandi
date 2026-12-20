@@ -1,7 +1,6 @@
 //! Painting stage 2's strokes (PNT-45..72), the acceptance list 6–13:
 //! strokes laid with the core stroke on a test sphere or plane, pixels
-//! read back. Only with `--features painting`.
-#![cfg(feature = "painting")]
+//! read back.
 use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_stroke::*;

@@ -1,7 +1,7 @@
 <!-- help-ids: Center X, Center Y, Center Z, Center All ; template: tool ; since: 0.1.0 -->
 # Center
 
-**Center** moves the selection so the middle of its bounding box sits at 0 on the chosen world axes. With nothing selected, it centres the whole mesh.
+**Center** moves the selection so the middle of its bounding box sits at 0 on the chosen axes. With a fixed work plane, Center measures the box along the work plane's axes and uses its centre as the origin. With the automatic work plane, Center uses world coordinates. With nothing selected, it centres the whole mesh.
 
 ## How to use
 

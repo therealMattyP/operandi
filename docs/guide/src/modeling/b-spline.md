@@ -27,7 +27,7 @@
 | **Current Point** | Which point the **Position** fields edit. | the last one |
 | **Position** | The current point's place (X, Y, Z). | where you clicked |
 | **Closed** | Joins the last point back to the first. | Off |
-| **Filled** | Adds a polygon over a closed curve's points. Greyed while the curve is open. | Off |
+| **Filled** | Adds a polygon that fills a closed curve, following its drawn shape (not its handles). Greyed while the curve is open. | Off |
 | **Make UVs** | Gives the curve a UV map called Texture that runs from 0 to 1 along it; a filled curve's polygon gets a flat X and Y layout. | Off |
 
 **Start Control**, **End Control** and **Weight** are greyed: not measured yet.
@@ -35,6 +35,7 @@
 ## Tips
 
 - In Polygons mode, clicking a curve of this kind turns this tool on in **Edit** mode with its points ready to drag. Click past the points to go back to selecting. **Preferences > Selection: Selecting a Curve Opens Its Tool** turns this off.
+- In Edges mode, each edge is a piece of the curve itself: with five points the curve splits into four equal pieces, one per edge. Hover or click the curve where you see it.
 
 ## Related
 

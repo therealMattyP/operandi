@@ -123,9 +123,11 @@ fn falloff_row_edit(
             let word = req_str(a, "type")?;
             if word == "group" {
                 FalloffEdit::AddGroup { op: op()? }
+            } else if word.eq_ignore_ascii_case("weightmap") {
+                FalloffEdit::AddWeightMap { op: op()? }
             } else {
                 let kind = FalloffKind::parse(word).ok_or_else(|| {
-                    format!("“{word}” isn't a falloff type: use linear, radial, cylinder, noise or group")
+                    format!("“{word}” isn't a falloff type: use linear, radial, cylinder, noise, weightmap or group")
                 })?;
                 FalloffEdit::Add { op: op()?, kind }
             }
@@ -169,9 +171,29 @@ fn falloff_blend(a: &Args) -> Result<Option<crate::meshop_tool_chain::FalloffBle
     })?))
 }
 
-/// `meshop.falloffSet`: a falloff item's layers.
+/// `meshop.falloffSet`: a falloff item's layers, or a Weight Map
+/// Falloff's `map` (a name, or `none`) and `strength` (percent, WMF-02).
 fn falloff_set(a: &Args) -> Result<crate::meshop_tool_chain::FalloffEdit> {
     let falloff = crate::command_exec::opt_u64(a, "falloff")?.ok_or("falloff is required")?;
+    let given = |k: &str| a.get(k).filter(|v| !v.is_null());
+    if given("map").is_some() || given("strength").is_some() {
+        let map = match given("map") {
+            None => None,
+            Some(v) => {
+                let name = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+                Some((!name.eq_ignore_ascii_case("none")).then_some(name))
+            }
+        };
+        let strength = match given("strength") {
+            None => None,
+            Some(v) => Some(v.as_f64().ok_or("strength must be a number")? / 100.),
+        };
+        return Ok(crate::meshop_tool_chain::FalloffEdit::SetWeightMap {
+            falloff,
+            map,
+            strength,
+        });
+    }
     let layers = a
         .get("layers")
         .filter(|v| !v.is_null())
@@ -221,7 +243,12 @@ fn selop_command(e: &Editor, name: &str, a: &Args) -> Result<Option<Command>> {
         }
         "selop.create" => Command::MeshOpSelOp {
             op: op_or_selected("item")?,
-            edit: in_group(SelOpEdit::Add(SelOp::new(selop_kind(a)?)))?,
+            // `existing:<id>` links a selection item already in the scene
+            // (MSS-20/21), as the Add browser's Existing list does.
+            edit: in_group(match opt_u64(a, "existing")? {
+                Some(id) => SelOpEdit::Link(id),
+                None => SelOpEdit::Add(SelOp::new(selop_kind(a)?)),
+            })?,
         },
         "selop.edit" => {
             let op = op_or_selected("item")?;

@@ -102,6 +102,10 @@ fn cloth_desc(
     d.lines = lines.into_iter().collect();
     d.mass_per_length = c.mass_per_length as f32;
     d.shape_stiffness = c.shape as f32;
+    d.solver = match c.method {
+        crate::physics_cloth::ClothMethod::Xpbd => op::ClothSolver::Xpbd,
+        crate::physics_cloth::ClothMethod::Vbd => op::ClothSolver::Vbd { passes: c.passes },
+    };
     Ok(d)
 }
 

@@ -55,19 +55,26 @@ case "${OPERANDI_PYTHON_BUILD:-1}" in
         export PYO3_CONFIG_FILE OPERANDI_PYTHON_BUILD_HOME
         ;;
 esac
-# Painting, Python and physics are on by default. Physics joined the
-# defaults on 2026-12-09 (maintainer). If any is disabled, name the others.
-if [ "${OPERANDI_PAINTING:-1}" = 0 ] || [ "${OPERANDI_PHYSICS:-1}" = 0 ]; then
+# Python and physics are on by default. Physics joined the defaults on
+# 2026-12-09 (maintainer). If any is disabled, name the others. Painting
+# is always built in (2026-12-11).
+if [ "${OPERANDI_PHYSICS:-1}" = 0 ]; then
     NO_DEFAULT="--no-default-features"
 fi
 if [ -n "$NO_DEFAULT" ]; then
-    [ "${OPERANDI_PAINTING:-1}" != 0 ] && FEATURES="${FEATURES:+$FEATURES,}painting"
     [ "${OPERANDI_PHYSICS:-1}" != 0 ] && FEATURES="${FEATURES:+$FEATURES,}physics"
     [ "${OPERANDI_PYTHON_BUILD:-1}" != 0 ] && FEATURES="${FEATURES:+$FEATURES,}python"
 fi
 [ -n "$FEATURES" ] && FEATURES="--features $FEATURES"
 CARGO_PROFILE="$PROFILE"
 [ "$PROFILE" = debug ] && CARGO_PROFILE=dev
+# Test builds hide this machine's folders in crash reports
+# (scripts/remap-paths.sh). Off for everyday QA builds: new flags rebuild
+# everything once.
+if [ "${OPERANDI_REMAP_PATHS:-0}" = 1 ]; then
+    . scripts/remap-paths.sh
+    remap_build_paths
+fi
 # shellcheck disable=SC2086
 "$CARGO_BIN" build --locked --profile "$CARGO_PROFILE" -p operandi-app $NO_DEFAULT $FEATURES
 STAGE=$(mktemp -d /tmp/operandi-rust-bundle.XXXXXX)

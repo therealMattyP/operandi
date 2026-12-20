@@ -1,4 +1,4 @@
-# Jason reviews everything. Changes to the clean-room, licence and spec
+# Jason reviews everything outside the area owners' folders below. Changes to the clean-room, licence and spec
 # files below especially need his review (with branch protection's
 # "Require review from Code Owners" on).
 *                       @manfriday
@@ -9,6 +9,28 @@
 /docs/CLEAN_ROOM.md     @manfriday
 /docs/DEPENDENCIES.md   @manfriday
 /AGENTS.md              @manfriday
+/docs/agents/           @manfriday
 /CLAUDE.md              @manfriday
 /.claude/               @manfriday
 /.github/               @manfriday
+
+# Area owners merge their own pull requests here once checks are green
+# (see "Area owners" in CONTRIBUTING.md). Later lines win, so these come last.
+# Leo: physics and kits.
+/crates/operandi-physics/                 @Hesekiel2517
+/crates/operandi-core/src/physics/        @Hesekiel2517
+/crates/operandi-core/src/kits/           @Hesekiel2517
+/crates/operandi-app/src/kits/            @Hesekiel2517
+/crates/operandi-kit-api/                 @Hesekiel2517
+/crates/operandi-kit-worker/              @Hesekiel2517
+/kits/                                    @Hesekiel2517
+/examples/kits/                           @Hesekiel2517
+/fixtures/kits/                           @Hesekiel2517
+/fixtures/kit-api/                        @Hesekiel2517
+/fixtures/kit-worker/                     @Hesekiel2517
+/docs/guide/src/kits/                     @Hesekiel2517
+# Sylvain: the Schematic view only.
+/crates/operandi-app/src/node_canvas/          @SylvainBergeon
+/crates/operandi-app/src/nodes/schematic_*     @SylvainBergeon
+/crates/operandi-core/src/rigging/rig_schematic/ @SylvainBergeon
+/docs/design/node-graph/                       @SylvainBergeon

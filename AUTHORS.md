@@ -45,5 +45,13 @@ and feedback are credited by name.
   Auto Rig is ported from.
 - Dmytro Holub, author of h3d_propagate_tools (MIT), which Convert to
   Instancer's best-fit placement is ported from.
+- Yoshiaki Tazaki ([tazee](https://github.com/tazee)), author of the Smart
+  Inset, SelectConditional, AutoPartByDistance, RandomFalloff,
+  PartActionCenter, laplacian and SelectWithinSelection kits (GPL-3.0 and
+  MPL-2.0), which Smart Inset, Select > Conditional, Auto Part by Distance,
+  Random falloff, Part Action Center, Curvature Flow smoothing and Lasso
+  Within Selection are ported from, with his agreement. His heat_weight,
+  triangulate, skeleton and subdivide kits shaped Heat Weight, CDT
+  Triangulation, Straight Skeleton and Loop subdivision.
 
 If you contribute, add your name and what you worked on here in your first pull request.

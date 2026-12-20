@@ -55,12 +55,66 @@ command = "operandi.shader.create studio.paint"
 | `label` | text | yes | The new layer's name and its Properties heading. |
 | `version` | integer | no | The kind's data version (default 1), saved on each layer. |
 | `color` | three numbers | no | The stand-in Diffuse Color Cycles shows, linear RGB 0 to 1 (default mid grey). |
-| `[[material.field]]` | tables | no | Its values, as [`[[item.field]]`](items.md), plus the kind `color`: exactly three finite, non-negative linear RGB numbers (`default = [0.8, 0.2, 0.1]`, default 0.8 grey), shown as a colour field and set with `item.channel <key> {0.8 0.2 0.1} layer:<id>`. |
+| `[[material.field]]` | tables | no | Its values, as [`[[item.field]]`](items.md), plus the kind `color`: exactly three finite, non-negative linear RGB numbers (`default = [0.8, 0.2, 0.1]`, default 0.8 grey), shown as a colour field and set with `item.channel <key> {0.8 0.2 0.1} layer:<id>`. A field may also give a `port` ([Kit nodes and ports](#kit-nodes-and-ports)). |
+| `output` | text | no | Makes it a **node kind** with an output of this kit port type, `<kit id>.<name>` ([Kit nodes and ports](#kit-nodes-and-ports)). |
 
 Colour fields keep HDR values above 1. Right-click a swatch and choose **Reset to Default** to restore the kit’s colour. You can undo the reset or each separate drag.
 
-A node graph or anything else larger can live in a `text` value (JSON,
+A node graph can also be built from kit nodes on the material board
+(next section). Anything else larger can live in a `text` value (JSON,
 say) that the kit's own panel or view edits.
+
+## Kit nodes and ports
+
+A renderer's node graph (Octane's textures feeding a material, say) is
+made of Shader Tree layers wired together on the
+[material board](../rigging/schematic.md): every node is a layer in the
+Material Group, so it shows in the Shader Tree, saves and undoes like any
+layer, and the board only shows how they connect.
+
+- A `[[material]]` with `output = "<kit id>.<name>"` is a **node kind**.
+  `operandi.shader.create` adds it as a Folder layer that carries the
+  kit's values. It doesn't shade: Cycles and the 3D view ignore it, and
+  it never becomes the `kit_layer` of a material. On the board it is a
+  box with that output and no mixing node. Sort many of them into
+  Folders inside the Material Group: they stay on the board.
+- A `[[material.field]]` with `port = "<kit id>.<name>"` takes a wire of
+  that type. On the board it is an input row named `kit:<key>`. The
+  field keeps its own value, which applies when nothing is wired.
+- A kit port type connects only to itself. Wires stay inside one
+  Material Group, and the board refuses loops. Each connect or
+  disconnect is one undo step: drag on the board, or
+  `operandi.nodes.connect group:<group> from:layer:<node> to:layer:<layer>.kit:<key>`.
+- Port types name the kit's own id: a kit can't add types to another
+  kit.
+
+```toml
+[[material]]
+name = "checker"
+label = "Checker"
+output = "studio.texture"
+
+  [[material.field]]
+  key = "scale"
+  label = "Scale"
+  kind = "number"
+  default = 1.0
+
+[[material]]
+name = "paint"
+label = "Car Paint"
+
+  [[material.field]]
+  key = "base"
+  label = "Base"
+  kind = "color"
+  default = [0.8, 0.1, 0.1]
+  port = "studio.texture"
+```
+
+Without the kit, kit nodes, their values and their wires open and save
+unchanged; the wires can't be changed until the kit is back. A scene
+with wires between kit layers saves as native version 151.
 
 ## In the snapshot
 
@@ -74,9 +128,13 @@ enabled one whose Material Groups all match.
 "kit_layers": {
   "4294967301": {"name": "Car Paint", "kit": "studio", "kind": "studio.paint",
                  "version": 1, "values": {"flakes": 0.25},
-                 "enabled": true, "opacity": 1.0}
+                 "enabled": true, "opacity": 1.0,
+                 "node": false, "links": {"base": "4294967302"}}
 }
 ```
+
+`node` is true for a [kit node](#kit-nodes-and-ports). `links` names,
+for each wired port, the kit node layer that drives it (by id, as text).
 
 As for kit items, `values` has every value the kind declares, with
 defaults for any the layer doesn't have yet.

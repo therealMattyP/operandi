@@ -1,4 +1,4 @@
-"""Batch 20: 3D painting (painting builds only): the Paint tab's tools,
+"""Batch 20: 3D painting: the Paint tab's tools,
 tips, Nozzle and Save Brush Preset, the four inks, the image commands,
 the Shader Tree's paint-target badge, the Images list's Photoshop layer
 marker and the Paint layout.

@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 
 use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text, vector};
 use crate::physics_continua::{
-    CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumPreset, ContinuumSettings,
-    continuum_preset,
+    CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumMethod, ContinuumPreset,
+    ContinuumSettings, continuum_preset,
 };
 use crate::physics_items::PhysicsData;
 use crate::{Command, Editor, Result};
@@ -186,9 +186,11 @@ fn continuum_edit(a: &Args) -> Result<ContinuumEdit> {
         "resolution" => ContinuumEdit::Resolution(number(a)?),
         "domainMargin" => ContinuumEdit::DomainMargin(number(a)?),
         "domain" => ContinuumEdit::Domain(domain(a)?),
+        "grow" => ContinuumEdit::Grow(boolean(a)?),
         "velocity" => ContinuumEdit::Velocity(vector(a)?),
         "gravityScale" => ContinuumEdit::GravityScale(number(a)?),
         "collide" => ContinuumEdit::Collide(boolean(a)?),
+        "pushBodies" => ContinuumEdit::PushBodies(boolean(a)?),
         "friction" => ContinuumEdit::Friction(number(a)?),
         "frictionAngle" => ContinuumEdit::FrictionAngle(number(a)?),
         "cohesion" => ContinuumEdit::Cohesion(number(a)?),
@@ -202,6 +204,10 @@ fn continuum_edit(a: &Args) -> Result<ContinuumEdit> {
         "reseed" => ContinuumEdit::Reseed(boolean(a)?),
         "surfaceTension" => ContinuumEdit::SurfaceTension(number(a)?),
         "narrowBand" => ContinuumEdit::NarrowBand(whole(number(a)?)?),
+        "cfl" => ContinuumEdit::Cfl(number(a)?),
+        "maxSubsteps" => ContinuumEdit::MaxSubsteps(whole(number(a)?)?),
+        "method" => ContinuumEdit::Method(method_of(&text(a)?)?),
+        "iterations" => ContinuumEdit::Iterations(whole(number(a)?)?),
         "poissonRatio" => ContinuumEdit::PoissonRatio(own_or_number(a)?),
         "criticalCompression" => ContinuumEdit::CriticalCompression(own_or_number(a)?),
         "criticalStretch" => ContinuumEdit::CriticalStretch(own_or_number(a)?),
@@ -217,7 +223,7 @@ fn whole(v: f64) -> Result<u32> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= f64::from(u32::MAX) {
         Ok(v as u32)
     } else {
-        Err(format!("{v} is not a whole number of voxels"))
+        Err(format!("{v} is not a whole number"))
     }
 }
 
@@ -234,6 +240,11 @@ fn preset_of(word: &str) -> Result<&'static ContinuumPreset> {
         let words: Vec<&str> = CONTINUUM_PRESETS.iter().map(|p| p.word).collect();
         format!("Unknown material preset {word}: {}", words.join(", "))
     })
+}
+
+fn method_of(word: &str) -> Result<ContinuumMethod> {
+    ContinuumMethod::from_word(word)
+        .ok_or_else(|| format!("Unknown method {word}: mls or positionBased"))
 }
 
 fn kind_of(word: &str) -> Result<ContinuumKind> {
@@ -279,10 +290,12 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "type": c.kind.word(),
                 "resolution": c.resolution,
                 "domainMargin": c.domain_margin,
+                "grow": c.grow,
                 "domain": c.domain_min.zip(c.domain_max).map(|(lo, hi)| [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]),
                 "velocity": c.velocity.to_array(),
                 "gravityScale": c.gravity_scale,
                 "collide": c.collide,
+                "pushBodies": c.push_bodies,
                 "friction": c.friction,
                 "frictionAngle": c.friction_angle,
                 "cohesion": c.cohesion,
@@ -296,6 +309,10 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "reseed": c.reseed,
                 "surfaceTension": c.surface_tension,
                 "narrowBand": c.narrow_band,
+                "cfl": c.cfl,
+                "maxSubsteps": c.max_substeps,
+                "method": c.method.word(),
+                "iterations": c.iterations,
                 "material": {
                     "youngsModulus": v.youngs_modulus,
                     "poissonRatio": v.poisson_ratio,

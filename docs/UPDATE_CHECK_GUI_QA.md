@@ -6,8 +6,10 @@ untouched.
 
 The check sends one plain GET to `api.github.com` (the public
 `operandi3d/operandi` releases) with the system's `curl`, and nothing
-about you. Nothing is ever downloaded or installed by the app: OK only
-opens the release page in your browser.
+about you. With **Install Updates** off, nothing is downloaded or
+installed by the app: OK only opens the release page in your browser.
+With it on (the default since 2026-12-19), see "Installing an update"
+at the end.
 
 ## Faking a newer build
 
@@ -85,3 +87,44 @@ A development build with uncommitted changes (`+dirty` in About) can't
 compare commits, so with a test-build feed that has no hidden
 `operandi-build` line it says nothing at launch, and the menu check says
 why.
+
+## Installing an update (Install Updates, 2026-12-19)
+
+Use a copy you don't mind replacing: an older test build unzipped into a
+folder of its own (not your everyday copy), opened from there. A build
+made by `cargo run` or `bundle-dev.sh` into `development/` counts as a
+development build only on Windows/Linux; a Mac `.app` anywhere works.
+
+1. Preferences > Defaults > Application > Updates shows **Install
+   Updates**, on. Hover it: the tooltip says what OK does either way.
+2. Help > Check for Updates on the Test channel against the real feed
+   (no `OPERANDI_UPDATE_FEED`): **Update Available** ends "OK downloads
+   it, then asks to restart Operandi to install it." Click OK.
+3. The status line counts up "Downloading the update… N%". Keep
+   modelling meanwhile: nothing stalls.
+4. **Update Ready** opens (OK over Cancel, Ret/Esc shown; UIC-84/97).
+   Make a change to the scene first, then click OK: the save question
+   appears. Click Cancel there: Operandi keeps running and the status
+   line says the update installs when you quit.
+5. Quit (Cmd-Q / Alt-F4), answering Don't Save. Operandi closes and does
+   NOT reopen. Open the folder: the old copy is gone and the new one is
+   there (Mac test builds: the app's name now shows the new commit).
+   Open it: the status line says "Operandi was updated (now <commit>)".
+   About shows the new commit.
+6. Repeat 2-4 with an even older copy, and this time click OK on
+   **Update Ready** with nothing unsaved: Operandi quits and the new
+   copy opens by itself within a few seconds.
+7. Your preferences, layout and recent scenes are as they were in both
+   cases.
+8. **Mac only, the important one:** does macOS let step 5 happen? If
+   macOS shows "Operandi was prevented from modifying apps on your Mac"
+   (App Management), or the new copy doesn't open: the next launch must
+   say "The update couldn't be installed: ..." and the old copy must
+   still open. Note what macOS said in the PR.
+9. Turn **Install Updates** off: Update Available ends "OK downloads it."
+   again and OK goes to the browser.
+10. Can't-install cases (each falls back to the browser and the status
+    line says why): a Mac copy opened straight from Downloads after
+    unzipping in Safari (macOS runs it from a temporary place); a Windows
+    copy under `C:\Program Files`; on Linux the binary run outside the
+    AppImage.

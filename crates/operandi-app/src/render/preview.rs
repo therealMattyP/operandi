@@ -356,7 +356,7 @@ impl Request {
         s.light_paths = self.light_paths;
         // The Render item's ray depths, clamp and caustics (RI-04); the
         // Preview keeps its own samples and noise threshold (RP spec).
-        s.rays = operandi_cycles::Rays::from_render(&scene.render);
+        s.rays = operandi_cycles::Rays::for_scene(scene);
         s.time_limit = self.time_limit;
         s.threads = self.threads;
         s.transparent = self.transparent;

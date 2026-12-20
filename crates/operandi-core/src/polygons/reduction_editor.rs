@@ -300,8 +300,9 @@ fn reduced_selection(
         others: selection.others.clone(),
         tag: selection.tag.clone(),
         on_stack: selection.on_stack.clone(),
-        // Point numbers change: copy picks become whole points.
+        // Point and edge IDs change, so UV copy picks no longer apply.
         uv_copies: None,
+        uv_edge_picks: None,
         vertices: selection
             .vertices
             .iter()

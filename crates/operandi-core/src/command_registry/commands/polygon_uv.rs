@@ -42,7 +42,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             jopt("angle", "number", "Offset Angle in radians."),
             jopt("seal", "boolean", "Seal Holes."),
             jopt("layout", "boolean", "Update Layout."),
-            jopt("mode", "integer|string", "0 conformal, 1 angleBased."),
+            jopt("mode", "integer|string", "0 conformal (LSCM), 1 angleBased (ABF++), 2 slim (SLIM)."),
             jopt(
                 "symmetrize",
                 "boolean",
@@ -75,7 +75,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("angle", FLOAT, N, Some("0")),
             opt("seal", BOOL, N, Some("true")),
             opt("layout", BOOL, N, Some("true")),
-            opt("mode", ArgType::Choice(&["conformal", "angleBased"]), N, Some("conformal")),
+            opt("mode", ArgType::Choice(&["conformal", "angleBased", "slim"]), N, Some("conformal")),
             opt("symmetrize", BOOL, N, Some("false")),
             opt("symmAxis", ArgType::Choice(&["x", "y", "z"]), N, Some("x")),
             opt("symmComp", ArgType::Choice(&["u", "v"]), N, Some("u")),
@@ -498,6 +498,23 @@ pub(super) const COMMANDS: &[Entry] = &[
         .headless("Rotate Polygon UVs (UVT-95): each selected polygon's corners take the next corner's UV, one undo step.", &[])
         .undo()
         .example("operandi.uv.rotatePolygons"),
+    script("operandi.uv.straighten", Modeling, "Straighten UVs: lays each selected edge chain onto the straight line between its ends.")
+        .operandi()
+        .headless(
+            "Straighten UV edges (STR-01..08): each open chain of selected edges in UV space goes onto the line between its ends, one undo step; loops and branches stay.",
+            &[
+                jopt("align", "boolean", "Auto Align: the line runs along U or V (default true)."),
+                jopt("keepLength", "boolean", "Keep Length: the chain keeps its UV length (default false)."),
+                jopt("equal", "boolean", "Equidistant Distribution: equal spacing (default false)."),
+            ],
+        )
+        .args(&[
+            opt("align", BOOL, N, Some("true")),
+            opt("keepLength", BOOL, N, Some("false")),
+            opt("equal", BOOL, N, Some("false")),
+        ])
+        .undo()
+        .example("operandi.uv.straighten keepLength:true"),
     script("operandi.uv.mergeMaps", Modeling, "Merge UV Maps: merges maps into the first, deleting the others.")
         .operandi()
         .headless(
@@ -507,7 +524,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[opt("names", TEXT, N, None)])
         .undo()
         .example("operandi.uv.mergeMaps names:Texture,Texture 2"),
-    script("operandi.uv.seam", Modeling, "Cut Map: adds, clears, selects or deletes a UV seam map's edges; marker grows a Conditional Loop into it.")
+    script("operandi.uv.seam", Modeling, "Seams menu: adds, clears, selects or deletes a UV seam map's edges; marker grows a Conditional Loop into it.")
         .operandi()
         .headless(
             "UV seam maps (UVT-100/101, UVS-1 §1.6): add the selected edges (all with none selected), clear them, select the map's edges, delete the map, or mark the Conditional Loop from the selected edges, one undo step.",
@@ -650,7 +667,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("kind", ArgType::Choice(&["toOrigin", "texel", "split", "sew", "moveSew", "errors", "setValue", "paste", "quickAlign", "orient", "seamMap", "symmetrize", "selectTile", "mergeMaps", "realWorldSize"]), N)])
         .ui()
         .example("operandi.uv.dialog texel"),
-    script("operandi.uv.unwrapSeams", Modeling, "Cut Map's Unwrap Tool (or tool:pelt, Unwrap & Relax) with the seam map in use as its seams.")
+    script("operandi.uv.unwrapSeams", Modeling, "The Unwrap tool (or tool:pelt, Unwrap & Relax) with the seam map in use as its seams.")
         .operandi()
         .args(&[opt("tool", ArgType::Choice(&["unwrap", "pelt"]), N, Some("unwrap"))])
         .ui()

@@ -7,7 +7,12 @@
 
 ## How to use
 
-1. Make sure the mesh you want to add to is selected in the **Items list**.
+Use **(none)** or **Automatic** in the **Action Center** menu.
+
+1. Select the mesh you want to add to in the **Items list**. With no
+   mesh selected, the shape goes into the mesh you selected last. If
+   there is none, a new **Mesh** item appears to hold it; drop the tool
+   without drawing and that empty mesh goes away again.
 2. Click **Ellipsoid** in the **Primitives** section of the **Create** tool tab.
 3. Drag in the **3D view**. The drag draws the ellipsoid's base flat on the
    **Work Plane**, centred on where you press.
@@ -104,8 +109,7 @@ You can also add an Ellipsoid as a step of a mesh's **Mesh Stack**: choose
 list. It has the same properties as the tool, and the tool and the stack
 step build exactly the same ellipsoid from the same values, so you can
 change it later without rebuilding the mesh. A **Falloff** step below it in the stack shapes it (see Mesh Stack tool
-steps): its **Falloff** rows work as above, with that step's falloff. **Min**, **Max** and
-**Numeric Symmetry** aren't there; use a **Symmetrize** step for symmetry. Scripts
+steps): its **Falloff** rows work as above, with that step's falloff. **Numeric Symmetry** isn't there; use a **Symmetrize** step for symmetry. On the step, **Min** and **Max** don't change **Position** or **Size**: a side you set away from its starting value sits exactly there, and a side left at its starting value follows **Position** and **Size**. Scripts
 add it with `meshop.create type:prim.ellipsoid.item`.
 
 With the step selected in the stack and no tool on, its handles show in the

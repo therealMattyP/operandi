@@ -221,201 +221,213 @@ fn transparency_rows(active: bool, enabled: Option<When>) -> Vec<Row> {
     rows
 }
 
+/// A plain on/off row of this panel (not an animatable channel).
+fn view_check(k: &str, label: &str, tip: &str) -> Row {
+    Row::check(k, label, false).tip(tip).not_channel()
+}
+
 /// The panel's tabs and rows, declared for the shared form (VP-40..46).
 /// `camera`: the view type list offers Camera.
 /// `cameras`: the scene's cameras' names for Camera Item (none: the row
 /// is left out).
 pub(super) fn panel_tabs(camera: bool, cameras: &[String]) -> Vec<panel::Tab> {
-    use panel::{Section, Tab as PanelTab};
-    let check =
-        |k: &str, label: &str, tip: &str| Row::check(k, label, false).tip(tip).not_channel();
-    let kinds: Vec<&str> = view_kinds(camera).iter().map(|(_, n)| *n).collect();
-    let overrides = When::All(vec![
-        When::Unchecked(key::SAME_AS_ACTIVE),
-        When::Unchecked(key::INVISIBLE),
-    ]);
-    let mut active_shading = shading_rows(true, None);
-    // Operandi draws UV boundaries for the whole view, so the row shows
-    // once, with the active meshes.
-    active_shading.push(check(
-        key::UV_SEAMS,
-        "Show UV Boundaries",
-        "Edges where the first UV map's islands break (whole view)",
-    ));
-    // HT-5/HT-6: the header buttons' settings, whole view like the above.
-    active_shading.push(check(
-        key::WEIGHTS,
-        "Show Weightmaps",
-        "Colour meshes by the selected weight map (whole view)",
-    ));
-    active_shading.push(check(
-        key::DISTORTION,
-        "Show UV Distortion",
-        "Colour polygons by UV stretch in the selected UV map (whole view)",
-    ));
     vec![
-        PanelTab::new(
-            Tab::Drawing.label(),
-            vec![Section::new(
-                "View and Shading",
-                vec![
-                    Row::choice(key::VIEW_TYPE, "View Type", &kinds, 0)
-                        .tip("Same as the view header's menu")
-                        .not_channel(),
-                    check(
-                        key::CONTROLS,
-                        "Show Viewport Controls and Information",
-                        "Off hides the header's corner buttons and the view's information text; O still opens this",
-                    ),
-                    check(
-                        key::INFO,
-                        "Show View Information",
-                        "The view and selection lines at the view's top left",
-                    )
-                    .when(When::Checked(key::CONTROLS)),
-                    check(
-                        key::ITEM_MODE_WIREFRAME,
-                        "Show Wireframe in Item Mode",
-                        "Item mode: draw every mesh's wire over its fill",
-                    ),
-                    Row::choice(key::BACKGROUND, "Background", &names(&BACKGROUNDS), 0)
-                        .tip("Flat, or a gradient from Gradient Top (Preferences > Display > Colors)")
-                        .not_channel(),
-                ]
-                .into_iter()
-                .chain((!cameras.is_empty()).then(|| {
-                    let mut choices = vec![CURRENT_SELECTION];
-                    choices.extend(cameras.iter().map(String::as_str));
-                    Row::choice(key::CAMERA_ITEM, "Camera Item", &choices, 0)
-                        .tip("The camera this view looks through: the selected (or newest) camera, or one chosen here, which switches the view to Camera")
-                        .not_channel()
-                }))
-                .collect(),
-            ),
-            Section::new(
-                "Mouse Control",
-                vec![
-                    // Provisional placement until spec v2.1 (PREF-Q7):
-                    // the view's own Trackball Rotation choice.
-                    Row::choice(key::TRACKBALL, "Trackball Rotation", &names(&TRACKBALL), 0)
-                        .tip("Orbit in this view: free trackball, two-axis, or as in Preferences")
-                        .not_channel(),
-                    check(
-                        key::ORBIT_SELECTED,
-                        "Orbit Selected",
-                        "Orbit turns the view around the selection's centre instead of the view's centre",
-                    ),
-                ],
-            )],
-        ),
-        PanelTab::new(
-            Tab::Visibility.label(),
+        drawing_tab(camera, cameras),
+        visibility_tab(),
+        active_tab(),
+        inactive_tab(),
+        advanced_tab(),
+    ]
+}
+
+/// The Drawing tab: view and shading, mouse control.
+fn drawing_tab(camera: bool, cameras: &[String]) -> panel::Tab {
+    use panel::{Section, Tab as PanelTab};
+    let check = view_check;
+    let kinds: Vec<&str> = view_kinds(camera).iter().map(|(_, n)| *n).collect();
+    PanelTab::new(
+        Tab::Drawing.label(),
+        vec![Section::new(
+            "View and Shading",
             vec![
-                Section::new(
-                    "Item Visibility",
-                    vec![
-                        check(key::LIGHTS, "Show Lights", "Draw lights in this view (off by default)"),
-                        check(
-                            key::SCENE_LIGHTING,
-                            "Show Scene Lighting",
-                            "On: the scene's lights light this view (Advanced style). Off: the view's own light does, which keeps it quick while placing lights",
-                        ),
-                        check(key::CAMERAS, "Show Cameras", "Draw cameras in this view (off by default)"),
-                        check(key::LOCATORS, "Show Locators", "Draw group locators in this view"),
-                        Row::choice(
-                            key::REPLICATORS,
-                            "Instancers",
-                            &ReplicatorDisplay::ALL.map(|m| m.label()),
-                            0,
-                        )
-                        .tip("Which Instancers' copies draw shaded in this view: None draws every copy as a box, Selected shades the selected Instancer's, All shades them all")
-                        .not_channel(),
-                        check(key::MESHES, "Show Meshes", "Off hides every mesh item in this view"),
-                        check(
-                            key::TEXTURE_LOCATORS,
-                            "Show Texture Locators",
-                            "Draw every texture placement gizmo; off, only the selected one and those of the textures picked in the Shader Tree",
-                        ),
-                    ],
+                Row::choice(key::VIEW_TYPE, "View Type", &kinds, 0)
+                    .tip("Same as the view header's menu")
+                    .not_channel(),
+                check(
+                    key::CONTROLS,
+                    "Show Viewport Controls and Information",
+                    "Off hides the header's corner buttons and the view's information text; O still opens this",
                 ),
-                Section::new(
-                    "General Visibility",
-                    vec![
-                        Row::choice(key::WORK_PLANE, "Show Work Plane", &names(&SHOW_WORK_PLANE), 0)
-                            .tip("When this view draws the work plane, while Show Work Plane is on (Work Plane Settings or Preferences > Display). Always; Active: only once the work plane has been moved or rotated; Never")
-                            .not_channel(),
-                        Row::choice(key::GRID, "Show Grid", &names(&SHOW_GRID), 1)
-                            .tip("The floor grid. Inactive Work Plane: only while the work plane is at rest, so only one grid shows")
-                            .not_channel(),
-                        check(
-                            key::FADED_GRID,
-                            "Draw Faded Grid",
-                            "The grids fade out with distance",
-                        ),
-                        check(
-                            key::GRID_AXES,
-                            "Faded Grid Color Axes",
-                            "The floor's main axis lines in the axis colours (with View > Ground Axes on)",
-                        ),
-                        check(
-                            key::BACKDROPS,
-                            "Show Backdrop",
-                            "Off hides every Backdrop in this view only",
-                        ),
-                        check(
-                            key::SYMMETRY_PLANE,
-                            "Show Symmetry Plane",
-                            "With Symmetry on, outline the mirror plane across the active mesh. Off hides only the outline; Symmetry stays on",
-                        ),
-                    ],
+                check(
+                    key::INFO,
+                    "Show View Information",
+                    "The view and selection lines at the view's top left",
+                )
+                .when(When::Checked(key::CONTROLS)),
+                check(
+                    key::ITEM_MODE_WIREFRAME,
+                    "Show Wireframe in Item Mode",
+                    "Item mode: draw every mesh's wire over its fill",
                 ),
-                Section::new(
-                    "Selection Visibility",
-                    vec![
-                        check(
-                            key::SELECTIONS,
-                            "Show Selections",
-                            "Off hides every selection highlight in this view",
-                        ),
-                        check(
-                            key::SELECTION_NORMALS,
-                            "Show Selection Normals",
-                            "A dashed line out of each selected polygon, showing which way it faces",
-                        )
-                        .when(When::Checked(key::SELECTIONS)),
-                        check(
-                            key::SELECTED_FILLING,
-                            "Show Selected Filling",
-                            "The tint on selected polygons",
-                        )
-                        .when(When::Checked(key::SELECTIONS)),
-                        check(
-                            key::SELECTED_OUTLINE,
-                            "Show Selected Outline",
-                            "The outline around selected polygons",
-                        )
-                        .when(When::Checked(key::SELECTIONS)),
-                        check(
-                            key::ROLLOVERS,
-                            "Show Selection Rollovers",
-                            "Off: nothing pre-highlights under the pointer in this view",
-                        )
-                        .when(When::Checked(key::SELECTIONS)),
-                    ],
-                ),
-                Section::new(
-                    "Performance",
-                    vec![check(
-                        key::SMOOTHING,
-                        "Mesh Smoothing",
-                        "Off: every polygon in this view faceted",
-                    )],
+                Row::choice(key::BACKGROUND, "Background", &names(&BACKGROUNDS), 0)
+                    .tip("Flat, or a gradient from Gradient Top (Preferences > Display > Colors)")
+                    .not_channel(),
+            ]
+            .into_iter()
+            .chain((!cameras.is_empty()).then(|| {
+                let mut choices = vec![CURRENT_SELECTION];
+                choices.extend(cameras.iter().map(String::as_str));
+                Row::choice(key::CAMERA_ITEM, "Camera Item", &choices, 0)
+                    .tip("The camera this view looks through: the selected (or newest) camera, or one chosen here, which switches the view to Camera")
+                    .not_channel()
+            }))
+            .collect(),
+        ),
+        Section::new(
+            "Mouse Control",
+            vec![
+                // Provisional placement until spec v2.1 (PREF-Q7):
+                // the view's own Trackball Rotation choice.
+                Row::choice(key::TRACKBALL, "Trackball Rotation", &names(&TRACKBALL), 0)
+                    .tip("Orbit in this view: free trackball, two-axis, or as in Preferences")
+                    .not_channel(),
+                check(
+                    key::ORBIT_SELECTED,
+                    "Orbit Selected",
+                    "Orbit turns the view around the selection's centre instead of the view's centre",
                 ),
             ],
-        ),
-        PanelTab::new(
-            Tab::Advanced.label(),
-            vec![Section::new(
+        )],
+    )
+}
+
+/// The Visibility tab: items, general and selection visibility, performance.
+fn visibility_tab() -> panel::Tab {
+    use panel::{Section, Tab as PanelTab};
+    let check = view_check;
+    PanelTab::new(
+        Tab::Visibility.label(),
+        vec![
+            Section::new(
+                "Item Visibility",
+                vec![
+                    check(key::LIGHTS, "Show Lights", "Draw lights in this view (off by default)"),
+                    check(
+                        key::SCENE_LIGHTING,
+                        "Show Scene Lighting",
+                        "On: the scene's lights light this view (Advanced style). Off: the view's own light does, which keeps it quick while placing lights",
+                    ),
+                    check(key::CAMERAS, "Show Cameras", "Draw cameras in this view (off by default)"),
+                    check(key::LOCATORS, "Show Locators", "Draw group locators in this view"),
+                    Row::choice(
+                        key::REPLICATORS,
+                        "Instancers",
+                        &ReplicatorDisplay::ALL.map(|m| m.label()),
+                        0,
+                    )
+                    .tip("Which Instancers' copies draw shaded in this view: None draws every copy as a box, Selected shades the selected Instancer's, All shades them all")
+                    .not_channel(),
+                    check(key::MESHES, "Show Meshes", "Off hides every mesh item in this view"),
+                    check(
+                        key::TEXTURE_LOCATORS,
+                        "Show Texture Locators",
+                        "Draw every texture placement gizmo; off, only the selected one and those of the textures picked in the Shader Tree",
+                    ),
+                ],
+            ),
+            Section::new(
+                "General Visibility",
+                vec![
+                    Row::choice(key::WORK_PLANE, "Show Work Plane", &names(&SHOW_WORK_PLANE), 0)
+                        .tip("When this view draws the work plane, while Show Work Plane is on (Work Plane Settings or Preferences > Display). Always; Active: only once the work plane has been moved or rotated; Never")
+                        .not_channel(),
+                    Row::choice(key::GRID, "Show Grid", &names(&SHOW_GRID), 1)
+                        .tip("The floor grid. Inactive Work Plane: only while the work plane is at rest, so only one grid shows")
+                        .not_channel(),
+                    check(
+                        key::FADED_GRID,
+                        "Draw Faded Grid",
+                        "The grids fade out with distance",
+                    ),
+                    check(
+                        key::GRID_AXES,
+                        "Faded Grid Color Axes",
+                        "The floor's main axis lines in the axis colours (with View > Ground Axes on)",
+                    ),
+                    check(
+                        key::BACKDROPS,
+                        "Show Backdrop",
+                        "Off hides every Backdrop in this view only",
+                    ),
+                    // BD-77: beside Show Backdrop, greyed while it is off
+                    // (BD-76, UIC-92).
+                    check(
+                        key::BACKDROP_OVERLAY,
+                        "Backdrop Overlay",
+                        "Backdrops draw on top of the meshes and grid in this view; each Backdrop's Transparency sets how much of the model shows through",
+                    )
+                    .when(When::Checked(key::BACKDROPS)),
+                    check(
+                        key::SYMMETRY_PLANE,
+                        "Show Symmetry Plane",
+                        "With Symmetry on, outline the mirror plane across the active mesh. Off hides only the outline; Symmetry stays on",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Selection Visibility",
+                vec![
+                    check(
+                        key::SELECTIONS,
+                        "Show Selections",
+                        "Off hides every selection highlight in this view",
+                    ),
+                    check(
+                        key::SELECTION_NORMALS,
+                        "Show Selection Normals",
+                        "A dashed line out of each selected polygon, showing which way it faces",
+                    )
+                    .when(When::Checked(key::SELECTIONS)),
+                    check(
+                        key::SELECTED_FILLING,
+                        "Show Selected Filling",
+                        "The tint on selected polygons",
+                    )
+                    .when(When::Checked(key::SELECTIONS)),
+                    check(
+                        key::SELECTED_OUTLINE,
+                        "Show Selected Outline",
+                        "The outline around selected polygons",
+                    )
+                    .when(When::Checked(key::SELECTIONS)),
+                    check(
+                        key::ROLLOVERS,
+                        "Show Selection Rollovers",
+                        "Off: nothing pre-highlights under the pointer in this view",
+                    )
+                    .when(When::Checked(key::SELECTIONS)),
+                ],
+            ),
+            Section::new(
+                "Performance",
+                vec![check(
+                    key::SMOOTHING,
+                    "Mesh Smoothing",
+                    "Off: every polygon in this view faceted",
+                )],
+            ),
+        ],
+    )
+}
+
+/// The Advanced tab: effects and matcap.
+fn advanced_tab() -> panel::Tab {
+    use panel::{Section, Tab as PanelTab};
+    let check = view_check;
+    PanelTab::new(
+        Tab::Advanced.label(),
+        vec![
+            Section::new(
                 "Effects",
                 vec![
                     Row::number(
@@ -437,64 +449,99 @@ pub(super) fn panel_tabs(camera: bool, cameras: &[String]) -> Vec<panel::Tab> {
                     ),
                 ],
             ),
-            Section::new("Matcap", matcap_rows())],
-        ),
-        PanelTab::new(
-            Tab::Active.label(),
-            vec![
-                Section::new("Shading", active_shading),
-                Section::new(
-                    "Display",
-                    vec![
-                        Row::choice(
-                            key::SHOW_VERTICES,
-                            "Show Vertices",
-                            &ShowVertices::ALL.map(|m| m.label()),
-                            0,
-                        )
-                        .tip("When the active meshes' points draw in this view; selected points always do")
+            Section::new("Matcap", matcap_rows()),
+        ],
+    )
+}
+
+/// The Active tab: how the active meshes draw.
+fn active_tab() -> panel::Tab {
+    use panel::{Section, Tab as PanelTab};
+    let check = view_check;
+    let mut active_shading = shading_rows(true, None);
+    // Operandi draws UV boundaries for the whole view, so the row shows
+    // once, with the active meshes.
+    active_shading.push(check(
+        key::UV_SEAMS,
+        "Show UV Boundaries",
+        "Edges where the first UV map's islands break (whole view)",
+    ));
+    // HT-5/HT-6: the header buttons' settings, whole view like the above.
+    active_shading.push(check(
+        key::WEIGHTS,
+        "Show Weightmaps",
+        "Colour meshes by the selected weight map (whole view)",
+    ));
+    active_shading.push(check(
+        key::DISTORTION,
+        "Show UV Distortion",
+        "Colour polygons by UV stretch in the selected UV map (whole view)",
+    ));
+    PanelTab::new(
+        Tab::Active.label(),
+        vec![
+            Section::new("Shading", active_shading),
+            Section::new(
+                "Display",
+                vec![
+                    Row::choice(
+                        key::SHOW_VERTICES,
+                        "Show Vertices",
+                        &ShowVertices::ALL.map(|m| m.label()),
+                        0,
+                    )
+                    .tip("When the active meshes' points draw in this view; selected points always do")
+                    .not_channel(),
+                    check(
+                        key::INDEPENDENT_POINT_SIZE,
+                        "Independent Point Size",
+                        "This view draws points at its own size instead of Preferences > Selection's",
+                    ),
+                    Row::number(key::POINT_SIZE, "Point Size", Unit::Suffix(" px"), 3.)
+                        .range(1., 20.)
+                        .when(When::Checked(key::INDEPENDENT_POINT_SIZE))
+                        .tip("Point dot size in this view")
                         .not_channel(),
-                        check(
-                            key::INDEPENDENT_POINT_SIZE,
-                            "Independent Point Size",
-                            "This view draws points at its own size instead of Preferences > Selection's",
-                        ),
-                        Row::number(key::POINT_SIZE, "Point Size", Unit::Suffix(" px"), 3.)
-                            .range(1., 20.)
-                            .when(When::Checked(key::INDEPENDENT_POINT_SIZE))
-                            .tip("Point dot size in this view")
-                            .not_channel(),
-                    ],
-                ),
-                Section::new("Transparency Overrides", transparency_rows(true, None)),
-            ],
-        ),
-        PanelTab::new(
-            Tab::Inactive.label(),
-            vec![
-                Section::new(
-                    "Overrides",
-                    vec![
-                        check(
-                            key::SAME_AS_ACTIVE,
-                            "Make Inactive Same as Active",
-                            "Unselected meshes draw exactly like the active ones (their wire colour too)",
-                        ),
-                        check(
-                            key::INVISIBLE,
-                            "Make Inactive Invisible",
-                            "Unselected meshes disappear from this view only; they still render and stay in the Item List",
-                        ),
-                    ],
-                ),
-                Section::new("Shading", shading_rows(false, Some(overrides.clone()))),
-                Section::new(
-                    "Transparency Overrides",
-                    transparency_rows(false, Some(overrides)),
-                ),
-            ],
-        ),
-    ]
+                ],
+            ),
+            Section::new("Transparency Overrides", transparency_rows(true, None)),
+        ],
+    )
+}
+
+/// The Inactive tab: how unselected meshes draw.
+fn inactive_tab() -> panel::Tab {
+    use panel::{Section, Tab as PanelTab};
+    let check = view_check;
+    let overrides = When::All(vec![
+        When::Unchecked(key::SAME_AS_ACTIVE),
+        When::Unchecked(key::INVISIBLE),
+    ]);
+    PanelTab::new(
+        Tab::Inactive.label(),
+        vec![
+            Section::new(
+                "Overrides",
+                vec![
+                    check(
+                        key::SAME_AS_ACTIVE,
+                        "Make Inactive Same as Active",
+                        "Unselected meshes draw exactly like the active ones (their wire colour too)",
+                    ),
+                    check(
+                        key::INVISIBLE,
+                        "Make Inactive Invisible",
+                        "Unselected meshes disappear from this view only; they still render and stay in the Item List",
+                    ),
+                ],
+            ),
+            Section::new("Shading", shading_rows(false, Some(overrides.clone()))),
+            Section::new(
+                "Transparency Overrides",
+                transparency_rows(false, Some(overrides)),
+            ),
+        ],
+    )
 }
 
 /// Every row of `tabs`.
@@ -525,6 +572,7 @@ pub(super) fn panel_values(
         (key::CAMERAS, d.cameras),
         (key::MESHES, d.meshes),
         (key::BACKDROPS, d.backdrops),
+        (key::BACKDROP_OVERLAY, d.backdrop_overlay),
         (key::SYMMETRY_PLANE, d.symmetry_plane),
         (key::ROLLOVERS, d.rollovers),
         (key::ORBIT_SELECTED, d.orbit_selected),
@@ -712,6 +760,7 @@ pub(super) fn apply_value(
         key::CAMERAS => d.cameras = flag(values),
         key::MESHES => d.meshes = flag(values),
         key::BACKDROPS => d.backdrops = flag(values),
+        key::BACKDROP_OVERLAY => d.backdrop_overlay = flag(values),
         key::ROLLOVERS => d.rollovers = flag(values),
         key::ORBIT_SELECTED => d.orbit_selected = flag(values),
         key::INDEPENDENT_POINT_SIZE => d.independent_point_size = flag(values),

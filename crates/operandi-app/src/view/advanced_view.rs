@@ -25,6 +25,9 @@ choices!(ShadowCascades, Off => "Off", X2 => "x2", X3 => "x3", X4 => "x4");
 choices!(ScreenReflections, Off => "Off", Fast => "Fast", Blurry => "Blurry");
 choices!(ShadowResolution, Low => "Low", Mid => "Mid", High => "High");
 choices!(Dither, Off => "Off", Ordered => "Ordered");
+// Advanced viewport §6, in the spec's order. sRGB is how every view drew
+// before this setting, so it stays the default (view_colour.rs).
+choices!(ColorSpace, Ocio => "OCIO", Srgb => "sRGB", Linear => "Linear");
 choices!(SurfaceAa, System => "System", Off => "Off", Msaa => "MSAA");
 choices!(MsaaSamples, One => "1x", Four => "4x");
 choices!(WireframeAa, Off => "Off", System => "System", Full => "Full");
@@ -68,9 +71,14 @@ impl Default for Transparency {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Preset {
+    /// The Lux built-in viewport preset: Quality, lit by the scene's own
+    /// lights plus the environment, so shadows follow the scene's lights
+    /// (Jason 2026-12-20). Not in CHOICES: the viewport preset carries it.
+    Lux,
     Quality,
+    Simple,
     Simplified,
     Topology,
     TopologyIntersection,
@@ -188,6 +196,38 @@ impl Default for Occlusion {
     }
 }
 
+/// Lux's Simple level: colour × (ambient + key × the view lamp), in
+/// percent, and whether it follows the smoothing (Simple was always flat
+/// before the viewport-modes trial, 2026-12-19). The defaults keep that
+/// old look; the Simple preset sets the old Default style's levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SimpleLevels {
+    pub ambient: u8,
+    pub key: u8,
+    pub smooth: bool,
+}
+
+impl SimpleLevels {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for SimpleLevels {
+    fn default() -> Self {
+        Self {
+            ambient: 72,
+            key: 28,
+            smooth: false,
+        }
+    }
+}
+
+/// The old Default style's ambient and lamp levels, in percent of the
+/// colour (display_shading.rs DEFAULT: 98 and 117 of the 204 grey).
+pub(crate) const SIMPLE_DEFAULT_LOOK: (u8, u8) = (48, 57);
+
 /// Missing Advanced settings in older layouts inherit these defaults.
 /// The nested record carries its own version so it can evolve independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,11 +260,20 @@ pub(crate) struct Options {
     pub screen_reflections: ScreenReflections,
     pub shadow_filter: bool,
     pub dither: Dither,
+    /// VCM-01: a new view is OCIO; a layout saved before OCIO became the
+    /// default, which left sRGB out, still reads as sRGB.
+    #[serde(
+        default = "ColorSpace::before_ocio_default",
+        skip_serializing_if = "ColorSpace::is_srgb"
+    )]
+    pub color_space: ColorSpace,
     pub anisotropic: Anisotropic,
     pub display_override: DisplayOverride,
     pub curvature_display: CurvatureDisplay,
     pub curvature_mode: CurvatureMode,
     pub curvature_intensity: u8,
+    #[serde(skip_serializing_if = "SimpleLevels::is_default")]
+    pub simple: SimpleLevels,
 }
 
 pub(crate) mod saved {
@@ -262,6 +311,27 @@ fn progressive_aa_off(frames: &u8) -> bool {
 impl SurfaceAa {
     fn is_system(&self) -> bool {
         *self == Self::System
+    }
+}
+
+impl ColorSpace {
+    fn is_srgb(&self) -> bool {
+        *self == Self::Srgb
+    }
+
+    fn before_ocio_default() -> Self {
+        Self::Srgb
+    }
+
+    /// The shader's `look.colour.x` (view_colour.wgsl): 0 leaves the
+    /// picture as drawn, 1 shows its linear values, 2 looks them up in
+    /// the OCIO table.
+    pub(crate) fn shader_code(self) -> f32 {
+        match self {
+            Self::Srgb => 0.,
+            Self::Linear => 1.,
+            Self::Ocio => 2.,
+        }
     }
 }
 
@@ -314,11 +384,14 @@ impl Default for Options {
             screen_reflections: ScreenReflections::Off,
             shadow_filter: true,
             dither: Dither::Ordered,
+            // VCM-01: a fresh view and every preset view through OCIO.
+            color_space: ColorSpace::Ocio,
             anisotropic: Anisotropic::Off,
             display_override: DisplayOverride::None,
             curvature_display: CurvatureDisplay::Off,
             curvature_mode: CurvatureMode::Normals,
             curvature_intensity: DEFAULT_CURVATURE_INTENSITY,
+            simple: SimpleLevels::default(),
         }
     }
 }
@@ -353,6 +426,7 @@ impl Options {
 impl Preset {
     pub const CHOICES: &'static [(Self, &'static str)] = &[
         (Self::Quality, "Quality"),
+        (Self::Simple, "Simple"),
         (Self::Simplified, "Simplified Modelling"),
         (Self::Topology, "Topology (AVP)"),
         (Self::TopologyIntersection, "Topology Intersection (AVP)"),
@@ -372,15 +446,23 @@ impl Preset {
 
     fn apply_shading(self, drawing: &mut Drawing) {
         let mut options = Options::default();
-        drawing.shadows = self == Self::Quality;
+        drawing.shadows = matches!(self, Self::Quality | Self::Lux);
         match self {
-            Self::Quality => {
+            Self::Quality | Self::Lux => {
                 drawing.ambient_intensity = 15;
                 drawing.ambient_color = [255; 3];
                 options.lighting = Some(Lighting::DefaultEnvironment);
                 options.shadow_cascades = ShadowCascades::X2;
                 options.surface_aa = SurfaceAa::Off;
                 options.wireframe_aa = WireframeAa::Full;
+                // §11: the Quality preset views through OCIO.
+                options.color_space = ColorSpace::Ocio;
+                if self == Self::Lux {
+                    options.lighting = Some(Lighting::SceneEnvironment);
+                    // Lux shows the scene's HDRI behind everything, like a
+                    // quick Storm preview (Jason 2026-12-20).
+                    drawing.background = super::view_display::Background::Environment;
+                }
             }
             Self::Simplified => {
                 drawing.ambient_intensity = 44;
@@ -391,6 +473,25 @@ impl Preset {
                 options.normal_maps = false;
                 options.bump_maps = false;
                 options.curvature_display = CurvatureDisplay::Viewport;
+            }
+            Self::Simple => {
+                // The old Default style's look and speed: flat base light
+                // plus the view lamp, smoothed, image maps on, nothing
+                // costly (viewport-modes trial, 2026-12-19).
+                options.detail = Detail::Simple;
+                options.lighting = Some(Lighting::DefaultViewport);
+                // Quick keeps modeling uncluttered: no HDRI behind (a
+                // flat or gradient background the user chose stays).
+                if drawing.background == super::view_display::Background::Environment {
+                    drawing.background = super::view_display::Background::None;
+                }
+                options.normal_maps = false;
+                options.bump_maps = false;
+                options.simple = SimpleLevels {
+                    ambient: SIMPLE_DEFAULT_LOOK.0,
+                    key: SIMPLE_DEFAULT_LOOK.1,
+                    smooth: true,
+                };
             }
             Self::Topology | Self::TopologyIntersection => return,
         }

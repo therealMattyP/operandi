@@ -155,6 +155,9 @@ fn command_line_adds_items_and_runs_patterns() {
     assert!(!a.editor.scene.active().unwrap().visible);
     a.execute("item.add nosuchtype");
     assert!(a.status.contains("item.create <type>"), "{}", a.status);
+    // A script's spelling, type:<type>, adds the item too.
+    a.execute("item.create type:camera");
+    assert_eq!(a.editor.scene.active().unwrap().name, "Camera");
     // LS-01: "locator" is the plain Locator's type name.
     a.execute("item.add locator");
     assert!(a.editor.scene.active().unwrap().is_plain_locator());

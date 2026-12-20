@@ -42,6 +42,21 @@ impl ToolSet {
         }
     }
 
+    /// The set's button glyph on the mode bar (Jason, 2026-12-18): flat,
+    /// single tone, tinted with the button's text colour.
+    pub(crate) fn icon(self) -> crate::icons::Icon {
+        use crate::icons::Icon;
+        match self {
+            Self::Model => Icon::ToolSetModel,
+            Self::Uv => Icon::ToolSetUv,
+            Self::Brush => Icon::ToolSetBrush,
+            Self::Setup => Icon::ToolSetSetup,
+            Self::Animation => Icon::ToolSetAnimation,
+            Self::Workbench => Icon::ToolSetWorkbench,
+            Self::Game => Icon::ToolSetGame,
+        }
+    }
+
     /// The set a command line or saved layout names; the old "Paint" set
     /// is Brush now.
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -74,15 +89,12 @@ impl ToolSet {
                 Category::Curve,
             ],
             Self::Uv => vec![Category::Uv],
-            #[cfg(feature = "painting")]
             Self::Brush => vec![
                 Category::Sculpt,
                 Category::Paint,
                 Category::VertexMaps,
                 Category::PaintUtilities,
             ],
-            #[cfg(not(feature = "painting"))]
-            Self::Brush => vec![Category::Sculpt],
             // Deformers, Controls and Rename Properties are left out until
             // commands exist to fill them.
             Self::Setup => [
@@ -190,11 +202,8 @@ pub(crate) fn form_for(shown: Category) -> &'static str {
         Category::GameVertexMap => forms::GAME_VERTEX_MAP_FORM,
         Category::Baking => forms::BAKING_FORM,
         Category::Animation => forms::ANIMATION_FORM,
-        #[cfg(feature = "painting")]
         Category::Paint => forms::PAINT_FORM,
-        #[cfg(feature = "painting")]
         Category::VertexMaps => forms::VERTEX_MAPS_FORM,
-        #[cfg(feature = "painting")]
         Category::PaintUtilities => forms::PAINT_UTILITIES_FORM,
     }
 }
@@ -204,13 +213,17 @@ pub(crate) fn form_for(shown: Category) -> &'static str {
 /// keep their height and draw the icon larger.
 /// Default Form Icon Size (Preferences > Defaults > UI) scales these:
 /// Small 0.8×, Normal (as sized above), Large 1.25×.
+/// Row sizes are measured (taller toolbox rows, 2026-12-18; TBH-01..07).
+/// TBH-01: a tool row is 32 pt tall and its icon fills that height.
 pub(crate) fn row_height() -> f32 {
-    sized(30.)
+    sized(TOOL_ROW)
 }
-/// Text-only rows (commands without an icon) stay compact.
+const TOOL_ROW: f32 = 32.;
+/// Text-only rows outside a form's Commands section (Mesh Cleanup, New
+/// Mesh, a workbench's) keep their height.
 pub(crate) const TEXT_ROW_HEIGHT: f32 = 22.;
 pub(crate) fn row_icon() -> f32 {
-    sized(28.)
+    sized(TOOL_ROW)
 }
 pub(crate) fn cell_height() -> f32 {
     sized(34.)
@@ -218,9 +231,35 @@ pub(crate) fn cell_height() -> f32 {
 pub(crate) fn cell_icon() -> f32 {
     sized(32.)
 }
-/// Where a row's text starts, just right of its icon.
+/// TBH-02: a row's icon sits flush at its left edge.
+const ROW_ICON_INSET: f32 = 0.;
+/// TBH-02, TBH-04: a row's name starts this far right of its icon column
+/// (35 pt into a tool row, 23 pt into a command row, at Normal).
+const ROW_TEXT_GAP: f32 = 3.;
+/// Where a tool row's text starts, just right of its icon.
 pub(crate) fn row_text() -> f32 {
-    row_icon() + 6.
+    row_icon() + ROW_TEXT_GAP
+}
+/// TBH-04: a command row (in a form's Commands section) is 20 pt tall,
+/// with a 20 pt icon column kept even when the command has no icon.
+const COMMAND_ROW: f32 = 20.;
+pub(crate) fn command_row_height() -> f32 {
+    sized(COMMAND_ROW)
+}
+pub(crate) fn command_icon() -> f32 {
+    sized(COMMAND_ROW)
+}
+/// Where a command row's text starts, right of its icon column.
+pub(crate) fn command_text() -> f32 {
+    command_icon() + ROW_TEXT_GAP
+}
+/// A row's `side`-point icon, flush at the row's left (TBH-02) and
+/// centred on it vertically.
+pub(crate) fn row_icon_rect(row: Rect, side: f32) -> Rect {
+    Rect::from_center_size(
+        pos2(row.left() + ROW_ICON_INSET + side / 2., row.center().y),
+        vec2(side, side),
+    )
 }
 thread_local! {
     static ICON_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
@@ -278,42 +317,14 @@ pub(crate) enum Category {
     Baking,
     /// The Animation set's one form (`toolbox.animation.json`).
     Animation,
-    /// Paint Tools (painting builds only, PNT-85).
-    #[cfg(feature = "painting")]
+    /// Paint Tools (PNT-85).
     Paint,
     /// The Sculpt/Paint set's Vertex Map Tools tab (PNT-211).
-    #[cfg(feature = "painting")]
     VertexMaps,
     /// The Sculpt/Paint set's Utilities tab (PNT-212).
-    #[cfg(feature = "painting")]
     PaintUtilities,
 }
 impl Category {
-    #[cfg(not(feature = "painting"))]
-    pub(crate) const ALL: [Self; 21] = [
-        Self::Create,
-        Self::Select,
-        Self::Deform,
-        Self::Duplicate,
-        Self::Polygon,
-        Self::Edge,
-        Self::Vertex,
-        Self::Edit,
-        Self::Topology,
-        Self::Curve,
-        Self::Sculpt,
-        Self::Uv,
-        Self::Rig,
-        Self::Workbench,
-        Self::Setup,
-        Self::Constraints,
-        Self::InverseKinematics,
-        Self::Weighting,
-        Self::GameVertexMap,
-        Self::Baking,
-        Self::Animation,
-    ];
-    #[cfg(feature = "painting")]
     pub(crate) const ALL: [Self; 24] = [
         Self::Create,
         Self::Select,
@@ -369,11 +380,8 @@ impl Category {
             Self::GameVertexMap => "Vertex Map",
             Self::Baking => "Baking",
             Self::Animation => "Animation",
-            #[cfg(feature = "painting")]
             Self::Paint => "Paint",
-            #[cfg(feature = "painting")]
             Self::VertexMaps => "Vertex Maps",
-            #[cfg(feature = "painting")]
             Self::PaintUtilities => "Utilities",
         }
     }
@@ -488,6 +496,11 @@ pub(crate) enum ButtonStyle {
     IconRow(icons::Icon),
     /// Row with the label only; shortcut at the right.
     TextRow,
+    /// A Commands-section row (TBH-04): a 20-point icon column, empty
+    /// when the command has no icon, then the label; shortcut at the right.
+    /// True when its accessible name carries its key too, as the plain
+    /// button it was drawn as before did.
+    CommandRow(Option<icons::Icon>, bool),
     /// Label centred; no shortcut.
     Centered,
     /// Row with a picture from disk at the left (a workbench button's
@@ -500,6 +513,13 @@ pub(crate) enum ButtonStyle {
     /// (TMB-04): the label's initials centred; the name is in the tooltip.
     /// Provisional until every toolbox command has an icon.
     Initials,
+}
+
+impl ButtonStyle {
+    /// An icon cell, not a row.
+    fn is_cell(self) -> bool {
+        matches!(self, Self::Cell(_) | Self::PictureCell(_) | Self::Initials)
+    }
 }
 
 /// A label's initials for an [`ButtonStyle::Initials`] cell: the first
@@ -548,13 +568,14 @@ impl<'a> CommandButton<'a> {
             key,
             label,
             style,
-            // Only rows with an icon need the taller height.
+            // Only rows with an icon need the taller height; a
+            // Commands-section row is shorter still (TBH-04).
             size: vec2(
                 ui.available_width(),
-                if matches!(style, ButtonStyle::IconRow(_)) {
-                    row_height()
-                } else {
-                    TEXT_ROW_HEIGHT
+                match style {
+                    ButtonStyle::IconRow(_) => row_height(),
+                    ButtonStyle::CommandRow(..) => command_row_height(),
+                    _ => TEXT_ROW_HEIGHT,
                 },
             ),
             active: false,
@@ -574,7 +595,8 @@ impl Operandi {
         } else {
             Sense::hover()
         };
-        let (rect, response) = ui.allocate_exact_size(button.size, sense);
+        let size = self.grown_row(ui, button.size, !button.style.is_cell());
+        let (rect, response) = ui.allocate_exact_size(size, sense);
         let response = crate::unavailable::explain(response, button.unavailable);
         #[cfg(test)]
         crate::ui_inventory::button("toolbox", button.key);
@@ -610,19 +632,10 @@ impl Operandi {
         } else {
             icons::paint_faded
         };
-        let row_icon = |icon| {
-            paint_icon(
-                ui,
-                Rect::from_center_size(
-                    pos2(rect.left() + 2. + row_icon() / 2., rect.center().y),
-                    vec2(row_icon(), row_icon()),
-                ),
-                icon,
-            );
-        };
         // UIC-319: a row label cut with "…" shows in full in the tooltip.
         let label_x = match button.style {
             ButtonStyle::IconRow(_) | ButtonStyle::Picture(_) => Some(row_text()),
+            ButtonStyle::CommandRow(..) => Some(command_text()),
             ButtonStyle::TextRow => Some(8.),
             _ => None,
         };
@@ -640,8 +653,14 @@ impl Operandi {
                 );
             }
             ButtonStyle::IconRow(icon) => {
-                row_icon(icon);
+                paint_icon(ui, row_icon_rect(rect, row_icon()), icon);
                 row_label(row_text());
+            }
+            ButtonStyle::CommandRow(icon, _) => {
+                if let Some(icon) = icon {
+                    paint_icon(ui, row_icon_rect(rect, command_icon()), icon);
+                }
+                row_label(command_text());
             }
             ButtonStyle::TextRow => row_label(8.),
             ButtonStyle::Picture(texture) | ButtonStyle::PictureCell(texture) => {
@@ -650,13 +669,7 @@ impl Operandi {
                     let side = cell_icon().min(rect.height() - 4.).min(rect.width() - 4.);
                     Rect::from_center_size(rect.center(), vec2(side, side))
                 } else {
-                    Rect::from_center_size(
-                        pos2(
-                            rect.left() + 2. + crate::toolbox::row_icon() / 2.,
-                            rect.center().y,
-                        ),
-                        vec2(crate::toolbox::row_icon(), crate::toolbox::row_icon()),
-                    )
+                    row_icon_rect(rect, row_icon())
                 };
                 let tint = if enabled {
                     Color32::WHITE
@@ -702,11 +715,24 @@ impl Operandi {
             .and_then(|action| self.bindings.get(action))
             .filter(|b| !b.is_empty());
         if let Some(binding) = binding {
+            // A natural or plain button drawn as a command row (TBH-04)
+            // keeps its key in its name, so a screen reader still hears it.
+            if matches!(button.style, ButtonStyle::CommandRow(_, true)) {
+                let named = format!(
+                    "{}{}",
+                    button.label,
+                    self.shortcut(button.shortcut.unwrap_or_default())
+                );
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &named));
+            }
             let (at, align) = match button.style {
                 ButtonStyle::Cell(_) | ButtonStyle::PictureCell(_) | ButtonStyle::Initials => {
                     (rect.right_bottom() - vec2(3., 2.), Align2::RIGHT_BOTTOM)
                 }
-                ButtonStyle::IconRow(_) | ButtonStyle::TextRow | ButtonStyle::Picture(_) => {
+                ButtonStyle::IconRow(_)
+                | ButtonStyle::CommandRow(..)
+                | ButtonStyle::TextRow
+                | ButtonStyle::Picture(_) => {
                     (rect.right_center() - vec2(4., 0.), Align2::RIGHT_CENTER)
                 }
                 ButtonStyle::Centered => return response,
@@ -720,6 +746,19 @@ impl Operandi {
             );
         }
         response
+    }
+
+    /// `size`, taller when it is a group's first or last row in the form
+    /// being drawn (TBH-05; toolbox_rhythm.rs). Icon cells (`row` false)
+    /// don't grow.
+    fn grown_row(&mut self, ui: &Ui, size: Vec2, row: bool) -> Vec2 {
+        match self.toolbar.row_grow {
+            Some((layer, grow)) if row && layer == ui.layer_id() => {
+                self.toolbar.row_grown = true;
+                size + vec2(0., grow.total())
+            }
+            _ => size,
+        }
     }
 
     pub(crate) fn toolbox_button(&mut self, ui: &mut Ui, tool: Tool, size: Vec2, icon_only: bool) {
@@ -783,6 +822,7 @@ impl Operandi {
         face: ToolFace,
     ) -> Response {
         let active = face.active;
+        let size = self.grown_row(ui, size, !icon_only);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         #[cfg(test)]
         crate::ui_inventory::button("toolbox", tool.label());
@@ -804,10 +844,7 @@ impl Operandi {
         let icon_rect = if icon_only {
             Rect::from_center_size(rect.center(), vec2(cell_icon(), cell_icon()))
         } else {
-            Rect::from_center_size(
-                pos2(rect.left() + 2. + row_icon() / 2., rect.center().y),
-                vec2(row_icon(), row_icon()),
-            )
+            row_icon_rect(rect, row_icon())
         };
         if !text_only {
             icons::paint(ui, icon_rect, tool_info::info(tool).icon);
@@ -1035,6 +1072,21 @@ impl Operandi {
                 Rect::from_center_size(line.center(), vec2(line.width(), 2. * layout::EDGE_GRAB));
             self.tool_divider_layer = Some(ui.layer_id());
         }
+        self.tool_list(ui, list_rect, compact, compact_look);
+        if combined && !compact_here {
+            self.tool_properties_panel(ui, props_rect, !self.is_floating(floating::Panel::Toolbox));
+        }
+    }
+
+    /// The tool drawer: the shown tab's form in a scroll area with no
+    /// scroll bar unless Tool Bar Scroll Bars is on, plus its scroll arrows.
+    fn tool_list(
+        &mut self,
+        ui: &mut Ui,
+        list_rect: Rect,
+        compact: bool,
+        compact_look: crate::toolbar_mode::BarButtons,
+    ) {
         // A child, not a scope: a row wider than the drawer (the UV form's
         // in the column layouts, no longer masked by the tab strip's band)
         // must not widen the column frame after frame.
@@ -1046,17 +1098,27 @@ impl Operandi {
             let ui = &mut list;
             // Jason, 2026-11-28: no scroll bar; the wheel, or dragging the
             // tools up and down, scrolls them, and an arrow at the top or
-            // bottom shows there are more (toolbar_mode.rs).
+            // bottom shows there are more (toolbar_mode.rs). A flick keeps
+            // them coasting (Jason, 2026-12-15; toolbox_flick.rs), which
+            // does the drag itself, so the area takes only the wheel.
             let jump = crate::toolbar_mode::take_scroll_jump(ui);
-            let mut area = ScrollArea::vertical()
+            let flick_id = ui.id().with("toolbox-flick");
+            // Tool Bar Scroll Bars (Jason, 2026-12-19; off by default)
+            // adds a bar beside the tools: the drag stays off its strip.
+            use crate::window_layout::toolbar_scroll_bars as bars;
+            let area = ScrollArea::vertical()
                 .id_salt("toolbox-body")
                 .auto_shrink([false, false])
-                .max_height(list_rect.height())
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-            if let Some(offset) = jump {
+                .max_height(list_rect.height());
+            let mut area = bars::configure(ui, area, egui::scroll_area::ScrollSource::MOUSE_WHEEL);
+            let tools = bars::tools_rect(list_rect);
+            if let Some(offset) =
+                crate::window_layout::toolbox_flick::before(ui, tools, flick_id, jump)
+            {
                 area = area.vertical_scroll_offset(offset);
             }
             let scrolled = area.show(ui, |ui| {
+                bars::leave_room(ui);
                 // Every tab is a form (layouts stage 3, toolbox_form.rs):
                 // each form draws its own section headers.
                 // Every set has at least one tab now.
@@ -1076,10 +1138,8 @@ impl Operandi {
                 self.toolbar.drawing_compact = false;
                 self.toolbar.bar_icons = None;
             });
+            crate::window_layout::toolbox_flick::after(ui, flick_id, &scrolled);
             self.tool_scroll_cues(ui, &scrolled);
-        }
-        if combined && !compact_here {
-            self.tool_properties_panel(ui, props_rect, !self.is_floating(floating::Panel::Toolbox));
         }
     }
 
@@ -1559,7 +1619,6 @@ impl Operandi {
 impl Operandi {
     /// A tab's name in the strip: a toolbox set names its own (PNT-211).
     pub(crate) fn category_tab_label(&self, c: Category) -> &'static str {
-        #[cfg(feature = "painting")]
         if let Some(label) = self.paint_set_label(c) {
             return label;
         }

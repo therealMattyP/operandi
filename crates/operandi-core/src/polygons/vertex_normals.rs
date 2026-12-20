@@ -141,7 +141,7 @@ pub fn hard_edges(mesh: &Mesh) -> BTreeSet<(u32, u32)> {
         .unwrap_or_default()
 }
 
-fn set_hard(mesh: &mut Mesh, edges: BTreeSet<(u32, u32)>) {
+pub(crate) fn set_hard(mesh: &mut Mesh, edges: BTreeSet<(u32, u32)>) {
     let sets = &mut mesh.attributes.edge_sets;
     if edges.is_empty() {
         sets.remove(HARD_EDGES);
@@ -463,10 +463,10 @@ fn sharper_than(mesh: &Mesh, among: &BTreeSet<(u32, u32)>, degrees: f64) -> BTre
 /// UV seams of the current UV map: edges whose two polygons give either
 /// end a different UV.
 fn uv_seams(mesh: &Mesh, map: Option<&str>) -> BTreeSet<(u32, u32)> {
-    let Some(rows) = map
-        .and_then(|m| mesh.uv_maps.get(m))
-        .or_else(|| mesh.uv_maps.values().next())
-    else {
+    let Some(rows) = map.and_then(|m| mesh.uv_maps.get(m)).or_else(|| {
+        crate::scene_items::vertex_map_order::first_uv_map_name(mesh)
+            .and_then(|n| mesh.uv_maps.get(n))
+    }) else {
         return BTreeSet::new();
     };
     let uv_at = |f: usize, v: u32| -> Option<glam::DVec2> {

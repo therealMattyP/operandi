@@ -346,6 +346,10 @@ impl AppPaths {
     pub fn film_back_presets(&self) -> PathBuf {
         self.data_root.join("film-back-presets.json")
     }
+    /// Each tool's saved haul defaults (FreeHaul stage 4, tool_form_haul.rs).
+    pub fn hauling(&self) -> PathBuf {
+        self.data_root.join("hauling.json")
+    }
     /// Saved values behind numeric fields' preset arrows (value_presets.rs).
     pub fn value_presets(&self) -> PathBuf {
         self.data_root.join("value-presets.json")
@@ -377,6 +381,14 @@ impl AppPaths {
     /// Defaults > UI (ui_preferences.rs).
     pub fn ui_preferences(&self) -> PathBuf {
         self.data_root.join("ui-preferences.json")
+    }
+    /// The chosen icon pack (icon_packs.rs).
+    pub fn icon_pack_preference(&self) -> PathBuf {
+        self.data_root.join("icon-pack.json")
+    }
+    /// The icon pack folders (icon_packs.rs).
+    pub fn icon_packs(&self) -> PathBuf {
+        self.data_root.join(crate::icon_packs::FOLDER)
     }
     /// Defaults > Mesh Items (mesh_items_preferences.rs).
     pub fn mesh_items_preferences(&self) -> PathBuf {
@@ -447,6 +459,11 @@ impl AppPaths {
     pub fn update_preferences(&self) -> PathBuf {
         self.data_root.join("update-preferences.json")
     }
+    /// Downloaded updates waiting to be installed, and the last install's
+    /// report (update_install.rs). Cleared at every launch.
+    pub fn updates(&self) -> PathBuf {
+        self.data_root.join("Updates")
+    }
     /// View > Layout's Lock Thumb / Divider Dragging (panel_dot.rs).
     pub fn layout_locks(&self) -> PathBuf {
         self.data_root.join("layout-locks.json")
@@ -495,6 +512,14 @@ impl AppPaths {
     /// Each dialog's last OK'd values (form/, UIC-95).
     pub fn dialog_values(&self) -> PathBuf {
         self.data_root.join(crate::form::MEMORY_FILE)
+    }
+    /// The user's own tool presets (tool_presets_panel.rs, #1409).
+    pub fn tool_presets(&self) -> PathBuf {
+        self.data_root.join("tool-presets.toml")
+    }
+    /// What every tool finished with (tool_memory_sync.rs, TLM-02).
+    pub fn tool_memory(&self) -> PathBuf {
+        self.data_root.join("tool-memory.json")
     }
     pub fn runtime_viewport(&self) -> PathBuf {
         self.data_root.join("runtime-viewport.json")

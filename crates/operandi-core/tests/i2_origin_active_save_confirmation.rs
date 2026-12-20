@@ -8,7 +8,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 fn read(p: &str) -> Value {
-    serde_json::from_slice(&std::fs::read(root().join("docs/i2-gap-plan").join(p)).unwrap())
+    serde_json::from_slice(&std::fs::read(root().join("fixtures/i2-gap-plan").join(p)).unwrap())
         .unwrap()
 }
 fn fixed(name: &str) -> Value {
@@ -309,8 +309,8 @@ fn fixed_h3_active_save_and_repeat() {
     std::fs::create_dir_all(&d).unwrap();
     let source = d.join("source-G0.opscene");
     let destination = d.join("active-save.opscene");
-    let g0 = std::fs::read(root().join("docs/i2-gap-plan/wire/G0.expected.opscene")).unwrap();
-    let g2 = std::fs::read(root().join("docs/i2-gap-plan/wire/G2.expected.opscene")).unwrap();
+    let g0 = std::fs::read(root().join("fixtures/i2-gap-plan/wire/G0.expected.opscene")).unwrap();
+    let g2 = std::fs::read(root().join("fixtures/i2-gap-plan/wire/G2.expected.opscene")).unwrap();
     std::fs::write(&source, &g0).unwrap();
     std::fs::write(&destination, &g0).unwrap();
     let old_epoch = e.identities.epoch;

@@ -32,6 +32,8 @@ pub fn task_support(task: ActiveTask) -> (SymmetrySupport, &'static str) {
         // Bridges the picked pairs; symmetric when both sides are picked.
         ActiveTask::Bridge => (ViaSelection, "Bridge"),
         ActiveTask::Reduction => (ViaSelection, "Polygon Reduction"),
+        // Channels, not geometry: Symmetry has nothing to mirror.
+        ActiveTask::ChannelHaul => (Built, "Channel Haul"),
         ActiveTask::Pen => (Built, "Pen"),
         ActiveTask::SolidSketch => (Built, "Solid Sketch"),
     }

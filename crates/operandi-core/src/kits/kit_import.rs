@@ -416,6 +416,8 @@ fn run_helper(
     std::fs::write(&options_file, json)
         .map_err(|e| format!("Can't write {}: {e}", options_file.display()))?;
     let mut command = Command::new(&importer.helper);
+    // No console window flashing up for the helper (no_console.rs).
+    super::no_console::no_console_window(&mut command);
     // Its own process group, so Cancel stops the helper's workers too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);

@@ -1,7 +1,8 @@
 //! A drag anywhere in the viewport for the numeric (panel-driven) sessions:
 //! Spike, Bridge, Polygon Reduction and the Torus/Capsule/Arc/Tube shapes
 //! (Jason, 2026-11-04: a click-drag anywhere drives the tool's main action).
-//! Up/down acts like a move arrow, left/right like a scale widget. Each
+//! Up/down acts like a move arrow, left/right like a scale widget (Spike:
+//! left/right only). Each
 //! press-to-release is one tweak of the session. Provisional (DRAG-Q01).
 use super::*;
 use input::NumericDrag;
@@ -10,10 +11,15 @@ use input::NumericDrag;
 const BRIDGE_PIXELS_PER_SEGMENT: f32 = 12.;
 /// A dragged Bridge stops here; more can be typed in the panel.
 const BRIDGE_DRAG_SEGMENTS: f32 = 64.;
+/// Spike Strength per pixel of left/right drag (Strength is a share of the
+/// polygon's mean edge length, so 100 px raises a cube's top by one edge).
+/// Kept from the old up/down drag; provisional (SA-Q01).
+const SPIKE_STRENGTH_PER_PIXEL: f64 = 0.01;
 
 impl Operandi {
     /// Start the drag for whichever numeric session is armed.
     pub(crate) fn begin_numeric_drag(&mut self, pos: Pos2, r: Rect) -> input::GestureKind {
+        self.press_apply_numeric();
         if let Some(spike) = &self.editor.session.spike {
             return input::GestureKind::Numeric(NumericDrag::Spike(spike.requested));
         }
@@ -63,21 +69,22 @@ impl Operandi {
         r: Rect,
         uniform: bool,
     ) {
-        let d = pos - start;
-        match drag {
-            NumericDrag::Spike(base) => {
-                // Strength is relative to the mean edge length; up lengthens.
-                let strength = base - d.y as f64 * 0.01;
-                if self
-                    .editor
-                    .session
-                    .spike
-                    .as_ref()
-                    .is_some_and(|s| s.requested != strength)
-                {
-                    self.run(Command::ConfigureSpike(strength));
-                }
+        // DF-01..03: the numbers follow the user's drag feel; drawing a
+        // shape or a tube point follows the pointer as it is.
+        let numbers = matches!(
+            drag,
+            NumericDrag::Spike(_) | NumericDrag::Bridge(_) | NumericDrag::Reduction(..)
+        );
+        let d = if numbers {
+            match self.shaped_numeric_travel(pos - start) {
+                Some(d) => d,
+                None => return,
             }
+        } else {
+            pos - start
+        };
+        match drag {
+            NumericDrag::Spike(base) => self.spike_drag(*base, d.x),
             NumericDrag::Bridge(base) => {
                 let steps = (d.x / BRIDGE_PIXELS_PER_SEGMENT).trunc();
                 let segments = (base.segments as f32 + steps)
@@ -130,6 +137,30 @@ impl Operandi {
             }
         }
         self.clear_fields();
+    }
+
+    /// Spike: right raises the spikes, left pushes them in (Jason,
+    /// 2026-12-14: a sideways drag, like the other one-value tools of
+    /// DT-17; up/down does nothing). The first change of a press applies
+    /// Spike, so no click is needed first; later frames reshape that
+    /// result, still one undo step (UIC-78).
+    fn spike_drag(&mut self, base: f64, dx: f32) {
+        let strength = base + dx as f64 * SPIKE_STRENGTH_PER_PIXEL;
+        let Some(session) = &self.editor.session.spike else {
+            return;
+        };
+        if session.requested == strength {
+            return;
+        }
+        let live = self.editor.spike_result_live();
+        if !self.run_ok(Command::ConfigureSpike(strength)) || live {
+            return;
+        }
+        if !self.field_errors.is_empty() {
+            self.status = format!("Spike: {}", crate::unavailable::FIELD_ERRORS);
+        } else if self.run_ok(Command::Apply) {
+            self.status = "Spike applied · drag left/right to reshape it".into();
+        }
     }
 
     /// The live Tube's control points, when the shape session is a Tube.

@@ -52,6 +52,12 @@ fi
 
 NAME=$(git config user.name)
 EMAIL=$(git config user.email)
+# Every train merge carries this email, and GitHub credits it to whoever owns
+# it: a placeholder like "x@x" put a stranger on the contributor list (12-19).
+if ! scripts/check-commit-emails.sh --email "$EMAIL"; then
+    echo "merge-train: set a real git email first (git config user.email 3344262+manfriday@users.noreply.github.com)." >&2
+    exit 1
+fi
 TIP=$(git rev-parse origin/main)
 LANDED=""
 for want in "$@"; do
@@ -98,7 +104,9 @@ if [ -n "$PUSH" ]; then
     echo "merge-train: pushed $TRAIN; cloud CI runs on it."
 fi
 
-if OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh; then
+# A train tests the whole workspace (OPERANDI_MERGE_CHECK_TRAIN): only
+# single branches narrow to the crates they changed (Jason, 2026-12-17).
+if OPERANDI_MERGE_CHECK_TRAIN=1 OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh; then
     echo
     echo "merge-train: passed. Once cloud CI is green and Jason says \"merge it\":"
     echo "  git push origin $(git rev-parse "$TIP"):main"

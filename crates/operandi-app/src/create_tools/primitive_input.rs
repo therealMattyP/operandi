@@ -536,7 +536,7 @@ impl Operandi {
                 || live
                     .params
                     .radial
-                    .is_some_and(|p| p.radius.min_element() == 0.);
+                    .is_some_and(|p| p.radius.abs().min_element() == 0.);
             if started {
                 // N21: the move arrows (0..3) position the shape.
                 if let Some(id) = self.handle_hit(pos, r).filter(|&id| id < 3) {

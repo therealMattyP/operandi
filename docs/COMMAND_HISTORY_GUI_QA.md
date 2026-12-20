@@ -54,3 +54,7 @@ should look or behave differently.
 16. **UIC-239:** every control you used above shows in the Command
     History with its line (Undos drag = `cmds.undoTo n`, double-click =
     the row's line, Commands double-click = the command's name).
+17. **Hidden arcade.** With a selection, type `operandi.iloveworms` in
+    Command and press Return. Check the splash, start with Space, move
+    and fire, pause with P, then press Esc. Check that the selection,
+    undo list, command history and Up recall are unchanged.

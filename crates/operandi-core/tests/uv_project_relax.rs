@@ -5,7 +5,7 @@
 use glam::{DMat4, DVec2, DVec3};
 use operandi_core::uv_project::{ProjectionKind, ViewFrame};
 use operandi_core::uv_relax::{RelaxBoundary, RelaxMode};
-use operandi_core::uv_tools::Axis3;
+use operandi_core::uv_tools::{Axis3, UnwrapSolver};
 use operandi_core::*;
 
 fn face(v: &[u32]) -> Face {
@@ -499,11 +499,16 @@ fn unwrap_tool_unwraps_live_and_is_one_undo_step() {
     cube.uv_maps.clear();
     let mut e = editor_with(cube, Mode::Edge);
     e.dispatch(Command::Activate(Tool::UvUnwrap)).unwrap();
-    // UVS-1 §1 Interaction: the result shows as soon as the tool is live.
-    assert!(mesh(&e).uv_maps.contains_key("Texture"));
+    // Departure from UVS-1 §1 (Greg 2026-12-17, Jason OK): nothing is
+    // solved until Apply, so a click on a heavy mesh never hangs.
+    assert!(!mesh(&e).uv_maps.contains_key("Texture"));
     let mut p = e.session.live.as_ref().unwrap().params.clone();
     p.uv_unwrap.offset_angle = 90.;
+    e.dispatch(Command::Preview(p.clone())).unwrap();
+    assert!(!mesh(&e).uv_maps.contains_key("Texture"));
+    p.uv_unwrap_applied = Some(p.uv_unwrap.clone());
     e.dispatch(Command::Preview(p)).unwrap();
+    assert!(mesh(&e).uv_maps.contains_key("Texture"));
     e.dispatch(Command::Drop).unwrap();
     let all: Vec<DVec2> = uvs(&e, "Texture").into_iter().flatten().collect();
     assert!(
@@ -512,6 +517,25 @@ fn unwrap_tool_unwraps_live_and_is_one_undo_step() {
     );
     e.dispatch(Command::Undo).unwrap();
     assert!(mesh(&e).uv_maps.is_empty());
+}
+
+#[test]
+fn unwrap_tool_minimum_stretch_slim_unwraps_inside_the_tile() {
+    let mut cube = primitive::segmented_cube(DVec3::ZERO, DVec3::splat(2.), [2; 3]).unwrap();
+    cube.uv_maps.clear();
+    let mut e = editor_with(cube, Mode::Edge);
+    run(&mut e, Tool::UvUnwrap, |p| {
+        p.uv_unwrap.method = UnwrapSolver::MinimumStretch;
+        p.uv_unwrap.iterations = 5;
+        p.uv_unwrap_applied = Some(p.uv_unwrap.clone());
+    });
+    let all: Vec<DVec2> = uvs(&e, "Texture").into_iter().flatten().collect();
+    assert!(!all.is_empty());
+    assert!(all.iter().all(|p| p.is_finite()
+        && p.x >= -1e-9
+        && p.x <= 1. + 1e-9
+        && p.y >= -1e-9
+        && p.y <= 1. + 1e-9));
 }
 
 #[test]

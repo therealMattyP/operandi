@@ -18,6 +18,11 @@ Instancer** in the Items list (or type `item.create replicator`). In its
 points place the copies) and a **Prototype** (the item copied). It shows
 nothing until both are picked.
 
+Moving, rotating or scaling the Instancer item moves, turns or scales all
+its copies with it, about the Instancer's own position. Moving the mesh
+whose points it uses moves them too; a group that holds both moves them
+once. The **Prototype**'s own position doesn't matter.
+
 More on the **Instancer** tab:
 
 - **Point Source** can also be a **Surface Generator** (**Add Item ▾ ›
@@ -29,6 +34,12 @@ More on the **Instancer** tab:
   along its polygon's normal (its Y axis), so **Random Rotation Y** spins
   copies on the surface. One generator can feed several Instancers. Good
   for scattering stones or plants on a ground mesh.
+- **Max Points** (on both generators, 1,000 to start) is a safety limit:
+  when Spacing would make more points than that, the generator spreads
+  them wider so they still cover the whole Source, and the count under
+  the settings says how many Spacing alone would make. Raise it when you
+  need more; 0 means no limit. Scenes saved before Max Points existed
+  open with no limit.
 - A **Curve Generator** (**Add Item ▾ › Particles › Curve Generator**)
   places points along the curves of its **Source** mesh instead: one at
   each curve's start and then one every **Spacing** metres (a closed curve
@@ -89,8 +100,13 @@ More on the **Instancer** tab:
   Instancer's **Seed**) on the texture's gradient. An ordinary mesh reads
   0. The viewport shows every copy at the gradient's start; the render
   shows the variation.
-- Click a copy in the view to select its Instancer. With the extended
-  options on, that click also picks the copy (Shift+click adds more of
+- In Item mode, click a copy in the view to select its Instancer. The
+  nearest surface takes the click, so a copy wins over a mesh behind it.
+  The pointer over a copy pre-highlights the whole Instancer, and a
+  selected one shows all its copies in the selection color: boxes as
+  colored boxes, shaded copies as **Item Highlight** says (an outline by
+  default).
+  With the extended options on, that click also picks the copy (Shift+click adds more of
   the same Instancer's copies) for the **Picked Copies** rows: with one
   copy picked, **Copy Offset**, **Copy Rotation**, **Copy Scale** and
   **Copy Variant** change only that copy; **Hide Copies** hides the picked

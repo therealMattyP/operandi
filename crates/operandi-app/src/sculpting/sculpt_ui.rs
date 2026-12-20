@@ -145,7 +145,6 @@ pub(crate) struct LiveStroke {
     pressure_size: bool,
     /// Painting builds: the Tablet Nozzle's seed and the dabs laid
     /// (PNT-241).
-    #[cfg(feature = "painting")]
     nozzle: (u32, u32),
 }
 
@@ -997,6 +996,7 @@ fn tip_section(p: &BrushSettings) -> Vec<tf::Item<BrushSettings>> {
 }
 
 impl ToolFields for SculptFields {
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Sculpt);
     type P = BrushSettings;
     fn params(app: &Operandi) -> Option<BrushSettings> {
         app.sculpt.active().map(|(_, s)| *s)
@@ -1069,7 +1069,6 @@ impl Operandi {
             return;
         }
         self.finish_sculpt_stroke();
-        #[cfg(feature = "painting")]
         self.drop_paint();
         self.drop_draw();
         self.utility = None;
@@ -1170,7 +1169,9 @@ impl Operandi {
         let draft = &mut self.sculpt.new_map;
         ui.horizontal(|ui| {
             crate::option_row::label(ui, "Name");
-            ui.text_edit_singleline(&mut draft.name);
+            let r = crate::controls::field_edit::add_singleline(ui, &mut draft.name);
+            self.toolbox_rects
+                .insert("New Weight Map Name".into(), r.rect);
         });
         ui.checkbox(&mut draft.init, "Init Value");
         use crate::unavailable::Gate;
@@ -1210,10 +1211,15 @@ impl Operandi {
     /// The Sculpt form's New Weight Map… button (escape hatch
     /// `sculpt.newWeightMap`): a menu holding its Name / Value form.
     pub(crate) fn new_weight_map_button(&mut self, ui: &mut Ui) {
-        let r = ui
-            .menu_button("New Weight Map…", |ui| self.new_weight_map_form(ui))
-            .response
-            .on_hover_text("vertMap.new · add a weight map to the active meshes and select it");
+        // #1378: a form, not a list of commands, so a click inside it (the
+        // Name field) must not close it; OK or a click outside does.
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (r, _) = egui::containers::menu::MenuButton::new("New Weight Map…")
+            .config(config)
+            .ui(ui, |ui| self.new_weight_map_form(ui));
+        let r =
+            r.on_hover_text("vertMap.new · add a weight map to the active meshes and select it");
         self.toolbox_rects.insert("New Weight Map".into(), r.rect);
     }
 
@@ -1313,7 +1319,6 @@ impl Operandi {
         self.sculpt.settings.brush_mut(brush).tip.kind = kind;
         // Painting builds: Smooth or Hard is the sculpt brushes' tip again
         // (no Procedural, Texture… on top, PNT-151).
-        #[cfg(feature = "painting")]
         {
             self.painting.brush.sculpt_tips.choice = match kind {
                 TipKind::Hard => operandi_core::paint_tips::TipChoice::Hard,
@@ -1531,10 +1536,7 @@ impl Operandi {
         let settings = *self.sculpt.settings.brush(brush);
         // Painting builds: a mask brush paints the hidden mask map the
         // meshes borrow for the stroke (PNT-260).
-        #[cfg(feature = "painting")]
         let mask = self.mask_brush_active().is_some();
-        #[cfg(not(feature = "painting"))]
-        let mask = false;
         // VMT-18 (provisional): with no weight map selected, the first
         // stroke makes one named "Weight" and paints it.
         if !mask && brush.is_vertex_map() && self.editor.selected_weight_map.is_none() {
@@ -1571,7 +1573,6 @@ impl Operandi {
             radius,
             weight_map: self.editor.selected_weight_map.clone(),
         };
-        #[cfg(feature = "painting")]
         let setup = if mask {
             let targets = self.sculpt_targets();
             self.lend_mask_map(&targets);
@@ -1582,7 +1583,6 @@ impl Operandi {
         } else {
             setup
         };
-        #[cfg_attr(not(feature = "painting"), allow(unused_mut))]
         let mut stroke =
             match SculptStroke::begin(&self.editor.scene, &self.sculpt_targets(), setup) {
                 Ok(Some(s)) => s,
@@ -1597,7 +1597,6 @@ impl Operandi {
                 }
             };
         // Painting builds: tips, inks and the mask (PNT-243..260).
-        #[cfg(feature = "painting")]
         match self.sculpt_paint(hit.item, r) {
             Ok(p) => stroke.set_paint(std::sync::Arc::new(p)),
             Err(e) => {
@@ -1615,7 +1614,6 @@ impl Operandi {
             fixed_radius,
             pressure,
             pressure_size: self.input_preferences.pen_pressure_size,
-            #[cfg(feature = "painting")]
             nozzle: (self.painting.brush.stroke_seed(), 0),
         };
         let first = Dab {
@@ -1625,7 +1623,6 @@ impl Operandi {
             normal: hit.normal,
             pressure,
         };
-        #[cfg(feature = "painting")]
         let first = {
             live.nozzle.1 += 1;
             self.sculpt_nozzle(first, live.nozzle.0, 0, 0.)
@@ -1738,7 +1735,6 @@ impl Operandi {
                     normal: place.normal,
                     pressure: place.pressure,
                 };
-                #[cfg(feature = "painting")]
                 let dab = {
                     let n = live.nozzle.1;
                     live.nozzle.1 += 1;
@@ -1774,7 +1770,6 @@ impl Operandi {
                 normal,
                 pressure,
             };
-            #[cfg(feature = "painting")]
             let dab = {
                 let n = live.nozzle.1;
                 live.nozzle.1 += 1;
@@ -1796,7 +1791,6 @@ impl Operandi {
         };
         // Painting builds: a mask stroke becomes the mesh's mask and the
         // borrowed meshes go back (PNT-260).
-        #[cfg(feature = "painting")]
         if !self.painting.brush.mask_lent.is_empty() {
             let weights = live.stroke.weight_edit();
             live.stroke.restore(&mut self.editor.scene);

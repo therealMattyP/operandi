@@ -14,6 +14,19 @@
 4. Press **Q**, or click **Drop Tool**, to keep the copies. **Cancel** takes
    them back.
 
+## Handles
+
+| Handle | Drag it to |
+|---|---|
+| **Cube** on the axis | Move **Center**. |
+| **Cross** at the end of the axis | Tilt the axis. |
+| **Start** grip on the ring | Set **Start Angle**. |
+| **End** grip on the ring | Set **End Angle**. |
+| Anywhere else | Click to move the axis there. Nothing is copied again. |
+| Right-drag left or right | Change **Count**. |
+
+The line through the copies shows the ring or spiral they follow.
+
 ## Properties
 
 | Name | What it does | Default |

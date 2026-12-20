@@ -26,7 +26,7 @@ use crate::{
 use serde::Deserialize;
 use std::sync::OnceLock;
 
-const FACTORY_TOML: &str = include_str!("../../presets/factory-tool-presets.toml");
+pub(crate) const FACTORY_TOML: &str = include_str!("../../presets/factory-tool-presets.toml");
 
 /// Bend's row (bend-handles-2026-11-15 BN-01): `center.auto + axis.auto +
 /// xfrm.bend`. Starting Bend any way goes through it.
@@ -426,39 +426,47 @@ fn parse_file(text: &str) -> std::result::Result<File, String> {
         if !seen.insert(row.id.to_ascii_lowercase()) {
             return Err(format!("preset id {} is listed twice", row.id));
         }
-        match (&row.actor.tool, &row.actor.operation, &row.actor.app) {
-            (Some(_), None, None) if row.tool().is_none() => {
-                return Err(format!("preset {}: unknown tool", row.id));
-            }
-            (Some(_), None, None) | (None, None, Some(_)) => {}
-            (None, Some(op), None) if op == "flip_it" => {}
-            (None, Some(op), None) if op == "uv_island" => {
-                if row.actor.uv.is_none() {
-                    return Err(format!(
-                        "preset {}: a uv_island row names its uv rule",
-                        row.id
-                    ));
-                }
-            }
-            (None, Some(op), None) => {
-                return Err(format!("preset {}: unknown operation {op}", row.id));
-            }
-            _ => {
+        check_row(row)?;
+    }
+    Ok(file)
+}
+
+/// One row's own rules (TP-01..07): one tool, operation or app mode, a
+/// known one, and one layer per slot. User presets are checked the same
+/// way (tool_preset_user.rs).
+pub(crate) fn check_row(row: &PresetRow) -> std::result::Result<(), String> {
+    match (&row.actor.tool, &row.actor.operation, &row.actor.app) {
+        (Some(_), None, None) if row.tool().is_none() => {
+            return Err(format!("preset {}: unknown tool", row.id));
+        }
+        (Some(_), None, None) | (None, None, Some(_)) => {}
+        (None, Some(op), None) if op == "flip_it" => {}
+        (None, Some(op), None) if op == "uv_island" => {
+            if row.actor.uv.is_none() {
                 return Err(format!(
-                    "preset {}: name one tool, operation or app mode",
+                    "preset {}: a uv_island row names its uv rule",
                     row.id
                 ));
             }
         }
-        let mut slots = Vec::new();
-        for layer in &row.layers {
-            if slots.contains(&layer.slot()) {
-                return Err(format!("preset {}: one layer per slot", row.id));
-            }
-            slots.push(layer.slot());
+        (None, Some(op), None) => {
+            return Err(format!("preset {}: unknown operation {op}", row.id));
+        }
+        _ => {
+            return Err(format!(
+                "preset {}: name one tool, operation or app mode",
+                row.id
+            ));
         }
     }
-    Ok(file)
+    let mut slots = Vec::new();
+    for layer in &row.layers {
+        if slots.contains(&layer.slot()) {
+            return Err(format!("preset {}: one layer per slot", row.id));
+        }
+        slots.push(layer.slot());
+    }
+    Ok(())
 }
 
 /// Every factory row, in file order.
@@ -490,8 +498,17 @@ pub fn auto_activate(tool: Tool, preset: Option<&str>) -> bool {
         .is_none_or(|f| f.auto_activate)
 }
 
-/// The row with this id or phrase (ignoring case), if any.
-pub fn row(name: &str) -> Option<&'static PresetRow> {
+/// The row with this id or phrase (ignoring case), if any: a factory
+/// row, else one of the user's (tool_preset_user.rs, #1409).
+pub fn row(name: &str) -> Option<std::borrow::Cow<'static, PresetRow>> {
+    let name = name.trim();
+    factory_row(name)
+        .map(std::borrow::Cow::Borrowed)
+        .or_else(|| super::tool_preset_user::find(name).map(std::borrow::Cow::Owned))
+}
+
+/// The factory row with this id or phrase (ignoring case), if any.
+pub fn factory_row(name: &str) -> Option<&'static PresetRow> {
     let name = name.trim();
     factory()
         .iter()
@@ -528,11 +545,17 @@ pub struct PresetSession {
     pub started: bool,
 }
 impl PresetSession {
-    pub fn row(&self) -> &'static PresetRow {
-        row(&self.id).expect("an open preset is a factory row")
+    pub fn row(&self) -> std::borrow::Cow<'static, PresetRow> {
+        row(&self.id).expect("an open preset is a factory or user row")
     }
+    /// The row's label: a factory row's own, or a user row's kept once
+    /// for the app's life (labels show while a tool is live, and callers
+    /// keep them as `&'static str`).
     pub fn label(&self) -> &'static str {
-        &self.row().label
+        match factory_row(&self.id) {
+            Some(row) => &row.label,
+            None => super::tool_preset_user::intern(&self.row().label),
+        }
     }
 }
 

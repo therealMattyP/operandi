@@ -5,7 +5,6 @@ use super::*;
 pub enum Command {
     KitEdit(std::sync::Arc<super::kit_edit::EditPlan>),
     /// 3D painting: New Image, Add … Texture and the image commands.
-    #[cfg(feature = "painting")]
     Paint(crate::paint::PaintEdit),
     FlipPolygons,
     /// SDV-01/02: Tab / Shift+Tab on the selected polygons (all when none).
@@ -82,6 +81,9 @@ pub enum Command {
     ResetSpike,
     /// RED-001 `tool.set poly.reduct on`: arm with Number 0.
     ArmReduction,
+    /// Turns Channel Haul on (channel_haul_session.rs); its own button
+    /// turns it off again.
+    ArmChannelHaul,
     /// RED-002 stationary viewport click: capture the source and its count.
     InitializeReduction,
     /// RED-002 Number (and unavailable weight/Legacy refusals).
@@ -230,6 +232,13 @@ pub enum Command {
     /// 2 Z of its frame), as a placement press in a Perspective view sets
     /// it: the axis that points most along the view (ACR-Q46).
     SetActionMainAxis(u8),
+    /// AAX-09: an Action Axis X / Y / Z button (0, 1, 2): Automatic's own
+    /// axes again, with that main axis.
+    SetActionAxis(u8),
+    /// AAX-06: the Action Axis Handle dropdown.
+    ActionAxisHandle(crate::auto_axis::AxisHandle),
+    /// AAX-10/11: the frame the axis handle turned Automatic's axes to.
+    TurnActionAxis(crate::PickedFrame),
     /// A click in a 3D view that places the live tool's centre (CS-20,
     /// BN-24/30a/30b): `point` is where the click landed (snapped point,
     /// mesh surface or work plane) and `plane` the view's work plane
@@ -248,11 +257,15 @@ pub enum Command {
     /// as its own undo step and keep the tool live from the result (Jason,
     /// 2026-11-03). Nothing to record is not an error.
     CommitTransformStep,
+    /// Commit a 3D handle drag and keep its values editable in Tool Properties.
+    CommitViewportTransformStep,
     /// HM-02: Shift-drag with a transform tool takes up the drag just
     /// committed again, so its values keep growing instead of starting from
     /// zero. Nothing to continue (no drag yet, or the scene changed since)
     /// is not an error: the drag then starts fresh.
     ContinueTransformStep,
+    /// Refine the most recent 3D transform drag from its original base.
+    AdjustTransformStep(Parameters),
     /// HM-06 in Vertex/Edge/Polygon mode: copy the whole polygons the
     /// selection covers into the same mesh and select the copy, so a
     /// transform tool then moves the copy and leaves the original.
@@ -381,6 +394,15 @@ pub enum Command {
     /// `item.create <kit>.<name>`: one new item of a turned-on kit's kind
     /// (kits::kit_items), placed like Add Item's, alone selected.
     AddKitItem(String),
+    /// `item.create` from a script: one new item of `kind` (an Add Item
+    /// key or a turned-on kit's item kind) as the last child of `parent`,
+    /// or at the end of the root list without one, alone selected. Unlike
+    /// Add Item it doesn't go by the selection (GitHub: scripts building a
+    /// scene don't want new items to land beside whatever is selected).
+    AddItemUnder {
+        kind: String,
+        parent: Option<u64>,
+    },
     /// `operandi.shader.create <kit>.<name>`: a turned-on kit's material in the
     /// Shader Tree, placed as Add Layer places a Material relative to
     /// `selected` (kits::kit_materials).
@@ -394,6 +416,12 @@ pub enum Command {
     RenameMaterial {
         old: String,
         new: String,
+    },
+    /// Add, delete, move, reset, rename or set one entry of an item's
+    /// transform stack (#1074; scene_items::transform_stack_commands).
+    TransformStackEdit {
+        item: u64,
+        edit: crate::scene_items::transform_stack_commands::StackEdit,
     },
     /// Set value `key` of kit item `item` (checked against its kind).
     SetKitItemValue {
@@ -429,6 +457,12 @@ pub enum Command {
     EditLocatorShape {
         item: u64,
         shape: Box<crate::render::locator_shape::LocatorShape>,
+    },
+    /// An effector item's rest pose or Deformation Mode
+    /// (meshop_effector.rs, MFP-05), one undo step.
+    EditEffector {
+        item: u64,
+        edit: crate::meshops::meshop_effector::EffectorEdit,
     },
     /// A VDB Volume's settings (volume.rs), replaced whole, one undo step.
     EditVolume {
@@ -563,6 +597,12 @@ pub enum Command {
     /// them to the root in place (item_delete.rs). One undo step. Plain
     /// `DeleteItem` on an item with children moves them to the root.
     DeleteItems(crate::item_delete::ChildrenOnDelete),
+    /// `item.delete item:<id>`: delete the given items whatever is
+    /// selected; the rest of the selection stays. One undo step.
+    DeleteGivenItems {
+        items: Vec<u64>,
+        children: crate::item_delete::ChildrenOnDelete,
+    },
     /// POP-PHY-10 Duplicate: a coincident copy of the selected item, named
     /// "Name (2)" (the next free number), alone selected.
     DuplicateItem,
@@ -674,6 +714,12 @@ pub enum Command {
     },
     /// A UV view pick of one UV copy of a point (#758, UVP-01).
     SelectUvCopy(crate::selections::uv_copy_selection::UvCopyClick),
+    RememberUvEdgePicks {
+        map: String,
+        previous: Option<std::sync::Arc<crate::selections::uv_copy_selection::UvEdgePicks>>,
+        remove: bool,
+        hits: Vec<((u32, u32), u32)>,
+    },
     BeginSelection,
     EndSelection {
         cancel: bool,
@@ -700,6 +746,12 @@ pub enum Command {
         item: u64,
         face: u32,
         add: bool,
+    },
+    /// Expand the polygon seeds picked before a double-click replaced them.
+    /// A UV map makes connectivity follow UV seams.
+    SelectPolygonIslands {
+        seeds: Box<crate::Selection>,
+        uv_map: Option<String>,
     },
     SelectPolygonSet(String),
     /// SEL-081 Assign Selection Set: save the current Vertex, Edge or
@@ -781,7 +833,7 @@ pub enum Command {
     SpinQuads,
     /// MP-C08 one-shot Align of an explicitly selected adjacent quad pair.
     AlignPolygons,
-    /// MP-C04 one-shot Triple on the explicit polygon selection.
+    /// MP-C04 one-shot Triple on the selected polygons, or the whole mesh.
     Triple,
     /// MP-C10 one-shot Remove of the explicit polygon selection.
     RemovePolygons,
@@ -968,6 +1020,25 @@ pub enum Command {
     },
     /// Freeze the selected mesh's whole stack (`mesh.freeze`).
     MeshOpFreezeAll,
+    /// A Stash step holds `stored` from now on, `None` to forget it
+    /// (`deformer.stash`, NG-288a; made by `meshop_stash::stash_command`).
+    MeshOpStash {
+        op: crate::mesh_stack_editor::OpRef,
+        stored: Option<crate::Shared<crate::Mesh>>,
+    },
+    /// Move nodes on a stack's graph level and forget others' places
+    /// (`operandi.meshStack.place`, NG-459; meshops/stack_layout.rs).
+    MeshStackPlace {
+        item: u64,
+        place: Vec<(String, [f32; 2])>,
+        forget: Vec<String>,
+    },
+    /// Take a step off the chain or put it back
+    /// (`operandi.meshStack.unplug`, NG-462).
+    MeshStackUnplug {
+        op: crate::mesh_stack_editor::OpRef,
+        on: bool,
+    },
     /// Edit Base Mesh on or off (`deformer.selectBaseMesh`).
     MeshOpEditBase {
         item: u64,
@@ -982,7 +1053,7 @@ pub enum Command {
     SolidDrill(crate::DrillOptions),
     /// DRILL-01..27 Axis Drill (`poly.drill`) of the active mesh.
     AxisDrill(crate::DrillOptions),
-    /// CEN-01..04 Center (`vert.center`) on the world axes that are on.
+    /// CEN-01..04 Center (`vert.center`) on the selected work plane or world axes.
     CenterSelection([bool; 3]),
     /// M3 Vertex command rows (MV-C04..C15) on the selected points.
     VertexCommand(crate::VertexCommand),

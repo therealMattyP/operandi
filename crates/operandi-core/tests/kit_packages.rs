@@ -232,8 +232,11 @@ fn panel_values_start_at_defaults_take_text_and_go_with_their_kit() {
         answer("operandi.kit.panelGet panel:panel_toy.link key:status").unwrap(),
         "\"Connected\""
     );
+    // Full name, not plain "link": other tests in this program register a
+    // "link" panel at the same time, which makes the short name ambiguous.
     let all: serde_json::Value =
-        serde_json::from_str(&answer("operandi.kit.panelGet panel:link").unwrap()).unwrap();
+        serde_json::from_str(&answer("operandi.kit.panelGet panel:panel_toy.link").unwrap())
+            .unwrap();
     assert_eq!(all["scale"], json!(2.5));
     // A reload keeps the values; turning the kit off drops the panel.
     kit_panel::set_kit_panels("panel_toy", "Panel Toy", &m.panels);

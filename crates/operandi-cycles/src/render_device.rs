@@ -4,7 +4,7 @@
 //! thumbnails) reads when it hands its settings to the library. A render
 //! whose own settings say `gpu: false` (tests, CPU-only jobs) stays on the
 //! CPU whatever the choice.
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The user's render device choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +26,10 @@ const OC_DEVICE_AUTO: u32 = 1;
 const OC_DEVICE_GPU: u32 = 2;
 
 static CHOICE: AtomicU8 = AtomicU8::new(0);
+
+/// Use Every Graphics Card: on (the default) lets every card of the best
+/// card's kind share each picture; off keeps to the best card alone.
+static COMBINE_CARDS: AtomicBool = AtomicBool::new(true);
 
 impl DeviceChoice {
     const ALL: [DeviceChoice; 3] = [DeviceChoice::Auto, DeviceChoice::Cpu, DeviceChoice::Gpu];
@@ -52,6 +56,17 @@ impl DeviceChoice {
 /// preferences).
 pub fn set_device_choice(choice: DeviceChoice) {
     CHOICE.store(choice.index(), Ordering::Relaxed);
+}
+
+/// Set whether later renders combine graphics cards (the app sets it from
+/// its preferences).
+pub fn set_combine_cards(combine: bool) {
+    COMBINE_CARDS.store(combine, Ordering::Relaxed);
+}
+
+/// Whether renders combine every matching graphics card now.
+pub fn combine_cards() -> bool {
+    COMBINE_CARDS.load(Ordering::Relaxed)
 }
 
 /// What the render window shows as a Cycles picture's device: the device

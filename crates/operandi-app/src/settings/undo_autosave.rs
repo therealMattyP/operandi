@@ -409,7 +409,6 @@ impl crate::Operandi {
                 self.status = format!("Auto-saved {}", path.display());
                 self.autosave_error_shown = false;
                 // Changed images are backed up beside it (PNT-35).
-                #[cfg(feature = "painting")]
                 self.autosave_images(&path);
             }
             Err(e) => {

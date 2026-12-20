@@ -184,16 +184,7 @@ fn flat_faces(
 
 /// Unit normal of a polygon (Newell's method), or zero.
 fn newell(points: &[DVec3]) -> DVec3 {
-    let mut n = DVec3::ZERO;
-    for i in 0..points.len() {
-        let (a, b) = (points[i], points[(i + 1) % points.len()]);
-        n += DVec3::new(
-            (a.y - b.y) * (a.z + b.z),
-            (a.z - b.z) * (a.x + b.x),
-            (a.x - b.x) * (a.y + b.y),
-        );
-    }
-    n.normalize_or_zero()
+    crate::geometry::polygon_maths::newell(points).normalize_or_zero()
 }
 
 /// Whether every corner lies on the polygon's plane, to a millionth of its

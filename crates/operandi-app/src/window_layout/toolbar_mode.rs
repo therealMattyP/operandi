@@ -284,6 +284,14 @@ pub(crate) struct ToolbarState {
     /// The form being drawn is Collapsed's pop-out: its buttons show no
     /// keys (they stay in the tooltips; Sylvain, 2026-11-30).
     pub(crate) drawing_popout: bool,
+    /// The form being drawn is in Open and inside its Commands section:
+    /// its commands are short command rows (TBH-04, toolbox_rhythm.rs).
+    pub(crate) drawing_commands: bool,
+    /// While an Open form draws a group's edge row: the form's layer and
+    /// how much taller its buttons are (TBH-05, toolbox_rhythm.rs).
+    pub(crate) row_grow: Option<(egui::LayerId, crate::window_layout::toolbox_rhythm::RowGrow)>,
+    /// A button took `row_grow` this item.
+    pub(crate) row_grown: bool,
     /// The look of the buttons being drawn in Compact or in Collapsed's
     /// pop-out (`BarButtons`; Open draws each form's own).
     pub(crate) bar_icons: Option<crate::form::command_form::IconMode>,
@@ -337,6 +345,9 @@ impl Default for ToolbarState {
             popout_size: None,
             drawing_compact: false,
             drawing_list: false,
+            drawing_commands: false,
+            row_grow: None,
+            row_grown: false,
             drawing_popout: false,
             bar_icons: None,
             compact_fit: None,
@@ -998,14 +1009,20 @@ impl Operandi {
             BarButtons::Icons => compact_width(),
             _ => self.toolbar.compact_fit.unwrap_or_else(compact_width),
         };
-        tools + self.inner_strip_width()
+        // Tool Bar Scroll Bars' bar gets its own room beside the column.
+        tools + crate::window_layout::toolbar_scroll_bars::room() + self.inner_strip_width()
     }
 
     /// How much of the bar's width its own tab strip takes: none for a set
     /// with one tab, or while the tabs are a panel of their own.
     pub(crate) fn inner_strip_width(&self) -> f32 {
-        let strip =
-            self.layouts.tool_tabs_horizontal.is_none() && self.layouts.tool_set.tabs().len() > 1;
+        self.set_strip_width(self.layouts.tool_set)
+    }
+
+    /// The inner tab strip's width `set` would draw: none for one tab or
+    /// with the tabs along the top.
+    pub(crate) fn set_strip_width(&self, set: crate::toolbox::ToolSet) -> f32 {
+        let strip = self.layouts.tool_tabs_horizontal.is_none() && set.tabs().len() > 1;
         if strip { INNER_STRIP_WIDTH } else { 0. }
     }
 
@@ -1130,7 +1147,8 @@ impl Operandi {
         ui: &Ui,
         scrolled: &egui::scroll_area::ScrollAreaOutput<R>,
     ) {
-        let view = scrolled.inner_rect;
+        // Clear of Tool Bar Scroll Bars' bar, so its ends stay draggable.
+        let view = crate::window_layout::toolbar_scroll_bars::tools_rect(scrolled.inner_rect);
         let offset = scrolled.state.offset.y;
         let end = (scrolled.content_size.y - view.height()).max(0.);
         for (up, key) in [(true, "Scroll tools up"), (false, "Scroll tools down")] {

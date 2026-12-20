@@ -37,18 +37,98 @@ fn strip(joined: bool) -> Operandi {
 }
 
 fn marks(app: &Operandi, uv: &UvView) -> Vec<(UvMark, bool)> {
-    let data = uv_cache::uv_data(app.editor.scene.active().unwrap(), MAP);
+    let map = app.uv_view_map(uv).unwrap();
+    let data = uv_cache::uv_data(app.editor.scene.active().unwrap(), &map);
     let sel = &app.editor.scene.selection;
-    let picks = uv.edge_picks.borrow();
     let mut marks = Vec::new();
     uv_partners::selection_marks(
         &data.geometry,
         data.point_copies(),
         sel,
-        picks.active(MAP, sel),
+        sel.uv_edge_picks(&map).map(std::sync::Arc::as_ref),
         |mark, partner| marks.push((mark, partner)),
     );
     marks
+}
+
+#[test]
+fn move_and_sew_respects_the_picked_uv_edge_side() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    for (picked, target, connect) in [
+        (0.4, 0.4, "selected"),
+        (0.5, 0.5, "selected"),
+        (0.4, 0.5, "unselected"),
+        (0.5, 0.4, "unselected"),
+        (0.5, 0.45, "average"),
+    ] {
+        let mut app = strip(false);
+        app.run(Command::Mode(Mode::Edge));
+        let click = uv.to_screen(rect, DVec2::new(picked, 0.2));
+        app.uv_view_click(rect, &uv, click, egui::Modifiers::NONE);
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+
+        app.execute(&format!("operandi.uv.moveSew connect:{connect}"));
+        let rows = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        for (face, corner, expected_u) in [
+            (0, 1, target),
+            (1, 0, target),
+            (0, 0, target - 0.4),
+            (1, 1, target + 0.4),
+        ] {
+            let u = rows[face][corner].unwrap().x;
+            assert!(
+                (u - expected_u).abs() < 1e-9,
+                "picked {picked}, Connect To {connect}, face {face} corner {corner}: {u} != {expected_u}"
+            );
+        }
+    }
+}
+
+#[test]
+fn uv_tear_off_313_move_respects_picked_seam() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    for (joined, picked, moved_corners) in [
+        (false, 0.4, vec![(0, 1), (0, 2)]),
+        (false, 0.5, vec![(1, 0), (1, 3)]),
+        (true, 0.4, vec![(0, 1), (0, 2), (1, 0), (1, 3)]),
+    ] {
+        let mut app = strip(joined);
+        app.run(Command::Mode(Mode::Edge));
+        app.uv_view_click(
+            rect,
+            &uv,
+            uv.to_screen(rect, DVec2::new(picked, 0.2)),
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+        let before = app.editor.scene.active().unwrap().mesh.uv_maps[MAP].clone();
+        app.editor.dispatch(Command::Activate(Tool::Move)).unwrap();
+        app.editor
+            .dispatch(Command::UvToolSpace(Some(None)))
+            .unwrap();
+        let mut params = app.editor.session.live.as_ref().unwrap().params.clone();
+        params.delta.x = 0.25;
+        app.editor.dispatch(Command::Preview(params)).unwrap();
+        let after = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        for (f, row) in before.iter().enumerate() {
+            for (c, original) in row.iter().enumerate() {
+                let delta = if moved_corners.contains(&(f, c)) {
+                    0.25
+                } else {
+                    0.
+                };
+                assert!(
+                    (after[f][c].unwrap() - original.unwrap() - DVec2::new(delta, 0.)).length()
+                        < 1e-9,
+                    "joined={joined}, picked={picked}, face={f}, corner={c}"
+                );
+            }
+        }
+        app.editor.dispatch(Command::Cancel).unwrap();
+        assert_eq!(app.editor.scene.active().unwrap().mesh.uv_maps[MAP], before);
+    }
 }
 
 #[test]

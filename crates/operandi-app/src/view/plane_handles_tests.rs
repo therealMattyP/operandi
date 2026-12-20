@@ -393,3 +393,37 @@ fn ph34_item_mode_move_has_the_same_circles() {
     let at = rig.circle(XY);
     assert_eq!(rig.a.handle_hit(at, rig.a.viewport_rect), Some(XY));
 }
+
+/// Jason's report 2026-12-18: the XZ (green) circle on Scale ran backwards,
+/// because the drag was read as "right or up enlarges" and that circle sits
+/// below the center in a usual view. Every circle now grows when pulled away
+/// from the gizmo's center and shrinks when pushed toward it.
+#[test]
+fn ph31_scale_circles_grow_outward_and_shrink_inward() {
+    for (id, axes) in [(YZ, [1, 2]), (XZ, [0, 2]), (XY, [0, 1])] {
+        for outward in [true, false] {
+            let mut rig = Rig::new(true);
+            rig.activate(Tool::Scale);
+            let r = rig.a.viewport_rect;
+            let center = rig
+                .a
+                .handles(r)
+                .into_iter()
+                .find(|h| h.0 == 3)
+                .expect("Scale's center handle")
+                .2;
+            let at = rig.circle(id);
+            let out = (at - center).normalized();
+            let by = if outward { out * 30. } else { -out * 30. };
+            rig.drag(at, by, Modifiers::NONE);
+            let d = rig.held().delta;
+            for axis in axes {
+                assert!(
+                    (d[axis] > 1.) == outward && (d[axis] - 1.).abs() > 0.05,
+                    "circle {id} {} {by:?}: {d}",
+                    if outward { "out" } else { "in" }
+                );
+            }
+        }
+    }
+}

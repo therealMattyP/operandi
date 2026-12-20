@@ -13,8 +13,9 @@
 //! cleanup or cascading deletion.
 //!
 //! Correspondence: output face `i` is source face `survivors[i]`. Every
-//! face/corner-indexed attribute is rebuilt from that one map, and stable
-//! identities use the same map through `MeshIdentity::remap_faces`. Payload
+//! face/corner-indexed attribute follows that one map through the shared
+//! mesh-data helper (`carried_faces`, `geometry/mesh_carry.rs`), and
+//! stable identities use the same map through `MeshIdentity::remap_faces`. Payload
 //! owned exclusively by deleted faces/corners/edges is dropped; nothing is
 //! merged, renumbered (UV record IDs included) or invented.
 use crate::{Editor, Mesh, Mode, Result};
@@ -51,67 +52,18 @@ pub fn remove_faces(source: &Mesh, removed: &[u32]) -> Result<FaceRemoval> {
     let survivors: Vec<usize> = (0..source.faces.len())
         .filter(|&f| !targets.contains(&(f as u32)))
         .collect();
-    // Source face index -> output face index, None for deleted slots.
-    let mut remap = vec![None; source.faces.len()];
-    for (out, &src) in survivors.iter().enumerate() {
-        remap[src] = Some(out as u32);
-    }
-    let remap_face = |f: &u32| remap[*f as usize];
-
-    let mut out = Mesh {
-        vertices: source.vertices.clone(),
-        faces: survivors.iter().map(|&f| source.faces[f].clone()).collect(),
-        uv_maps: source
-            .uv_maps
-            .iter()
-            .map(|(name, faces)| (name.clone(), keep(faces, &survivors)))
-            .collect(),
-        attributes: source.attributes.clone(),
-    };
-    let at = &mut out.attributes;
-    // Point-indexed payload (positions, point maps/UVs/weights/colors/morphs,
-    // vertex sets, typed point records) is unchanged: no vertex is removed.
-    for map in at.typed_maps.values_mut() {
-        if !map.corners.is_empty() {
-            map.corners = keep(&map.corners, &survivors);
-        }
-    }
-    for set in at.polygon_sets.values_mut() {
-        *set = set.iter().filter_map(remap_face).collect();
-    }
-    for map in at.corner_weights.values_mut() {
-        *map = keep(map, &survivors);
-    }
-    for map in at.corner_colors.values_mut() {
-        *map = keep(map, &survivors);
-    }
-    for map in at.corner_normals.values_mut() {
-        *map = keep(map, &survivors);
-    }
-    for records in at.uv_records.values_mut() {
-        *records = keep(records, &survivors);
-    }
-    if !at.smoothing_labels.is_empty() {
-        at.smoothing_labels = keep(&at.smoothing_labels, &survivors);
-    }
-    if !at.representations.is_empty() {
-        at.representations = keep(&at.representations, &survivors);
-    }
-    at.degenerate_faces = at.degenerate_faces.iter().filter_map(remap_face).collect();
-    // Exact exceptional-incidence ledger: drop deleted uses, renumber the
-    // survivors through the same map, and keep an entry only while its
-    // remaining uses are still exceptional under `Mesh::validate`'s rule.
-    at.extrude_edge_uses = std::mem::take(&mut at.extrude_edge_uses)
-        .into_iter()
-        .filter_map(|(edge, uses)| {
-            let uses: Vec<[u32; 3]> = uses
-                .iter()
-                .filter_map(|&[f, a, b]| remap[f as usize].map(|f| [f, a, b]))
-                .collect();
-            (uses.len() > 2 || (uses.len() == 2 && uses[0][1..] == uses[1][1..]))
-                .then_some((edge, uses))
-        })
-        .collect();
+    // The shared helper copies every kept per-polygon and per-corner record
+    // and renumbers polygon references; points and their data stay as they
+    // are, and UV record ids are kept (`KeepId`).
+    let gone: BTreeSet<usize> = targets.iter().map(|&f| f as usize).collect();
+    let map = crate::geometry::mesh_carry::FaceMap::removal(source.faces.len(), &gone)?;
+    let mut out = crate::geometry::mesh_carry::carried_faces(source, &map);
+    // Polygon Remove's own rule for the exceptional-edge ledger: an entry
+    // stays only while its remaining uses are still exceptional under
+    // `Mesh::validate`'s rule.
+    out.attributes
+        .extrude_edge_uses
+        .retain(|_, uses| still_exceptional(uses));
     // A crease belongs to an edge; keep it only while a surviving face still
     // bounds that edge. Surviving creases keep their order and weight.
     let edges: BTreeSet<(u32, u32)> = out.edges().into_iter().collect();
@@ -125,7 +77,11 @@ pub fn remove_faces(source: &Mesh, removed: &[u32]) -> Result<FaceRemoval> {
     })
 }
 
-/// Face-indexed values of the surviving faces, in output order.
+/// An edge used more than twice, or twice in the same direction.
+fn still_exceptional(uses: &[[u32; 3]]) -> bool {
+    uses.len() > 2 || (uses.len() == 2 && uses[0][1..] == uses[1][1..])
+}
+
 /// The Delete key on points or polygons (Jason, 2026-11-10): `faces` go,
 /// and so do the `points` and every point only those faces used, so no
 /// stray points stay behind. Deleting a point shared by four quads takes
@@ -141,17 +97,69 @@ pub fn delete_geometry(source: &Mesh, faces: &[u32], points: &[u32]) -> Result<M
             .ok_or("Selected polygon no longer exists")?;
         orphans.extend(face.vertices.iter().copied());
     }
+    // #1443: selected curves and polylines go too (Remove itself keeps to
+    // surface polygons); the surface indices follow the curves' removal.
+    let (without_lines, faces) = drop_lines(source, faces)?;
+    let source = without_lines.as_ref().unwrap_or(source);
     let kept = if faces.is_empty() {
         source.clone()
     } else {
-        remove_faces(source, faces)?.mesh
+        remove_faces(source, &faces)?.mesh
     };
     Ok(crate::mesh_cleanup::remove_unreferenced(&kept, Some(&orphans))?.mesh)
 }
 
-fn keep<T: Clone>(values: &[T], survivors: &[usize]) -> Vec<T> {
-    survivors.iter().map(|&f| values[f].clone()).collect()
+/// `source` without the curves and polylines among `faces`, with the rest
+/// of `faces` renumbered for it, or `None` and `faces` when there are none.
+fn drop_lines(source: &Mesh, faces: &[u32]) -> Result<(Option<Mesh>, Vec<u32>)> {
+    use crate::geometry::mesh_carry::{FaceMap, carried_faces};
+    let lines: BTreeSet<usize> = faces
+        .iter()
+        .map(|&f| f as usize)
+        .filter(|&f| f < source.faces.len() && source.is_polyline(f))
+        .collect();
+    if lines.is_empty() {
+        return Ok((None, faces.to_vec()));
+    }
+    let map = FaceMap::removal(source.faces.len(), &lines)?;
+    let out = carried_faces(source, &map);
+    let renumbered = faces
+        .iter()
+        .filter(|&&f| !lines.contains(&(f as usize)))
+        .map(|&f| f - lines.range(..f as usize).count() as u32)
+        .collect();
+    Ok((Some(out), renumbered))
 }
+
+/// `mesh` with the selected points taken out of its curves (#1443), plus
+/// every point those curves used (a Bezier's dropped handles go too when
+/// nothing else uses them), or `None` outside Vertex mode or when no curve
+/// uses them.
+fn curve_points_cut(mesh: &Mesh, selection: &crate::Selection) -> Result<Option<(Mesh, Vec<u32>)>> {
+    use crate::curve_tools::curve_point_delete::{drop_curve_points, touches_curves};
+    if selection.mode != Mode::Vertex {
+        return Ok(None);
+    }
+    let chosen: BTreeSet<u32> = selection
+        .vertices
+        .iter()
+        .copied()
+        .filter(|&v| (v as usize) < mesh.vertices.len())
+        .collect();
+    if !touches_curves(mesh, &chosen) {
+        return Ok(None);
+    }
+    let freed = (0..mesh.faces.len())
+        .filter(|&f| mesh.is_polyline(f))
+        .filter(|&f| mesh.faces[f].vertices.iter().any(|v| chosen.contains(v)))
+        .flat_map(|f| mesh.faces[f].vertices.iter().copied())
+        .collect();
+    Ok(Some((drop_curve_points(mesh, &chosen)?, freed)))
+}
+
+/// The function before it moved onto the shared helper, against the new.
+#[cfg(test)]
+mod remove_old_vs_new_tests;
 
 impl Editor {
     /// Read-only Remove eligibility: the active item and its selected faces
@@ -233,6 +241,7 @@ impl Editor {
     /// `delete` (forward Delete) in a component mode as one undoable edit:
     /// the selected polygons, or every surface polygon using a selected
     /// point, go with the points they leave unused (`delete_geometry`);
+    /// selected points leave the curves that use them (#1443);
     /// selected edges are removed with their leftover points
     /// (`edge_delete_geometry`).
     pub(crate) fn delete_components(&mut self) -> Result<()> {
@@ -243,17 +252,36 @@ impl Editor {
             .ok_or("Select a mesh before Delete")?
             .mesh;
         let selection = &self.scene.selection;
-        let (faces, points) = match selection.mode {
-            Mode::Polygon => {
-                if selection.faces.is_empty() {
-                    return Err("Select polygons before Delete".into());
-                }
-                (selection.faces.clone(), Vec::new())
+        // #1502: nothing selected in the mode = everything (the shared
+        // "nothing selected = everything" rule, Jason 2026-12-06, as Cut
+        // and Copy): every polygon, curve and point of the active mesh
+        // goes, hidden ones too.
+        let nothing = match selection.mode {
+            Mode::Polygon => selection.faces.is_empty(),
+            Mode::Vertex => selection.vertices.is_empty(),
+            Mode::Edge => selection.edges.is_empty(),
+            _ => false,
+        };
+        if nothing {
+            let faces: Vec<u32> = (0..mesh.faces.len() as u32).collect();
+            let points: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
+            if faces.is_empty() && points.is_empty() {
+                return Err("Nothing to delete: the mesh is empty".into());
             }
+            let out = delete_geometry(mesh, &faces, &points)?;
+            return self.publish_vertex_edit(item, out, "Delete", Vec::new());
+        }
+        // #1443: selected points leave the curves that use them first, so
+        // they become unused and go with the rest. (Before the polygons
+        // using them are listed: a curve left too short is gone.)
+        let (curves_cut, freed) = match curve_points_cut(mesh, selection)? {
+            Some((cut, freed)) => (Some(cut), freed),
+            None => (None, Vec::new()),
+        };
+        let mesh = curves_cut.as_ref().unwrap_or(mesh);
+        let (faces, points) = match selection.mode {
+            Mode::Polygon => (selection.faces.clone(), Vec::new()),
             Mode::Vertex => {
-                if selection.vertices.is_empty() {
-                    return Err("Select points before Delete".into());
-                }
                 if selection
                     .vertices
                     .iter()
@@ -268,7 +296,9 @@ impl Editor {
                     .filter(|&f| mesh.faces[f].vertices.iter().any(|v| chosen.contains(v)))
                     .map(|f| f as u32)
                     .collect();
-                (faces, selection.vertices.to_vec())
+                let mut points = selection.vertices.to_vec();
+                points.extend(freed);
+                (faces, points)
             }
             Mode::Edge => {
                 let out = crate::edge_delete_geometry(mesh, &selection.edges)?;

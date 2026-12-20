@@ -181,9 +181,11 @@ pub fn map_matches(
             .filter(|k| usable(k))
             .cloned()
     };
+    let excluded = super::acs3_muscle_joint::non_deforming(rig);
     Ok(rig
         .joints
         .iter()
+        .filter(|p| !excluded.contains(&p.item))
         .map(|p| {
             let joint_name = name(scene, p.item);
             let map = match given.get(&p.role).or_else(|| given.get(&joint_name)) {

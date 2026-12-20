@@ -21,7 +21,7 @@ use crate::{Mesh, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How the width is measured (EBC-D-01/02, EBC-P-04, EBC-B3-01).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EdgeBevelMode {
     /// Each side moves the width along its polygon.
     #[default]
@@ -33,7 +33,7 @@ pub enum EdgeBevelMode {
 
 /// Profile shape (EBC-D-01: Round, Square, Sharp; Edge Chamfer has Round and
 /// Square).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EdgeBevelShape {
     #[default]
     Round,
@@ -45,7 +45,7 @@ pub enum EdgeBevelShape {
 }
 
 /// Edge Chamfer's Edge End (EBC-D-02, EBC-B3-07).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EdgeEnd {
     #[default]
     Profile,
@@ -56,7 +56,7 @@ pub enum EdgeEnd {
 /// Corner Pattern until 2026-11-25; proposal, EBC-Q-CP1): how the opening
 /// is filled where strips of two or more rows meet at a point. The panel
 /// shows `NoMitering` as Neutral and `Balanced` as Default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CornerPattern {
     /// Balanced's layout with nothing bent sideways (the tester's Maya No
     /// Mitering picture, 2026-11-24; shown as Neutral): the
@@ -95,7 +95,8 @@ impl CornerPattern {
 
 /// The options of Edge Bevel and Edge Chamfer besides width, rows and Depth.
 /// Defaults are the values after Reset (EBC-D-01/02).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EdgeBevelOptions {
     pub mode: EdgeBevelMode,
     pub shape: EdgeBevelShape,
@@ -146,9 +147,11 @@ impl Default for EdgeBevelOptions {
     }
 }
 
-/// What Edge Bevel / Edge Chamfer keep between uses: everything but the
-/// width, which starts at zero each time (provisional, EBC-Q10).
-#[derive(Clone, Debug, PartialEq)]
+/// What Edge Bevel / Edge Chamfer keep between uses besides the width,
+/// which the tool memory keeps (tool_memory.rs; TLM-01/02 replaced
+/// EBC-Q10's "starts at zero", #1424).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EdgeBevelPreset {
     pub segments: u32,
     pub depth: f64,
@@ -225,6 +228,10 @@ pub fn edge_bevel_geometry_weighted(
     edge_bevel_with(mesh, edges, &settings, weights).map(|r| (r.mesh, r.strip_edges))
 }
 
+/// Most Segments (rows across the strip) a field accepts. Memory is
+/// guarded separately: rows x selected edges must fit the mesh size limit.
+pub const MAX_ROWS: u32 = 1024;
+
 /// Edge Bevel / Edge Chamfer with every option.
 pub fn edge_bevel_with(
     mesh: &Mesh,
@@ -243,13 +250,13 @@ pub fn edge_bevel_with(
     } = *settings;
     if !width.is_finite()
         || width < 0.
-        || !(1..=64).contains(&rows)
+        || !(1..=MAX_ROWS).contains(&rows)
         // DT-21 (measured): Depth has no limit either way; the bulge grows
         // in a straight line with it, and a negative one bends inward.
         || !depth.is_finite()
     {
         return Err(format!(
-            "{what} needs a nonnegative width, 1–64 rows and a finite Depth"
+            "{what} needs a nonnegative width, 1–{MAX_ROWS} rows and a finite Depth"
         ));
     }
     if settings.options.use_material && settings.options.material.trim().is_empty() {
@@ -260,6 +267,11 @@ pub fn edge_bevel_with(
     let selected: BTreeSet<(u32, u32)> = edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
     if selected.is_empty() {
         return Err(format!("Select edges for {what}"));
+    }
+    // Each selected edge makes about `rows` polygons.
+    let added = selected.len().saturating_mul(rows as usize);
+    if added.saturating_add(mesh.faces.len()) > crate::MAX_MESH_ELEMENTS {
+        return Err(format!("{what}: Segments would make the mesh too large"));
     }
     let support = settings.options.support;
     if !support.is_finite() || support < 0. {
@@ -326,30 +338,109 @@ pub fn edge_bevel_with(
         ..settings.clone()
     };
     let bevelled = crate::edge_bevel_junctions::general(mesh, &selected, &plain, weights, what)?;
-    // The polygons beside the bevelled edges get the rows (the bevel keeps
-    // their slots); the polygons at the strips' ends don't.
+    // The polygons beside the bevelled edges (the bevel keeps their slots)
+    // follow the strip's side; the polygons at the strips' ends get one
+    // straight edge across (EBM-01).
     let beside: BTreeSet<usize> = (0..mesh.faces.len())
         .filter(|&f| {
             let v = &mesh.faces[f].vertices;
             (0..v.len()).any(|i| selected.contains(&edge_key(v[i], v[(i + 1) % v.len()])))
         })
         .collect();
-    add_support_edges(bevelled, &beside, support, what)
+    add_support_edges(bevelled, &beside, mesh.faces.len(), support, what)
 }
 
-/// Support Edges on a finished bevel: in each polygon `beside` a bevelled
-/// edge, next to each side of a strip (a strip edge on it), a row of
-/// edges `support` further along that polygon's side edges, cut through
-/// the shared slice engine so every polygon on those side edges takes the
-/// new points and corner data follows. A side edge too short for the
-/// distance gets no row there.
+/// One row of Support Edges in polygon `face`: from one cut on a side edge
+/// to the other, through `through` (the outline's inset corners).
+struct SupportRow {
+    face: usize,
+    ends: [crate::slice_cut::EdgeCut; 2],
+    through: Vec<glam::DVec3>,
+    /// The outline's corner each `through` point is inset from.
+    corners: Vec<u32>,
+    /// Across a strip's end polygon (EBM-01) rather than beside a strip.
+    across_end: bool,
+}
+
+/// Cut the rows that `keep` keeps, then mitre each band's inset corners;
+/// returns the cut and its edge cuts.
+fn cut_support_rows(
+    mesh: &Mesh,
+    rows: &[SupportRow],
+    keep: impl Fn(&SupportRow) -> bool,
+) -> Result<(crate::slice_cut::CutResult, Vec<crate::slice_cut::EdgeCut>)> {
+    use crate::slice_cut::{Chord, InnerPoint, Node};
+    let (mut cuts, mut inner, mut chords) = (Vec::new(), Vec::new(), Vec::new());
+    for row in rows.iter().filter(|r| keep(r)) {
+        cuts.extend(row.ends);
+        let first = inner.len();
+        inner.extend(
+            row.through
+                .iter()
+                .map(|&at| InnerPoint { face: row.face, at }),
+        );
+        chords.push(Chord {
+            face: row.face,
+            from: Node::Cut(cuts.len() - 2),
+            to: Node::Cut(cuts.len() - 1),
+            through: (first..inner.len()).collect(),
+        });
+    }
+    let mut cut = crate::slice_cut::cut(mesh, &cuts, &inner, &chords)?;
+    let corners = rows.iter().filter(|r| keep(r)).flat_map(|r| &r.corners);
+    for (&corner, &point) in corners.zip(&cut.inner_points) {
+        cut.mesh = mitre_band(&cut.mesh, corner, point)?;
+    }
+    Ok((cut, cuts))
+}
+
+/// EBV-04 (research 2026-12-11, T3): where a band turns a corner of the
+/// bevelled outline, an edge runs from that corner to the band's inset
+/// corner, so each strip's band is its own quad, meeting on a mitre.
+fn mitre_band(mesh: &Mesh, corner: u32, point: u32) -> Result<Mesh> {
+    let band = (0..mesh.faces.len()).find_map(|f| {
+        let v = &mesh.faces[f].vertices;
+        let (a, b) = (
+            v.iter().position(|&x| x == corner)?,
+            v.iter().position(|&x| x == point)?,
+        );
+        let n = v.len();
+        // Already joined by an edge: nothing to split.
+        ((a + 1) % n != b && (b + 1) % n != a).then_some((f, a, b))
+    });
+    match band {
+        Some((f, a, b)) => crate::polygons::polygon_split::cut_face(mesh, f, a, b),
+        None => Ok(mesh.clone()),
+    }
+}
+
+/// Support Edges on a finished bevel: in each polygon next to a strip (a
+/// strip edge on it), a row of edges `support` further along that
+/// polygon's side edges, cut through the shared slice engine so every
+/// polygon on those side edges takes the new points and corner data
+/// follows. A side edge too short for the distance gets no row there.
+///
+/// EBM-01..05 (research 2026-12-11): the rows wrap the strips' ends too,
+/// one closed ring around the bevelled area. A polygon `beside` a
+/// bevelled edge follows the strip's outline (turning each corner of it);
+/// a polygon at a strip's end gets one straight edge between the two side
+/// rows' points, so the band between the bevel's end and that edge is one
+/// flat polygon (EBM-03: a quad at Segments 1, a pentagon at Round Level
+/// 1).
+///
+/// EBV-01..06 (research 2026-12-11): the bevelled area is the strips plus
+/// every polygon the bevel added (`source_faces` and up: the caps closing
+/// a strip's end where four or more polygons met, corner fills). The ring
+/// goes round the caps too, one band in each polygon bordering them; the
+/// caps themselves are left as they are.
 fn add_support_edges(
     bevel: EdgeBevelResult,
     beside: &BTreeSet<usize>,
+    source_faces: usize,
     support: f64,
     what: &str,
 ) -> Result<EdgeBevelResult> {
-    use crate::slice_cut::{Chord, EdgeCut, InnerPoint, Node};
+    use crate::slice_cut::EdgeCut;
     let mesh = &bevel.mesh;
     let strip: BTreeSet<(u32, u32)> = bevel
         .strip_edges
@@ -360,9 +451,14 @@ fn add_support_edges(
         let v = &mesh.faces[f].vertices;
         (0..v.len()).map(move |i| (v[i], v[(i + 1) % v.len()]))
     };
-    // A strip polygon: every one of its edges is a strip edge.
+    // A polygon of the bevelled area: one the bevel added (after the
+    // source polygons, which keep their slots), or one whose every edge is
+    // a strip edge.
     let is_strip: Vec<bool> = (0..mesh.faces.len())
-        .map(|f| !mesh.is_polyline(f) && ring(f).all(|(a, b)| strip.contains(&edge_key(a, b))))
+        .map(|f| {
+            !mesh.is_polyline(f)
+                && (f >= source_faces || ring(f).all(|(a, b)| strip.contains(&edge_key(a, b))))
+        })
         .collect();
     let mut on_strip_polygon: BTreeSet<(u32, u32)> = BTreeSet::new();
     for f in (0..mesh.faces.len()).filter(|&f| is_strip[f]) {
@@ -370,13 +466,12 @@ fn add_support_edges(
     }
     let at = |v: u32| mesh.vertices[v as usize];
     let unit = |from: u32, to: u32| (at(to) - at(from)).normalize_or_zero();
-    let mut cuts: Vec<EdgeCut> = Vec::new();
-    let mut inner: Vec<InnerPoint> = Vec::new();
-    let mut chords: Vec<Chord> = Vec::new();
+    let mut rows: Vec<SupportRow> = Vec::new();
     for (f, &strip_polygon) in is_strip.iter().enumerate() {
-        if strip_polygon || mesh.is_polyline(f) || !beside.contains(&f) {
+        if strip_polygon || mesh.is_polyline(f) {
             continue;
         }
+        let follows_outline = beside.contains(&f);
         let v = &mesh.faces[f].vertices;
         let n = v.len();
         // Which of the polygon's sides lie on a strip (side i runs from
@@ -405,43 +500,39 @@ fn add_support_edges(
             let (Some(t0), Some(t1)) = (along(start, from_side), along(end, to_side)) else {
                 continue;
             };
-            let mut through = Vec::new();
+            let (mut through, mut corners) = (Vec::new(), Vec::new());
             let mut i = first;
-            while i != last {
+            while follows_outline && i != last {
                 let corner = (i + 1) % n;
                 let (c, back, ahead) = (v[corner], v[i], v[(corner + 1) % n]);
-                inner.push(InnerPoint {
-                    face: f,
-                    at: at(c) + (unit(c, back) + unit(c, ahead)) * support,
-                });
-                through.push(inner.len() - 1);
+                through.push(at(c) + (unit(c, back) + unit(c, ahead)) * support);
+                corners.push(c);
                 i = corner;
             }
-            cuts.push(EdgeCut {
-                a: start,
-                b: from_side,
-                t: t0,
-                at: None,
-            });
-            cuts.push(EdgeCut {
-                a: end,
-                b: to_side,
-                t: t1,
-                at: None,
-            });
-            chords.push(Chord {
+            let cut = |a, b, t| EdgeCut { a, b, t, at: None };
+            rows.push(SupportRow {
                 face: f,
-                from: Node::Cut(cuts.len() - 2),
-                to: Node::Cut(cuts.len() - 1),
+                ends: [cut(start, from_side, t0), cut(end, to_side, t1)],
                 through,
+                corners,
+                across_end: !follows_outline,
             });
         }
     }
-    if chords.is_empty() {
+    if rows.is_empty() {
         return Ok(bevel);
     }
-    let cut = crate::slice_cut::cut(mesh, &cuts, &inner, &chords)
-        .map_err(|e| format!("{what}: Mitering Offset: {e}"))?;
+    // Two ends' rows across one end polygon can run into each other when
+    // the strips' ends are close (three sides of a square bevelled wide):
+    // those end polygons then keep no row (provisional, EBM-Q1), as before
+    // EBM-01, so a drag of the Mitering handle keeps working.
+    let (cut, cuts) = match cut_support_rows(mesh, &rows, |_| true) {
+        Err(_) if rows.iter().any(|r| r.across_end) => {
+            cut_support_rows(mesh, &rows, |r| !r.across_end)
+        }
+        done => done,
+    }
+    .map_err(|e| format!("{what}: Mitering Offset: {e}"))?;
     // The rows split some of the bevel's own edges (where a strip's end
     // lies along a side edge, as at the open ends of three sides of a
     // square). The strips and the selection name the pieces instead: the
@@ -485,12 +576,14 @@ fn add_support_edges(
 /// EdgeBevelTool's last-used values (preset_store.rs).
 pub enum EdgeBevelToolPreset {}
 impl crate::PresetKey for EdgeBevelToolPreset {
+    const NAME: &str = "EdgeBevelToolPreset";
     type Value = EdgeBevelPreset;
 }
 
 /// EdgeChamferTool's last-used values (preset_store.rs).
 pub enum EdgeChamferToolPreset {}
 impl crate::PresetKey for EdgeChamferToolPreset {
+    const NAME: &str = "EdgeChamferToolPreset";
     type Value = EdgeBevelPreset;
 }
 /// The picked profile laid across a strip (PR-21): `rows` + 1 points from

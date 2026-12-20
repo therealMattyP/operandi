@@ -307,6 +307,7 @@ fn sphere_item(mesh: Mesh) -> crate::Item {
         name: "Matcap Sphere".into(),
         visible: true,
         transform: Transform::default(),
+        transform_stack: None,
         mesh: mesh.into(),
         parent: None,
         source_id: None,

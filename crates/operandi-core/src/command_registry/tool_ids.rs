@@ -140,6 +140,7 @@ pub const TOOL_PHRASES: &[(&str, &str)] = &[
     ("BSplineInstance", "B-Spline Instance"),
     ("BSplineReplica", "B-Spline Instancer"),
     ("BSplineTransform", "B-Spline Transform"),
+    ("channel.haul", "Channel Haul"),
     ("const.bg", "Constrain to Background"),
     ("CurveClone", "Curve Clone"),
     ("CurveExtrude", "Curve Extrude"),

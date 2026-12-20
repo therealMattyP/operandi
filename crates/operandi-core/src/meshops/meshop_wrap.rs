@@ -13,7 +13,7 @@
 //! through and asks for a Rebind. Rebind is a Properties button (it
 //! writes the Binding value with the ordinary set-values command).
 use crate::meshop_deformer_common::{FOLDER, deform_points, strength};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, Typed, TypedOp};
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec3};
 use serde::{Deserialize, Serialize};
@@ -150,8 +150,10 @@ pub fn bind(scene: &crate::Scene, item: u64, op: u64) -> Result<serde_json::Valu
         .as_ref()
         .ok_or("Wrap: the item has no Mesh Stack")?;
     let index = stack.index_of(op).ok_or("Wrap: the step is gone")?;
-    let values: WrapOp =
-        serde_json::from_value(stack.ops[index].kind.values()).map_err(|e| format!("Wrap: {e}"))?;
+    let values: WrapOp = serde_json::from_value(
+        crate::meshops::meshop_deformer_influence::own_values(&stack.ops[index].kind.values()),
+    )
+    .map_err(|e| format!("Wrap: {e}"))?;
     if values.target == 0 {
         return Err("Wrap: pick a Target first".into());
     }
@@ -211,18 +213,15 @@ impl TypedOp for WrapOp {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<WrapOp>::new(
-            WRAP_ID,
-            "Wrap",
-            FOLDER,
-            true,
-            vec![
-                Field::new("target", "Target", FieldKind::Item),
-                strength(),
-                Field::new("binding", "Binding", FieldKind::Hidden),
-            ],
-        ))],
-        SelElement::Point,
-    )
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(Typed::<WrapOp>::new(
+        WRAP_ID,
+        "Wrap",
+        FOLDER,
+        true,
+        vec![
+            Field::new("target", "Target", FieldKind::Item),
+            strength(),
+            Field::new("binding", "Binding", FieldKind::Hidden),
+        ],
+    ))])
 }

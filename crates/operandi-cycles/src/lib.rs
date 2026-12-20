@@ -12,6 +12,7 @@ use operandi_core::Result;
 
 pub mod kit_outputs;
 pub mod kit_renderer;
+mod normal_depth_outputs;
 mod outputs;
 pub mod render_card;
 pub mod render_device;
@@ -228,6 +229,18 @@ pub fn tile_code(t: Tiling) -> u32 {
     }
 }
 
+/// `OC_IMAGE_SPACE_*` for an image of Colorspace `space` read by a number
+/// effect (`data`) or a colour effect (RP-02, image_colorspace.rs).
+fn image_space_code(space: operandi_core::backdrop::ImageColorspace, data: bool) -> u32 {
+    use operandi_core::backdrop::ImageColorspace as C;
+    match space {
+        C::Default => u32::from(data),
+        C::Raw => 1,
+        C::Srgb => 2,
+        C::Linear => 3,
+    }
+}
+
 /// Image filtering codes for the C bridge (`OC_FILTER_*`).
 fn filter_code(f: operandi_core::shader_tree::Filtering) -> u32 {
     use operandi_core::shader_tree::Filtering;
@@ -250,8 +263,9 @@ pub struct RenderShader {
     pub images: Vec<String>,
     /// Per image: its filtering (`OC_FILTER_*`).
     pub image_filters: Vec<u32>,
-    /// Per image: 1 when it is read as plain numbers (a normal map), not
-    /// as colour.
+    /// Per image: how Cycles reads it (`OC_IMAGE_SPACE_*`): 0 colour by
+    /// its file type, 1 plain numbers (a normal map), 2 sRGB, 3 linear.
+    /// From the image's Colorspace (RP-02) and what reads it.
     pub image_raw: Vec<u32>,
     /// Per image: the node giving its lookup vector (an earlier op), or -1
     /// for the mesh UVs.
@@ -540,7 +554,24 @@ impl RenderShader {
         for (v, e) in &p.values {
             out.values[v.index()] = out.emit(e, !v.is_color(), scene, &mut seen);
         }
+        out.apply_image_colorspaces(scene);
         out
+    }
+
+    /// RP-02: each image read takes its scene image's Colorspace. `emit`
+    /// gave every read 0 (colour) or 1 (plain numbers) by what reads it;
+    /// a Colorspace other than Default replaces that. Images are matched
+    /// by file path, the first scene image with the path deciding.
+    fn apply_image_colorspaces(&mut self, scene: &Scene) {
+        for (path, code) in self.images.iter().zip(self.image_raw.iter_mut()) {
+            let space = scene
+                .images
+                .iter()
+                .find(|i| i.path == *path)
+                .map(|i| i.colorspace)
+                .unwrap_or_default();
+            *code = image_space_code(space, *code == 1);
+        }
     }
 
     /// The Node Material's graph with its drivers and coverage as ops. A
@@ -1549,9 +1580,10 @@ pub fn mix_type(blend: operandi_core::camera_light::LightBlend) -> u32 {
 
 /// LP-DM-01: the scene's dome lights as one even world radiance (linear
 /// RGB): colour × Radiance × (1 − Dissolve), added to the world for every
-/// ray but camera rays.
+/// ray but camera rays. The Render item's Ambient Intensity and Color
+/// (GI tab) add to it: the same even light, unseen by the camera.
 pub fn scene_dome(scene: &Scene) -> [f32; 3] {
-    let mut out = [0.0f64; 3];
+    let mut out = scene.render.gi.ambient_radiance();
     for item in &scene.items {
         let Some(l) = item.light.as_ref() else {
             continue;
@@ -2168,8 +2200,10 @@ impl LightPaths {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rays {
     /// Diffuse, glossy (Reflection) and transmission (Refraction) depth.
-    /// Transparent bounces follow Refraction Depth.
     pub depths: [u32; 3],
+    /// Volume Depth and Transparency Depth (RS-C11, RS-C12).
+    pub volume_depth: u32,
+    pub transparent_depth: u32,
     /// The total bounce limit.
     pub max_bounces: u32,
     /// Maximum Radiance: Cycles' indirect sample clamp; 0 is off.
@@ -2179,6 +2213,26 @@ pub struct Rays {
     /// Direct Caustics: caustics-only lights (`SceneLight::caustics_only`)
     /// cast caustics through see-through Glass onto the other meshes.
     pub direct_caustics: bool,
+    /// The Antialiasing Filter (RS-S05) as Cycles' filter code (0 Box,
+    /// 1 Gaussian, 2 Blackman-Harris) and its width in pixels.
+    pub pixel_filter: (u32, f32),
+    /// Minimum Samples (RS-C02; 0 = Cycles picks) and the noise Seed
+    /// (RS-C04; `Rays::for_scene` adds the frame for Animate Seed).
+    pub min_samples: u32,
+    pub seed: u32,
+    /// Clamp Direct (RS-C14): Cycles' direct sample clamp; 0 is off.
+    pub clamp_direct: f32,
+    /// Light Tree and Light Threshold (RS-C07, RS-C08).
+    pub light_tree: bool,
+    pub light_threshold: f32,
+    /// Filter Glossy (RS-C15).
+    pub filter_glossy: f32,
+    /// Path Guiding (RS-C18, RS-C19): on, surface, volume; training samples.
+    pub guiding: ([bool; 3], u32),
+    /// Volume Step Rate and Max Volume Steps (RS-C44, RS-C45).
+    pub volume_steps: (f32, u32),
+    /// Tiling (RS-C54): on, and the tile size in pixels.
+    pub tiles: (bool, u32),
 }
 
 impl Default for Rays {
@@ -2191,12 +2245,50 @@ impl Rays {
     /// A scene's Render item rows.
     pub fn from_render(r: &operandi_core::render_settings::RenderSettings) -> Self {
         Self {
-            depths: [r.diffuse_depth, r.reflection_depth, r.refraction_depth],
+            // GI tab: Indirect Illumination off cuts diffuse bounces to 0.
+            depths: [r.diffuse_bounces(), r.reflection_depth, r.refraction_depth],
             max_bounces: r.max_bounces(),
             max_radiance: r.max_radiance as f32,
             caustics: [r.caustics.reflective(), r.caustics.refractive()],
             direct_caustics: r.direct_caustics.enabled,
+            pixel_filter: (pixel_filter_code(r.pixel_filter), r.filter_width as f32),
+            volume_depth: r.cycles.volume_depth,
+            transparent_depth: r.cycles.transparency_depth,
+            min_samples: r.cycles.min_samples,
+            seed: r.cycles.seed,
+            clamp_direct: r.cycles.clamp_direct as f32,
+            light_tree: r.cycles.light_tree,
+            light_threshold: r.cycles.light_threshold as f32,
+            filter_glossy: r.cycles.filter_glossy as f32,
+            guiding: (
+                [
+                    r.cycles.path_guiding,
+                    r.cycles.surface_guiding,
+                    r.cycles.volume_guiding,
+                ],
+                r.cycles.training_samples,
+            ),
+            volume_steps: (r.cycles.volume_step_rate as f32, r.cycles.max_volume_steps),
+            tiles: (r.cycles.use_tiling, r.cycles.tile_size),
         }
+    }
+
+    /// A scene's Render item rows at its current frame: Animate Seed adds
+    /// the frame number to the seed (RS-C04).
+    pub fn for_scene(scene: &Scene) -> Self {
+        let mut rays = Self::from_render(&scene.render);
+        rays.seed = scene.render.cycles.seed_at(scene.time.current_frame());
+        rays
+    }
+}
+
+/// Cycles' filter code (OC_FILTER_*) for an Antialiasing Filter.
+pub fn pixel_filter_code(f: operandi_core::render_settings::PixelFilter) -> u32 {
+    use operandi_core::render_settings::PixelFilter as F;
+    match f {
+        F::Box => 0,
+        F::Gaussian => 1,
+        F::BlackmanHarris => 2,
     }
 }
 
@@ -2520,7 +2612,12 @@ pub fn final_settings(
     // RI-Q05: the Final Color output's Denoising row.
     settings.denoise = scene.render_denoise();
     settings.adaptive_threshold = r.adaptive_threshold as f32;
-    settings.rays = Rays::from_render(r);
+    settings.rays = Rays::for_scene(scene);
+    // RS-C03: the final render's Time Limit (the Preview has its own).
+    settings.time_limit = r.cycles.time_limit_seconds() as f32;
+    // RS-C27 Transparent Background; RS-C56 the final Texture Size Limit.
+    settings.transparent = r.cycles.transparent_background;
+    settings.texture_size_limit = r.cycles.texture_limit;
     settings
 }
 
@@ -2932,15 +3029,15 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
 /// Segments round a cylinder light's tube.
 const CYLINDER_SEGMENTS: usize = 32;
 
-/// The cylinder light's open tube along local X (LPQ-02: ends dark) in
-/// world space: positions and outward-facing triangles.
+/// The cylinder light's open tube along local Z (ends dark), centred on the
+/// item, in world space: positions and outward-facing triangles.
 pub fn cylinder_tube(world: DMat4, radius: f64, length: f64) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     let h = length / 2.0;
     let mut positions = Vec::new();
     for k in 0..CYLINDER_SEGMENTS {
         let a = k as f64 / CYLINDER_SEGMENTS as f64 * std::f64::consts::TAU;
-        for x in [-h, h] {
-            let p = world.transform_point3(DVec3::new(x, radius * a.cos(), radius * a.sin()));
+        for z in [-h, h] {
+            let p = world.transform_point3(DVec3::new(radius * a.cos(), radius * a.sin(), z));
             positions.push(p.as_vec3().to_array());
         }
     }
@@ -2955,7 +3052,7 @@ pub fn cylinder_tube(world: DMat4, radius: f64, length: f64) -> (Vec<[f32; 3]>, 
     (positions, triangles)
 }
 
-/// Cylinder lights (LP-CY, tube along local X with dark ends, LPQ-02) and
+/// Cylinder lights (LP-CY, tube along local Z with dark ends) and
 /// mesh lights (LP-MS) as glowing surfaces: emission = colour × Radiance
 /// × (1 − Dissolve) (`emission_strength`, LXP-B02a), seen by camera rays
 /// only with Visible to Camera, by diffuse / glossy rays with Affect Diffuse / Specular, casting no
@@ -3889,7 +3986,13 @@ mod abi {
     /// v32: Instancer object random IDs.
     /// v33: render-device notification before allocating.
     /// v34: per-session viewport texture size limit.
-    pub const OC_ABI_VERSION: u32 = 34;
+    /// v35: OcSettings.pixel_filter / filter_width (RS-S05).
+    /// v36: OcSettings Cycles-only rows (volume depth, min samples, seed,
+    /// direct clamp, light tree / threshold, filter glossy, path guiding).
+    /// v37: OcSettings volume steps and tiling (RS-C44, C45, C54).
+    /// v38: OcSettings.single_gpu (several graphics cards share a render).
+    /// v39: OcSurface.image_raw takes OC_IMAGE_SPACE_* codes (RP-02).
+    pub const OC_ABI_VERSION: u32 = 39;
 
     /// One shared struct: its name, its size here and its size in the library.
     pub struct StructSize {
@@ -4276,6 +4379,24 @@ mod ffi {
         on_cryptomatte_manifest: Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char)>,
         world_lightgroup: *const c_char,
         lamps_only: u32,
+        pixel_filter: u32,
+        filter_width: f32,
+        max_volume_bounces: i32,
+        min_samples: u32,
+        seed: u32,
+        sample_clamp_direct: f32,
+        light_tree: u32,
+        light_threshold: f32,
+        filter_glossy: f32,
+        path_guiding: u32,
+        surface_guiding: u32,
+        volume_guiding: u32,
+        guiding_training_samples: u32,
+        volume_step_rate: f32,
+        volume_max_steps: u32,
+        use_tiling: u32,
+        tile_size: u32,
+        single_gpu: u32,
     }
 
     /// Collects Cycles' Cryptomatte manifests (`manifest_user` is a
@@ -5154,7 +5275,7 @@ mod ffi {
             pass_count: pass_codes.len() as u32,
             ao_distance: s.ao_distance,
             max_bounces: s.rays.max_bounces as i32,
-            max_transparent_bounces: s.rays.depths[2] as i32,
+            max_transparent_bounces: s.rays.transparent_depth as i32,
             sample_clamp_indirect: s.rays.max_radiance,
             caustics_reflective: s.rays.caustics[0] as u32,
             caustics_refractive: s.rays.caustics[1] as u32,
@@ -5180,6 +5301,24 @@ mod ffi {
                 .as_ref()
                 .map_or(std::ptr::null(), |c| c.as_ptr()),
             lamps_only: s.lamps_only as u32,
+            pixel_filter: s.rays.pixel_filter.0,
+            filter_width: s.rays.pixel_filter.1,
+            max_volume_bounces: s.rays.volume_depth as i32,
+            min_samples: s.rays.min_samples,
+            seed: s.rays.seed,
+            sample_clamp_direct: s.rays.clamp_direct,
+            light_tree: s.rays.light_tree as u32,
+            light_threshold: s.rays.light_threshold,
+            filter_glossy: s.rays.filter_glossy,
+            path_guiding: s.rays.guiding.0[0] as u32,
+            surface_guiding: s.rays.guiding.0[1] as u32,
+            volume_guiding: s.rays.guiding.0[2] as u32,
+            guiding_training_samples: s.rays.guiding.1,
+            volume_step_rate: s.rays.volume_steps.0,
+            volume_max_steps: s.rays.volume_steps.1,
+            use_tiling: s.rays.tiles.0 as u32,
+            tile_size: s.rays.tiles.1,
+            single_gpu: !crate::render_device::combine_cards() as u32,
         }
     }
 
@@ -5544,7 +5683,7 @@ mod tests {
         "/../../fixtures/photometry/operandi-downlight.ies"
     );
 
-    /// LP-CY: an open tube along local X, outward-facing, glowing L.
+    /// LP-CY: an open tube along local Z, outward-facing, glowing L.
     #[test]
     fn cylinder_lights_become_glowing_tubes() {
         let (mut scene, id) = one_light(LightKind::Cylinder, Default::default());
@@ -5552,17 +5691,17 @@ mod tests {
         let meshes = light_meshes(&scene, true).unwrap();
         assert_eq!(meshes.len(), 1);
         let m = &meshes[0];
-        // Every point sits on the 0.2 m tube, within ±0.5 m along X.
+        // Every point sits on the 0.2 m tube, within ±0.5 m along Z.
         for p in &m.positions {
-            assert!((f64::from(p[1]).hypot(f64::from(p[2])) - 0.2).abs() < 1e-6);
-            assert!((f64::from(p[0].abs()) - 0.5).abs() < 1e-6);
+            assert!((f64::from(p[0]).hypot(f64::from(p[1])) - 0.2).abs() < 1e-6);
+            assert!((f64::from(p[2].abs()) - 0.5).abs() < 1e-6);
         }
         // Outward: each triangle's normal points away from the axis.
         for t in &m.triangles {
             let v = |i: u32| DVec3::from(m.positions[i as usize].map(f64::from));
             let n = (v(t[1]) - v(t[0])).cross(v(t[2]) - v(t[0]));
             let c = (v(t[0]) + v(t[1]) + v(t[2])) / 3.0;
-            assert!(n.dot(DVec3::new(0.0, c.y, c.z)) > 0.0);
+            assert!(n.dot(DVec3::new(c.x, c.y, 0.0)) > 0.0);
         }
         let shader = m.shader.as_ref().unwrap();
         let strength = shader.ops[shader.inputs[Input::EmissionStrength as usize] as usize].value;
@@ -5719,6 +5858,11 @@ mod tests {
                 light.prototype = Some(item.id);
                 scene.items.push(item);
             }
+            // The tube runs along local Z: lay it flat above the plane.
+            let mut at = at;
+            if kind == LightKind::Cylinder {
+                at.rotation = DVec3::new(0.0, std::f64::consts::FRAC_PI_2, 0.0);
+            }
             scene.add_light(light, at).unwrap();
         }
         let eye = DVec3::new(1.5, 0.0, 1.0);
@@ -5763,6 +5907,85 @@ mod tests {
         assert_eq!(scene_dome(&scene), [0.0; 3]);
         let s = Settings::studio(8, 8, view()).with_scene_lights(&scene);
         assert_eq!(s.dome, [0.0; 3]);
+    }
+
+    /// GI tab: Ambient Intensity × Color adds to the even world light
+    /// (with dome lights, or alone), and Indirect Illumination off cuts
+    /// only the diffuse bounces.
+    #[test]
+    fn ambient_light_and_indirect_switch_reach_cycles() {
+        let (mut scene, _) = one_light(LightKind::Dome, Default::default());
+        scene.render.gi.ambient_intensity = 0.5;
+        scene.render.gi.ambient_color = [1.0, 0.0, 0.5];
+        assert_eq!(scene_dome(&scene), [3.5, 3.0, 3.25]);
+        let mut lone = Scene::default();
+        lone.render.gi = scene.render.gi.clone();
+        let s = final_settings(&lone, 8, 8, view(), &[]);
+        assert_eq!(s.dome, [0.5, 0.0, 0.25]);
+        let mut r = operandi_core::render_settings::RenderSettings::new_scene();
+        r.gi.indirect = false;
+        let rays = Rays::from_render(&r);
+        assert_eq!(rays.depths, [0, 4, 8]);
+        assert_eq!(rays.max_bounces, 8);
+    }
+
+    /// RS-S05: every scene, old ones included, renders with Gaussian
+    /// 1.5 px unless its Antialiasing Filter says otherwise.
+    #[test]
+    fn the_antialiasing_filter_reaches_cycles() {
+        use operandi_core::render_settings::{PixelFilter, RenderSettings};
+        let old = RenderSettings::default();
+        assert_eq!(Rays::from_render(&old).pixel_filter, (1, 1.5));
+        let boxed = RenderSettings {
+            pixel_filter: PixelFilter::Box,
+            filter_width: 1.0,
+            ..old
+        };
+        assert_eq!(Rays::from_render(&boxed).pixel_filter, (0, 1.0));
+        let bh = RenderSettings {
+            pixel_filter: PixelFilter::BlackmanHarris,
+            ..RenderSettings::new_scene()
+        };
+        assert_eq!(Rays::from_render(&bh).pixel_filter, (2, 1.5));
+    }
+
+    #[test]
+    fn the_cycles_only_rows_reach_cycles() {
+        use operandi_core::render_settings::CyclesExtras;
+        let old = Rays::default();
+        assert_eq!((old.volume_depth, old.transparent_depth), (7, 8));
+        assert!(old.light_tree && !old.guiding.0[0]);
+        assert_eq!((old.filter_glossy, old.guiding.1), (1.0, 128));
+        let mut scene = operandi_core::Scene::default();
+        scene.render.cycles = CyclesExtras {
+            seed: 10,
+            animate_seed: true,
+            volume_depth: 3,
+            transparency_depth: 20,
+            clamp_direct: 2.0,
+            path_guiding: true,
+            ..Default::default()
+        };
+        let rays = Rays::for_scene(&scene);
+        let frame = scene.time.current_frame() as u32;
+        assert_eq!(rays.seed, 10 + frame);
+        assert_eq!((rays.volume_depth, rays.transparent_depth), (3, 20));
+        assert_eq!(rays.clamp_direct, 2.0);
+        assert!(rays.guiding.0[0]);
+        assert_eq!(old.tiles, (true, 2048));
+        assert_eq!(old.volume_steps, (1.0, 1024));
+        scene.render.cycles.transparent_background = true;
+        scene.render.cycles.texture_limit = 512;
+        let view = View::perspective(
+            glam::DVec3::Z * 5.,
+            glam::DVec3::X,
+            glam::DVec3::Y,
+            -glam::DVec3::Z,
+            0.5,
+        );
+        let s = final_settings(&scene, 16, 16, view, &[]);
+        assert!(s.transparent);
+        assert_eq!(s.texture_size_limit, 512);
     }
 
     /// LM-01 / LM-04 scale a lamp; LP-22 names its light group.
@@ -6549,6 +6772,7 @@ mod tests {
             path: "/tmp/grid.png".into(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -6914,6 +7138,13 @@ mod tests {
         settings.denoise = false;
         settings.world[0].intensity = 0.0;
         settings.lights = Some(Vec::new());
+        // These tests compare pixels with core's value at each pixel
+        // centre, so render with the sharpest filter (Box, 1 px) rather
+        // than the scenes' Gaussian 1.5 px, which spreads edges (RS-S05).
+        settings.rays.pixel_filter = (
+            pixel_filter_code(operandi_core::render_settings::PixelFilter::Box),
+            1.0,
+        );
         render(&scene_meshes(scene).unwrap(), &settings).unwrap()
     }
 
@@ -8248,6 +8479,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -8347,6 +8579,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 2,
             height: 2,
+            colorspace: Default::default(),
         });
         let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
         let mut settings = Settings::studio(32, 24, view());
@@ -8387,18 +8620,84 @@ mod tests {
     /// darkened by the sRGB curve.
     #[test]
     fn data_maps_are_read_without_the_colour_conversion() {
-        use operandi_core::shader_tree::{NewLayer, NodeKind, TextureEffect, TextureSource};
+        use operandi_core::backdrop::ImageColorspace;
+        use operandi_core::shader_tree::TextureEffect;
+        let raw = image_space_codes(&[
+            (
+                "colour.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Default,
+            ),
+            (
+                "rough.png",
+                TextureEffect::Roughness,
+                ImageColorspace::Default,
+            ),
+            (
+                "metal.png",
+                TextureEffect::Metallic,
+                ImageColorspace::Default,
+            ),
+            (
+                "height.png",
+                TextureEffect::Displacement,
+                ImageColorspace::Default,
+            ),
+        ]);
+        assert_eq!(raw("colour.png"), 0);
+        assert_eq!(raw("rough.png"), 1);
+        assert_eq!(raw("metal.png"), 1);
+        assert_eq!(raw("height.png"), 1);
+    }
+
+    /// RP-02: an image's Colorspace wins over what it is plugged into.
+    #[test]
+    fn an_image_colorspace_overrides_the_effect_rule() {
+        use operandi_core::backdrop::ImageColorspace;
+        use operandi_core::shader_tree::TextureEffect;
+        let raw = image_space_codes(&[
+            (
+                "colour-raw.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Raw,
+            ),
+            (
+                "colour-linear.png",
+                TextureEffect::DiffuseColor,
+                ImageColorspace::Linear,
+            ),
+            (
+                "rough-srgb.png",
+                TextureEffect::Roughness,
+                ImageColorspace::Srgb,
+            ),
+            (
+                "metal-linear.exr",
+                TextureEffect::Metallic,
+                ImageColorspace::Linear,
+            ),
+        ]);
+        assert_eq!(raw("colour-raw.png"), 1, "OC_IMAGE_SPACE_DATA");
+        assert_eq!(raw("colour-linear.png"), 3, "OC_IMAGE_SPACE_LINEAR");
+        assert_eq!(raw("rough-srgb.png"), 2, "OC_IMAGE_SPACE_SRGB");
+        assert_eq!(raw("metal-linear.exr"), 3);
+    }
+
+    /// One Image Map layer per `(file, effect, colorspace)` on a box's
+    /// material; gives a lookup of each file's `image_raw` code.
+    fn image_space_codes(
+        maps: &[(
+            &str,
+            operandi_core::shader_tree::TextureEffect,
+            operandi_core::backdrop::ImageColorspace,
+        )],
+    ) -> impl Fn(&str) -> u32 {
+        use operandi_core::shader_tree::{NewLayer, NodeKind, TextureSource};
         let mut scene = Scene::default();
         scene.new_mesh().unwrap();
         scene.active_mut().unwrap().mesh =
             Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
-        let effects = [
-            ("colour.png", TextureEffect::DiffuseColor),
-            ("rough.png", TextureEffect::Roughness),
-            ("metal.png", TextureEffect::Metallic),
-            ("height.png", TextureEffect::Displacement),
-        ];
-        for (k, (name, effect)) in effects.iter().enumerate() {
+        for (k, (name, effect, colorspace)) in maps.iter().enumerate() {
             let id = k as u64 + 1;
             scene.images.push(operandi_core::backdrop::SceneImage {
                 id,
@@ -8406,6 +8705,7 @@ mod tests {
                 path: format!("/maps/{name}"),
                 width: 2,
                 height: 2,
+                colorspace: *colorspace,
             });
             let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
             let mut t = scene.shader_tree.get(tex).unwrap().clone();
@@ -8427,19 +8727,15 @@ mod tests {
             m.displacement_distance = 0.01;
         }
         let meshes = scene_meshes(&scene).unwrap();
-        let shader = meshes[0].shader.as_ref().unwrap();
-        let raw = |name: &str| {
+        let shader = meshes[0].shader.clone().unwrap();
+        move |name: &str| {
             let i = shader
                 .images
                 .iter()
                 .position(|p| p.ends_with(name))
                 .unwrap_or_else(|| panic!("{name} not in {:?}", shader.images));
             shader.image_raw[i]
-        };
-        assert_eq!(raw("colour.png"), 0);
-        assert_eq!(raw("rough.png"), 1);
-        assert_eq!(raw("metal.png"), 1);
-        assert_eq!(raw("height.png"), 1);
+        }
     }
 
     /// A unit box at the origin, its UVs (when `uvs`) laid flat from x
@@ -8648,6 +8944,7 @@ mod tests {
             path: path.to_string_lossy().into_owned(),
             width: 16,
             height: 1,
+            colorspace: Default::default(),
         });
         let mut base = bumped.shader_tree.get(4).unwrap().clone();
         if let NodeKind::Material(m) = &mut base.kind {
@@ -8786,6 +9083,7 @@ mod tests {
             path: "/tmp/grid.png".into(),
             width: 4,
             height: 4,
+            colorspace: Default::default(),
         });
         // Two layers read the same picture with different filtering.
         for (filter, effect) in [

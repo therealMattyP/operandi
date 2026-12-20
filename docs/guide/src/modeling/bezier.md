@@ -32,7 +32,7 @@ curve between two others.
 | **Position** | The current point's place (X, Y, Z). | where you clicked |
 | **In**, **Out** | Where the current point's two handles are. | on the point |
 | **Closed** | Joins the last point back to the first. | Off |
-| **Filled** | Adds a polygon over a closed curve's points. Greyed while the curve is open. | Off |
+| **Filled** | Adds a polygon that fills a closed curve, following its drawn shape (not its handles). Greyed while the curve is open. | Off |
 | **Make UVs** | Gives the curve a UV map called Texture that runs from 0 to 1 along it; a filled curve's polygon gets a flat X and Y layout. | On |
 | **Tangent Handle** | What dragging one handle does to the other: **Keep Tangent** keeps them in line, **Uniform Length** also keeps them the same length, **Break** moves one alone. | Keep Tangent |
 
@@ -40,6 +40,7 @@ curve between two others.
 
 - On an open curve, the first point has an outgoing handle and the last has an incoming handle. Adding another point continues the previous endpoint's tangent into the new span.
 - In Polygons mode, clicking a curve of this kind turns this tool on in **Edit** mode with its points ready to drag. Click past the points to go back to selecting. **Preferences > Selection: Selecting a Curve Opens Its Tool** turns this off.
+- In Edges mode, hover or click the curve itself to pick the stretch between two points. Handles aren't edges, so they don't pick there; select them in Vertices mode.
 
 ## Related
 

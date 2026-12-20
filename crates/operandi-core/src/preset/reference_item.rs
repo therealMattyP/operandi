@@ -38,8 +38,10 @@ pub use crate::item_reference::Reference;
 /// Reference edits (`Command::Reference`), each one undo step.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReferenceEdit {
-    /// Add a Reference item linking `file`, selected.
-    Add { file: String },
+    /// Add a Reference item linking `file`, selected: a child of
+    /// `parent`, or at the top of the scene when that's `None`, whatever
+    /// was selected (a reference never lands inside another part).
+    Add { file: String, parent: Option<u64> },
     /// Turn `item`'s referenced contents into ordinary items under it; it
     /// stays as a plain Group Locator.
     MakeLocal { item: u64 },
@@ -49,19 +51,130 @@ pub use crate::meshops::reference_files::{
     changed_on_disk, content, expand, member_id, member_reference, reload,
 };
 
+/// `reference.add`, `reference.reload` and `reference.makeLocal` without
+/// a window (the bridge, scripts): `Some(Some(command))` to dispatch,
+/// `Some(None)` when it ran here (Reload), `None` for another command.
+pub fn script_command(
+    e: &mut crate::Editor,
+    name: &str,
+    a: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<Option<crate::Command>>> {
+    use crate::command_exec::{item_id, opt_str};
+    let named = |e: &crate::Editor| -> Result<Option<(u64, String)>> {
+        let Some(id) = item_id(a, "item")? else {
+            return Ok(None);
+        };
+        let file = e
+            .scene
+            .item(id)
+            .and_then(|i| i.reference.as_ref())
+            .map(|r| r.file.clone())
+            .ok_or(format!("Item {id} isn't a Reference item"))?;
+        Ok(Some((id, file)))
+    };
+    Ok(Some(match name {
+        "reference.add" => {
+            let file = opt_str(a, "filename")?
+                .ok_or("filename is required: the file to link")?
+                .to_string();
+            Some(crate::Command::Reference(ReferenceEdit::Add {
+                file,
+                parent: item_id(a, "parent")?,
+            }))
+        }
+        "reference.makeLocal" => {
+            let item = match named(e)? {
+                Some((id, _)) => id,
+                None => selected_references(e)
+                    .first()
+                    .map(|(id, _)| *id)
+                    .ok_or("Select a Reference item to make local, or pass item")?,
+            };
+            Some(crate::Command::Reference(ReferenceEdit::MakeLocal { item }))
+        }
+        "reference.reload" => {
+            for file in reload_files(e, named(e)?, opt_str(a, "filename")?)? {
+                reload(&file);
+            }
+            // The shown scene changed: a caller polling `revision` (an
+            // agent over the headless bridge) sees it. Not an undo step.
+            e.revision = e.revision.wrapping_add(1);
+            None
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// The selected Reference items with their files.
+pub fn selected_references(e: &crate::Editor) -> Vec<(u64, String)> {
+    let scene = &e.scene;
+    scene
+        .selected_items()
+        .into_iter()
+        .filter_map(|id| scene.item(id))
+        .filter_map(|i| i.reference.as_ref().map(|r| (i.id, r.file.clone())))
+        .collect()
+}
+
+/// The files `reference.reload` reads again: one Reference item's
+/// (`item`), one file (`filename`, which some Reference item must link),
+/// else the selected Reference items', else every one's. Sorted, once
+/// each; an error when there is none.
+pub fn reload_files(
+    e: &crate::Editor,
+    item: Option<(u64, String)>,
+    filename: Option<&str>,
+) -> Result<Vec<String>> {
+    let linked: Vec<String> = e
+        .scene
+        .items
+        .iter()
+        .filter_map(|i| i.reference.as_ref().map(|r| r.file.clone()))
+        .collect();
+    let mut files = match (item, filename) {
+        (Some((_, file)), _) => vec![file],
+        (None, Some(f)) => {
+            if !linked.iter().any(|l| l == f) {
+                return Err(format!("No Reference item links {f}"));
+            }
+            vec![f.to_string()]
+        }
+        (None, None) => {
+            let selected: Vec<String> =
+                selected_references(e).into_iter().map(|(_, f)| f).collect();
+            if selected.is_empty() {
+                linked
+            } else {
+                selected
+            }
+        }
+    };
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return Err("No Reference item to reload".into());
+    }
+    Ok(files)
+}
+
 impl crate::Editor {
     /// `Command::Reference`.
     pub(crate) fn reference_edit(&mut self, edit: ReferenceEdit) -> Result<()> {
         self.require_idle()?;
         match edit {
-            ReferenceEdit::Add { file } => self.add_reference(file),
+            ReferenceEdit::Add { file, parent } => self.add_reference(file, parent),
             ReferenceEdit::MakeLocal { item } => self.make_reference_local(item),
         }
     }
 
-    fn add_reference(&mut self, file: String) -> Result<()> {
+    fn add_reference(&mut self, file: String, parent: Option<u64>) -> Result<()> {
         if file.trim().is_empty() {
             return Err("Choose a file to reference".into());
+        }
+        if let Some(p) = parent
+            && self.scene.item(p).is_none()
+        {
+            return Err(format!("No item {p} to put the Reference item under"));
         }
         // A file that can't be read is refused now, not added as missing.
         reload(&file);
@@ -71,14 +184,21 @@ impl crate::Editor {
             .map(|s| s.to_string_lossy().into_owned())
             .filter(|s| !s.is_empty());
         let before = self.scene.clone();
-        let anchor = self.scene.selection.item;
         let render_camera = self.scene.render_camera();
         let name = name.map(|n| self.scene.free_name(&n));
         let id = self.scene.add_group_locator_named(name)?;
         if let Some(item) = self.scene.item_mut(id) {
             item.reference = Some(Box::new(Reference { file }));
         }
-        self.scene.place_new_item(anchor, render_camera);
+        // At the end of the list, at the top level; then under `parent`,
+        // where the file's contents take the parent's place in the world.
+        self.scene.place_new_item(None, render_camera);
+        if parent.is_some()
+            && let Err(e) = self.scene.set_parent(id, parent, false)
+        {
+            self.scene = before;
+            return Err(e);
+        }
         self.scene.select_item(Some(id));
         self.next_item_id = self.next_item_id.max(self.scene.next_id);
         self.record(ADD_REFERENCE.into(), before);

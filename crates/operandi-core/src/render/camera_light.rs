@@ -317,7 +317,7 @@ pub enum LightKind {
     /// LP-PO: a window helper that makes no light of its own; it tells the
     /// renderer where sky light comes in (a Cycles area-light portal).
     Portal,
-    /// LP-CY: a glowing tube along local X, ends dark (LPQ-02).
+    /// LP-CY: a glowing tube along local Z, centred on the item, ends dark.
     Cylinder,
     /// LP-MS: a mesh item's shape glows.
     Mesh,
@@ -542,7 +542,7 @@ pub struct LightSettings {
     /// only ever gather environment light, so on and off render alike.
     #[serde(default)]
     pub environment_only: bool,
-    /// Cylinder: tube length along local X, metres (its Radius is
+    /// Cylinder: tube length along local Z, metres (its Radius is
     /// `radius`).
     #[serde(default = "default_cylinder_length")]
     pub length: f64,
@@ -1794,6 +1794,7 @@ impl Scene {
             name,
             visible: true,
             transform,
+            transform_stack: None,
             mesh: crate::Mesh::default().into(),
             parent: None,
             source_id: None,

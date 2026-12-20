@@ -233,6 +233,7 @@ fn domain_edit(a: &Args) -> Result<DomainEdit> {
         "swirl" => DomainEdit::Swirl(number(a)?),
         "collide" => DomainEdit::Collide(boolean(a)?),
         "closedFloor" => DomainEdit::ClosedFloor(boolean(a)?),
+        "grow" => DomainEdit::Grow(boolean(a)?),
         "ignition" => DomainEdit::Ignition(number(a)?),
         "burnRate" => DomainEdit::BurnRate(number(a)?),
         "flameHeat" => DomainEdit::FlameHeat(number(a)?),
@@ -243,6 +244,14 @@ fn domain_edit(a: &Args) -> Result<DomainEdit> {
                 return Err("substeps is a whole number from 1 to 64".into());
             }
             DomainEdit::Substeps(v as u32)
+        }
+        "cfl" => DomainEdit::Cfl(number(a)?),
+        "maxSubsteps" => {
+            let v = number(a)?;
+            if v.fract() != 0.0 || !(1.0..=64.0).contains(&v) {
+                return Err("maxSubsteps is a whole number from 1 to 64".into());
+            }
+            DomainEdit::MaxSubsteps(v as u32)
         }
         other => return Err(format!("Unknown smoke domain setting {other}")),
     })
@@ -353,11 +362,14 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "swirl": d.swirl,
                 "collide": d.collide,
                 "closedFloor": d.closed_floor,
+                "grow": d.grow,
                 "ignition": d.ignition,
                 "burnRate": d.burn_rate,
                 "flameHeat": d.flame_heat,
                 "flameSmoke": d.flame_smoke,
                 "substeps": d.substeps,
+                "cfl": d.cfl,
+                "maxSubsteps": d.max_substeps,
                 "file": e.scene.smoke_files.get(item.id).map(|p| p.to_string_lossy()),
             })
         })

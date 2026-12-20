@@ -23,6 +23,8 @@ impl Editor {
     /// stays where it is.
     pub fn swap_document_state(&mut self, other: &mut Editor) {
         let (a, b) = (self, other);
+        a.cancel_channel_haul_drag();
+        b.cancel_channel_haul_drag();
         swap(&mut a.scene, &mut b.scene);
         swap(&mut a.kit_observers, &mut b.kit_observers);
         if a.scene.tool_curve_stack.is_some() || b.scene.tool_curve_stack.is_some() {
@@ -43,10 +45,10 @@ impl Editor {
         swap(&mut a.identities, &mut b.identities);
         swap(&mut a.i2, &mut b.i2);
         swap(&mut a.anim, &mut b.anim);
-        #[cfg(feature = "painting")]
         swap(&mut a.paint, &mut b.paint);
         // The open tool waits in its scene for the scene's return, with its
         // own history and sessions.
+        swap(&mut a.session.rig_clay, &mut b.session.rig_clay);
         swap(&mut a.session.live, &mut b.session.live);
         swap(&mut a.session.relax_preview, &mut b.session.relax_preview);
         swap(
@@ -75,9 +77,11 @@ impl Editor {
         swap(&mut a.session.bridge, &mut b.session.bridge);
         swap(&mut a.session.spike, &mut b.session.spike);
         swap(&mut a.session.reduction, &mut b.session.reduction);
+        swap(&mut a.session.channel_haul, &mut b.session.channel_haul);
         swap(&mut a.session.ellipsoid, &mut b.session.ellipsoid);
         swap(&mut a.session.shape, &mut b.session.shape);
         swap(&mut a.session.cone, &mut b.session.cone);
+        swap(&mut a.session.primitive_mesh, &mut b.session.primitive_mesh);
         // Ids and caches of this scene's items and elements.
         swap(
             &mut a.session.gesture_partners,
@@ -116,8 +120,7 @@ fn every_field_is_sorted(e: Editor) {
         identities: _,
         i2: _,
         anim: _,
-        #[cfg(feature = "painting")]
-            paint: _,
+        paint: _,
         multi_fresh: _,
         multi_extrude: _,
         extrude_moved_caps: _,
@@ -134,6 +137,7 @@ fn every_field_is_sorted(e: Editor) {
         ghost_off: _,
         // Shared: settings and tool context that follow the user.
         action_context: _,
+        auto_axis: _,
         rig_compensation: _,
         symmetry: _,
         symmetry_resume: _,
@@ -186,6 +190,7 @@ fn every_field_is_sorted(e: Editor) {
         revision: _,
         symmetry_note: _,
         boolean_note: _,
+        mesh_cleanup_counts: _,
         drill_note: _,
         command_note: _,
         skipped_meshes_note: _,
@@ -215,6 +220,8 @@ fn every_history_field_is_sorted(h: crate::History) {
         undo_memory_budget: _,
         undo_fold: _,
         undo_trim_paused: _,
+        ran_lines: _,
+        recorded_as: _,
     } = h;
 }
 
@@ -225,6 +232,7 @@ fn every_history_field_is_sorted(h: crate::History) {
 fn every_session_field_is_sorted(t: crate::ToolSession) {
     let crate::ToolSession {
         // Document (swapped above).
+        rig_clay: _,
         live: _,
         relax_preview: _,
         relax_constraints: _,
@@ -237,9 +245,11 @@ fn every_session_field_is_sorted(t: crate::ToolSession) {
         bridge: _,
         spike: _,
         reduction: _,
+        channel_haul: _,
         ellipsoid: _,
         shape: _,
         cone: _,
+        primitive_mesh: _,
         pen_draft: _,
         solid_sketch: _,
         // Shared: a cache matched by content, and bookkeeping of the

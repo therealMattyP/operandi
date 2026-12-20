@@ -433,6 +433,40 @@ fn the_core_transform_wins_over_a_zeroed_one() {
 }
 
 #[test]
+fn an_added_position_entry_becomes_a_stack_entry() {
+    // ITS-61: a further Position item in the stack is kept as an added
+    // entry above the core Position, not dropped.
+    let mut f = File::new(&["Default"], &NAMES);
+    f.item("locator", "Loc", 1, &[]);
+    transform(&mut f, 3, "rotation", 1, 1, [0.25, 0., 0.], &[]);
+    transform(&mut f, 4, "translation", 1, 2, [1., 0., 0.], &[]);
+    f.item(
+        "translation",
+        "Extra Position",
+        5,
+        &[
+            string_channel(TYPE, "none"),
+            vector("pos", [0., 7., 0.]),
+            link_at("xfrmCore", 1, 3),
+        ],
+    );
+    let c = import(&f.bytes()).unwrap();
+    let item = &c.scene.items[0];
+    assert_eq!(item.transform.translation.x, 1.);
+    let stack = item.transform_stack.as_ref().expect("stack kept");
+    assert_eq!(stack.slots.len(), 4);
+    assert!(matches!(
+        &stack.slots[0],
+        operandi_core::transform_stack::StackSlot::Extra(e) if e.value.y == 7.
+    ));
+    assert!(
+        !c.report
+            .omissions
+            .contains_key("extra translation transforms not combined")
+    );
+}
+
+#[test]
 fn all_off_hides_the_item_and_its_children() {
     let mut f = File::new(&["Default"], &NAMES);
     f.item(

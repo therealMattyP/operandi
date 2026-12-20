@@ -21,6 +21,14 @@
 # (`merge-train/...`, scripts/merge-train.sh) so a train has a cloud result
 # too; start a run by hand from the Actions tab (workflow_dispatch) if needed.
 #
+# Faster daytime CI (Jason, 2026-12-17). On a pull request only the Linux
+# job runs, and it builds and tests only the crates the change can break
+# (scripts/test-scope.py). The macOS job repeats what the Mac merge check
+# already covers and Windows is advisory, so both run only on main, merge
+# trains (not Windows), by hand, and every night (the schedule below),
+# with every test. Merge trains still test the whole workspace on Linux
+# and macOS.
+#
 # The Mac merge check (scripts/merge-check.sh) runs only what needs
 # Jason's Mac: Cycles, USD, the private spec tests and his GPU. This file
 # is the rest of the merge check, so a merge needs both green (2026-11-29).
@@ -30,6 +38,9 @@ on:
   push:
     branches: [main, "merge-train/**"]
   pull_request:
+  # Every night, the whole set on all three systems (08:30 UTC).
+  schedule:
+    - cron: "30 8 * * *"
   workflow_dispatch:
     inputs:
       github_linux:
@@ -59,7 +70,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [macOS, Linux]
+        # Pull requests: Linux only (see the top of this file).
+        name: ${{ fromJSON(github.event_name == 'pull_request' && '["Linux"]' || '["macOS", "Linux"]') }}
     # Jason's Linux box only for runs Jason started himself (his pushes and
     # PRs; github.actor stays the original pusher even on a re-run), unless
     # a manual run ticked github_linux. Everything else runs on GitHub's
@@ -68,6 +80,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The PR's merge commit and its first parent (the base), so
+          # test-scope.py can see what the pull request changed.
+          fetch-depth: 2
 
       # GitHub's Linux machine starts with about 14 GB free, and the test
       # build no longer fits ("No space left on device"). Remove preinstalled
@@ -123,6 +139,17 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 scripts/area-deps.py --self-test && python3 scripts/area-deps.py --check --strict --no-report
 
+      # Which crates to build and test: on a pull request, only those the
+      # change can break (scripts/test-scope.py); everywhere else, all.
+      - name: Test scope
+        run: |
+          python3 scripts/test-scope.py --self-test
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            echo "SCOPE=$(python3 scripts/test-scope.py --base HEAD^1)" >> "$GITHUB_ENV"
+          else
+            echo "SCOPE=--workspace" >> "$GITHUB_ENV"
+          fi
+
       # Function size (CONTRIBUTING.md, "Code style"): no function over 150
       # code lines, and the allowlisted giants may only shrink. Main's copy
       # of the allowlist is fetched so the check also fails when a branch
@@ -135,7 +162,7 @@ jobs:
           python3 scripts/function-size.py --check --base FETCH_HEAD
 
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked $SCOPE --all-targets -- -D warnings
 
       # Jason's Linux runner hides its graphics card from the tests, so GPU
       # tests skip there as on GitHub's machine: they're tuned to Apple's
@@ -143,7 +170,7 @@ jobs:
       - name: Test
         env:
           OPERANDI_TEST_GPU: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && 'off' || '' }}
-        run: cargo test --locked --workspace
+        run: cargo test --locked $SCOPE
 
   # Windows on GitHub's machine, with painting, physics and the same
   # pinned Python as the release build. No Cycles or USD. Advisory for now
@@ -153,6 +180,8 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
+    # Not on pull requests or merge trains (see the top of this file).
+    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/merge-train/')
     continue-on-error: true
     timeout-minutes: 90
     defaults:

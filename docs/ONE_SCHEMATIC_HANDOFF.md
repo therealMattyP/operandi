@@ -1,6 +1,10 @@
 # Handoff: one Schematic window for every node graph
 
-Status: steps 0a-0c done as PRs #722-#724 (2026-12-06); step 1 is next.
+Status: steps 0a-0c done as PRs #722-#724 (2026-12-06); steps 1-4 done
+(step 4 merged as #1289, 2026-12-13); step 5A (the window) in progress.
+**Since 2026-12-13 the node graph spec (`docs/design/node-graph`) wins
+over this handoff where they differ, and the maintainer's own later
+answers win over the spec** (section 7, "Decisions of 2026-12-13").
 Written 2026-12-06 against `main` 8840a04c. For: any build agent or
 contributor (new contributors: start with
 [ONE_SCHEMATIC_START_HERE.md](ONE_SCHEMATIC_START_HERE.md)). Owner: the maintainer.
@@ -40,8 +44,8 @@ three *levels* of graph through one shared canvas:
 
 | Level | What it shows | Today's editor |
 | --- | --- | --- |
-| Scene | The rig: workspace pages, items and rig pieces as nodes, channel wires, stubs | Schematic (`rigging/schematic_ui.rs`) |
-| Material | One Material Group: layer boxes, locked mixing nodes, free nodes, Material Output | Node View board (`nodes/node_edit_ui.rs`) |
+| Scene | The rig: workspace pages, items and rig pieces as nodes, channel wires, stubs | Schematic (`rigging/schematic_ui.rs`; its page on the canvas since step 4, `rigging/schematic_canvas.rs`) |
+| Material | One Material Group: layer boxes, locked mixing nodes, free nodes, Material Output | Node View board (`nodes/node_board_canvas.rs`, on the canvas since step 3) |
 | Graph | One node-graph layer (MaterialX / imported Node Material), read only | Node View graph (`nodes/node_material_ui.rs` `graph_canvas`) |
 
 All three draw through one canvas module (pan, zoom, boxes, ports, wires,
@@ -241,8 +245,11 @@ module. Toolbar, page selector, popups and command sending stay in
 `rigging/`. Core layout code is unchanged; the canvas uses its `Metrics`
 so ports land where the layout put them.
 
-**5. One window.** (Q1-Q4 answered in section 7; key bindings to go up
-a level still pending.) New `PanelKind` for the one window. A
+**5. One window.** (Q1-Q4 answered in section 7; the 2026-12-13
+decisions there replace parts of this paragraph: the one window reuses
+`PanelKind::Schematic`, going in is the go-in mark or *Open*, going up is
+Cmd+Up, and the step is split into 5A, the window, and 5B, one way to
+work.) A
 bar at the top shows where you are (for example `Scene › Workspace` or
 `Scene › Materials › Wood group › Grain graph`); click a part to go back
 up. Double-click a graph layer box in a material to step into it. Each
@@ -318,3 +325,38 @@ build them in this job.
   node at the scene level that you double-click into is the start of
   "connect anything". *Recommend: not in this job; next stage of the
   roadmap.*
+
+### Decisions of 2026-12-13 (Step 5)
+
+The maintainer approved the consolidated Step 5 design (revision 4) on
+2026-12-13 and answered its three blocking questions:
+
+- **Panel kind (B-1): reuse `PanelKind::Schematic`** for the one window,
+  keeping saved layouts compatible (the saved name `schematic` doesn't
+  change). This replaces "New `PanelKind`" in step 5 above.
+- **Command names (B-2): `operandi.graph.*`** (UIC-165). Where the
+  reference name map has a name for an action, that name wins.
+- **Orientation (B-3): later.** The horizontal / vertical switch waits
+  until compact nodes exist (spec NG-75); the architecture keeps room for
+  both orientations from the start (positions are already stored along
+  and across the flow).
+
+From his comments on #1289 and his answers to the spec's group A
+questions: double-click on a node expands it (NG-76a); going into a level
+is the node's go-in mark or *Open* in its menu (NG-153); going up is
+Cmd+Up (Ctrl+Up on Windows and Linux), with Backspace staying Delete;
+left-drag on empty space is box (or lasso) selection and pan follows the
+navigation preset; A frames all and Shift+A frames the selection; the
+default page is "Workspace" on every level; Delete deletes the node and
+Shift+Delete removes it from the page.
+
+**Handed to Sylvain (owner of the node graph spec), so not built in 5A:**
+what middle-drag does when the user's navigation preset pans with it (the
+maintainer's lean: the preset wins and cutting uses X then drag), and
+whether a box selection selects items in the scene. Sylvain updates
+NG-150, NG-240 and NG-361 to match the answers above. Small calls are
+settled in the pull requests.
+
+**Not in Step 5:** the orientation switch, assembly packaging, wires
+between levels and Kit API extensions. Step 5 keeps room for nested
+assemblies, several Schematic panels and procedural graph domains.

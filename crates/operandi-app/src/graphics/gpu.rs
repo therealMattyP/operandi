@@ -13,6 +13,8 @@ mod render_device;
 mod render_stills;
 mod screen_reflections;
 mod ssao;
+mod storm_marks;
+pub(crate) mod view_colour;
 
 use self::advanced_shadows::ShadowMap;
 use crate::gpu_arena::{Arena, Runs, Store};
@@ -87,6 +89,10 @@ pub struct Look {
     pub(crate) ssao_receiver: bool,
     pub(crate) curvature_receiver: bool,
     pub(crate) wire_pixel_size: f32,
+    /// Under Storm's picture (#1229): the group draws no fill of its own
+    /// except its highlighted polygons, see-through over the picture
+    /// (gpu/storm_marks.rs).
+    pub(crate) marks_only: bool,
 }
 /// Fade Wireframe on Small Polygons: an edge drawn shorter than
 /// `WIRE_FADE_GONE` points has no wire, one longer than `WIRE_FADE_FULL`
@@ -133,6 +139,13 @@ fn wire_gone(camera: &[f32; 24], whole: glam::DMat4, bounds: Option<([f32; 3], [
     across.is_finite() && across < f64::from(WIRE_FADE_GONE)
 }
 pub const WIRE_FADE_FULL: f32 = 6.;
+/// How far apart crowded strokes (wire_crowd.rs) count as being, of their
+/// length: paving with bevelled gaps has about five lines a stone each way,
+/// of which some lie behind others (Operandi's choice, provisional).
+pub const CROWDED_APART: f32 = 0.4;
+/// The opacity Instancer boxes keep however small they are on screen: a far
+/// field of copies turns into an even grey, not into nothing.
+const BOX_FADE_LEAST: f32 = 0.12;
 /// Edges where the polygons turn more than this many degrees are sharp and
 /// keep their wire (Operandi's choice, provisional).
 pub const WIRE_FADE_SHARP: f32 = 40.;
@@ -198,6 +211,7 @@ impl Look {
             ssao_receiver: false,
             curvature_receiver: false,
             wire_pixel_size: 0.,
+            marks_only: false,
         }
     }
     /// Whether see-through materials show through in this look (viewport
@@ -242,7 +256,9 @@ impl Look {
             }
         })
     }
-    pub(crate) fn advanced_uniform(&self) -> [f32; 8] {
+    /// The Look's last three rows: the Advanced material and effect
+    /// switches, then the colour space (view_colour.wgsl).
+    pub(crate) fn advanced_uniform(&self) -> [f32; 12] {
         let flag = |on| if on { 1. } else { 0. };
         [
             self.advanced.detail.index() as f32,
@@ -257,6 +273,10 @@ impl Look {
                     .clamp(1, advanced_view::AREA_SAMPLES_MAX),
             ),
             flag(self.ssao_receiver),
+            self.advanced.color_space.shader_code(),
+            f32::from(self.advanced.simple.ambient) / 100.,
+            f32::from(self.advanced.simple.key) / 100.,
+            flag(self.advanced.simple.smooth),
         ]
     }
 
@@ -272,14 +292,28 @@ impl Look {
     /// Then the environment light's 13 rows (`EnvLook`), then the wire fade
     /// (on, gone, full, -), then the glass row, then
     /// the plain vertex-map colour slim fill corners take
-    /// (fill_slim.rs `plain_map`), the curvature row and two Advanced rows.
-    const SIZE: u64 = (2 + 2 + 1 + 2 + 1 + 3 + 13 + 1 + 1 + 1 + 1 + 2) * 16;
+    /// (fill_slim.rs `plain_map`), the curvature row, two Advanced rows and
+    /// the colour space row.
+    const SIZE: u64 = (2 + 2 + 1 + 2 + 1 + 3 + 13 + 1 + 1 + 1 + 1 + 3) * 16;
     /// mode (style, smoothing, opacity, overlay), the colored wire, the
     /// live display-style colours and tuning (display_shading.rs), then
     /// `plain` (the Wireframe colour baked into edge vertices; w = 1 to
     /// recolour it) and `inactive` (the colour it becomes).
     fn bytes(&self) -> Vec<u8> {
         self.tinted_bytes([0.; 4])
+    }
+
+    /// The live display-style colours; Hidden Line reads the view's
+    /// background from the first row instead (Gooch's cool colour, unused
+    /// by it), so its surfaces hide what's behind them in the background's
+    /// colour (Jason 2026-12-19, like his reference picture).
+    fn style_rows(&self) -> [[f32; 4]; 2] {
+        let mut rows = crate::display_shading::StyleColors::live().uniform_rows();
+        if self.style == crate::view_display::Style::HiddenLine {
+            let [r, g, b] = crate::display_shading::unit(crate::theme::viewport::background());
+            rows[0] = [r, g, b, 1.];
+        }
+        rows
     }
 
     fn tinted_bytes(&self, hover_tint: [f32; 4]) -> Vec<u8> {
@@ -310,12 +344,7 @@ impl Look {
             1.,
         ]
         .into_iter()
-        .chain(
-            crate::display_shading::StyleColors::live()
-                .uniform_rows()
-                .into_iter()
-                .flatten(),
-        )
+        .chain(self.style_rows().into_iter().flatten())
         .chain(hover_tint)
         .chain(plain)
         .chain(inactive)
@@ -436,8 +465,8 @@ pub struct WorldDraw {
     /// first dot vertex that is a selected point for the x-ray; selected
     /// dots come last, `u32::MAX` for none).
     pub dots: Vec<WorldDots>,
-    /// Instancer copies drawn as boxes: (list, key, strokes in world
-    /// space) per Instancer (viewport/replica_boxes.rs).
+    /// Instancer copies drawn as boxes, per Instancer
+    /// (viewport/replica_boxes.rs).
     pub replica_boxes: Vec<crate::viewport::replica_boxes::BoxList>,
     /// Instancer copies drawn by instancing (instance_draw.rs): per batch,
     /// its copies' placements. The batch's geometry is the item of the
@@ -562,6 +591,13 @@ pub fn wgpu_configuration() -> egui_wgpu::WgpuConfiguration {
             want.max_storage_buffers_per_shader_stage = want
                 .max_storage_buffers_per_shader_stage
                 .max(have.max_storage_buffers_per_shader_stage);
+            // The fill shader passes 43 values between its stages
+            // (gpu_requirements.rs). On OpenGL egui asks for WebGL2's 31,
+            // well under what desktop drivers allow, and the fill pipeline
+            // was refused (2026-12-12 crash report).
+            want.max_inter_stage_shader_components = want
+                .max_inter_stage_shader_components
+                .max(have.max_inter_stage_shader_components);
             descriptor
         });
         create.native_adapter_selector = Some(std::sync::Arc::new(crate::gpu_backend::select));
@@ -617,6 +653,9 @@ struct Placement {
     /// (`Selected`); written after the matrices.
     selected: Selected,
     diffuse_slot: u32,
+    /// The Random style's key for this item (0: none, the shared
+    /// placements); the shader turns it into the item's colour.
+    random: u32,
 }
 /// A whole selected item, drawn from geometry built unselected: the fill
 /// takes the selection fill (as `gpu_scene::Source::base` gives every
@@ -633,6 +672,9 @@ struct Selected {
     /// Mesh wire, which Fade Wireframe on Small Polygons may fade (not the
     /// views' overlays, which share the edge shader).
     mesh: bool,
+    /// The least opacity the fade leaves (0 to fade away): Instancer boxes
+    /// have no fill to show instead.
+    least: f32,
     fill_colour: Color32,
     wire_colour: Color32,
     /// How much of `fill_colour` covers the polygons' own colour, 0-1
@@ -644,16 +686,23 @@ impl Selected {
         fill: false,
         wire: false,
         mesh: false,
+        least: 0.,
         fill_colour: Color32::TRANSPARENT,
         wire_colour: Color32::TRANSPARENT,
         fill_strength: 1.,
+    };
+    /// Instancer boxes: nothing selected, and their wire fades.
+    const FADING_BOXES: Selected = Selected {
+        mesh: true,
+        least: BOX_FADE_LEAST,
+        ..Selected::NONE
     };
     fn bytes(&self) -> Vec<u8> {
         let unit = |c: Color32| c.to_array().map(|v| f32::from(v) / 255.);
         [
             f32::from(u8::from(self.fill)),
             f32::from(u8::from(self.wire)),
-            f32::from(u8::from(self.mesh)),
+            f32::from(u8::from(self.mesh)) + self.least,
             self.fill_strength,
         ]
         .into_iter()
@@ -662,6 +711,14 @@ impl Selected {
         .flat_map(f32::to_le_bytes)
         .collect()
     }
+}
+/// The Random style's key for item `id`: a hue that stays put while the
+/// scene changes and differs between neighbouring ids (golden-angle
+/// steps), never 0 (which means "no Random colour").
+fn random_key(id: u64) -> u32 {
+    const GOLDEN_DEGREES: u64 = 137;
+    let hue = (id.wrapping_mul(GOLDEN_DEGREES) % 360) as u32;
+    hue + 360
 }
 impl Placement {
     /// Four matrices, then `Selected`'s three rows and the batch material.
@@ -689,6 +746,7 @@ impl Placement {
             built: glam::DMat4::IDENTITY,
             selected: Selected::NONE,
             diffuse_slot: 0,
+            random: 0,
         };
         let mut placement = placement;
         placement.set(queue, glam::Mat4::IDENTITY, glam::DMat4::IDENTITY);
@@ -700,6 +758,13 @@ impl Placement {
         if self.diffuse_slot != slot {
             self.diffuse_slot = slot;
             queue.write_buffer(&self.buffer, Self::DIFFUSE_OFFSET, &slot.to_le_bytes());
+        }
+    }
+    /// The Random style's key (`random_key`), written when it changed.
+    fn set_random(&mut self, queue: &wgpu::Queue, key: u32) {
+        if self.random != key {
+            self.random = key;
+            queue.write_buffer(&self.buffer, Self::DIFFUSE_OFFSET + 4, &key.to_le_bytes());
         }
     }
     /// Write `selected` when it changed.
@@ -1153,9 +1218,25 @@ impl WholeLooks {
             fill: fill && self.fill_strength > 0.,
             wire,
             mesh: true,
+            least: 0.,
             fill_colour: self.fill_colour,
             wire_colour: self.wire_colour,
             fill_strength: self.fill_strength,
+        }
+    }
+    /// An Instancer's boxes in Item mode: their strokes in the colour a
+    /// selected or rolled over item has.
+    fn marked(&self, mark: crate::viewport::replica_boxes::Mark) -> Selected {
+        use crate::viewport::replica_boxes::Mark;
+        let colours = match mark {
+            Mark::None => return Selected::FADING_BOXES,
+            Mark::Selected => self.selected_as(false, true),
+            Mark::Rollover => self.rollover_as(false, true),
+        };
+        // A marker doesn't fade.
+        Selected {
+            mesh: false,
+            ..colours
         }
     }
     /// Item mode's rollover: the same look in the rollover colours.
@@ -1164,6 +1245,7 @@ impl WholeLooks {
             fill,
             wire,
             mesh: true,
+            least: 0.,
             fill_colour: crate::theme::viewport::rollover_face(),
             wire_colour: crate::theme::viewport::rollover(),
             fill_strength: 1.,
@@ -1174,6 +1256,10 @@ pub struct ViewportGpu {
     progressive_aa: Option<progressive_aa::Pipelines>,
     optional_surface_headroom: u64,
     reflection_placeholder: screen_reflections::Snapshot,
+    /// The OCIO table, or its stand-in (view_colour.rs).
+    colour_lut: view_colour::Lut,
+    /// Configs whose OCIO table failed to bake (each logged once).
+    colour_lut_failed: std::collections::HashSet<String>,
     pub(crate) state: egui_wgpu::RenderState,
     /// The outline pass may bind the depth buffer read-only. Not on
     /// DirectX 12: there that pass's command list fails to close
@@ -1403,6 +1489,7 @@ impl ViewportGpu {
         let env_light = EnvLightGpu::new(device, &state.queue);
         let behind = BehindGpu::new(device, [1, 1]);
         let reflection_placeholder = screen_reflections::Snapshot::new(device, [0, 0]);
+        let colour_lut = view_colour::Lut::placeholder(device);
         let [patch_scene_group, scene_group] =
             [&patch_scene_layout, &shadow_sample_layout].map(|layout| {
                 scene_group(
@@ -1412,7 +1499,12 @@ impl ViewportGpu {
                     &shadow_sampler,
                     &materials,
                     &matcaps,
-                    (&env_light, &behind.view, &reflection_placeholder),
+                    (
+                        &env_light,
+                        &behind.view,
+                        &reflection_placeholder,
+                        &colour_lut,
+                    ),
                 )
             });
         let patch_pipelines = patch_pipelines(
@@ -1434,6 +1526,8 @@ impl ViewportGpu {
             shadow_budget: super::viewport_shadows::FALLBACK_BUDGET,
             optional_surface_headroom: u64::MAX,
             reflection_placeholder,
+            colour_lut,
+            colour_lut_failed: Default::default(),
             progressive_aa: None,
             materials,
             matcaps,
@@ -1477,19 +1571,18 @@ impl ViewportGpu {
     }
     /// Writes a stroke's changed rectangle into painted picture `key`'s
     /// texture (`MaterialGpu::patch`); `false` when it isn't on the card.
-    #[cfg(feature = "painting")]
     pub fn patch_painted(&mut self, key: u64, rect: (u32, u32, u32, u32), rgba: &[u8]) -> bool {
         // The picture changes with nothing a draw is given changing.
         self.changes += 1;
         self.materials.patch(&self.state.queue, key, rect, rgba)
     }
     /// Painted picture `key`'s pixels as the card was sent them (tests).
-    #[cfg(all(test, feature = "painting"))]
+    #[cfg(test)]
     pub fn painted_pixels(&self, key: u64) -> Option<Vec<u8>> {
         self.materials.painted_pixels(key).map(<[u8]>::to_vec)
     }
     /// Uploads and rectangle writes of image layers so far (speed guards).
-    #[cfg(all(test, feature = "painting"))]
+    #[cfg(test)]
     pub fn image_traffic(&self) -> (u64, u64) {
         (self.materials.uploads, self.materials.patches)
     }
@@ -2170,18 +2263,22 @@ impl ViewportGpu {
             sent += bytes;
             self.instance_lists.insert(list.id, now);
         }
-        for (id, generation, strokes) in &world.replica_boxes {
+        let whole = WholeLooks::now();
+        for boxes in &world.replica_boxes {
             let list = StrokeList {
-                id: *id,
-                generation: *generation,
-                count: strokes.len(),
-                matrix: glam::Mat4::IDENTITY,
+                id: boxes.id,
+                generation: boxes.generation,
+                count: boxes.strokes.len(),
+                matrix: boxes.matrix,
                 stride: EDGE_STRIDE,
                 label: "Operandi Instancer boxes",
             };
             sent += list.sync(device, queue, layout, &mut self.box_buffers, &|| {
-                edge_bytes(strokes)
+                edge_bytes(&boxes.strokes)
             });
+            if let Some(b) = self.box_buffers.get_mut(&boxes.id) {
+                b.placement.select(queue, whole.marked(boxes.mark));
+            }
         }
         for (id, generation, seams, matrix) in &world.seams {
             let list = StrokeList {
@@ -2218,13 +2315,28 @@ impl ViewportGpu {
             } else {
                 0
             };
-            if b.programs || slot != 0 || b.placement.as_ref().is_some_and(|p| p.diffuse_slot != 0)
+            let random = if world
+                .looks
+                .iter()
+                .any(|l| l.style == crate::view_display::Style::Random)
+            {
+                random_key(*id)
+            } else {
+                0
+            };
+            if b.programs
+                || slot != 0
+                || random != 0
+                || b.placement
+                    .as_ref()
+                    .is_some_and(|p| p.diffuse_slot != 0 || p.random != 0)
             {
                 let p = b
                     .placement
                     .get_or_insert_with(|| Placement::new(device, queue, layout));
                 p.set(queue, b.matrix, b.built);
                 p.set_diffuse_slot(queue, slot);
+                p.set_random(queue, random);
                 p.select(
                     queue,
                     if b.rollover {
@@ -2317,7 +2429,7 @@ impl ViewportGpu {
     /// can join one draw call; else its own.
     fn fill_placement<'a>(&'a self, b: &'a ResidentBuffers) -> &'a wgpu::BindGroup {
         match &b.placement {
-            Some(own) if b.programs || own.diffuse_slot != 0 => &own.group,
+            Some(own) if b.programs || own.diffuse_slot != 0 || own.random != 0 => &own.group,
             _ if b.whole => self.shared_placement(b, b.fill_kind()),
             _ => self.wire_placement(b),
         }
@@ -2341,7 +2453,7 @@ impl ViewportGpu {
     }
     /// Keep only these items' buffers (the scene's visible items), and
     /// the parked ones' (`park`).
-    pub fn retain_resident(&mut self, items: &std::collections::BTreeSet<u64>) {
+    pub fn retain_resident(&mut self, items: &operandi_core::fxhash::FxHashSet<u64>) {
         let gone: Vec<u64> = self
             .resident
             .keys()
@@ -2381,17 +2493,26 @@ impl ViewportGpu {
             &'a crate::graphics::instance_draw::InstanceBuffer,
         ),
     > + 'a {
-        world
-            .instances
-            .iter()
-            .filter_map(|list| {
-                let b = self.resident.get(&list.id)?;
-                let copies = self.instance_lists.get(&list.id)?;
-                (copies.key == list.key).then_some((b, copies))
-            })
-            .flat_map(|(geometry, copies)| {
-                copies.buffers.iter().map(move |copies| (geometry, copies))
-            })
+        world.instances.iter().flat_map(|l| self.batch_buffers(l))
+    }
+    /// One batch's geometry with each of its copy buffers.
+    fn batch_buffers<'a>(
+        &'a self,
+        list: &crate::graphics::instance_draw::InstanceList,
+    ) -> impl Iterator<
+        Item = (
+            &'a ResidentBuffers,
+            &'a crate::graphics::instance_draw::InstanceBuffer,
+        ),
+    > + use<'a> {
+        let made = self.resident.get(&list.id).zip(
+            self.instance_lists
+                .get(&list.id)
+                .filter(|copies| copies.key == list.key),
+        );
+        made.into_iter().flat_map(|(geometry, copies)| {
+            copies.buffers.iter().map(move |copies| (geometry, copies))
+        })
     }
     /// Keep only these Instancer box lists (`ReplicaBoxes::ids`).
     pub fn retain_replica_boxes(&mut self, ids: &std::collections::BTreeSet<u64>) {
@@ -2462,6 +2583,11 @@ impl ViewportGpu {
         self.select_raster(opaque_world.and_then(|world| world.raster_samples));
         let cycles_colour = picture.is_some_and(|frame| frame.depth.is_none());
         self.ensure_target(view, size, cycles_colour);
+        // Before the picture's key, which counts whether the table is on
+        // the card (`card_state`).
+        if opaque_world.is_some_and(|world| self.sync_colour_lut(world)) {
+            self.rebuild_scene_group();
+        }
         let effects = self.prepare_screen_effects(view, size, opaque_world);
         self.prepare_screen_reflections(view, size, opaque_world);
         // GitHub #510: nothing this view draws has changed since its last
@@ -2553,15 +2679,22 @@ impl ViewportGpu {
             self.outline_mask_pass(world, view, outline, &views.dv, &mut encoder);
         }
         let draw_widgets = world.is_none_or(|w| w.display_override != DisplayOverride::NoWidgets);
-        if needs_wire_pass(draw_widgets, views.mv.is_some()) {
+        let overlay = under.backdrops.as_ref().filter(|b| b.overlay);
+        if needs_wire_pass(draw_widgets, views.mv.is_some()) || overlay.is_some() {
             let mut pass = Self::wire_pass(&mut encoder, &views, self.read_only_depth);
+            // Cached wireframes first, so this frame's component highlights
+            // and the rollover land on top.
+            if draw_widgets && let Some(world) = world {
+                let outlined = outlining.and(target.outline.as_ref());
+                self.draw_wires(&mut pass, world, view, outlined);
+            }
+            // BD-72/73: Backdrop Overlay pictures over the meshes, their
+            // wires and the grid, mixed by each one's Transparency; the
+            // selection highlights below still land on top (BD-Q15).
+            if let Some(backdrops) = overlay {
+                self.raster.backdrops.draw(&mut pass, backdrops);
+            }
             if draw_widgets {
-                // Cached wireframes first, so this frame's component highlights
-                // and the rollover land on top.
-                if let Some(world) = world {
-                    let outlined = outlining.and(target.outline.as_ref());
-                    self.draw_wires(&mut pass, world, view, outlined);
-                }
                 pass.set_pipeline(&self.raster.outlines);
                 eb.draw(&mut pass, 0..edges.len() as u32);
                 if let (Some(world), Some(buffer)) = (world, &overlay_edge_buffer)
@@ -2720,6 +2853,7 @@ impl ViewportGpu {
         let mut state = operandi_core::fxhash::FxHasher::default();
         state.write_u64(self.changes);
         state.write_u64(crate::theme::generation());
+        state.write_u64(self.colour_lut_key());
         // The colours themselves too: they differ between view kinds
         // (theme.rs `use_scheme`) with the theme unchanged.
         for colour in [
@@ -3181,14 +3315,22 @@ impl ViewportGpu {
             }
             pass = Self::surface_pass(encoder, views, refract, false);
         }
-        if world.is_some() {
-            // Item kinds draw after the SSAO composite, but before Cycles colour.
+        // Item kinds draw after the SSAO composite and before the grid, but
+        // over Cycles' colour, which would cover them.
+        let opaque_kinds = |pass: &mut wgpu::RenderPass<'_>| {
             for kind in self.raster.kinds.iter() {
-                kind.draw_opaque(&mut pass, view);
+                kind.draw_opaque(pass, view);
             }
+        };
+        if world.is_some() && !cycles_colour {
+            opaque_kinds(&mut pass);
         }
         self.draw_colour_and_grid(&mut pass, under, grid_after);
         let Some(world) = world else { return };
+        if cycles_colour {
+            opaque_kinds(&mut pass);
+        }
+        self.draw_storm_marks(&mut pass, world, view);
         self.bind_world_fills(&mut pass, view);
         // UIC-170: Cycles supplies surface colour, including transparency.
         if cycles_colour {
@@ -3288,6 +3430,9 @@ impl ViewportGpu {
                 self.raster.grid.draw_with(pass, grids, true);
                 self.raster.backdrops.claim(pass, backdrops);
             }
+            // Backdrop Overlay (BD-72): they draw in the wire pass, over
+            // the meshes; the grid draws after the solids as with none.
+            Some(backdrops) if backdrops.overlay => {}
             // Backdrops cover the grid; every mesh covers them (BD-10).
             Some(backdrops) => {
                 self.raster.grid.draw(pass, grids);
@@ -3300,7 +3445,7 @@ impl ViewportGpu {
         }
         pass.set_pipeline(&self.raster.triangles);
         tb.draw(pass, 0..triangles.len() as u32);
-        backdrops.is_none()
+        backdrops.as_ref().is_none_or(|b| b.overlay)
     }
     /// Keep raster depth intact for the grid, selection and wire over Cycles.
     fn draw_colour_and_grid(
@@ -3803,8 +3948,8 @@ impl ViewportGpu {
             pass.set_bind_group(1, &self.looks[&view][0].1, &[]);
             pass.set_bind_group(2, &self.scene_group, &[]);
             pass.set_pipeline(&self.raster.world.edges);
-            for (id, ..) in &world.replica_boxes {
-                if let Some(b) = self.box_buffers.get(id)
+            for list in &world.replica_boxes {
+                if let Some(b) = self.box_buffers.get(&list.id)
                     && b.count > 0
                 {
                     pass.set_bind_group(3, &b.placement.group, &[]);
@@ -3818,13 +3963,21 @@ impl ViewportGpu {
         let looks = &self.looks[&view];
         // Instancer copies drawn by instancing: their plain wire in the
         // inactive look, one call per batch (instance_draw.rs).
-        if world.looks[1].wire() {
+        // Then a selected or rolled over batch's wire once more, as its
+        // highlight, as a whole item's is (`draw_wires`).
+        let plain = world.looks[1].wire().then_some(false);
+        for marked in plain.into_iter().chain(world.outline.then_some(true)) {
             for (b, copies) in self.instanced_batches(world) {
-                if b.edge_count == 0 {
+                if b.edge_count == 0 || (marked && !b.whole) {
                     continue;
                 }
+                let placement = if marked {
+                    self.shared_placement(b, b.outline_kind())
+                } else {
+                    self.wire_placement(b)
+                };
                 pass.set_bind_group(1, &looks[1].1, &[]);
-                pass.set_bind_group(3, self.wire_placement(b), &[]);
+                pass.set_bind_group(3, placement, &[]);
                 if b.per_stroke {
                     // (A batch is only made with a wire drawn from its
                     // points; viewport/instance_batches.rs.)
@@ -3842,7 +3995,7 @@ impl ViewportGpu {
                     &b.edges,
                     0..b.edge_count,
                     Some(&looks[1].1),
-                    self.wire_placement(b),
+                    placement,
                 );
                 pass.set_pipeline(&self.raster.world.instanced.edges);
                 pass.set_vertex_buffer(1, copies.buffer.slice(..));
@@ -4137,6 +4290,7 @@ impl ViewportGpu {
                 pass.set_pipeline(pipeline);
                 runs.draw(&mut pass, 1, 3);
             }
+            self.mask_instanced(&mut pass, world, items, channel, &looks[1].1);
             // Subdivision patches: the clusters culled for this view.
             if let Some(patches) = &self.patch_pipelines {
                 pass.set_pipeline(&patches.raster.outline_mask[channel]);
@@ -4147,6 +4301,42 @@ impl ViewportGpu {
                         p.draw_fill(&mut pass, 0);
                     }
                 }
+            }
+        }
+    }
+}
+
+impl ViewportGpu {
+    /// The outlined Instancers' batches in the silhouette mask.
+    fn mask_instanced(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        world: &WorldDraw,
+        outlined: &std::collections::BTreeSet<u64>,
+        channel: usize,
+        look: &wgpu::BindGroup,
+    ) {
+        let instanced = &self.raster.world.instanced;
+        for list in world.instances.iter().filter(|l| outlined.contains(&l.id)) {
+            for (b, copies) in self.batch_buffers(list) {
+                if b.fill_count == 0 {
+                    continue;
+                }
+                let mut runs = Runs::default();
+                runs.push(
+                    self.fill_arena_of(b),
+                    &b.fill,
+                    0..b.fill_count,
+                    Some(look),
+                    self.fill_placement(b),
+                );
+                pass.set_pipeline(if b.slim {
+                    &instanced.slim_outline_mask[channel]
+                } else {
+                    &instanced.outline_mask[channel]
+                });
+                pass.set_vertex_buffer(1, copies.buffer.slice(..));
+                runs.draw_instances(pass, 1, 3, 0..copies.count);
             }
         }
     }
@@ -4250,6 +4440,7 @@ fn scene_layout_entries() -> (wgpu::BindGroupLayoutEntry, Vec<wgpu::BindGroupLay
         count: None,
     });
     scene_entries.push(screen_reflections::layout_entry());
+    scene_entries.push(view_colour::layout_entry());
     (uniform_entry, scene_entries)
 }
 
@@ -4951,7 +5142,8 @@ fn wire_gpu(
 /// 40 bytes per stroke corner: both ends; a byte each for the end, the
 /// side, the uses and the width (`STROKE_WIDTH_STEPS`); RGBA8; then the
 /// two sides' normals as 8-bit signed normalized numbers (the first with
-/// the never-fade flag as its fourth). The wire is most of what a mesh
+/// the never-fade flag as its fourth, the second with how it fades: 1
+/// plainly, a half as one in a crowd, wire_crowd.rs). The wire is most of what a mesh
 /// takes on the card (420 MB of 570 for 486k quads at 60 bytes a corner,
 /// 2026-12-02); the normals only decide which edges a fade keeps.
 fn edge_bytes(vertices: &[crate::gpu_scene::EdgeVertex]) -> Vec<u8> {
@@ -4968,12 +5160,15 @@ fn edge_vertex(v: &crate::gpu_scene::EdgeVertex, b: &mut Bytes) {
         (v.width * STROKE_WIDTH_STEPS).round().clamp(0., 255.) as u8,
     ]);
     b.put(&v.color.to_array());
-    let [n1, n2] = v.sides;
+    // The sides as a point-table wire has them, so both draw alike.
+    let [n1, n2] = v.sides.map(crate::graphics::wire_pull::coarse_side);
+    let kept = crate::graphics::wire_pull::kept(v);
+    let fades = if v.crowded { 0.5 } else { 1. };
     for x in n1
         .into_iter()
-        .chain([if v.always { 1. } else { 0. }])
+        .chain([if kept { 1. } else { 0. }])
         .chain(n2)
-        .chain([0.])
+        .chain([if kept { 0. } else { fades }])
     {
         b.put(&snorm(x));
     }
@@ -5033,6 +5228,7 @@ fn world_shader(materials: &str) -> String {
         ("{glass_spec}", GLASS_SPEC),
         ("{head_strength}", crate::display_shading::advanced_key()),
         ("{refraction}", REFRACTION),
+        ("{crowded_apart}", CROWDED_APART),
         ("{no_uv}", crate::uv_checker::NO_UV[0]),
     ]
     .iter()
@@ -5048,7 +5244,9 @@ fn world_shader(materials: &str) -> String {
                 + &crate::uv_checker::wgsl()
                 + &crate::gpu_scene::tint_wgsl()
                 + crate::graphics::fill_slim::SLIM_NORMAL_WGSL
-                + &screen_reflections::world_shader()),
+                + &screen_reflections::world_shader()
+                + &storm_marks::wgsl()
+                + &view_colour::world_shader()),
         )
         .replace(
             "//{materials}",
@@ -5088,7 +5286,7 @@ const GLASS_RIM_GREY: f32 = 0.85;
 const GLASS_SHINE: f32 = 60.;
 const GLASS_SPEC: f32 = 0.5;
 const GLASS_SOLID: f32 = 0.75;
-const WORLD_SHADER: &str = r#"
+pub(crate) const WORLD_SHADER: &str = r#"
 struct Camera { eye: vec4<f32>, right: vec4<f32>, up: vec4<f32>, forward: vec4<f32>, params: vec4<f32>, view: vec4<f32> };
 @group(0) @binding(0) var<uniform> cam: Camera;
 //{display_shading}
@@ -5099,7 +5297,7 @@ struct Camera { eye: vec4<f32>, right: vec4<f32>, up: vec4<f32>, forward: vec4<f
 // its selection highlight, z = mesh wire (the wire fade applies), w = how
 // much of sel_fill covers the polygon's own colour; sel_fill and sel_wire
 // are those colours.
-struct Placement { m: mat4x4<f32>, n: mat4x4<f32>, local: mat4x4<f32>, ln: mat4x4<f32>, sel: vec4<f32>, sel_fill: vec4<f32>, sel_wire: vec4<f32>, diffuse_slot: u32 };
+struct Placement { m: mat4x4<f32>, n: mat4x4<f32>, local: mat4x4<f32>, ln: mat4x4<f32>, sel: vec4<f32>, sel_fill: vec4<f32>, sel_wire: vec4<f32>, diffuse_slot: u32, random_key: u32 };
 @group(3) @binding(0) var<uniform> place: Placement;
 //{instance}
 //{materials}
@@ -5338,6 +5536,19 @@ fn fast_curvature(in: FillOut, dx: vec3<f32>, dy: vec3<f32>, face: vec3<f32>) ->
   const RESPONSE_PIXELS: f32 = 8.0;
   return clamp(facing * (dot(nx, tangent_x) + dot(ny, tangent_y)) * RESPONSE_PIXELS, -1.0, 1.0);
 }
+// The Random style's colour for an item key (gpu.rs random_key): an even
+// spread of hues at one brightness, so no item vanishes into the grid.
+fn op_random(key: u32) -> vec3<f32> {
+  let h = f32(key % 360u) / 60.0;
+  let x = 1.0 - abs(h % 2.0 - 1.0);
+  var rgb = vec3<f32>(1.0, x, 0.0);
+  if (h >= 1.0) { rgb = vec3<f32>(x, 1.0, 0.0); }
+  if (h >= 2.0) { rgb = vec3<f32>(0.0, 1.0, x); }
+  if (h >= 3.0) { rgb = vec3<f32>(0.0, x, 1.0); }
+  if (h >= 4.0) { rgb = vec3<f32>(x, 0.0, 1.0); }
+  if (h >= 5.0) { rgb = vec3<f32>(1.0, 0.0, x); }
+  return mix(vec3<f32>(0.85), rgb, 0.55);
+}
 // The styled colour of a fill pixel. `solid`: drawn opaque, so a
 // see-through surface (shown solid: the setting off, a style that doesn't
 // show materials, a subdivision patch) leans toward its Transparent Color
@@ -5365,6 +5576,8 @@ fn fill_rgb(in: FillOut, solid: bool, opaque_pass: bool) -> vec3<f32> {
   if (strength < 0.0 && (ins.w & {material_curvature}u) == 0u) { curvature = 0.0; }
   let alternate = untextured_surface(ins);
   if (alternate) { base = op_encode(op_params[ins.z - 1u].rgb); }
+  // Random (viewport-modes trial): the item's own colour from its key.
+  if (style == 10 && place.random_key != 0u) { base = op_random(place.random_key); }
   // UVT-114 Checker (approved Operandi extra): the numbered check through
   // the polygon's UVs replaces its colour; polygons without UVs keep it.
   if (look.glass.y > 0.5 && in.uv.x > -1.0e8) { base = op_checker(in.uv); }
@@ -5395,7 +5608,7 @@ fn fill_rgb(in: FillOut, solid: bool, opaque_pass: bool) -> vec3<f32> {
     }
   }
   // Smoothing: the corners' averaged normals, on the same side.
-  if (look.mode.y > 0.5 && (style != 9 || look.advanced.x > 0.5) && length(in.normal) > 0.0) {
+  if (look.mode.y > 0.5 && (style != 9 || look.advanced.x > 0.5 || look.colour.w > 0.5) && length(in.normal) > 0.0) {
     var s = normalize(in.normal);
     if (dot(s, n) < 0.0) { s = -s; }
     n = s;
@@ -5420,6 +5633,8 @@ fn fill_rgb(in: FillOut, solid: bool, opaque_pass: bool) -> vec3<f32> {
     let tone = select(vec3<f32>(0.0), vec3<f32>(1.0), curvature > 0.0);
     rgb = mix(rgb, tone, abs(curvature));
   }
+  // Advanced viewport §6: the view's colour space, then the dither.
+  if (style == 9) { rgb = view_colour(rgb); }
   if (style == 9 && look.advanced_effects.x > 0.5) {
     return clamp(rgb + ordered_dither(in.position.xy), vec3<f32>(0.0), vec3<f32>(1.0));
   }
@@ -5544,7 +5759,7 @@ fn stroke_q(q: vec4<u32>, i: u32) -> vec4<u32> {
 // in 12 bits (`pull_side`).
 @group(2) @binding({pull_points}) var<storage, read> w_points: array<f32>;
 @group(2) @binding({pull_strokes}) var<storage, read> w_strokes: array<u32>;
-struct PullStroke { a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>, kept: bool };
+struct PullStroke { a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>, kept: bool, crowded: bool };
 fn pull_point(k: u32) -> vec3<f32> {
   return vec3<f32>(w_points[k * 3u], w_points[k * 3u + 1u], w_points[k * 3u + 2u]);
 }
@@ -5558,31 +5773,34 @@ fn pull_side(bits: u32) -> vec3<f32> {
     let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), n.xy >= vec2<f32>(0.0));
     n = vec3<f32>((1.0 - abs(n.yx)) * s, n.z);
   }
-  return normalize(n);
+  // As a byte a number, the form six stored corners send.
+  return round(normalize(n) * 127.0) / 127.0;
 }
 fn pull_stroke(i: u32) -> PullStroke {
   let r = (i / 6u) * 3u;
   let w = w_strokes[r + 2u];
   let style = 1u + (w & 63u) * 2u;
+  let wide = bitcast<u32>(w_points[style + 1u]);
   var p: PullStroke;
   p.a = pull_point(w_strokes[r]);
   p.b = pull_point(w_strokes[r + 1u]);
-  p.q = stroke_q(vec4<u32>(0u, 0u, 1u + ((w >> 7u) & 1u), bitcast<u32>(w_points[style + 1u])), i % 6u);
+  p.q = stroke_q(vec4<u32>(0u, 0u, 1u + ((w >> 7u) & 1u), wide & 255u), i % 6u);
   // Decoded as x / 255, as the vertex stage reads an Unorm8x4 colour:
   // Metal's unpack4x8unorm can land one step of 255 away from that, and a
   // pulled stroke must blend exactly as the same stroke's six corners.
   let cw = bitcast<u32>(w_points[style]);
   p.c = vec4<f32>(f32(cw & 255u), f32((cw >> 8u) & 255u), f32((cw >> 16u) & 255u), f32(cw >> 24u)) / 255.0;
   p.kept = ((w >> 6u) & 1u) == 1u;
+  p.crowded = (wide >> 8u) == 1u;
   p.s1 = vec4<f32>(pull_side((w >> 8u) & 4095u), 0.0);
   p.s2 = vec4<f32>(pull_side(w >> 20u), 0.0);
   return p;
 }
 // What `kept` reads, for a stroke whose record already says: marked never
-// to fade when kept, else two equal sides (nothing sharp).
+// to fade when kept, else as one in a crowd, its sides only for `facing`.
 fn pull_fade_sides(p: PullStroke) -> array<vec4<f32>, 2> {
   if (p.kept) { return array<vec4<f32>, 2>(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(0.0)); }
-  return array<vec4<f32>, 2>(vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0));
+  return array<vec4<f32>, 2>(p.s1, vec4<f32>(p.s2.xyz, select(1.0, 0.5, p.crowded)));
 }
 @vertex fn vs_pull(@builtin(vertex_index) i: u32) -> Out { let p = pull_stroke(i); let f = pull_fade_sides(p); return edge_main(p.a, p.b, p.q, p.c, f[0], f[1]); }
 @vertex fn vs_pull_topo(@builtin(vertex_index) i: u32) -> Out { let p = pull_stroke(i); return edge_topo_main(p.a, p.b, p.q, p.c, p.s1, p.s2); }
@@ -5600,7 +5818,7 @@ fn highlight_c(c: vec4<f32>) -> vec4<f32> {
 fn edge_main(a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c_in: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>) -> Out {
   let k_in = stroke_k(q); let uses = f32(q.z);
   let k = highlight_k(k_in); let c = highlight_c(c_in);
-  var out = edge_out_fading(a, b, k, c, k_in.z == 0.0 && !kept(a, b, s1, s2));
+  var out = edge_out_fading(a, b, k, c, k_in.z == 0.0 && !kept(a, b, s1, s2), s1, s2);
   out.color.a = twice(out.color.a, uses);
   return out;
 }
@@ -5613,7 +5831,7 @@ fn edge_main(a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c_in: vec4<f32>, s1: vec4
 fn edge_topo_main(a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c_in: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>) -> Out {
   let k_in = stroke_k(q); let uses = f32(q.z);
   let k = highlight_k(k_in); let c = highlight_c(c_in);
-  var out = edge_out_fading(a, b, k, c, false);
+  var out = edge_out_fading(a, b, k, c, false, s1, s2);
   if (k.z == 0.0) {
     var to_eye = -cam.forward.xyz;
     if (cam.params.z > 0.5) { to_eye = cam.eye.xyz - placed((a + b) * 0.5); }
@@ -5639,7 +5857,7 @@ fn twice(alpha: f32, uses: f32) -> f32 {
   return alpha;
 }
 fn edge_out(a: vec3<f32>, b: vec3<f32>, k: vec3<f32>, c: vec4<f32>) -> Out {
-  return edge_out_fading(a, b, k, c, false);
+  return edge_out_fading(a, b, k, c, false, vec4<f32>(0.0), vec4<f32>(0.0));
 }
 // Edges Fade Wireframe on Small Polygons keeps however short, so a dense
 // mesh still reads as its shape: strokes marked never to fade (s1.w), open
@@ -5650,15 +5868,45 @@ fn edge_out(a: vec3<f32>, b: vec3<f32>, k: vec3<f32>, c: vec4<f32>) -> Out {
 // a frame's work on big meshes, and none of these depend on the view, so
 // big meshes send only them (gpu_scene.rs `WireCull`).
 fn kept(a: vec3<f32>, b: vec3<f32>, s1: vec4<f32>, s2: vec4<f32>) -> bool {
+  // A copy drawn by instancing is scenery: all its wire fades.
+  if (is_copy) { return false; }
+  // Mesh wires say which fade (wire_pull.rs `kept`); a patch surface's
+  // cage edges only bring their sides.
+  if (s2.w > 0.25 && s1.w <= 0.5) { return false; }
   if (s1.w > 0.5 || dot(s1.xyz, s1.xyz) < 0.25 || dot(s2.xyz, s2.xyz) < 0.25) { return true; }
   let n1 = normalize((place.n * inst_n * vec4<f32>(s1.xyz, 0.0)).xyz);
   let n2 = normalize((place.n * inst_n * vec4<f32>(s2.xyz, 0.0)).xyz);
   return dot(n1, n2) < look.wire_fade.w;
 }
+// How far apart on screen, in points, the wires beside edge a-b are: about
+// its own length, as the polygons there are about as long as wide, seen as
+// slanted as the surface is. On a street seen along it the edges running
+// across keep their length but close up on each other, and without this the
+// far end went black (Leo, 2026-12-18). Never less than a tenth, so a
+// shape's rim keeps the wires that show it turning away.
+fn apart_on_screen(a: vec3<f32>, b: vec3<f32>, s1: vec4<f32>, s2: vec4<f32>, half_height: f32) -> f32 {
+  let pa = placed(a); let pb = placed(b);
+  let mid = (pa + pb) * 0.5;
+  var scale = cam.params.y * half_height;
+  var to_eye = -cam.forward.xyz;
+  if (cam.params.z > 0.5) {
+    scale = scale / max(dot(mid - cam.eye.xyz, cam.forward.xyz), 1e-6);
+    to_eye = cam.eye.xyz - mid;
+  }
+  let n = (place.n * inst_n * vec4<f32>(s1.xyz + s2.xyz, 0.0)).xyz;
+  var slant = 1.0;
+  if (dot(n, n) > 0.0 && dot(to_eye, to_eye) > 0.0) {
+    slant = max(abs(dot(normalize(n), normalize(to_eye))), 0.1);
+  }
+  // A sharp edge or border among many (wire_crowd.rs): blocks side by side
+  // draw each gap as several lines.
+  let crowd = select(1.0, {crowded_apart}, s2.w > 0.25 && s2.w < 0.75);
+  return length(pb - pa) * scale * slant * crowd;
+}
 // `fades`: Fade Wireframe on Small Polygons applies (gpu.rs WIRE_FADE_*):
 // the plain wire and a whole selected item's outline, never the
 // highlights of selected polygons or edges.
-fn edge_out_fading(a: vec3<f32>, b: vec3<f32>, k: vec3<f32>, c: vec4<f32>, fades: bool) -> Out {
+fn edge_out_fading(a: vec3<f32>, b: vec3<f32>, k: vec3<f32>, c: vec4<f32>, fades: bool, s1: vec4<f32>, s2: vec4<f32>) -> Out {
   var out: Out; out.color = c;
   // The plain wire takes the group's overlay color and opacity; selected,
   // rollover, crease and seam strokes (k.z > 0) keep theirs.
@@ -5692,7 +5940,8 @@ fn edge_out_fading(a: vec3<f32>, b: vec3<f32>, k: vec3<f32>, c: vec4<f32>, fades
   let len = length(pb - pa);
   if (len < 1e-5) { out.position = culled; return out; }
   if (fades && place.sel.z > 0.5 && look.wire_fade.x > 0.5) {
-    let f = clamp((len - look.wire_fade.y) / (look.wire_fade.z - look.wire_fade.y), 0.0, 1.0);
+    let apart = min(len, apart_on_screen(a, b, s1, s2, half.y));
+    let f = clamp((apart - look.wire_fade.y) / (look.wire_fade.z - look.wire_fade.y), max(place.sel.z - 1.0, 0.0), 1.0);
     // Gone: not drawn at all, which is what makes dense meshes cheap.
     if (f <= 0.0) { out.position = culled; return out; }
     out.color.a = out.color.a * f;
@@ -5737,7 +5986,7 @@ fn wire_distance(width: f32, side: f32) -> vec2<f32> {
 fn edge_xray_main(a: vec3<f32>, b: vec3<f32>, q: vec4<u32>, c_in: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>) -> Out {
   let k_in = stroke_k(q); let uses = f32(q.z);
   let k = highlight_k(k_in); let c = highlight_c(c_in);
-  var out = edge_out_fading(a, b, k, c, k_in.z == 0.0 && !kept(a, b, s1, s2));
+  var out = edge_out_fading(a, b, k, c, k_in.z == 0.0 && !kept(a, b, s1, s2), s1, s2);
   if (k.z == 0.0) { out.position = vec4<f32>(0.0, 0.0, 2.0, 1.0); }
   out.color.a = twice(out.color.a * cam.view.w, uses);
   return out;
@@ -6046,7 +6295,10 @@ fn world_pipelines(
         crate::item_outline_gpu::mask_pipelines(device, &layout, samples, &shader, entry, &[buffer])
     };
     let instanced = instanced_pipelines(&parts, &edge_attributes);
+    let storm_marks = [("vs_fill", FULL_FILL), ("vs_fill_slim", SLIM_FILL)]
+        .map(|corners| storm_marks::pipeline(&parts, corners));
     WorldPipelines {
+        storm_marks,
         instanced,
         fill,
         overlay,
@@ -6081,7 +6333,20 @@ fn instanced_pipelines(
     parts: &PipelineParts<'_>,
     edge_attributes: &[wgpu::VertexAttribute],
 ) -> InstancedPipelines {
+    let copies = crate::graphics::instance_draw::INSTANCE_LAYOUT;
+    let mask = |entry, corners| {
+        crate::item_outline_gpu::mask_pipelines(
+            parts.device,
+            parts.layout,
+            parts.samples,
+            parts.shader,
+            entry,
+            &[corners, copies.clone()],
+        )
+    };
     InstancedPipelines {
+        outline_mask: mask("vs_fill_inst", FULL_FILL),
+        slim_outline_mask: mask("vs_fill_slim_inst", SLIM_FILL),
         fill: fill_pipeline_with(
             parts.device,
             parts.layout,
@@ -6488,10 +6753,12 @@ fn scene_group(
     materials: &crate::material_gpu::MaterialGpu,
     matcaps: &MatcapGpu,
     // The environment light's picture and the picture behind glass.
-    (env, behind, reflections): (
+    // The OCIO table (view_colour.rs).
+    (env, behind, reflections, colour_lut): (
         &EnvLightGpu,
         &wgpu::TextureView,
         &screen_reflections::Snapshot,
+        &view_colour::Lut,
     ),
 ) -> wgpu::BindGroup {
     let view = shadow.texture.create_view(&wgpu::TextureViewDescriptor {
@@ -6531,6 +6798,7 @@ fn scene_group(
         resource: wgpu::BindingResource::TextureView(behind),
     });
     entries.push(reflections.binding());
+    entries.push(colour_lut.binding());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Operandi scene (shadow map, image layers)"),
         layout,
@@ -6590,6 +6858,7 @@ impl ViewportGpu {
                 &self.env_light,
                 &self.behind.view,
                 &self.reflection_placeholder,
+                &self.colour_lut,
             ),
         );
         self.patch_scene_group = scene_group(
@@ -6603,6 +6872,7 @@ impl ViewportGpu {
                 &self.env_light,
                 &self.behind.view,
                 &self.reflection_placeholder,
+                &self.colour_lut,
             ),
         );
     }
@@ -6695,6 +6965,9 @@ struct WorldPipelines {
     glass: [wgpu::RenderPipeline; GLASS_PASSES],
     outline_mask: [wgpu::RenderPipeline; 2],
     slim: SlimPipelines,
+    /// Highlighted polygons over Storm's picture, full and slim fills
+    /// (gpu/storm_marks.rs).
+    storm_marks: [wgpu::RenderPipeline; 2],
     /// Instancer copies drawn by instancing (instance_draw.rs).
     instanced: InstancedPipelines,
     layout: wgpu::PipelineLayout,
@@ -6705,6 +6978,10 @@ struct WorldPipelines {
 /// shadow pass with `shadow_pass[2]` and `[3]`, image layers with
 /// `FillSet::fill_inst`.
 struct InstancedPipelines {
+    /// Item mode's silhouette mask (selected, rollover), for full and slim
+    /// fills.
+    outline_mask: [wgpu::RenderPipeline; 2],
+    slim_outline_mask: [wgpu::RenderPipeline; 2],
     fill: wgpu::RenderPipeline,
     slim_fill: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
@@ -6839,6 +7116,7 @@ mod tests {
                     uses: (1 + k % 2) as f32,
                     sides: [[f(k, 8), f(k, 9), 0.5], [f(k, 10), -0.25, f(k, 11)]],
                     always: k % 3 == 0,
+                    crowded: false,
                 })
                 .collect();
             let snorm = |x: f32| [crate::graphics::wire_pull::snorm8(x)];
@@ -6854,12 +7132,13 @@ mod tests {
                     (v.width * 16.).round() as u8,
                 ]);
                 old.extend_from_slice(&v.color.to_array());
-                let [n1, n2] = v.sides;
+                let [n1, n2] = v.sides.map(crate::graphics::wire_pull::coarse_side);
+                let kept = crate::graphics::wire_pull::kept(v);
                 for x in n1
                     .into_iter()
-                    .chain([if v.always { 1. } else { 0. }])
+                    .chain([if kept { 1. } else { 0. }])
                     .chain(n2)
-                    .chain([0.])
+                    .chain([if kept { 0. } else { 1. }])
                 {
                     old.extend_from_slice(&snorm(x));
                 }
@@ -6992,8 +7271,8 @@ mod tests {
             .map(|b| f32::from_le_bytes(*b))
             .collect();
         assert_eq!(f.len() as u64 * 4, Look::SIZE);
-        assert_eq!(f[f.len() - 8..], look.advanced_uniform());
-        let f = &f[..f.len() - 8];
+        assert_eq!(f[f.len() - 12..], look.advanced_uniform());
+        let f = &f[..f.len() - 12];
         assert_eq!(&f[f.len() - 4..], &[0.; 4], "curvature off");
         let f = &f[..f.len() - 4];
         // Before the curvature row: environment light, wire fade, glass,
@@ -7054,8 +7333,9 @@ mod tests {
         assert!(!ghost.glass_on(), "Transparency Override");
         let last = |l: &Look| {
             let b = l.bytes();
-            // The glass row, before the plain map, curvature, and two Advanced rows.
-            const GLASS_ROW_FROM_END: usize = 5 * 16;
+            // The glass row, before the plain map, curvature, two Advanced
+            // rows and the colour space row.
+            const GLASS_ROW_FROM_END: usize = 6 * 16;
             f32::from_le_bytes(b[b.len() - GLASS_ROW_FROM_END..][..4].try_into().unwrap())
         };
         assert_eq!(last(&with(Style::Advanced)), 1.);

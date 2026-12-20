@@ -1,6 +1,6 @@
 {
   "format": "Operandi",
-  "version": 44,
+  "version": 65,
   "scene": {
     "items": [
       {
@@ -279,9 +279,9 @@
         "visible": true,
         "transform": {
           "translation": [
-            0.0,
-            0.0,
-            0.0
+            -0.0692872608977327,
+            -0.07875617152270731,
+            0.14804343242044
           ],
           "rotation": [
             0.0,
@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.2914791257855358,
+            1.2914791257855358,
+            1.2914791257855358
           ],
           "zxy": false
         },
@@ -307,164 +307,164 @@
           },
           "vertices": [
             [
-              -0.5014301183612848,
-              -0.15199286949520258,
-              0.12395968708738421
+              -0.32170594171277334,
+              -0.719859297605603,
+              0.4695702345121431
             ],
             [
-              -0.05896947809484722,
-              -0.02991635087255035,
-              -0.07434791593374888
+              0.07141853399753502,
+              -0.6847783405491029,
+              0.14660767291483484
             ],
             [
-              -0.2630936233267787,
-              0.3783319395913126,
-              -0.2784720611656804
+              -0.18791942346359208,
+              -0.32396673238109897,
+              -0.11273028454629229
             ],
             [
-              -0.7055542635932163,
-              0.2562554209686604,
-              -0.0801644581445473
+              -0.5810438991739004,
+              -0.35904768943759896,
+              0.210232277051016
             ],
             [
-              -0.4879805243846547,
-              -0.12060176470652056,
-              0.1732923026881182
+              -0.2741356824644548,
+              -0.5821102876604591,
+              0.5672665863719948
             ],
             [
-              -0.045519884118217196,
-              0.0014747539161316554,
-              -0.025015300333014898
+              0.11898879324585356,
+              -0.5470293306039591,
+              0.24430402477468652
             ],
             [
-              -0.24964402935014868,
-              0.40972304437999457,
-              -0.22913944556494642
+              -0.14034916421527355,
+              -0.18621772243595502,
+              -0.015033932686440609
             ],
             [
-              -0.6921046696165862,
-              0.2876465257573424,
-              -0.030831842543813305
+              -0.5334736399255819,
+              -0.22129867949245513,
+              0.3079286289108677
             ],
             [
-              -0.005874201262874669,
-              -0.015267168637832076,
-              -0.09814482829628488
+              -0.671812184285295,
+              -0.23276362657879757,
+              0.11946399193962143
             ],
             [
-              0.4365864390035629,
-              0.10680934998482014,
-              -0.296452431317418
+              -0.2786877085749866,
+              -0.19768266952229752,
+              -0.2034985696576868
             ],
             [
-              0.23246229377163138,
-              0.5150576404486831,
-              -0.5005765765493495
+              -0.5380256660361137,
+              0.16312893864570657,
+              -0.4628365271188139
             ],
             [
-              -0.20999834649480617,
-              0.3929811218260309,
-              -0.30226897352821636
+              -0.9311501417464221,
+              0.12804798158920647,
+              -0.1398739655215057
             ],
             [
-              0.007575392713755361,
-              0.01612393615084993,
-              -0.04881221269555089
+              -0.6242419250369765,
+              -0.09501461663365364,
+              0.2171603437994732
             ],
             [
-              0.45003603298019296,
-              0.13820045477350215,
-              -0.247119815716684
+              -0.23111744932666806,
+              -0.05993365957715361,
+              -0.10580221779783511
             ],
             [
-              0.24591188774826142,
-              0.5464487452373651,
-              -0.45124396094861546
+              -0.4904554067877952,
+              0.30087794859085043,
+              -0.36514017525896225
             ],
             [
-              -0.1965487525181761,
-              0.42437222661471286,
-              -0.25293635792748237
+              -0.8835798824981036,
+              0.2657969915343503,
+              -0.04217761366165391
             ],
             [
-              -0.2728110757015215,
-              -0.6092309548147291,
-              0.35257872974714755
+              0.20901210049614302,
+              -0.672500005579328,
+              0.033570776355776856
             ],
             [
-              0.16964956456491603,
-              -0.4871544361920769,
-              0.1542711267260144
+              0.6021365762064513,
+              -0.6374190485228278,
+              -0.2893917852415314
             ],
             [
-              -0.03447458066701542,
-              -0.07890614572821394,
-              -0.04985301850591707
+              0.3427986187453243,
+              -0.2766074403548239,
+              -0.5487297427026585
             ],
             [
-              -0.476935220933453,
-              -0.20098266435086617,
-              0.14845458451521604
+              -0.0503258569649841,
+              -0.31168839741132387,
+              -0.22576718110535024
             ],
             [
-              -0.2593614817248915,
-              -0.5778398500260471,
-              0.40191134534788153
+              0.2565823597444616,
+              -0.534750995634184,
+              0.13126712821562858
             ],
             [
-              0.18309915854154607,
-              -0.4557633314033949,
-              0.20360374232674838
+              0.6497068354547699,
+              -0.499670038577684,
+              -0.19169543338167971
             ],
             [
-              -0.021024986690385394,
-              -0.04751504093953195,
-              -0.0005204029051830913
+              0.39036887799364284,
+              -0.13885843040968,
+              -0.45103339084280686
             ],
             [
-              -0.46348562695682294,
-              -0.16959155956218416,
-              0.19778720011595002
+              -0.0027555977166655787,
+              -0.17393938746618,
+              -0.1280708292454985
             ],
             [
-              0.2227448413968886,
-              -0.4725052539573586,
-              0.13047421436347845
+              -0.02415761855471179,
+              -0.06846781103085564,
+              -0.1995989426950779
             ],
             [
-              0.6652054816633262,
-              -0.3504287353347064,
-              -0.06783338865765466
+              0.5262166474397199,
+              -0.01935447115175558,
+              -0.6517465289313095
             ],
             [
-              0.46108133643139465,
-              0.05781955512915654,
-              -0.27195753388958616
+              0.16314350699414196,
+              0.48578178028345,
+              -1.0148196693768874
             ],
             [
-              0.01862069616495713,
-              -0.06425696349349568,
-              -0.07364993086845306
+              -0.38723075900028975,
+              0.43666844040434993,
+              -0.5626720831406559
             ],
             [
-              0.2361944353735186,
-              -0.44111414916867664,
-              0.17980682996421243
+              0.023412640693606726,
+              0.06928119891428823,
+              -0.10190259083522621
             ],
             [
-              0.6786550756399562,
-              -0.3190376305460244,
-              -0.018500773056920675
+              0.5737869066880384,
+              0.1183945387933883,
+              -0.5540501770714579
             ],
             [
-              0.47453093040802474,
-              0.08921065991783857,
-              -0.22262491828885217
+              0.21071376624246052,
+              0.6235307902285938,
+              -0.9171233175170357
             ],
             [
-              0.03207029014158716,
-              -0.032865858704813664,
-              -0.024317315267719082
+              -0.3396604997519712,
+              0.5744174503494938,
+              -0.4649757312808042
             ]
           ],
           "faces": [
@@ -554,7 +554,7 @@
                 8
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -567,7 +567,7 @@
                 15
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -580,7 +580,7 @@
                 12
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -593,7 +593,7 @@
                 13
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -606,7 +606,7 @@
                 14
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -619,7 +619,7 @@
                 15
               ],
               "uv": null,
-              "material": "Selected",
+              "material": "Clay",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -710,7 +710,7 @@
                 24
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -723,7 +723,7 @@
                 31
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -736,7 +736,7 @@
                 28
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -749,7 +749,7 @@
                 29
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -762,7 +762,7 @@
                 30
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -775,7 +775,7 @@
                 31
               ],
               "uv": null,
-              "material": "Clay",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -1922,5 +1922,31 @@
       ],
       "next_id": 19
     }
+  },
+  "material_graphs": {
+    "graphs": [
+      {
+        "name": "Clay",
+        "placed": true,
+        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"0.7758222183174236, 0.8148465722161012, 0.8549926081242338\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.6, 0.6, 0.6\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Clay\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
+      },
+      {
+        "name": "Selected",
+        "placed": true,
+        "materialx": "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <operandi_surface name=\"surface\" type=\"surfaceshader\">\n    <input name=\"base_color\" type=\"color3\" value=\"1, 0.6583748172794485, 0.162029375639111\" />\n    <input name=\"metallic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"roughness\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"diffuse_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"subsurface_radius\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n    <input name=\"subsurface_scale\" type=\"color3\" value=\"0.005, 0.005, 0.005\" />\n    <input name=\"specular_tint\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"anisotropic\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"sheen_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_weight\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"coat_roughness\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"emission_color\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"emission_strength\" type=\"color3\" value=\"0, 0, 0\" />\n    <input name=\"ior\" type=\"color3\" value=\"1.5, 1.5, 1.5\" />\n    <input name=\"specular_ior_level\" type=\"color3\" value=\"0.5, 0.5, 0.5\" />\n    <input name=\"alpha\" type=\"color3\" value=\"1, 1, 1\" />\n    <input name=\"coat_ior\" type=\"color3\" value=\"1.6, 1.6, 1.6\" />\n    <input name=\"shader\" type=\"string\" value=\"{&quot;effect&quot;:&quot;FullShading&quot;,&quot;gl_display&quot;:true,&quot;cast_shadows&quot;:true,&quot;receive_shadows&quot;:true,&quot;visible_to_camera&quot;:true,&quot;visible_to_indirect&quot;:true,&quot;visible_to_reflection&quot;:true,&quot;visible_to_refraction&quot;:true,&quot;alpha_type&quot;:&quot;Opacity&quot;,&quot;alpha_value&quot;:1.0}\" />\n    <input name=\"coat_bump\" type=\"float\" value=\"1\" />\n    <input name=\"thin_walled\" type=\"boolean\" value=\"false\" />\n    <input name=\"glass_principled\" type=\"boolean\" value=\"false\" />\n  </operandi_surface>\n  <surfacematerial name=\"Selected\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"surface\" />\n  </surfacematerial>\n</materialx>\n"
+      }
+    ],
+    "bindings": [
+      {
+        "item": 4,
+        "material": "Clay",
+        "graph": 0
+      },
+      {
+        "item": 4,
+        "material": "Selected",
+        "graph": 1
+      }
+    ]
   }
 }

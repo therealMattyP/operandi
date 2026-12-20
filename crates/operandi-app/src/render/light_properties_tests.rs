@@ -530,7 +530,7 @@ fn extra(a: &mut Operandi, items: Vec<u64>, edit: operandi_core::item_extras::Ex
 
 #[test]
 fn shared_tabs_show_their_rows() {
-    use operandi_core::item_extras::{ChannelType, ChannelValue, ExtraEdit, UserChannel};
+    use operandi_core::item_extras::ExtraEdit;
     let mut a = box_app();
     let mesh = a.editor.scene.items[0].id;
     a.run(Command::SelectItem(Some(mesh)));
@@ -569,21 +569,10 @@ fn shared_tabs_show_their_rows() {
             y_of(&t, label);
         }
     }
-    extra(
-        &mut a,
-        vec![mesh],
-        ExtraEdit::AddChannel(
-            UserChannel::new(
-                "Door",
-                "Door Open",
-                ChannelType::Float,
-                ChannelValue::Number(1.0),
-                None,
-                None,
-            )
-            .unwrap(),
-        ),
-    );
+    // CHL-70: the tab shows the rig's user channels (one store).
+    a.execute(&format!(
+        "operandi.rig.userChannelAdd item:{mesh} name:Door display:\"Door Open\" default:1"
+    ));
     extra(
         &mut a,
         vec![mesh],

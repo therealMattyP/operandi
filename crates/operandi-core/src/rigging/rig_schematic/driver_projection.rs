@@ -1,7 +1,7 @@
 //! Show kit driver batches in the same Schematic that shows rig pieces.
 use super::{Node, Schematic, Wire, item_key};
 use crate::Scene;
-use crate::eval_state::driver_records::{Catalog, resolve};
+use crate::eval_state::driver_records::{Catalog, port_at, resolve};
 use crate::eval_state::drivers::BatchId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,6 +56,7 @@ pub(super) fn extend(out: &mut Schematic, scene: &Scene, catalog: &Catalog) {
                     to: key(id),
                     to_port: name.clone(),
                     piece: id.item,
+                    locked: false,
                 });
             }
         }
@@ -67,6 +68,7 @@ pub(super) fn extend(out: &mut Schematic, scene: &Scene, catalog: &Catalog) {
                 to: item_key(id.item),
                 to_port: output.target.channel.clone(),
                 piece: id.item,
+                locked: false,
             });
         }
     }
@@ -77,7 +79,30 @@ pub(super) fn extend(out: &mut Schematic, scene: &Scene, catalog: &Catalog) {
             to: key(wire.to.node),
             to_port: wire.to.name.into(),
             piece: wire.to.node.item,
+            locked: false,
         }));
+}
+
+/// The declared kind of a kit driver's port (`port` as the Schematic
+/// names it), for its port type (#1393). `None` when the driver or its
+/// declaration isn't found.
+pub fn port_kind(
+    scene: &Scene,
+    catalog: &Catalog,
+    id: BatchId,
+    port: &str,
+    direction: crate::nodes::graph_model::Direction,
+) -> Option<crate::eval_state::drivers::ValueKind> {
+    use crate::nodes::graph_model::Direction;
+    let resolved = resolve(scene, catalog).ok()?;
+    let driver = resolved.schematic.nodes().get(&id)?;
+    let declaration = catalog.get(&(driver.batch.kind.clone(), driver.batch.version))?;
+    let (names, declared) = match direction {
+        Direction::Input => (&driver.inputs, &declaration.inputs),
+        Direction::Output => (&driver.outputs, &declaration.outputs),
+    };
+    let index = names.iter().position(|n| n == port)?;
+    port_at(declared, index).map(|(p, _)| p.kind)
 }
 
 fn item_port(out: &mut Schematic, scene: &Scene, id: u64, channel: &str, input: bool) {

@@ -6,8 +6,7 @@
 //!
 //! Built: Render Camera, Frame Width / Height, Maximum Quality, Noise
 //! Threshold, the three ray depths, Maximum Radiance, the Global
-//! Illumination tab's Caustics section (Direct Caustics spec v1),
-//! Convergence Target and Max Render Time (Preview only). Left off until
+//! Illumination tab (render_item_gi_ui.rs), Convergence Target and Max Render Time (Preview only). Left off until
 //! built (RI-14, RI-B05/B06): User Channels and Tags tabs, Apply Preset,
 //! Ray Tracing Engine, Resolution Unit / DPI, Pixel Aspect Ratio, Render
 //! Region, Antialiasing Filter, the Geometry and Displacement rows, and
@@ -18,16 +17,28 @@ use crate::form::rows::{check_d, choice_d, number_d};
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::render_settings::{
-    Caustics, MAX_DEPTH, MAX_FRAME, MAX_LOCAL_PHOTONS, MAX_TOTAL_PHOTONS, PANEL_MAX_SAMPLES,
-    RenderSettings,
+    FILTER_WIDTH_RANGE, MAX_DEPTH, MAX_FRAME, PANEL_MAX_SAMPLES, PixelFilter, RenderSettings,
 };
 
 /// The Render item's tabs (RI-10), top to bottom.
 pub(crate) const FRAME_TAB: &str = "Frame";
 pub(crate) const SETTINGS_TAB: &str = "Settings";
 pub(crate) const GI_TAB: &str = "Global Illumination";
+/// Speed and memory rows only Cycles has (RS-C54, RS-C56; Jason
+/// 2026-12-12: a Render item tab, because they are per scene).
+pub(crate) const PERFORMANCE_TAB: &str = "Performance";
 pub(crate) const PREVIEW_TAB: &str = "Preview";
-pub(crate) const TABS: [&str; 4] = [FRAME_TAB, SETTINGS_TAB, GI_TAB, PREVIEW_TAB];
+/// RS-T10: the Render item ends with User Channels like every Shader Tree
+/// item (its channels live under `layer_channels::RENDER_ITEM_KEY`).
+pub(crate) const USER_CHANNELS_TAB: &str = "User Channels";
+pub(crate) const TABS: [&str; 6] = [
+    FRAME_TAB,
+    SETTINGS_TAB,
+    GI_TAB,
+    PERFORMANCE_TAB,
+    PREVIEW_TAB,
+    USER_CHANNELS_TAB,
+];
 
 impl Operandi {
     /// Whether the Render row is the Shader Tree's selection.
@@ -78,7 +89,15 @@ impl Operandi {
                 settings_tab(ui, &mut s, &defaults, cycles_only, &mut note);
             } else if tab == GI_TAB {
                 ui.gated_ui(cycles_only, |ui| {
-                    global_illumination_tab(ui, &mut s, &defaults, &mut note)
+                    crate::render::render_item_gi_ui::global_illumination_tab(
+                        ui, &mut s, &defaults, &mut note,
+                    )
+                });
+            } else if tab == PERFORMANCE_TAB {
+                ui.gated_ui(cycles_only, |ui| {
+                    crate::render::render_item_cycles_ui::performance_tab(
+                        ui, &mut s, &defaults, &mut note,
+                    )
                 });
             } else if tab == PREVIEW_TAB {
                 preview_tab(ui, &mut s, &defaults, &mut note);
@@ -184,6 +203,7 @@ impl Operandi {
                 1..=MAX_FRAME,
                 &format!("Height of the rendered picture in pixels.{tip}"),
             ));
+            crate::render::render_item_cycles_ui::transparent_background_row(ui, s, defaults, note);
         });
         picked
     }
@@ -397,9 +417,44 @@ fn settings_tab(
                 s.adaptive_threshold = (percent / 100.).clamp(0., 1.);
             }
             note(r);
+            filter_rows(ui, s, defaults, note);
         });
     });
     ui.gated_ui(cycles_only, |ui| cycles_rows(ui, s, defaults, note));
+}
+
+/// RS-S05: Antialiasing Filter and Filter Width. Picking a filter sets
+/// the width it starts with (Box 1 px, the others 1.5 px).
+fn filter_rows(
+    ui: &mut Ui,
+    s: &mut RenderSettings,
+    defaults: &RenderSettings,
+    note: &mut impl FnMut(Response),
+) {
+    let before = s.pixel_filter;
+    let options: Vec<(PixelFilter, &str)> =
+        PixelFilter::ALL.iter().map(|&f| (f, f.label())).collect();
+    note(choice_d(
+        ui,
+        "Antialiasing Filter",
+        &mut s.pixel_filter,
+        &defaults.pixel_filter,
+        &options,
+        "How each pixel blends its samples. Gaussian is soft and smooth, Box the \
+         sharpest and most jagged, Blackman-Harris in between",
+    ));
+    if s.pixel_filter != before {
+        s.filter_width = s.pixel_filter.default_width();
+    }
+    note(number_d(
+        ui,
+        "Filter Width",
+        &mut s.filter_width,
+        defaults.filter_width,
+        Unit::Suffix(" px"),
+        FILTER_WIDTH_RANGE,
+        "How far, in pixels, each sample spreads. Wider is softer",
+    ));
 }
 
 /// The Settings tab's rows only Cycles reads.
@@ -437,7 +492,9 @@ fn cycles_rows(
             0..=MAX_DEPTH,
             "Most bounces through glass and liquids. Too low turns stacked glass black",
         ));
+        crate::render::render_item_cycles_ui::ray_depth_rows(ui, s, defaults, note);
     });
+    crate::render::render_item_cycles_ui::volumes_section(ui, s, defaults, note);
     // RI-12: the rows the spec keeps under More start folded.
     crate::form::rows::section(ui, "More", true, |ui| {
         note(number_d(
@@ -450,76 +507,7 @@ fn cycles_rows(
             "Bounced light brighter than this is clamped, to stop fireflies. 0 is off. \
              What the camera sees directly is never clamped; keep it above 1",
         ));
-    });
-}
-
-/// The Global Illumination tab's Caustics section (Direct Caustics spec
-/// v1). Indirect Caustics moved here from Settings ▸ More (DC-Q05). The
-/// photon rows grey out while Direct Caustics is off (UIC-92); Operandi
-/// keeps them but doesn't count photons (DC-Q02, provisional).
-fn global_illumination_tab(
-    ui: &mut Ui,
-    s: &mut RenderSettings,
-    defaults: &RenderSettings,
-    note: &mut impl FnMut(Response),
-) {
-    crate::form::rows::section(ui, "Caustics", false, |ui| {
-        let d = &defaults.direct_caustics;
-        let dc = &mut s.direct_caustics;
-        // UIC-87: a checkbox row has no left label.
-        note(check_d(
-            ui,
-            "Direct Caustics",
-            &mut dc.enabled,
-            d.enabled,
-            "Lights focused by glass and liquids throw bright patterns on what they \
-             land on. Each light's Affect Caustics sets its share; glass needs smooth \
-             shading",
-        ));
-        ui.gated_ui(
-            crate::unavailable::unless(dc.enabled, "Direct Caustics is off"),
-            |ui| {
-                note(number_d(
-                    ui,
-                    "Total Photons",
-                    &mut dc.total_photons,
-                    d.total_photons,
-                    Unit::Count,
-                    1..=MAX_TOTAL_PHOTONS,
-                    "Kept with the scene. Operandi traces caustics without photons: \
-                     raise Maximum Quality for cleaner caustics",
-                ));
-                note(number_d(
-                    ui,
-                    "Local Photons",
-                    &mut dc.local_photons,
-                    d.local_photons,
-                    Unit::Count,
-                    1..=MAX_LOCAL_PHOTONS,
-                    "Kept with the scene. Operandi traces caustics without photons, so \
-                     this doesn't change the render yet",
-                ));
-                note(check_d(
-                    ui,
-                    "Walkthrough Mode",
-                    &mut dc.walkthrough,
-                    d.walkthrough,
-                    "Kept with the scene. Operandi works caustics out again every \
-                     frame, so this doesn't change the render",
-                ));
-            },
-        );
-        let options: Vec<(Caustics, &str)> =
-            Caustics::ALL.iter().map(|&c| (c, c.label())).collect();
-        note(choice_d(
-            ui,
-            "Indirect Caustics",
-            &mut s.caustics,
-            &defaults.caustics,
-            &options,
-            "Whether bounced light focused by mirrors and glass is traced, such as the \
-             sky through a glass. None is faster and cleaner, less real",
-        ));
+        crate::render::render_item_cycles_ui::more_rows(ui, s, defaults, note);
     });
 }
 

@@ -10,8 +10,7 @@
 # docs/RELEASE_BUILDS.md. The first run downloads Cycles' library pack and
 # builds Cycles (about an hour); later runs reuse both.
 #
-# OPERANDI_RELEASE_OUTPUT changes the output folder. OPERANDI_PAINTING=0
-# leaves 3D painting out. The bundled Hydra renderer kit (Storm,
+# OPERANDI_RELEASE_OUTPUT changes the output folder. The bundled Hydra renderer kit (Storm,
 # scripts/build-hydra-helper.sh) goes where the app looks for bundled
 # kits: kits/hydra beside Operandi.exe on Windows, usr/lib/operandi/kits/
 # hydra in the Linux AppImage. OPERANDI_HYDRA=0 leaves it out.
@@ -79,16 +78,23 @@ if [ -n "${OPERANDI_CYCLES_OUT:-}" ]; then
     OPERANDI_CYCLES_LIB_DIR="$PWD/$INSTALL/lib"
     export OPERANDI_CYCLES_LIB_DIR
 fi
-# Releases carry 3D painting (in the first release, Jason 2026-11-19);
-# OPERANDI_PAINTING=0 leaves it out. USD is macOS only for now.
-# Name Python explicitly so it ships even in builds without painting.
+# 3D painting is always built in (2026-12-11). USD import and export
+# (OpenUSD, scripts/build-usd.sh) are on for Linux and Windows too since
+# 2026-12-19.
+# Name Python explicitly: the default features don't decide.
 # Rigid-body physics ships by default since 2026-12-09 (maintainer).
-FEATURES=cycles,python,physics
+FEATURES=cycles,python,physics,usd
+USD_INSTALL="${OPERANDI_USD_OUT:-development/usd}/install"
+echo "== USD"
+scripts/build-usd.sh
+OPERANDI_USD_LIB_DIR="$PWD/$USD_INSTALL/lib"
+[ "$PLATFORM" = Windows ] && OPERANDI_USD_LIB_DIR=$(cygpath -am "$OPERANDI_USD_LIB_DIR")
+export OPERANDI_USD_LIB_DIR
 set -- --no-default-features
-if [ "${OPERANDI_PAINTING:-1}" = 1 ]; then
-    FEATURES="$FEATURES,painting"
-fi
 echo "   features: $FEATURES"
+# Crash reports show "cargo/..." and "~/...", not this machine's folders.
+. scripts/remap-paths.sh
+remap_build_paths
 OPERANDI_MILESTONE1_PACKAGE=1 cargo build --locked --release -p operandi-app --features "$FEATURES" "$@"
 
 STAGE="development/release/$NAME"
@@ -111,6 +117,13 @@ if [ "$PLATFORM" = Windows ]; then
     # Cycles' GPU kernels and kernel sources, found next to Operandi.exe
     # (operandi_cycles::resource_path).
     cp -R "$INSTALL/share/cycles" "$STAGE/cycles"
+    # The USD bridge, OpenUSD and the DLLs it loads, with OpenUSD's plugin
+    # descriptions in usd/ (usd_ms.dll finds them next to itself). Both
+    # lists come from the same library pack, so a DLL in both is the same
+    # file. Before Python's DLLs, so our Python wins if the pack has the
+    # same one.
+    cp "$USD_INSTALL"/bin/*.dll "$STAGE/"
+    cp -R "$USD_INSTALL/bin/usd" "$STAGE/usd"
     cp "$PYTHON_INSTALL"/*.dll "$STAGE/"
     # The Microsoft C++ runtime, so the PC doesn't need the Visual C++
     # Redistributable installed. Use the build machine's CRT where it
@@ -132,6 +145,8 @@ if [ "$PLATFORM" = Windows ]; then
     require_python_file "$STAGE/python3.dll"
     require_python_file "$STAGE/Lib/encodings/__init__.py"
     env -u OPERANDI_PYTHON_HOME "$STAGE/Operandi.exe" --check-bundled-python
+    # Writes a box to USD and reads it back with the bundled OpenUSD.
+    "$STAGE/Operandi.exe" --check-bundled-usd
     # Leave out bytecode caches written while checking the staging folder.
     find "$STAGE/Lib" -name __pycache__ -type d -prune -exec rm -rf {} +
     # The bundled Hydra renderer kit (Storm). Its helper is a separate
@@ -162,6 +177,12 @@ fi
 mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib"
 cp "$TARGET"/release/operandi-app "$STAGE/usr/bin/operandi"
 cp -P "$INSTALL"/lib/*.so* "$STAGE/usr/lib/"
+# The USD bridge, OpenUSD and the libraries it loads. Both lists come from
+# the same library pack, so a library in both is the same file. OpenUSD's
+# plugin descriptions go in usr/lib/usd, next to libusd_ms, where it finds
+# them on its own (operandi-usd ffi::plugin_folder names them too).
+cp -P "$USD_INSTALL"/lib/*.so* "$STAGE/usr/lib/"
+cp -R "$USD_INSTALL/lib/usd" "$STAGE/usr/lib/usd"
 PY_RUNTIME="$STAGE/usr/lib/operandi/python/lib"
 mkdir -p "$PY_RUNTIME"
 # Keep libpython and lib-dynload in their original relative layout.
@@ -195,6 +216,8 @@ exec "\$HERE/usr/bin/operandi" "\$@"
 EOF
 chmod +x "$STAGE/AppRun"
 env -u LD_LIBRARY_PATH -u OPERANDI_PYTHON_HOME "$STAGE/AppRun" --check-bundled-python
+# Writes a box to USD and reads it back with the bundled OpenUSD.
+env -u LD_LIBRARY_PATH -u OPERANDI_PYTHON_HOME "$STAGE/AppRun" --check-bundled-usd
 find "$PY_STDLIB" -name __pycache__ -type d -prune -exec rm -rf {} +
 cat > "$STAGE/operandi.desktop" <<'EOF'
 [Desktop Entry]

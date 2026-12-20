@@ -1,6 +1,5 @@
 //! Painting stage 5's inks and Curve Constraint (PNT-170..200), acceptance
 //! 25–28. Painting builds only.
-#![cfg(feature = "painting")]
 use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_inks::*;

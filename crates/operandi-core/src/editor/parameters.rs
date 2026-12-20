@@ -1,7 +1,8 @@
 //! Every tool's live settings (`Parameters`) and their Reset values.
 use super::*;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Parameters {
     pub bevel: crate::BevelOptions,
     /// Twist Bevel's properties (spec section 2).
@@ -14,10 +15,16 @@ pub struct Parameters {
     /// Poly Haul's mode (spec poly-haul-modes-2026-11-06).
     pub poly_haul_mode: crate::PolyHaulMode,
     /// The element the drag started on, for the element modes.
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub poly_haul_target: crate::HaulTarget,
     /// The other modes' amounts; Offset and Extrude use
     /// `poly_haul_offset`. `vector` is in world space.
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub poly_haul_amount: crate::HaulAmount,
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub sketch_path: Vec<DVec3>,
     pub sketch_precision: f64,
     pub smooth_shift: crate::SmoothShiftParameters,
@@ -101,12 +108,16 @@ pub struct Parameters {
     /// Edge Weight's Additive option (EW2-05): add to each edge's weight.
     pub edge_weight_additive: bool,
     /// Tweak: the element the current drag holds; `None` between drags.
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub tweak: Option<crate::TweakGrab>,
     /// Tweak's Mode, Range, Shape and Connected Elements.
     pub tweak_options: crate::TweakOptions,
     /// What the current Tweak drag moves (weights and Symmetry
     /// counterparts), resolved at its first frame and reused after (see
     /// `tweak_plan`).
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub tweak_plan: Option<crate::TweakPlan>,
     /// Topology Pen's modes and options (topology_pen.rs, TP-10..TP-40).
     pub topology_pen: crate::TopologyPenOptions,
@@ -148,14 +159,25 @@ pub struct Parameters {
     /// Set when Move / Rotate / Scale / Transform run in a UV view: they
     /// edit the selected UV map in U and V instead of points in 3D (UVE-1
     /// section 2, uv_edit.rs).
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub uv: Option<crate::uv_edit::UvToolSpace>,
     /// The UV tab's live tools (E2, E3, E4).
     pub uv_project: crate::uv_project::ProjectOptions,
     pub uv_view_project: crate::uv_project::ViewProjectOptions,
     pub uv_unwrap: crate::uv_tools::UnwrapOptions,
+    /// The Unwrap tool's settings as last applied: it solves only on Apply
+    /// or an Iterations drag, so a click on a big mesh never hangs and a
+    /// changed setting waits for Apply (Greg 2026-12-17, Jason OK'd the
+    /// departure). `None` until the first Apply.
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
+    pub uv_unwrap_applied: Option<crate::uv_tools::UnwrapOptions>,
     pub uv_relax: crate::uv_relax::RelaxOptions,
     pub uv_pelt: crate::uv_relax::PeltOptions,
     pub uv_peel: crate::uv_peel::PeelOptions,
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
     pub relax_session: crate::uv_relax::RelaxControls,
     pub uv_box: crate::uv_box::BoxTransform,
 }
@@ -240,6 +262,7 @@ impl Default for Parameters {
             uv_project: Default::default(),
             uv_view_project: Default::default(),
             uv_unwrap: Default::default(),
+            uv_unwrap_applied: None,
             uv_relax: Default::default(),
             uv_pelt: Default::default(),
             uv_peel: Default::default(),

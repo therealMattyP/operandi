@@ -145,9 +145,11 @@ fn mb_02_mb_07_shortcut_hint_belongs_to_the_base() {
     a.bindings.insert("Edges".into(), "2".into());
     frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     let base = frame(&mut a, &ctx, Modifiers::NONE, vec![]);
-    assert_eq!(texts(&base, "Edges  [2]"), 1);
+    // The buttons show no key hint (Jason, 2026-12-14): just the label.
+    assert_eq!(texts(&base, "Edges"), 1);
+    assert_eq!(texts(&base, "Edges  [2]"), 0);
     let shift = frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
-    assert_eq!(texts(&shift, "Edges  [2]"), 0);
+    assert_eq!(texts(&shift, "Edges"), 0);
     assert_eq!(texts(&shift, "Bounds  [2]"), 0);
     // Width is the base's, whatever is shown.
     let width = a.button_variants.rects[&ButtonId::Edges].width();
@@ -566,4 +568,36 @@ fn mb_q8_primitive_keys_are_read_at_press_and_labels_swap_while_typing() {
     assert_eq!(label, "Cone Item");
     assert!(tip.starts_with("Cone Item"), "{tip}");
     assert!(tip.contains("Shift: Cone Item · Ctrl: Unit Cone"), "{tip}");
+}
+
+/// Jason, 2026-12-17: an Items button right after Polygons, before the
+/// Materials/Part button. It runs the Items mode command (key 5) and is
+/// lit while Item mode is on, like the other three.
+#[test]
+fn the_items_button_sits_after_polygons_and_switches_to_item_mode() {
+    let (mut a, ctx) = boxed();
+    let rects = a.button_variants.rects.clone();
+    let polygons = rects[&ButtonId::Polygons];
+    let items = rects[&ButtonId::Items];
+    assert!(items.left() >= polygons.right(), "{items:?} {polygons:?}");
+    assert!((items.center().y - polygons.center().y).abs() < 1.);
+    let tags = a.layouts.mode_bar_rects["part:Materials, Center and Pivot"];
+    assert!(tags.left() >= items.right(), "{tags:?} {items:?}");
+    assert!(!a.action_active(button_variants::ButtonAction::Mode(Mode::Item)));
+    let p = items.center();
+    hover(&mut a, &ctx, p, Modifiers::NONE);
+    frame(
+        &mut a,
+        &ctx,
+        Modifiers::NONE,
+        vec![
+            pointer(p, true, Modifiers::NONE),
+            pointer(p, false, Modifiers::NONE),
+        ],
+    );
+    assert_eq!(a.editor.scene.selection.mode, Mode::Item);
+    assert!(a.action_active(button_variants::ButtonAction::Mode(Mode::Item)));
+    assert!(!a.action_active(button_variants::ButtonAction::Mode(Mode::Polygon)));
+    // No Alt "Convert" variant: there is nothing to convert a selection to.
+    assert!(button_variants::variants(ButtonId::Items).is_empty());
 }

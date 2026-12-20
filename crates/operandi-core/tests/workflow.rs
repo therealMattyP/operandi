@@ -473,7 +473,10 @@ fn m11_failed_staged_save_preserves_exact_live_ownership_and_existing_destinatio
 #[test]
 fn m11_empty_mesh_requires_deliberate_creation_and_trimmed_names() {
     let mut e = Editor::default();
-    assert!(e.dispatch(Command::Activate(Tool::Box)).is_err());
+    // PNM-D1: a primitive makes a mesh, and takes it back if nothing is
+    // drawn, so an unused pick leaves no empty mesh.
+    e.dispatch(Command::Activate(Tool::Box)).unwrap();
+    e.dispatch(Command::Drop).unwrap();
     assert!(e.scene.items.is_empty());
     e.dispatch(Command::NewMesh).unwrap();
     e.dispatch(Command::Rename("  Named Mesh  ".into()))

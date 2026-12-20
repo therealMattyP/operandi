@@ -5,8 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Operandi's paintable images: pixel buffers, image commands and file I/O (3D painting, PNT stage 1)"
 
-# Only the app's `painting` feature links this crate (through
-# operandi-core/painting); release and tester builds leave it out.
+# Always linked through operandi-core (painting is built in, 2026-12-11).
 
 [dependencies]
 # The one safe file writer (fsync, then rename; Astra P9-003).

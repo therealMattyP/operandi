@@ -13,9 +13,11 @@
 //!   and the views, not under the Right Viewport. Schematic by default.
 //!
 //! A zone is a pane of the main window's dock tree beside the view area,
-//! never inside its frame tree (LAY-Q11): a registry panel (Preview,
-//! Render, Mesh Stack, Schematic, Node View, Shader Tree, Items or Timeline) as a dock
-//! tab whose slot says which zone it is, or a 3D or UV view. Every change
+//! never inside its frame tree (LAY-Q11): any registry panel (#1454; the
+//! strip's quick ones are Preview, Render, Mesh Stack, Schematic, Node
+//! View, Shader Tree, Items, Images, Preset Browser and Timeline, the
+//! rest come from the strip's ⏷ menu, zone_menu.rs) as a dock tab whose
+//! slot says which zone it is, or a 3D or UV view. Every change
 //! takes the zones out (each one's room going back to what it was taken
 //! from, operandi-layout `edge_dock.rs`) and puts the open ones back in
 //! the order Lower, Left, Right, so the views are exactly their old size
@@ -152,7 +154,7 @@ pub enum Content {
 }
 
 /// The contents a zone offers, in strip order: name and icon slug.
-pub const CONTENTS: [(Content, &str, &str); 10] = [
+pub const CONTENTS: [(Content, &str, &str); 12] = [
     (Content::View3d, "3D View", "cube"),
     (Content::Uv, "UV View", "uv-unwrap"),
     (Content::Panel(PanelKind::Preview), "Preview", "eye"),
@@ -178,6 +180,16 @@ pub const CONTENTS: [(Content, &str, &str); 10] = [
         "tree-shader",
     ),
     (Content::Panel(PanelKind::Items), "Items", "hierarchy"),
+    // #1743. Icon: a framed picture from the icon studio.
+    (Content::Panel(PanelKind::Images), "Images", "images-panel"),
+    // Jason 2026-12-20: the Preset Browser opens in a zone on Folder
+    // Tiles (preset_browser.rs `zone_layout`). Icon: a folder and a
+    // preset ball from the icon studio.
+    (
+        Content::Panel(PanelKind::PresetBrowser),
+        "Preset Browser",
+        "preset-browser-panel",
+    ),
     (
         Content::Panel(PanelKind::Timeline),
         "Timeline",
@@ -186,22 +198,40 @@ pub const CONTENTS: [(Content, &str, &str); 10] = [
 ];
 
 impl Content {
-    fn offered_in(self, zone: Option<Zone>) -> bool {
+    pub(crate) fn offered_in(self, zone: Option<Zone>) -> bool {
         self != Content::Panel(PanelKind::Timeline)
             || (zone == Some(Zone::Lower) && crate::anim_switch::enabled())
     }
 
+    /// Its name: the strip's, or the panel registry's for a panel that
+    /// isn't on the strip (#1454).
     pub fn name(self) -> &'static str {
-        CONTENTS
-            .iter()
-            .find(|(c, _, _)| *c == self)
-            .map_or("", |(_, name, _)| name)
+        match CONTENTS.iter().find(|(c, _, _)| *c == self) {
+            Some((_, name, _)) => name,
+            None => match self {
+                Content::Panel(kind) => panel_registry::panel_type(kind).name,
+                _ => "",
+            },
+        }
     }
+    /// The content called `name`: one of the strip's, or any registered
+    /// panel (#1454: a zone shows any panel, as a normal viewport does).
     pub fn named(name: &str) -> Option<Content> {
+        let name = name.trim();
         CONTENTS
             .iter()
-            .find(|(_, n, _)| n.eq_ignore_ascii_case(name.trim()))
+            .find(|(_, n, _)| n.eq_ignore_ascii_case(name))
             .map(|(c, _, _)| *c)
+            .or_else(|| {
+                panel_registry::REGISTRY
+                    .iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(name))
+                    .map(|t| Content::Panel(t.kind))
+            })
+    }
+    /// One of the strip's quick contents (the zone's presets).
+    pub fn quick(self) -> bool {
+        CONTENTS.iter().any(|(c, _, _)| *c == self)
     }
 }
 
@@ -235,8 +265,11 @@ pub(crate) struct WindowPie {
     /// into the dock tree; closing the last zone puts it back.
     before: Option<(Layout, Option<String>)>,
     /// Where a side-column panel shown in a zone came from: its group,
-    /// its index and whether it was in front.
-    from: BTreeMap<PanelKind, (Panel, usize, bool)>,
+    /// the group's tab order before any panel left it for a zone (it goes
+    /// back before the first tab that followed it there, so the order
+    /// holds however many panels left and came back meanwhile) and
+    /// whether it was in front.
+    from: BTreeMap<PanelKind, (Panel, Vec<PanelKind>, bool)>,
     /// The layout the zones were last brought in line with.
     synced: Option<String>,
     /// Zone lines asked for while the dock tree was out drawing.
@@ -249,6 +282,17 @@ pub(crate) struct WindowPie {
     /// The top bar's zone toggles as last drawn (tests, zone_toggles.rs).
     #[cfg(test)]
     pub(crate) toggles: BTreeMap<Zone, Rect>,
+    /// Each zone strip's panel menu button as last drawn (tests,
+    /// zone_menu.rs).
+    #[cfg(test)]
+    pub(crate) menus: BTreeMap<Zone, Rect>,
+}
+
+impl WindowPie {
+    /// Run `line` after the frame (the dock tree is out drawing).
+    pub(crate) fn queue(&mut self, line: String) {
+        self.queued.push(line);
+    }
 }
 
 fn bound(command: &str, rest: &str, names: &[&str]) -> Result<Vec<Option<String>>> {
@@ -396,7 +440,7 @@ impl Operandi {
     }
 
     /// What zone pane `pane` shows.
-    fn pane_content(layout: &Layout, pane: Pane) -> Option<Content> {
+    pub(crate) fn pane_content(layout: &Layout, pane: Pane) -> Option<Content> {
         match pane {
             Pane::Viewport(_) => Some(Content::View3d),
             Pane::Uv(_) => Some(Content::Uv),
@@ -445,6 +489,7 @@ impl Operandi {
 
     /// Show exactly the zones in `want` (zone, content), as one change.
     fn set_zones(&mut self, want: &BTreeMap<Zone, Content>) -> Result<()> {
+        let maximized = self.views.maximized_in(None);
         // Side-column panels a zone shows leave their group (and any dock
         // of their own) first.
         for content in want.values() {
@@ -460,7 +505,7 @@ impl Operandi {
             }
             for row in [Panel::Items, Panel::Properties] {
                 let group = self.sidebar_group(row);
-                if let Some(index) = group.tabs.iter().position(|&k| k == kind) {
+                if group.tabs.contains(&kind) {
                     if group.tabs.len() < 2 {
                         return Err(format!(
                             "{} is its group's only tab",
@@ -468,8 +513,18 @@ impl Operandi {
                         ));
                     }
                     let front = group.front() == Some(kind);
+                    // The group's order before any panel left it for a
+                    // zone: the panels still out are in it too.
+                    let home = self
+                        .window_pie
+                        .from
+                        .values()
+                        .find(|(r, _, _)| *r == row)
+                        .map(|(_, home, _)| home.clone())
+                        .filter(|home| home.contains(&kind))
+                        .unwrap_or_else(|| group.tabs.clone());
                     self.sidebar_group_mut(row).remove(kind);
-                    self.window_pie.from.insert(kind, (row, index, front));
+                    self.window_pie.from.insert(kind, (row, home, front));
                 }
             }
         }
@@ -508,6 +563,10 @@ impl Operandi {
             }
             None => self.install_dock_tree(next),
         }
+        // UIC-70: zone docking clears Maximise and the saved tree may hold
+        // an older value. Keep the current view if it still has a group.
+        self.views.maximized = maximized;
+        self.views.maximized = self.views.maximized_in(None);
         if placed.is_empty() {
             self.window_pie.before = None;
         }
@@ -522,8 +581,10 @@ impl Operandi {
             .filter(|k| !shown.contains(&Content::Panel(*k)))
             .collect();
         for kind in back {
-            if let Some((row, index, front)) = self.window_pie.from.remove(&kind) {
-                self.put_back_in_group(kind, row, index, front);
+            if let Some((row, home, front)) = self.window_pie.from.remove(&kind) {
+                let after = home.iter().skip_while(|&&k| k != kind).skip(1);
+                let after: Vec<PanelKind> = after.copied().collect();
+                self.put_back_in_group(kind, row, &after, front);
             }
         }
         for content in want.values() {
@@ -531,7 +592,7 @@ impl Operandi {
                 Content::Panel(PanelKind::Schematic) => self.schematic.open = false,
                 Content::Panel(PanelKind::NodeView) => {
                     if let Some(group) = self.node_view_group() {
-                        self.open_group_nodes(group);
+                        self.node_view_tab_show_group(group);
                     }
                 }
                 _ => {}
@@ -652,12 +713,16 @@ impl Operandi {
         }
     }
 
-    fn put_back_in_group(&mut self, kind: PanelKind, row: Panel, index: usize, front: bool) {
+    fn put_back_in_group(&mut self, kind: PanelKind, row: Panel, after: &[PanelKind], front: bool) {
         let group = self.sidebar_group_mut(row);
         if group.contains(kind) {
             return;
         }
-        let at = index.min(group.tabs.len());
+        let at = group
+            .tabs
+            .iter()
+            .position(|k| after.contains(k))
+            .unwrap_or(group.tabs.len());
         group.tabs.insert(at, kind);
         if front {
             group.active = at;
@@ -688,7 +753,7 @@ impl Operandi {
         let content = match b[1].as_deref() {
             Some(name) => Some(Content::named(name).ok_or_else(|| {
                 format!(
-                    "{ZONE}: a zone shows {}, not {name}",
+                    "{ZONE}: a zone shows {} or any other panel by name, not {name}",
                     CONTENTS.map(|(_, n, _)| n).join(", ")
                 )
             })?),
@@ -799,6 +864,11 @@ impl Operandi {
             Pane::DockTab(key) => self.dock_tab_kind(key).map(Content::Panel),
             _ => None,
         };
+        // #1454: a zone's own panel menu sits at the strip's right end.
+        let end = match zone {
+            Some(zone) => self.zone_strip_menu(ui, pane, zone, strip, current),
+            None => strip.right(),
+        };
         let mut x = strip.left() + 4.;
         for (content, name, slug) in CONTENTS {
             if !content.offered_in(zone) {
@@ -806,7 +876,7 @@ impl Operandi {
             }
             let button = Rect::from_min_size(pos2(x, strip.top() + 2.), vec2(18., 18.));
             x += 20.;
-            if button.right() > strip.right() {
+            if button.right() > end {
                 break;
             }
             let (line, why) = match (zone, view) {
@@ -913,7 +983,7 @@ pub(crate) fn register(r: &mut Commands) {
         table::script(
             ZONE,
             Area::View,
-            "Opens or closes viewport zone: (left, right or lower) around the view area, or with show: makes it show that (3D View, UV View, Preview, Render, Mesh Stack, Schematic, Node View, Shader Tree or Items) and opens it. Closing gives the views exactly their room back; each layout keeps its zones. Bare: toggles.",
+            "Opens or closes viewport zone: (left, right or lower) around the view area, or with show: makes it show that (3D View, UV View, Preview, Render, Mesh Stack, Schematic, Node View, Shader Tree, Items, or any other panel by name, such as Properties or Channels) and opens it. Closing gives the views exactly their room back; each layout keeps its zones. Bare: toggles.",
         )
         .args(ZONE_ARGS)
         .example("operandi.layout.zone zone:left show:Preview")

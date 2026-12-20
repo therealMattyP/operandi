@@ -14,8 +14,13 @@ impl Editor {
         let radial = p.radial.ok_or("Missing primitive Radius/resolution")?;
         // The flat first-draw base is a real disc that Drop keeps
         // (drag-creation-2026-11-06 rules 1 and 4; `flat_disc`).
-        if !radial.radius.is_finite() || radial.radius.min_element() < 0. {
-            return Err("Radius must be finite and nonnegative".into());
+        // Radii may be 0 or negative (`signed_radius`); every radius 0
+        // previews as nothing.
+        if !radial.radius.is_finite() {
+            return Err("Radius must be finite".into());
+        }
+        if radial.radius == DVec3::ZERO {
+            return Ok(());
         }
         let item = scene.active().ok_or("Select a mesh")?;
         if !scene.shows(item) {

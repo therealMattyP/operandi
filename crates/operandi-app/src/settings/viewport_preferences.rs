@@ -191,10 +191,18 @@ impl crate::prefs_file::PrefsFile for ViewportPreferences {
 impl crate::Operandi {
     /// A view that has no display settings yet starts from these: Grid
     /// Visibility decides its ground grid.
-    /// A saved "Default for 3D Viewport" (Viewport Properties > All Tabs)
-    /// wins over both.
+    /// It draws with the built-in Quick preset (viewport-modes trial,
+    /// Jason 2026-12-19: new views start on Quick (was Simple), not Default). A saved
+    /// "Default for 3D Viewport" (Viewport Properties > All Tabs) wins over
+    /// all of it.
     pub(crate) fn new_view_display(&self) -> crate::view_display::ViewDisplay {
         let mut display = crate::view_display::ViewDisplay::default();
+        if let Some(simple) = crate::view_display::built_in()
+            .into_iter()
+            .find(|p| p.name == crate::view_display::STARTING_PRESET)
+        {
+            display.settings = simple.apply_to(display.settings);
+        }
         display.settings.drawing.grid = self.viewport_preferences.grid_visibility;
         if let Some(saved) = self.corner.properties.presets.default {
             display.settings = saved;
@@ -215,6 +223,8 @@ impl crate::Operandi {
             ..Default::default()
         };
         self.mesh_items_preferences.fill(&mut defaults);
+        defaults.ocio_config = self.render_preferences.default_ocio_config.clone();
+        defaults.image_name_effects = self.render_preferences.image_name_effects;
         operandi_core::user_defaults::set_current(defaults);
         crate::camera::set_flatness(v.flatness);
         crate::os_color::set_enabled(d.os_color_picker);

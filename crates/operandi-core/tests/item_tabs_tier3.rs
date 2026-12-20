@@ -197,23 +197,29 @@ fn text_rows_on_several_items() {
 }
 
 #[test]
-fn user_channels() {
-    let mut e = new_scene();
-    let mesh = ids(&e)[0];
+fn user_channels_check_their_values() {
     let door = UserChannel::new(
         "Door Open",
         "Door %",
         ChannelType::Percent,
-        ChannelValue::Number(0.25),
+        ChannelValue::Number(3.0),
         Some(0.0),
         Some(1.0),
     )
     .unwrap();
     assert_eq!(door.label(), "Door %");
-    extra(&mut e, &[mesh], ExtraEdit::AddChannel(door.clone())).unwrap();
-    assert_eq!(last_label(&e), "Add User Channel");
-    // Unique names; wrong kinds and bad names refused.
-    assert!(extra(&mut e, &[mesh], ExtraEdit::AddChannel(door)).is_err());
+    // Values clamp to the limits; integers round; wrong kinds refused.
+    assert_eq!(door.value, ChannelValue::Number(1.0));
+    let count = UserChannel::new(
+        "Count",
+        "",
+        ChannelType::Integer,
+        ChannelValue::Number(2.6),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(count.value, ChannelValue::Number(3.0));
     assert!(
         UserChannel::new(
             "x",
@@ -247,42 +253,27 @@ fn user_channels() {
         )
         .is_err()
     );
-    // Values clamp to the limits; integers round.
-    extra(
-        &mut e,
-        &[mesh],
-        ExtraEdit::ChannelValue("Door Open".into(), ChannelValue::Number(3.0)),
-    )
-    .unwrap();
-    assert_eq!(
-        extras(&e, mesh).channels[0].value,
-        ChannelValue::Number(1.0)
-    );
-    let count = UserChannel::new(
-        "Count",
-        "",
-        ChannelType::Integer,
-        ChannelValue::Number(2.6),
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(count.value, ChannelValue::Number(3.0));
-    let divider = UserChannel::new(
-        "Rig",
-        "",
-        ChannelType::Divider,
-        ChannelValue::None,
-        None,
-        None,
-    )
-    .unwrap();
-    for ch in [
-        count,
-        divider,
+}
+
+/// CHL-70: an older file's item-extras user channels open as the rig's
+/// user channels (one store), labels and values kept.
+#[test]
+fn old_extras_user_channels_open_as_rig_user_channels() {
+    let mut e = new_scene();
+    let mesh = ids(&e)[0];
+    let channels = vec![
+        UserChannel::new(
+            "Door Open",
+            "",
+            ChannelType::Percent,
+            ChannelValue::Number(0.25),
+            Some(0.0),
+            Some(1.0),
+        )
+        .unwrap(),
         UserChannel::new(
             "On",
-            "",
+            "Lights",
             ChannelType::Boolean,
             ChannelValue::Bool(true),
             None,
@@ -298,22 +289,39 @@ fn user_channels() {
             None,
         )
         .unwrap(),
-    ] {
-        extra(&mut e, &[mesh], ExtraEdit::AddChannel(ch)).unwrap();
-    }
-    assert!(
-        extra(
-            &mut e,
-            &[mesh],
-            ExtraEdit::ChannelValue("On".into(), ChannelValue::Text("x".into()))
+        UserChannel::new(
+            "Rig",
+            "",
+            ChannelType::Divider,
+            ChannelValue::None,
+            None,
+            None,
         )
-        .is_err()
+        .unwrap(),
+    ];
+    let item = e.scene.items.iter_mut().find(|i| i.id == mesh).unwrap();
+    item.common.extras.channels = channels;
+    let opened = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    let item = opened.items.iter().find(|i| i.id == mesh).unwrap();
+    assert!(item.common.extras.channels.is_empty());
+    let user: Vec<_> = opened
+        .animation
+        .rig
+        .user
+        .iter()
+        .filter(|u| u.item == mesh)
+        .collect();
+    assert_eq!(user.len(), 4);
+    assert_eq!(user[0].name, "Door_Open");
+    assert_eq!(user[0].display, "Door Open");
+    assert_eq!(user[0].ty, rig::UserType::Percentage);
+    assert_eq!(
+        (user[0].default, user[0].min, user[0].max),
+        (0.25, Some(0.0), Some(1.0))
     );
-    assert_eq!(round_trip(&e.scene), e.scene);
-    extra(&mut e, &[mesh], ExtraEdit::RemoveChannel("Count".into())).unwrap();
-    assert_eq!(last_label(&e), "Remove User Channel");
-    assert_eq!(extras(&e, mesh).channels.len(), 4);
-    assert!(extra(&mut e, &[mesh], ExtraEdit::RemoveChannel("Count".into())).is_err());
+    assert_eq!((user[1].display.as_str(), user[1].default), ("Lights", 1.0));
+    assert_eq!(user[2].text, "hi");
+    assert_eq!(user[3].ty, rig::UserType::Divider);
 }
 
 #[test]

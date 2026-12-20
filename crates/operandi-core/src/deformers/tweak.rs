@@ -245,7 +245,8 @@ impl TweakConnect {
 /// The Tweak options that decide what moves (TWK-03, TWK-12, TWK-15/16).
 /// Defaults: Auto (guide), Range 0, Ignore and Linear (the values seen in
 /// the tested session; factory defaults unconfirmed, TWK-Q08).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TweakOptions {
     pub mode: TweakMode,
     /// Falloff radius in world metres; 0 moves only the grabbed element.

@@ -737,7 +737,8 @@ fn edge_bevel_chamfer_options_by_command_and_fields() {
             .iter()
             .any(|p| (p.y - (0.5 - 0.141421)).abs() < 1e-5 && (p.z - 0.5).abs() < 1e-9)
     );
-    // Chamfer's options come back; its width starts at zero.
+    // Chamfer's options and Segments come back; its width starts at zero
+    // (TLM3-02).
     a.run(Command::Undo);
     a.execute("tool.set edge.chamfer on");
     let p = &a.editor.session.live.as_ref().unwrap().params;

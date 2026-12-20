@@ -28,6 +28,28 @@ pub(crate) struct ViewState {
     pub region: Option<egui::Rect>,
     /// The pick button held down: a click on the picture runs its command.
     pub pick: Option<usize>,
+    /// A navigation drag on the picture (`navigate`): what it does, the
+    /// button that started it, where it started and where it was last.
+    pub nav: Option<NavDrag>,
+}
+
+/// A navigation drag on a `navigate` view's picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NavDrag {
+    pub kind: crate::input::NavigationKind,
+    pub button: egui::PointerButton,
+    pub start: egui::Pos2,
+    pub last: egui::Pos2,
+}
+
+/// One step of a navigation drag for the 3D view to take: the drag from
+/// `last` to `pos` (started at `start`); `released` on the button's
+/// release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NavStep {
+    pub drag: NavDrag,
+    pub pos: egui::Pos2,
+    pub released: bool,
 }
 
 impl Default for ViewState {
@@ -39,6 +61,7 @@ impl Default for ViewState {
             drag_from: None,
             region: None,
             pick: None,
+            nav: None,
         }
     }
 }
@@ -193,9 +216,19 @@ pub(crate) fn choice_items(
     )
 }
 
-/// The line a pick button runs at `f` (fractions of the picture).
-pub(crate) fn pick_line(command: &str, f: egui::Pos2) -> String {
-    format!("{} x:{:.4} y:{:.4}", command.trim(), f.x, f.y)
+/// The line a pick button runs at `f` (fractions of the picture); with
+/// Shift or Cmd (Ctrl) held, `with:shift`, `with:command` or
+/// `with:shift+command`, as After Effects adds and removes with them.
+pub(crate) fn pick_line(command: &str, f: egui::Pos2, mods: egui::Modifiers) -> String {
+    let held: Vec<&str> = [(mods.shift, "shift"), (mods.command, "command")]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+    let mut line = format!("{} x:{:.4} y:{:.4}", command.trim(), f.x, f.y);
+    if !held.is_empty() {
+        line.push_str(&format!(" with:{}", held.join("+")));
+    }
+    line
 }
 
 /// The line the region command runs for `r` (fractions of the picture
@@ -316,9 +349,13 @@ impl Operandi {
         if area.is_positive() && view.decl.stack.is_some() {
             self.kit_stack(ui, key, view, area, &mut run);
         } else if area.is_positive() {
-            let (texture, problem) = match &image_path {
-                Some(path) => crate::kit_ui::picture(ui.ctx(), path),
-                None => (
+            // A shared frame when there is one; the picture file otherwise
+            // (not even loaded meanwhile).
+            let shared = shared_picture(ui, view, area, &state);
+            let (texture, problem) = match (&shared, &image_path) {
+                (Some(_), _) => (None, None),
+                (None, Some(path)) => crate::kit_ui::picture(ui.ctx(), path),
+                (None, None) => (
                     None,
                     Some(format!(
                         "{} isn't a folder on this computer",
@@ -331,8 +368,17 @@ impl Operandi {
                 egui::Id::new(("kit-view", key)),
                 egui::Sense::click_and_drag(),
             );
-            if let Some(tex) = texture {
-                interact_with_picture(ui, response, area, &tex, view, &mut state, &mut run);
+            let picture = shared.or_else(|| {
+                texture.map(|tex| Picture {
+                    size: tex.size(),
+                    tex,
+                    part: WHOLE,
+                })
+            });
+            if let Some(picture) = picture {
+                let steps = self.kit_view_navigation(ui, &response, view, &mut state);
+                interact_with_picture(ui, response, area, &picture, view, &mut state, &mut run);
+                self.kit_view_navigate(&steps, area);
             } else {
                 ui.painter_at(area).text(
                     area.center(),
@@ -418,7 +464,7 @@ impl Operandi {
                 .iter()
                 .find(|(_, v)| Some(v) == current.as_ref())
                 .map_or_else(|| c.label.clone(), |(l, _)| l.clone());
-            egui::ComboBox::from_id_salt(("kit-view-choice", key, i))
+            ComboBox::from_id_salt(("kit-view-choice", key, i))
                 .selected_text(shown)
                 .show_ui(child, |ui| {
                     for (label, value) in &items {
@@ -521,17 +567,143 @@ fn toolbar_bottom(
         .min(toolbar.bottom())
 }
 
+impl Operandi {
+    /// A `navigate` view: a drag the 3D view's navigation preset claims
+    /// (Alt+drag orbits in the Modo preset) becomes steps for the 3D view;
+    /// the picture's own pan, region and pick leave it alone.
+    fn kit_view_navigation(
+        &self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        view: &KitView,
+        state: &mut ViewState,
+    ) -> Vec<NavStep> {
+        let mut steps = Vec::new();
+        if !view.decl.navigate {
+            state.nav = None;
+            return steps;
+        }
+        let mods = ui.input(|i| i.modifiers);
+        for button in [
+            egui::PointerButton::Primary,
+            egui::PointerButton::Middle,
+            egui::PointerButton::Secondary,
+        ] {
+            if state.nav.is_none()
+                && response.drag_started_by(button)
+                && let Some(kind) = self.input_preferences.navigation.navigation(button, mods)
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                // where the press was, not where the drag was noticed
+                let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(p);
+                state.nav = Some(NavDrag {
+                    kind,
+                    button,
+                    start,
+                    last: start,
+                });
+            }
+        }
+        let Some(mut drag) = state.nav else {
+            return steps;
+        };
+        let pos = response
+            .interact_pointer_pos()
+            .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+            .unwrap_or(drag.last);
+        let released = !ui.input(|i| i.pointer.button_down(drag.button));
+        if pos != drag.last || released {
+            steps.push(NavStep {
+                drag,
+                pos,
+                released,
+            });
+        }
+        drag.last = pos;
+        state.nav = (!released).then_some(drag);
+        steps
+    }
+
+    /// The 3D view takes the steps of a `navigate` view's drag, as if it
+    /// had been dragged itself (Camera view writes the camera item back
+    /// once the drag ends, as there).
+    fn kit_view_navigate(&mut self, steps: &[NavStep], area: egui::Rect) {
+        for step in steps {
+            let d = step.drag;
+            if step.pos != d.last {
+                self.navigate_gesture(d.kind, d.start, d.last, step.pos, area);
+            }
+            if step.released {
+                self.navigation_release(d.kind, d.start, step.pos, area);
+            }
+        }
+    }
+}
+
+/// The whole picture, in fractions of it.
+const WHOLE: egui::Rect = egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.));
+
+/// What the view draws: a texture holding `part` (fractions, from the top
+/// left) of a picture of `size` pixels. A picture file's texture holds all
+/// of it; a shared frame's only the part on screen, at screen resolution.
+pub(crate) struct Picture {
+    pub tex: egui::TextureHandle,
+    pub size: [usize; 2],
+    pub part: egui::Rect,
+}
+
+/// The view's shared frame (`shared`), when it has one to show: sampled
+/// to the part of it the view shows, at the screen's pixels.
+fn shared_picture(
+    ui: &egui::Ui,
+    view: &KitView,
+    area: egui::Rect,
+    state: &ViewState,
+) -> Option<Picture> {
+    let path = operandi_core::kit_manifest::expand_folder(view.decl.shared.as_deref()?)?;
+    if let Some(key) = &view.decl.shared_on
+        && !info_true(info_doc(view).as_ref(), key)
+    {
+        return None;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    let max_side = ui.ctx().input(|i| i.max_texture_side);
+    let (tex, size, part) = crate::kits::kit_shared_frame::picture(ui.ctx(), &path, |size| {
+        let pic = picture_rect(area, size, state);
+        let seen = pic.intersect(area);
+        if !seen.is_positive() || !pic.is_positive() {
+            return (WHOLE, [1, 1]);
+        }
+        let part = egui::Rect::from_min_max(
+            egui::pos2(
+                (seen.left() - pic.left()) / pic.width(),
+                (seen.top() - pic.top()) / pic.height(),
+            ),
+            egui::pos2(
+                (seen.right() - pic.left()) / pic.width(),
+                (seen.bottom() - pic.top()) / pic.height(),
+            ),
+        );
+        let out =
+            crate::kits::kit_shared_frame::sample_size(size, part, seen.size() * ppp, max_side);
+        (part, out)
+    })?;
+    Some(Picture { tex, size, part })
+}
+
 /// Pan, zoom, pick and draw the region within the picture area.
 fn interact_with_picture(
     ui: &egui::Ui,
     response: egui::Response,
     area: egui::Rect,
-    tex: &egui::TextureHandle,
+    picture: &Picture,
     view: &KitView,
     state: &mut ViewState,
     run: &mut Vec<String>,
 ) {
-    let size = tex.size();
+    let size = picture.size;
+    // A navigation drag (`navigate`) moves the 3D view, not the picture.
+    let navigating = state.nav.is_some();
     // Zoom about the pointer with the wheel; pan with the middle
     // button, or the primary one outside Region mode.
     if response.hovered() {
@@ -564,14 +736,21 @@ fn interact_with_picture(
         )
     };
     let region_drag = state.region_mode && view.decl.region.is_some();
-    // A pick button held down: a click on the picture runs it there.
+    // A pick button held down: a click on the picture runs it there; Esc
+    // lets it go.
+    if state.pick.is_some() && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            state.pick = None;
+        }
+    }
     if let Some(b) = state.pick.and_then(|i| view.decl.buttons.get(i))
         && response.clicked()
         && let Some(p) = response.interact_pointer_pos()
     {
         let f = to_fraction(p);
         if (0.0..=1.0).contains(&f.x) && (0.0..=1.0).contains(&f.y) {
-            run.push(pick_line(&b.command, f));
+            run.push(pick_line(&b.command, f, ui.input(|i| i.modifiers)));
         }
     } else if state.pick.is_none()
         && !region_drag
@@ -588,12 +767,13 @@ fn interact_with_picture(
             run.push(line);
         }
     }
-    if response.dragged_by(egui::PointerButton::Middle)
-        || (!region_drag && response.dragged_by(egui::PointerButton::Primary))
+    if !navigating
+        && (response.dragged_by(egui::PointerButton::Middle)
+            || (!region_drag && response.dragged_by(egui::PointerButton::Primary)))
     {
         state.pan += response.drag_delta();
     }
-    if region_drag {
+    if region_drag && !navigating {
         if response.drag_started_by(egui::PointerButton::Primary) {
             state.drag_from = response.interact_pointer_pos().map(to_fraction);
         }
@@ -610,18 +790,18 @@ fn interact_with_picture(
         }
     }
     let painter = ui.painter_at(area);
-    painter.image(
-        tex.id(),
-        pic,
-        egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
-        egui::Color32::WHITE,
-    );
     let to_screen = |f: egui::Pos2| {
         egui::pos2(
             pic.left() + f.x * pic.width(),
             pic.top() + f.y * pic.height(),
         )
     };
+    painter.image(
+        picture.tex.id(),
+        egui::Rect::from_min_max(to_screen(picture.part.min), to_screen(picture.part.max)),
+        WHOLE,
+        egui::Color32::WHITE,
+    );
     let outline = |r: egui::Rect| {
         painter.rect_stroke(
             egui::Rect::from_min_max(to_screen(r.min), to_screen(r.max)),

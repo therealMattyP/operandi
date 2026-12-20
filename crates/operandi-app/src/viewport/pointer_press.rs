@@ -33,6 +33,22 @@ impl Operandi {
         self.hold_pointer();
         // HM-01: modifiers are decided at the press.
         self.begin_constrain(modifiers);
+        // UIC-76/320/326: a button the user gave a value hauls it ahead of
+        // the tool's own right or middle drag; navigation still wins.
+        if input::navigation(modifiers).is_none()
+            && !self.editor_owned_input
+            && let Some(which) = crate::haul_view::button_of(button)
+            && let Some(kind) = self.begin_user_haul(which, pos, r, modifiers)
+        {
+            self.navigation = Some(input::Navigation {
+                kind,
+                start: pos,
+                last: pos,
+                modifiers,
+                button,
+            });
+            return;
+        }
         if self.non_primary_tool_press(ui, press)
             || self.middle_tool_press(press)
             || self.secondary_tool_press(press)
@@ -222,7 +238,6 @@ impl Operandi {
         // doesn't move still opens the menu (on release).
         // PNT-53: with a paint tool, right-drag sizes the tip;
         // middle-drag does nothing.
-        #[cfg(feature = "painting")]
         if self.painting.brush.tool.is_some() && input::navigation(modifiers).is_none() {
             let kind = if button == PointerButton::Secondary {
                 self.begin_paint_size(pos)
@@ -657,6 +672,10 @@ impl Operandi {
             ui.ctx().request_repaint();
             return true;
         }
+        if !self.text_editor_focused(ui.ctx()) && self.rig_clay_press(pos, r, modifiers) {
+            ui.ctx().request_repaint();
+            return true;
+        }
         // ACS-30: in a rig's Guide context, a press on a guide
         // drags it (no tool active; Alt stays navigation).
         if input::navigation(modifiers).is_none()
@@ -711,7 +730,6 @@ impl Operandi {
         // menu.
         // PNT-48: a paint tool takes a plain press; Alt stays
         // navigation, Cmd keeps its menu.
-        #[cfg(feature = "painting")]
         if (self.painting.brush.tool.is_some() || self.painting.brush.lasso_mode)
             && input::navigation(modifiers).is_none()
             && !(modifiers.mac_cmd
@@ -765,9 +783,8 @@ impl Operandi {
         let r = press.r;
         let modifiers = press.modifiers;
         // Armed Edge panel tool (Add Loop / Add Point): a click on
-        // an edge adds one; Ctrl places it at the middle, Shift
-        // is an ordinary click (AL-PHY-02/03), and Command does
-        // nothing and opens no menu (AL-PHY-04).
+        // an edge starts the tool (UIC-77). Command does nothing
+        // and opens no menu (AL-PHY-04).
         if self.edge_click.is_some() && modifiers.mac_cmd && input::navigation(modifiers).is_none()
         {
             return true;
@@ -777,7 +794,7 @@ impl Operandi {
             && !self.editor_owned_input
             && !self.text_editor_focused(ui.ctx())
         {
-            let (taken, slide) = self.edge_click_at(pos, r, modifiers.ctrl);
+            let (taken, slide) = self.edge_insert_press(pos, r, modifiers);
             if let Some(kind) = slide {
                 self.navigation = Some(input::Navigation {
                     kind,
@@ -843,6 +860,9 @@ impl Operandi {
             && self.handle_hit(pos, r).is_none()
             && !self.haul_on_tool_control(pos, r)
             && let Some(kind) = {
+                // Shift is part of the Cmd+Shift stand-in for a right
+                // drag here, not percent snapping (PF-12).
+                self.handle_coarse = false;
                 let click = self.haul_click(which, modifiers);
                 self.begin_haul(which, pos, r, click)
             }

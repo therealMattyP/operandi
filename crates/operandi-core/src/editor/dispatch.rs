@@ -282,6 +282,23 @@ impl Editor {
         if let Command::MeshOpRename { target, name } = cmd {
             return self.rename_operation(target, &name);
         }
+        // NG-288a: it changes a step, never the Base Mesh, so like Rename
+        // it isn't one of the stack commands the identity check lists.
+        if let Command::MeshOpStash { op, stored } = cmd {
+            return self.meshop_stash(op, stored);
+        }
+        // NG-459, NG-462: layout and the chain, never the Base Mesh.
+        if let Command::MeshStackPlace {
+            item,
+            place,
+            forget,
+        } = cmd
+        {
+            return self.mesh_stack_place(item, place, forget);
+        }
+        if let Command::MeshStackUnplug { op, on } = cmd {
+            return self.meshop_unplug(op, on);
+        }
         if let Command::Physics(c) = cmd {
             return self.physics(c);
         }
@@ -325,6 +342,7 @@ impl Editor {
                     | Command::NewMeshBeside
                     | Command::NewNamedMesh(_)
                     | Command::AddItem(_)
+                    | Command::AddItemUnder { .. }
                     | Command::AddKitItem(_)
                     | Command::ItemPattern { .. }
             )

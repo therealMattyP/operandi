@@ -49,6 +49,15 @@ pub struct History {
     /// then joins into one (multi_tools.rs): trimming in between would
     /// shift the steps it is about to join (Astra P9-001).
     pub undo_trim_paused: bool,
+    /// The lines a command ran as its parts (a `graph.*` edit's rig
+    /// lines, NG-353), for the app to record as that command's
+    /// sub-commands (UIC-227). The app takes them after every line;
+    /// nothing else reads them and they are never saved.
+    pub ran_lines: Vec<String>,
+    /// The line a command asks to be recorded as instead of the one typed
+    /// (a `graph.*` edit that named nodes is recorded with their keys,
+    /// NG-362a). The app takes it after every line; never saved.
+    pub recorded_as: Option<String>,
 }
 
 impl History {

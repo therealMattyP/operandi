@@ -749,6 +749,34 @@ fn sorted_edges(a: &Operandi) -> Vec<(u32, u32)> {
     edges.to_vec()
 }
 
+#[test]
+fn double_click_expands_selection_edge_loops() {
+    let mut a = grid_app();
+    let ctx = Context::default();
+    for _ in 0..2 {
+        draw(&mut a, &ctx, vec2(1440., 900.), vec![]);
+    }
+    a.editor.scene.selection.mode = Mode::Edge;
+    let row = edge_point(&a, (6, 7));
+    let column = edge_point(&a, (6, 11));
+    click(&mut a, &ctx, row, Modifiers::NONE);
+    click(&mut a, &ctx, column, Modifiers::SHIFT);
+    click(&mut a, &ctx, column, Modifiers::SHIFT);
+    assert_eq!(
+        sorted_edges(&a),
+        vec![
+            (1, 6),
+            (5, 6),
+            (6, 7),
+            (6, 11),
+            (7, 8),
+            (8, 9),
+            (11, 16),
+            (16, 21)
+        ]
+    );
+}
+
 // Edge mode: double-click selects the edge's loop, Shift+double-click adds
 // it; the first click is its own Selection step, the loop one more.
 #[test]
@@ -1141,4 +1169,34 @@ fn control_drag_deselects_on_the_displayed_stack_level_and_can_cancel() {
             assert_eq!(a.editor.scene, before);
         }
     }
+}
+/// #1464: Shift+A frames a component picked on a second selected mesh,
+/// not every item (that mesh's components live in its own selection).
+#[test]
+fn frame_selection_sees_every_active_meshs_components() {
+    let mut a = box_app();
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::splat(5.), DVec3::ONE)
+            .unwrap()
+            .into();
+    let ids: Vec<u64> = a.editor.scene.items.iter().map(|i| i.id).collect();
+    a.run(Command::SelectItems(ids.clone()));
+    a.editor.scene.selection.mode = Mode::Vertex;
+    let second = *ids
+        .iter()
+        .find(|&&id| Some(id) != a.editor.scene.selection.item)
+        .unwrap();
+    a.editor
+        .scene
+        .select_component(second, Component::Vertex(0), true, false)
+        .unwrap();
+    assert!(a.editor.scene.selection.vertices_of(second).contains(&0));
+    let point = a.editor.scene.item(second).unwrap().mesh.vertices[0];
+    a.frame(true);
+    assert!(
+        a.camera.target.distance(point) < 1e-9,
+        "framed {} not the picked point {point}",
+        a.camera.target
+    );
 }

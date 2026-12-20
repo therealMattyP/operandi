@@ -4,20 +4,25 @@
 //! placeholders until the registry thread names them (docs/NAMES-NEEDED.md).
 //!
 //! Wire targets are written `<free node>.<input>` or
-//! `layer:<id>.<channel>` (channel keys as `node_view::CHANNELS`).
+//! `layer:<id>.<channel>` (channel keys as `node_view::CHANNELS`). A node
+//! may also be named by its node graph key (`free:Noise`, `level:output`;
+//! `material_graph`, #1398).
+use crate::material_graph::view_name;
 use crate::node_view::{NodeEdit, Target};
 use crate::shader_tree::ShaderTreeEdit;
 use crate::{Command, Editor, Result};
 use serde_json::{Map, Value};
 
 /// The commands, for the registry's tests and Help.
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 11] = [
     "operandi.nodes.add",
+    "operandi.nodes.addToPage",
     "operandi.nodes.connect",
     "operandi.nodes.delete",
     "operandi.nodes.disconnect",
     "operandi.nodes.hide",
     "operandi.nodes.move",
+    "operandi.nodes.removeFromPage",
     "operandi.nodes.setValue",
     "operandi.nodes.show",
     "operandi.nodes.showAll",
@@ -40,7 +45,7 @@ fn number(a: &Map<String, Value>, k: &str) -> Result<f64> {
 fn names(a: &Map<String, Value>) -> Result<Vec<String>> {
     Ok(text(a, "node")?
         .split(',')
-        .map(|s| s.trim().to_string())
+        .map(view_name)
         .filter(|s| !s.is_empty())
         .collect())
 }
@@ -65,7 +70,7 @@ pub fn parse_target(s: &str) -> Result<Target> {
         });
     }
     Ok(Target::Free {
-        node: node.to_string(),
+        node: view_name(node),
         input: input.to_string(),
     })
 }
@@ -94,7 +99,7 @@ pub fn script_command(e: &Editor, name: &str, a: &Map<String, Value>) -> Result<
             NodeEdit::Add { category, ty, at }
         }
         "operandi.nodes.connect" => NodeEdit::Connect {
-            from: text(a, "from")?.to_string(),
+            from: view_name(text(a, "from")?),
             output: a
                 .get("output")
                 .and_then(Value::as_str)
@@ -107,15 +112,17 @@ pub fn script_command(e: &Editor, name: &str, a: &Map<String, Value>) -> Result<
         "operandi.nodes.hide" => NodeEdit::Hide(names(a)?),
         "operandi.nodes.show" => NodeEdit::Show(names(a)?),
         "operandi.nodes.showAll" => NodeEdit::ShowAll,
+        "operandi.nodes.removeFromPage" => NodeEdit::RemoveFromPage(names(a)?),
+        "operandi.nodes.addToPage" => NodeEdit::AddToPage(names(a)?),
         "operandi.nodes.move" => NodeEdit::Move {
             places: vec![(
-                text(a, "node")?.to_string(),
+                view_name(text(a, "node")?),
                 [number(a, "x")?, number(a, "y")?],
             )],
             continuing: false,
         },
         "operandi.nodes.setValue" => NodeEdit::SetValue {
-            node: text(a, "node")?.to_string(),
+            node: view_name(text(a, "node")?),
             input: text(a, "input")?.to_string(),
             value: match a.get("value") {
                 Some(Value::Number(n)) => n.to_string(),

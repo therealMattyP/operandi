@@ -1,7 +1,7 @@
 <!-- help-ids: operandi.view3d.advancedTransparency, operandi.view3d.advancedTransparencyCull, operandi.view3d.advancedTransparencyDepth, operandi.view3d.advancedTransparencyLayers ; template: panel ; since: 0.1.0 -->
 # Advanced viewport transparency
 
-Open **Viewport Properties** with **O** and go to the **Advanced Options** tab.
+Open **Viewport Properties** with **O** and go to the **Lux Options** tab.
 
 Enable **Show Material Transparency** in Display preferences and use **Full**
 materials. Choose **Correct** if transparent objects cross or have overlapping

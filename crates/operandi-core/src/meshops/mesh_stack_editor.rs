@@ -146,7 +146,7 @@ impl Editor {
     }
     /// MO-23, SAFE-07: an edit whose op links would make a loop is undone
     /// (the scene goes back to `before`) and refused.
-    fn refuse_loop(&mut self, before: &crate::Scene) -> Result<()> {
+    pub(crate) fn refuse_loop(&mut self, before: &crate::Scene) -> Result<()> {
         let Some((item, _)) = crate::mesh_stack::find_loop(&self.scene) else {
             return Ok(());
         };
@@ -181,9 +181,7 @@ impl Editor {
         }
         let kind = OpKind::new(type_id)?;
         let item = self
-            .scene
-            .active()
-            .filter(|i| i.takes_mesh_stack())
+            .stack_owner()
             .ok_or("Select a mesh item to add a mesh operation to")?;
         // GS-Q2, VDB-Q2: splat and volume stacks take deformers only
         // (splat_stack.rs, volume_stack.rs).
@@ -285,10 +283,13 @@ impl Editor {
                 kind,
                 selection,
                 falloffs: Vec::new(),
+                stash: None,
+                unplugged: false,
             },
         );
         // A kit op's defaults could already name items (SAFE-07).
         self.refuse_loop(&before)?;
+        self.attach_effector(id, op, &before)?;
         self.meshop_row = Some(OpRow {
             item: id,
             op: Some(op),
@@ -396,7 +397,17 @@ impl Editor {
             return Ok(());
         }
         let label = format!("{} Values", next.label());
-        stack.ops[i].kind = next;
+        let was = std::mem::replace(&mut stack.ops[i].kind, next);
+        // MFP-05: new Lattice Divisions make its control locators over.
+        if let Err(e) = crate::meshop_lattice::refit_controls(&mut self.scene, r.item, r.op, &was)
+            .and_then(|_| {
+                // EFX-01: settings set by their names move to the effector.
+                crate::meshops::meshop_effector_settings::flush(&mut self.scene, r.item, r.op)
+            })
+        {
+            self.scene = before;
+            return Err(e);
+        }
         self.refuse_loop(&before)?;
         self.record(label, before);
         Ok(())
@@ -417,6 +428,13 @@ impl Editor {
             }
         }
         self.meshop_row = row;
+        // MFP-16: picking a row while an effector is selected goes back to
+        // the row's mesh, so Properties shows the row again.
+        if let Some(r) = row
+            && self.scene.active().is_some_and(|a| a.is_effector())
+        {
+            self.scene.select_item(Some(r.item));
+        }
         // MSS-94: picking an op row doesn't pick its selection rows.
         self.sel_row = None;
         // MSS-107: the Base Mesh row is Edit Base Mesh; picking an op
@@ -757,6 +775,7 @@ impl Editor {
         let item = self.stack_item(r.item)?.clone();
         let stack = item.mesh_stack.as_ref().expect("checked");
         let below = MeshStack {
+            layout: Default::default(),
             ops: stack.ops[..=i].to_vec(),
             next_id: stack.next_id,
         };
@@ -786,6 +805,7 @@ impl Editor {
         let above: Vec<MeshOp> = stack.ops[i + 1..].to_vec();
         let next_id = stack.next_id;
         let rest = (!above.is_empty()).then_some(MeshStack {
+            layout: Default::default(),
             ops: above,
             next_id,
         });
@@ -1086,6 +1106,18 @@ pub(crate) fn script_command(
             op: op_or_selected("deformer")?,
             duplicate: opt_bool(a, "duplicate")?.unwrap_or(false),
         },
+        // Node graph plan 4.6 (NG-459, NG-462): the stack graph's layout
+        // and its unplugged steps.
+        "operandi.meshStack.place" => crate::meshops::stack_layout::place_command(e, a)?,
+        "operandi.meshStack.unplug" => Command::MeshStackUnplug {
+            op: op_or_selected("deformer")?,
+            on: opt_bool(a, "unplugged")?.unwrap_or(true),
+        },
+        "deformer.stash" => crate::meshop_stash::stash_command(
+            e,
+            op_or_selected("deformer")?,
+            opt_bool(a, "clear")?.unwrap_or(false),
+        )?,
         "deformer.rebind" => {
             let op = op_or_selected("deformer")?;
             let stack = e

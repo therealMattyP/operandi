@@ -14,6 +14,9 @@
 mod diffuse_tests;
 
 mod diffuse;
+mod face_looks;
+pub(crate) mod triangle_counts;
+pub(crate) use face_looks::FaceLooks;
 
 use crate::camera::{Camera, View};
 use crate::theme::viewport as palette;
@@ -140,6 +143,34 @@ pub struct Tints {
     /// (`index_fill`): 88% of the corners of a 47-million-triangle model's
     /// plain fills differed only there (2026-12-04).
     pub checker: bool,
+    /// FS-01: the active falloff's weight on each point of one item,
+    /// shown with the weight tint's colours in place of the falloff dots.
+    pub falloff: Option<FalloffTint>,
+}
+impl Tints {
+    /// What item `id`'s geometry carries: the falloff tint only belongs
+    /// to its own item, so a falloff drag never rebuilds the others.
+    fn for_item(mut self, id: u64) -> Tints {
+        if self.falloff.as_ref().is_some_and(|f| f.item != id) {
+            self.falloff = None;
+        }
+        self
+    }
+}
+
+/// FS-01: a falloff's weight (0 to 1) on each point of item `item`, by
+/// point number. The views draw it as the weight tint: green where the
+/// falloff leaves a point alone, red where it moves it fully.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FalloffTint {
+    pub item: u64,
+    pub weights: std::sync::Arc<[f32]>,
+}
+
+/// Whether this frame's geometry carries a falloff tint (FS-01), so the
+/// views show the weight tint even with Show Weight Maps off.
+pub fn falloff_tinted() -> bool {
+    TINTS.with(|c| c.borrow().falloff.is_some())
 }
 
 /// One corner of an edge stroke: the edge's two ends, which end this corner
@@ -166,6 +197,21 @@ pub struct EdgeVertex {
     /// Never fades (a subdivided polygon's cage edge, traced in pieces
     /// far shorter than the edge).
     pub always: bool,
+    /// Sharp or open, but one of so many close together that it fades like
+    /// any other stroke (wire_crowd.rs).
+    pub crowded: bool,
+}
+
+/// Whether stroke `e` is one Fade Wireframe on Small Polygons keeps however
+/// short: wider than the plain wire, marked so, on an open border, or
+/// sharper than the fade's angle; unless it stands in a crowd of them.
+pub fn never_fades(e: &EdgeVertex) -> bool {
+    let sharp = crate::gpu::WIRE_FADE_SHARP.to_radians().cos() + SHARP_MARGIN;
+    let [n1, n2] = e.sides.map(glam::Vec3::from);
+    let border = n1.length_squared() < 0.25 || n2.length_squared() < 0.25;
+    e.width != 0.
+        || e.always
+        || (!e.crowded && (border || n1.normalize().dot(n2.normalize()) < sharp))
 }
 
 /// What Fade Wireframe on Small Polygons needs to know about a stroke.
@@ -245,6 +291,7 @@ fn stroke_uses(
             uses,
             sides: feature.sides,
             always: feature.always,
+            crowded: false,
         });
     }
 }
@@ -631,7 +678,8 @@ pub struct WireCluster {
     /// A sphere round the strokes' ends, in the geometry's own space.
     pub centre: [f32; 3],
     pub radius: f32,
-    /// The longest stroke that can fade (0 when none can).
+    /// The longest stroke that can fade (0 when none can); a crowded one
+    /// counts for less, as it fades earlier (gpu.rs `CROWDED_APART`).
     pub longest: f32,
     /// Where the cluster's strokes end in `WireCull::features` (the one
     /// before it says where they start).
@@ -664,7 +712,6 @@ impl WireCull {
         step: usize,
         features: &mut Vec<u32>,
     ) -> WireCluster {
-        let sharp = crate::gpu::WIRE_FADE_SHARP.to_radians().cos() + SHARP_MARGIN;
         let strokes = || cluster.iter().step_by(step);
         let ends = || strokes().flat_map(|e| [glam::Vec3::from(e.a), glam::Vec3::from(e.b)]);
         let (lo, hi) = ends().fold(
@@ -678,15 +725,16 @@ impl WireCull {
         let radius = ends().map(|p| (p - centre).length()).fold(0., f32::max);
         let mut longest = 0f32;
         for (k, e) in strokes().enumerate() {
-            let [n1, n2] = e.sides.map(glam::Vec3::from);
-            let border = n1.length_squared() < 0.25 || n2.length_squared() < 0.25;
-            let feature =
-                e.width != 0. || e.always || border || n1.normalize().dot(n2.normalize()) < sharp;
-            if feature {
+            if never_fades(e) {
                 features.push((c * WIRE_CLUSTER + k) as u32);
             } else {
                 let length = (glam::Vec3::from(e.b) - glam::Vec3::from(e.a)).length();
-                longest = longest.max(length);
+                let apart = if e.crowded {
+                    crate::gpu::CROWDED_APART
+                } else {
+                    1.
+                };
+                longest = longest.max(length * apart);
             }
         }
         WireCluster {
@@ -1292,14 +1340,153 @@ pub struct PatchDraw {
     /// material program instance (0: none).
     /// Then the HT-5/HT-6 tints (`Tint`), the polygon's average weight.
     pub looks: Vec<[u32; PATCH_LOOK]>,
-    /// Per patch (cage corner), the UV its polygon's material program
-    /// reads there (SDV-15: the patch's UVs are bilinear over the corner,
-    /// its sides' middles and the polygon's middle); `None` when no patch
-    /// polygon has a program.
-    pub uvs: Option<Arc<Vec<[f32; 2]>>>,
+    /// Per patch (cage corner), the UVs its polygon's material program
+    /// reads: a 3 × 3 grid (u, v pairs, `[a * 3 + b]` as
+    /// `PatchNet::grid`) sampled like the positions. Smoothed with the
+    /// surface (SUV-01..06) unless Linear UVs is on, in which case
+    /// bilinear over the corner, its sides' middles and the polygon's
+    /// middle (SDV-15). `None` when no patch polygon has a program.
+    pub uvs: Option<Arc<Vec<[f32; PATCH_UV]>>>,
+    /// The smoothed UV grids `uvs` was written from, per UV map, kept
+    /// while the map and the polygons stay the same (`SmoothedUvs`), so a
+    /// selection change doesn't smooth the whole map again.
+    pub smoothed: Vec<SmoothedUvs>,
     /// The plain wire colour.
     pub wire: Color32,
 }
+/// f32s per patch in `PatchDraw::uvs`: nine (u, v) pairs.
+pub const PATCH_UV: usize = 18;
+
+/// One UV map's smoothed patch grids and what they were made from.
+#[derive(Debug, Clone)]
+pub struct SmoothedUvs {
+    map: String,
+    uv_maps:
+        operandi_core::Shared<std::collections::BTreeMap<String, Vec<Vec<Option<glam::DVec2>>>>>,
+    faces: operandi_core::Shared<Vec<operandi_core::Face>>,
+    representations: Vec<operandi_core::PolygonRepresentation>,
+    settings: (bool, operandi_core::subdivision::BoundaryRule),
+    grids: Arc<operandi_core::subdivision::PatchUvGrids>,
+}
+
+/// A patch polygon's UVs: its corners', and the map they come from when
+/// the surface smooths them (SUV-01; `None`: corners only).
+struct PatchUv {
+    corners: Vec<[f32; 2]>,
+    map: Option<String>,
+}
+
+/// The mesh's first UV map in list order (VMO-05).
+fn first_uv_rows(m: &Mesh) -> Option<&Vec<Vec<Option<glam::DVec2>>>> {
+    operandi_core::vertex_map_order::first_uv_map_name(m).and_then(|n| m.uv_maps.get(n))
+}
+
+/// The UV map `uv_rows` reads for polygon `f`, when it is a named one.
+fn uv_map_name<'m>(program: Option<&Instance>, m: &'m Mesh, f: usize) -> Option<&'m str> {
+    let p = program?;
+    match &p.uv_map {
+        Some(name) if name == operandi_core::texture_locator::IMPLICIT_UV_MAP => None,
+        Some(name) => m.uv_maps.get_key_value(name).map(|(k, _)| k.as_str()),
+        None if m.faces[f].uv.is_some() => None,
+        // VMO-05: the first map in list order.
+        None => operandi_core::vertex_map_order::first_uv_map_name(m),
+    }
+}
+
+/// Write `entries` into `uvs` (per patch grids): smoothed from the map
+/// when the item's surface smooths UVs (SUV-01; grids kept in `smoothed`
+/// while still good), else bilinear over the corners (SDV-15, Linear
+/// UVs, and polygons with their own UVs).
+fn write_patch_uvs(
+    item: &Item,
+    net: &operandi_core::subdivision::patches::PatchNet,
+    entries: Vec<(usize, PatchUv)>,
+    smoothed: &mut Vec<SmoothedUvs>,
+    uvs: &mut [[f32; PATCH_UV]],
+) {
+    let settings = item.subdivision.clone().unwrap_or_default();
+    for (f, uv) in entries {
+        let block = net.blocks[f].clone();
+        let grids = uv
+            .map
+            .filter(|_| !settings.linear_uvs)
+            .and_then(|name| smoothed_grids(item, net, &settings, &name, smoothed));
+        for (k, p) in block.enumerate() {
+            let grid = grids.as_ref().and_then(|g| g.at(f, k));
+            uvs[p as usize] = match grid {
+                Some(grid) => std::array::from_fn(|i| grid[i / 2][i % 2]),
+                None => bilinear_patch_uvs(&uv.corners, k),
+            };
+        }
+    }
+}
+
+/// Map `name`'s smoothed grids for `item`, from `smoothed` when it still
+/// matches (same map data, polygons, kinds and UV settings), else made
+/// now and kept there.
+fn smoothed_grids(
+    item: &Item,
+    net: &operandi_core::subdivision::patches::PatchNet,
+    settings: &operandi_core::subdivision::SubdivisionSettings,
+    name: &str,
+    smoothed: &mut Vec<SmoothedUvs>,
+) -> Option<Arc<operandi_core::subdivision::PatchUvGrids>> {
+    use operandi_core::Shared;
+    use operandi_core::subdivision::patches::Scheme;
+    let mesh = &item.mesh;
+    let key = (settings.linear_uvs, settings.uv_boundary_rule);
+    if let Some(s) = smoothed.iter().find(|s| {
+        s.map == name
+            && Shared::same(&s.uv_maps, &mesh.uv_maps)
+            && Shared::same(&s.faces, &mesh.faces)
+            && s.settings == key
+            && s.representations == mesh.attributes.representations
+    }) {
+        return Some(s.grids.clone());
+    }
+    let rows = mesh.uv_maps.get(name)?;
+    let scheme = if net.polygonal() {
+        Scheme::Polygonal
+    } else {
+        Scheme::Curved
+    };
+    let grids = Arc::new(operandi_core::subdivision::patch_uv_grids(
+        mesh, rows, scheme, settings,
+    ));
+    smoothed.retain(|s| s.map != name);
+    smoothed.push(SmoothedUvs {
+        map: name.to_owned(),
+        uv_maps: mesh.uv_maps.clone(),
+        faces: mesh.faces.clone(),
+        representations: mesh.attributes.representations.clone(),
+        settings: key,
+        grids: grids.clone(),
+    });
+    Some(grids)
+}
+
+/// SDV-15: corner `k`'s patch grid, bilinear over the corner's UV, its
+/// sides' middles and the polygon's middle.
+fn bilinear_patch_uvs(corners: &[[f32; 2]], k: usize) -> [f32; PATCH_UV] {
+    let v = |c: [f32; 2]| glam::Vec2::from_array(c);
+    let n = corners.len();
+    let here = v(corners[k]);
+    let next = v(corners[(k + 1) % n]);
+    let prev = v(corners[(k + n - 1) % n]);
+    let middle = corners.iter().map(|&c| v(c)).sum::<glam::Vec2>() / n as f32;
+    let (q1, q3) = ((here + next) * 0.5, (prev + here) * 0.5);
+    let at = |u: f32, w: f32| {
+        here * (1.0 - u) * (1.0 - w) + q1 * u * (1.0 - w) + middle * u * w + q3 * (1.0 - u) * w
+    };
+    let mut out = [0.0; PATCH_UV];
+    for g in 0..9 {
+        let uv = at((g / 3) as f32 * 0.5, (g % 3) as f32 * 0.5);
+        out[2 * g] = uv.x;
+        out[2 * g + 1] = uv.y;
+    }
+    out
+}
+
 /// `PatchDraw::looks` flags.
 pub const PATCH_HIDDEN: u32 = 1;
 /// u32s per cage polygon in `PatchDraw::looks`.
@@ -1608,6 +1795,7 @@ impl MaterialLooks {
                     path: path.clone(),
                     width: 0,
                     height: 0,
+                    colorspace: Default::default(),
                 };
                 looks.images.insert(id, image(&picture));
                 looks.graph_images.insert(path, id);
@@ -2227,16 +2415,13 @@ pub struct ImageData {
     /// Per 64 × 64 block of pixels, its linear colour and alpha summed:
     /// `average` adds them up, so a patch (`patched`) recounts only the
     /// blocks it touched.
-    #[cfg_attr(not(feature = "painting"), allow(dead_code))]
     sums: Vec<[f64; 4]>,
 }
 
 /// A rectangle of pixels: (x0, y0, x1, y1), inclusive.
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 pub type PixelRect = (u32, u32, u32, u32);
 
 /// A rectangle and its 8-bit RGBA pixels, row by row.
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 pub type PixelPatch = (PixelRect, Vec<u8>);
 
 /// The side of `ImageData::sums`' blocks.
@@ -2325,7 +2510,6 @@ impl ImageData {
     /// card shows them already, or is sent them (`painted_patches`). Only
     /// the touched blocks' sums are counted again; `average` is what a
     /// fresh read of the whole picture gives.
-    #[cfg_attr(not(feature = "painting"), allow(dead_code))]
     pub fn patched(self: Arc<Self>, patches: &[PixelPatch]) -> Self {
         // The only holder's pixels change in place; otherwise they're copied.
         let mut data = Arc::try_unwrap(self).unwrap_or_else(|a| (*a).clone());
@@ -2401,12 +2585,10 @@ fn fit_image(w: u32, h: u32, rgba: Vec<u8>) -> ImageData {
 
 /// The viewport cache's key for a painted image's current pixels: a new
 /// buffer (every edit makes one) is a new key.
-#[cfg(feature = "painting")]
 fn painted_key(id: u64, px: &Arc<operandi_core::paint::pixels::PaintImage>) -> String {
     format!("\u{0}paint:{id}:{:p}", Arc::as_ptr(px))
 }
 
-#[cfg(feature = "painting")]
 fn painted_key_in_use(key: &str, scene: &operandi_core::Scene) -> bool {
     scene
         .paint
@@ -2421,7 +2603,6 @@ fn painted_key_in_use(key: &str, scene: &operandi_core::Scene) -> bool {
 
 /// The Photoshop layer the image's Image Map layers show (stage 6): the
 /// first that picks one; the viewport draws it instead of the composite.
-#[cfg(feature = "painting")]
 fn picked_psd_layer(
     scene: &operandi_core::Scene,
     image: u64,
@@ -2437,7 +2618,6 @@ fn picked_psd_layer(
     Some((doc.layer_named(&name)?, doc.clone()))
 }
 
-#[cfg(feature = "painting")]
 fn psd_layer_key(
     id: u64,
     index: usize,
@@ -2445,23 +2625,13 @@ fn psd_layer_key(
 ) -> String {
     format!("\u{0}psd:{id}:{index}:{:p}", Arc::as_ptr(doc))
 }
-#[cfg(not(feature = "painting"))]
-fn painted_key_in_use(_: &str, _: &operandi_core::Scene) -> bool {
-    false
-}
 
-#[cfg(feature = "painting")]
 fn paint_unchanged(last: &LookInputs, scene: &operandi_core::Scene) -> bool {
     last.paint == scene.paint
-}
-#[cfg(not(feature = "painting"))]
-fn paint_unchanged(_: &LookInputs, _: &operandi_core::Scene) -> bool {
-    true
 }
 
 /// A painted image's pixels for the viewport: 8- and 16-bit samples are
 /// taken as stored (sRGB, as image files are), floats as linear.
-#[cfg(feature = "painting")]
 pub fn painted_image(px: &operandi_core::paint::pixels::PaintImage) -> ImageData {
     match painted_scale(px.width, px.height) {
         Some(k) => {
@@ -2481,7 +2651,6 @@ pub fn painted_image(px: &operandi_core::paint::pixels::PaintImage) -> ImageData
 /// that many divide exactly (8192 → 4096) show box-averaged, so a stroke's
 /// rectangles can be written into the smaller texture as it goes (PNT-51).
 /// `None` for other sizes: they are shrunk as picture files are, whole.
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 pub fn painted_scale(width: u32, height: u32) -> Option<u32> {
     let k = width.max(height).div_ceil(MAX_IMAGE_SIDE).max(1);
     (width.is_multiple_of(k) && height.is_multiple_of(k) && width >= k && height >= k).then_some(k)
@@ -2491,7 +2660,6 @@ pub fn painted_scale(width: u32, height: u32) -> Option<u32> {
 /// pixels, inclusive) of a painted image shown `k` image pixels a side to
 /// a texture pixel (`painted_scale`): each the rounded mean of its k × k
 /// image pixels' 8-bit values.
-#[cfg(feature = "painting")]
 pub fn painted_view_rgba(
     px: &operandi_core::paint::pixels::PaintImage,
     rect: (u32, u32, u32, u32),
@@ -2527,7 +2695,6 @@ pub fn painted_view_rgba(
 /// A painted image's changed image rectangle `rect` (inclusive) as the
 /// viewport texture's rectangle and its pixels, for writing straight into
 /// the texture (`None` for images that are shrunk whole).
-#[cfg(feature = "painting")]
 pub fn painted_patch(
     px: &operandi_core::paint::pixels::PaintImage,
     rect: (u32, u32, u32, u32),
@@ -2544,7 +2711,6 @@ pub fn painted_patch(
 /// shrunk whole, nothing shared, or nothing changed: pixels the same as
 /// the picture's may still differ from the card's, after a cancelled
 /// stroke).
-#[cfg(feature = "painting")]
 pub fn repainted(
     was: Arc<ImageData>,
     old: &operandi_core::paint::pixels::PaintImage,
@@ -2572,7 +2738,6 @@ pub fn repainted(
 
 /// Tiles `tiles` (tx, ty; row by row) as image rectangles, side-by-side
 /// tiles of a row joined.
-#[cfg(feature = "painting")]
 pub fn tile_runs(
     px: &operandi_core::paint::pixels::PaintImage,
     tiles: &[(u32, u32)],
@@ -2592,7 +2757,6 @@ pub fn tile_runs(
 
 /// The viewport's 8-bit sRGB pixels for rectangle `rect` (x0, y0, x1, y1,
 /// inclusive) of a painted image, row by row (`painted_image`'s rule).
-#[cfg(feature = "painting")]
 pub fn painted_rgba(
     px: &operandi_core::paint::pixels::PaintImage,
     rect: (u32, u32, u32, u32),
@@ -2923,7 +3087,6 @@ struct LookInputs {
     parents: Vec<(u64, Option<u64>)>,
     images: Vec<operandi_core::backdrop::SceneImage>,
     /// Painted images' pixels (compared by buffer, not by pixel).
-    #[cfg(feature = "painting")]
     paint: operandi_core::paint::PaintImages,
     locators: Vec<(
         u64,
@@ -3108,6 +3271,8 @@ fn fresh_generation() -> u64 {
 /// it is rebuilt (the GPU side uploads on a new generation).
 #[derive(Default)]
 pub struct Resident {
+    triangle_counts: triangle_counts::TriangleCounts,
+    pub(crate) orbit_items: crate::viewport::orbit_items::OrbitItems,
     items: operandi_core::fxhash::FxHashMap<u64, Entry>,
     dots: operandi_core::fxhash::FxHashMap<u64, DotEntry>,
     seams: operandi_core::fxhash::FxHashMap<u64, SeamEntry>,
@@ -3155,11 +3320,9 @@ pub struct Resident {
     /// Painted images' pixels as last folded, by image id: when they are
     /// replaced (an undo, a redo, a UV-view stroke) by pixels sharing most
     /// tiles, only the changed tiles are written (`take_painted_patches`).
-    #[cfg(feature = "painting")]
     painted_shown: std::collections::BTreeMap<u64, Arc<operandi_core::paint::pixels::PaintImage>>,
     /// Changed rectangles waiting to be written into the views' painted
     /// textures: (picture key, texture rectangle, its RGBA8 rows).
-    #[cfg(feature = "painting")]
     painted_patches: Vec<(u64, PixelRect, Vec<u8>)>,
     /// The last `gpu_materials` snapshot: from which looks and table
     /// version.
@@ -3610,7 +3773,6 @@ impl Resident {
     }
     /// The picture key of painted image `image` as the card has it, for
     /// writing a stroke's changed rectangle into it.
-    #[cfg(feature = "painting")]
     pub fn painted_texture(&self, image: u64) -> Option<u64> {
         let (_, _, m) = self.gpu_materials.as_ref()?;
         m.painted
@@ -3622,7 +3784,6 @@ impl Resident {
     /// and the card already shows them (its rectangles were written in as
     /// the stroke went): the picture keeps its key, so nothing is uploaded
     /// again.
-    #[cfg(feature = "painting")]
     pub fn adopt_painted(
         &mut self,
         image: u64,
@@ -3640,7 +3801,6 @@ impl Resident {
     }
     /// Changed rectangles for the views' painted textures since the last
     /// call: (picture key, rectangle, RGBA8 rows), for `patch_painted`.
-    #[cfg(feature = "painting")]
     pub fn take_painted_patches(&mut self) -> Vec<(u64, PixelRect, Vec<u8>)> {
         std::mem::take(&mut self.painted_patches)
     }
@@ -3739,7 +3899,6 @@ impl Resident {
             materials: scene.materials.clone(),
             parents: scene.items.iter().map(|i| (i.id, i.parent)).collect(),
             images: scene.images.clone(),
-            #[cfg(feature = "painting")]
             paint: scene.paint.clone(),
             locators: locator_settings(scene),
         };
@@ -3751,7 +3910,6 @@ impl Resident {
         // its tiles (undo, redo, a UV-view stroke): its picture takes the
         // changed tiles under its key, and they go to the card as
         // rectangles, instead of a whole new picture made and uploaded.
-        #[cfg(feature = "painting")]
         let shown = {
             let shown = std::mem::take(&mut self.painted_shown);
             for (&id, px) in &scene.paint.buffers {
@@ -3783,7 +3941,6 @@ impl Resident {
         });
         let looks = MaterialLooks::with_images(scene, |image| {
             // A Photoshop image whose map picks a layer shows that layer.
-            #[cfg(feature = "painting")]
             if let Some((index, doc)) = picked_psd_layer(scene, image.id) {
                 let key = psd_layer_key(image.id, index, &doc);
                 if let Some(data) = files.get(&key) {
@@ -3799,7 +3956,6 @@ impl Resident {
                 }
             }
             // A painted image shows its pixels, saved or not.
-            #[cfg(feature = "painting")]
             if let Some(px) = scene.paint.buffers.get(&image.id) {
                 shown.insert(image.id, px.clone());
                 let key = painted_key(image.id, px);
@@ -3955,7 +4111,7 @@ impl Resident {
             elements: item.elements.clone(),
             show_locked: show_locked(),
             patched,
-            tints: tints(),
+            tints: tints().for_item(item.id),
         }
     }
 
@@ -5344,7 +5500,7 @@ impl Resident {
     pub fn park<'a>(
         &mut self,
         items: impl Iterator<Item = &'a Item>,
-        shown: &BTreeSet<u64>,
+        shown: &operandi_core::fxhash::FxHashSet<u64>,
         room: bool,
     ) -> &BTreeSet<u64> {
         let mut parked = std::mem::take(&mut self.parked);
@@ -5385,7 +5541,7 @@ impl Resident {
     }
 
     /// Forget items no longer drawn, but for the parked ones (`park`).
-    pub fn retain(&mut self, live: &BTreeSet<u64>) {
+    pub fn retain(&mut self, live: &operandi_core::fxhash::FxHashSet<u64>) {
         if !self.parked.is_empty() {
             let parked = std::mem::take(&mut self.parked);
             let users = &mut self.pool_users;
@@ -5594,7 +5750,7 @@ impl Resident {
                 } else if let Some(t) = topology {
                     t.color
                 } else {
-                    palette::wireframe()
+                    palette::vertex()
                 };
                 drawn.push(i as u32);
                 dot(
@@ -5627,7 +5783,8 @@ impl Resident {
 /// sides has coordinates in the map, or its sides disagree. Operandi keeps
 /// no separate seam data, so this is the seam.
 pub fn uv_seams(mesh: &Mesh) -> Vec<(u32, u32)> {
-    let map = mesh.uv_maps.values().next();
+    let map =
+        operandi_core::vertex_map_order::first_uv_map_name(mesh).and_then(|n| mesh.uv_maps.get(n));
     let uv = |f: usize, c: usize| -> Option<glam::DVec2> {
         match map {
             Some(rows) => rows.get(f).and_then(|r| r.get(c).copied().flatten()),
@@ -5752,7 +5909,7 @@ fn uv_rows<'m>(program: Option<&Instance>, m: &'m Mesh, f: usize) -> Option<UvRo
         Some(name) => UvRows::Map(m.uv_maps.get(name)?.get(f)?),
         None => match &m.faces[f].uv {
             Some(own) => UvRows::Own(own),
-            None => UvRows::Map(m.uv_maps.values().next()?.get(f)?),
+            None => UvRows::Map(first_uv_rows(m)?.get(f)?),
         },
     })
 }
@@ -5786,8 +5943,8 @@ struct Source<'a> {
     /// sides traced along the patches.
     patches: Option<&'a operandi_core::subdivision::patches::PatchNet>,
     patch_looks: std::cell::RefCell<Vec<(usize, [u32; PATCH_LOOK])>>,
-    /// Patch polygons whose material has a program: their corners' UVs.
-    patch_uvs: std::cell::RefCell<Vec<(usize, Vec<[f32; 2]>)>>,
+    /// Patch polygons whose material has a program: their UVs.
+    patch_uvs: std::cell::RefCell<Vec<(usize, PatchUv)>>,
     smoothing: &'a SmoothingSettings,
     materials: &'a MaterialLooks,
     point_faces: Held<'a, operandi_core::topology_cache::PointFaces>,
@@ -5823,6 +5980,9 @@ struct Source<'a> {
     /// HT-5: the selected weight map's values, when shown and the mesh has
     /// it.
     weights: Option<&'a std::collections::BTreeMap<u32, f64>>,
+    /// FS-01: the falloff's weight on each point, which wins over the
+    /// weight map while a falloff shows.
+    falloff: Option<std::sync::Arc<[f32]>>,
     /// HT-6: each polygon's distortion tint, worked out on first use when
     /// shown.
     distortion: Option<std::cell::OnceCell<Vec<[u8; 4]>>>,
@@ -6013,8 +6173,8 @@ impl<'a> Source<'a> {
     /// from the weight map count as 0 (HT-5).
     fn tint(&self, f: usize, point: Option<u32>) -> Tint {
         let mesh = &self.item.mesh;
-        let weight = self.weights.map_or([0; 4], |map| {
-            let at = |v: u32| map.get(&v).copied().unwrap_or(0.);
+        // The weight at polygon `f`'s point, or its points' average.
+        let tint = |at: &dyn Fn(u32) -> f64| {
             Tint::weight(match point {
                 Some(v) => at(v),
                 None => {
@@ -6022,7 +6182,14 @@ impl<'a> Source<'a> {
                     v.iter().map(|&p| at(p)).sum::<f64>() / v.len().max(1) as f64
                 }
             })
-        });
+        };
+        let weight = match (&self.falloff, self.weights) {
+            // FS-01: points the falloff doesn't list (a tool that adds
+            // points) count as 0.
+            (Some(weights), _) => tint(&|v| weights.get(v as usize).copied().unwrap_or(0.) as f64),
+            (None, Some(map)) => tint(&|v| map.get(&v).copied().unwrap_or(0.)),
+            (None, None) => [0; 4],
+        };
         let distortion = self.distortion.as_ref().map_or([0; 4], |cell| {
             let all = cell.get_or_init(|| {
                 self.checker_map.as_deref().map_or_else(Vec::new, |map| {
@@ -6140,9 +6307,15 @@ impl<'a> Source<'a> {
             checker_map: operandi_core::uv_maps::current_map(&item.mesh),
             checker: false,
             weights: None,
+            falloff: None,
             distortion: None,
         };
         source.checker = shown.checker;
+        source.falloff = shown
+            .falloff
+            .as_ref()
+            .filter(|f| f.item == item.id)
+            .map(|f| f.weights.clone());
         source.weights = shown
             .weights
             .as_ref()
@@ -6474,18 +6647,21 @@ impl<'a> Source<'a> {
         ));
         // UVs whenever the material has a program, so selecting
         // and deselecting needs no new ones.
-        if let Some(rows) = self
-            .material_program(f)
-            .and_then(|p| uv_rows(Some(&p), mesh, f))
-        {
-            let n = mesh.faces[f].vertices.len();
-            let uv = (0..n).map(|c| rows.at(c).map(|x| x as f32)).collect();
-            self.patch_uvs.borrow_mut().push((f, uv));
+        let n = mesh.faces[f].vertices.len();
+        let program = self.material_program(f);
+        if let Some(rows) = program.as_ref().and_then(|p| uv_rows(Some(p), mesh, f)) {
+            let corners = (0..n).map(|c| rows.at(c).map(|x| x as f32)).collect();
+            let map = uv_map_name(program.as_deref(), mesh, f).map(str::to_owned);
+            self.patch_uvs
+                .borrow_mut()
+                .push((f, PatchUv { corners, map }));
         } else if self.checker_map.is_some() {
             // The Checker reads the selected map (UVT-114).
-            let n = mesh.faces[f].vertices.len();
-            let uv = (0..n).map(|c| self.checker_uv(mesh, f, c)).collect();
-            self.patch_uvs.borrow_mut().push((f, uv));
+            let corners = (0..n).map(|c| self.checker_uv(mesh, f, c)).collect();
+            let map = self.checker_map.clone().filter(|_| self.checker);
+            self.patch_uvs
+                .borrow_mut()
+                .push((f, PatchUv { corners, map }));
         }
     }
 
@@ -7112,20 +7288,17 @@ fn build(
             looks[f] = look;
         }
         let corner_uvs = source.patch_uvs.take();
+        let mut smoothed = Vec::new();
         let uvs = (!corner_uvs.is_empty()).then(|| {
-            let mut uvs = vec![crate::uv_checker::NO_UV; net.patches.len()];
-            for (f, uv) in corner_uvs {
-                let block = net.blocks[f].clone();
-                for (p, uv) in block.zip(uv) {
-                    uvs[p as usize] = uv;
-                }
-            }
+            let mut uvs = vec![[0.0; PATCH_UV]; net.patches.len()];
+            write_patch_uvs(item, net, corner_uvs, &mut smoothed, &mut uvs);
             Arc::new(uvs)
         });
         out.patches = Some(Arc::new(PatchDraw {
             net: net.clone(),
             looks,
             uvs,
+            smoothed,
             wire: palette::wireframe(),
         }));
     }
@@ -7136,6 +7309,11 @@ fn build(
     if per_stroke {
         out.highlight_strokes = one_record_per_stroke(&std::mem::take(&mut out.highlight));
         out.highlight_ranges = Vec::new();
+    }
+    if per_stroke {
+        crate::graphics::wire_crowd::mark(&mut out.strokes, 1);
+    } else {
+        crate::graphics::wire_crowd::mark(&mut out.edges, STROKE_CORNERS);
     }
     // A mesh nobody edits keeps no blocks; one being edited keeps each
     // polygon's, counted in records. (The parallel build counted so.)
@@ -7589,11 +7767,7 @@ fn patch(
             && let Some(uvs) = draw.uvs.as_mut()
         {
             let uvs = Arc::make_mut(uvs);
-            for (f, uv) in corner_uvs {
-                for (p, uv) in draw.net.blocks[f].clone().zip(uv) {
-                    uvs[p as usize] = uv;
-                }
-            }
+            write_patch_uvs(item, &draw.net, corner_uvs, &mut draw.smoothed, uvs);
         }
     }
     Some(PatchWork {
@@ -7614,7 +7788,12 @@ fn write_wire(block: &mut [EdgeVertex], drawn: &[EdgeVertex], per_stroke: bool) 
         return None;
     }
     for (to, from) in block.iter_mut().zip(drawn.iter().step_by(step)) {
-        *to = *from;
+        // (How crowded it stands is the whole mesh's matter: kept until the
+        // next build.)
+        *to = EdgeVertex {
+            crowded: to.crowded,
+            ..*from
+        };
     }
     Some(())
 }
@@ -7993,6 +8172,121 @@ fn node_stand_in(
 mod tests {
     use super::*;
 
+    /// A Subdivision mesh's patch UVs come from the smoothed grids of
+    /// the polygon's map, corner by corner (SUV-01); the grids are made
+    /// once while the map and polygons stay; Linear UVs and polygons
+    /// without a map go back to the bilinear corners (SDV-15).
+    #[test]
+    fn patch_uvs_follow_the_smoothed_surface() {
+        use operandi_core::subdivision::{self, patches};
+        let mut scene = operandi_core::Scene::default();
+        scene.new_mesh().unwrap();
+        let quad = |vertices: Vec<u32>| operandi_core::Face {
+            vertices,
+            uv: None,
+            material: String::new(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        };
+        let mut mesh = Mesh {
+            vertices: (0..9)
+                .map(|i| glam::DVec3::new((i % 3) as f64, (i / 3) as f64, 0.0))
+                .collect(),
+            faces: vec![
+                quad(vec![0, 1, 4, 3]),
+                quad(vec![1, 2, 5, 4]),
+                quad(vec![3, 4, 7, 6]),
+                quad(vec![4, 5, 8, 7]),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        mesh.attributes.representations = vec![operandi_core::PolygonRepresentation::Subdivs; 4];
+        let rows: Vec<Vec<Option<glam::DVec2>>> = mesh
+            .faces
+            .iter()
+            .map(|f| {
+                f.vertices
+                    .iter()
+                    .map(|&v| Some(mesh.vertices[v as usize].truncate() * 0.5))
+                    .collect()
+            })
+            .collect();
+        mesh.uv_maps =
+            std::collections::BTreeMap::from([("Texture".to_string(), rows.clone())]).into();
+        scene.items[0].mesh = mesh.clone().into();
+        let item = scene.items[0].clone();
+        let net = patches::build(&mesh, 2).unwrap();
+        let corners = |f: usize| -> Vec<[f32; 2]> {
+            rows[f]
+                .iter()
+                .map(|u| u.unwrap().as_vec2().to_array())
+                .collect()
+        };
+        let entries = |map: Option<&str>| -> Vec<(usize, PatchUv)> {
+            (0..4)
+                .map(|f| {
+                    (
+                        f,
+                        PatchUv {
+                            corners: corners(f),
+                            map: map.map(str::to_owned),
+                        },
+                    )
+                })
+                .collect()
+        };
+        let mut smoothed = Vec::new();
+        let mut uvs = vec![[0.0; PATCH_UV]; net.patches.len()];
+        write_patch_uvs(
+            &item,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        let settings = item.subdivision.clone().unwrap_or_default();
+        let want = subdivision::patch_uv_grids(&mesh, &rows, patches::Scheme::Curved, &settings);
+        for f in 0..4 {
+            for (k, p) in net.blocks[f].clone().enumerate() {
+                let grid = want.at(f, k).unwrap();
+                let flat: [f32; PATCH_UV] = std::array::from_fn(|i| grid[i / 2][i % 2]);
+                assert_eq!(uvs[p as usize], flat, "polygon {f} corner {k}");
+            }
+        }
+        // Smoothing moves the outer corners' inner controls: not the
+        // bilinear grid.
+        assert_ne!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+        // Kept: a second write reuses the grids.
+        let kept = smoothed[0].grids.clone();
+        write_patch_uvs(
+            &item,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        assert!(Arc::ptr_eq(&kept, &smoothed[0].grids));
+        // No map: the bilinear corners.
+        write_patch_uvs(&item, &net, entries(None), &mut smoothed, &mut uvs);
+        assert_eq!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+        // Linear UVs: the bilinear corners too.
+        let mut linear = scene.items[0].clone();
+        linear.subdivision = Some(subdivision::SubdivisionSettings {
+            linear_uvs: true,
+            ..settings
+        });
+        write_patch_uvs(
+            &linear,
+            &net,
+            entries(Some("Texture")),
+            &mut smoothed,
+            &mut uvs,
+        );
+        assert_eq!(uvs[0], bilinear_patch_uvs(&corners(0), 0));
+    }
+
     /// A fill's clusters worked out on every core (`FillCull::of`), from
     /// the plain fill or from the same fill indexed in pieces, are the
     /// ones made of its corners in order (`FillClusters`).
@@ -8051,6 +8345,7 @@ mod tests {
                 uses: 1.,
                 sides: [[0., 0., 1.], [0., 0., 1.]],
                 always,
+                crowded: false,
             }
         };
         // Three and a bit clusters; every 100th stroke never fades.
@@ -8483,13 +8778,17 @@ mod tests {
     fn a_hidden_item_stays_built_while_there_is_room() {
         let item = box_and_moved().0;
         let scene = [item.clone()];
-        let (shown, nobody) = (BTreeSet::from([item.id]), BTreeSet::new());
+        let (shown, nobody) = ([item.id].into_iter().collect(), Default::default());
         let mut resident = Resident::default();
         drawn(&mut resident, &item);
         // Shown: nothing is parked.
         assert!(resident.park(scene.iter(), &shown, true).is_empty());
         // Its eye goes off: parked, and `retain` keeps it.
-        assert_eq!(resident.park(scene.iter(), &nobody, true), &shown);
+        assert!(
+            resident
+                .park(scene.iter(), &nobody, true)
+                .contains(&item.id)
+        );
         resident.retain(&nobody);
         assert!(resident.holds(item.id) && resident.parked(item.id));
         // Shown again: the same geometry, nothing built.
@@ -8626,6 +8925,35 @@ mod tests {
         );
         assert_eq!(again, dots);
         assert_ne!(d, glam::Mat4::IDENTITY);
+    }
+
+    /// Unselected vertex dots take the Vertex colour, not the wire's.
+    #[test]
+    fn unselected_dots_use_the_vertex_colour() {
+        let mut scene = operandi_core::Scene::default();
+        scene.new_mesh().unwrap();
+        scene.items[0].mesh = operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1)
+            .unwrap()
+            .into();
+        let item = scene.items[0].clone();
+        let orange = Color32::from_rgb(184, 135, 110);
+        crate::theme::set_override(crate::theme::ColorId::Vertex, Some(orange));
+        let (dots, _, _) = Resident::default().dots(
+            &item,
+            DMat4::IDENTITY,
+            true,
+            true,
+            true,
+            &[],
+            &BTreeSet::new(),
+            [3., 4.],
+            true,
+            &|| None,
+            None,
+        );
+        crate::theme::set_override(crate::theme::ColorId::Vertex, None);
+        assert!(!dots.is_empty());
+        assert!(dots.iter().all(|d| d.color == orange));
     }
 
     #[test]
@@ -9414,6 +9742,7 @@ mod tests {
             path: "green.png".into(),
             width: 1,
             height: 1,
+            colorspace: Default::default(),
         });
         let green_image = Arc::new(ImageData::new(1, 1, vec![0, 255, 0, 255]));
         let green = |_: &operandi_core::backdrop::SceneImage| Some(green_image.clone());
@@ -9468,6 +9797,7 @@ mod tests {
             path: path.into(),
             width: 2,
             height: 2,
+            colorspace: Default::default(),
         });
         scene
     }
@@ -9926,7 +10256,18 @@ mod tests {
                 .any(|e| e.color == Color32::from_rgb(1, 2, 3))
         );
         assert!(g.fill == fresh.fill, "fill matches a build");
-        assert!(g.edges == fresh.edges, "wire matches a build");
+        // (An edit keeps how crowded the strokes were; wire_crowd.rs.)
+        let plain = |edges: &[EdgeVertex]| -> Vec<EdgeVertex> {
+            let uncrowded = |e: &EdgeVertex| EdgeVertex {
+                crowded: false,
+                ..*e
+            };
+            edges.iter().map(uncrowded).collect()
+        };
+        assert!(
+            plain(&g.edges) == plain(&fresh.edges),
+            "wire matches a build"
+        );
         assert!(g.highlight == fresh.highlight, "highlight matches a build");
     }
 

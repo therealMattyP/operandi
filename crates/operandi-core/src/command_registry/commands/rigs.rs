@@ -4,13 +4,13 @@ use super::*;
 pub(super) const COMMANDS: &[Entry] = &[
     // Character rigs (character_rig.rs, BEHAVIOR-ACS-FEATURES; after ACS
     // by Lukasz Pazera, MIT). ACS-00: each is reachable over MCP.
-    script("operandi.acs.rigAdd", Items, "New Biped Rig (ACS-10, ACS-12): a rig root with a Biped's guides in the Guide context, ready to fit to a character.")
+    script("operandi.acs.rigAdd", Items, "New Auto Rig (ACS-10, ACS-12): a rig root with the chosen preset’s guides in the Guide context, ready to fit to a character.")
         .on_editor(
-            "Add a Biped rig: a root Group Locator named name holding a Guides group with the Biped's guides (ACS3's Biped: spine, neck, head, jaw, eyes, shoulders, arms, fingers and legs with foot pivots, left and right), height tall, standing at position facing +Z. One undo step; the rig is selected.",
+            "Add a character rig with the chosen preset’s guides, height tall, standing at position facing +Z. One undo step; the rig is selected.",
             &[
-            jopt("preset", "string", "biped (default: the ACS3 Biped) or simpleBiped (the 15-guide biped of older scenes)."),
-            jopt("name", "string", "The root's name (default Biped)."),
-            jopt("height", "number", "Reference size: the character's height in metres (default 1.8)."),
+            jopt("preset", "string", "biped (default: the ACS3 Biped), bipedGame, bipedUnreal, bipedAdv, retargetBiped, retargetBipedGame, retargetBipedUnreal (ACS3's Retarget Biped and its face-less variants), quadruped, rex, car (path-driven vehicle) or simpleBiped (the 15-guide biped of older scenes)."),
+            jopt("name", "string", "The root’s name (defaults to the preset label)."),
+            jopt("height", "number", "Reference size: the character's height in metres (default 1.8; use 5 for the Car preset's original scale)."),
             jopt("position", "string", "Where its feet stand, x,y,z (default 0,0,0)."),
         ],
             crate::character_rig_commands::run,
@@ -373,18 +373,18 @@ pub(super) const COMMANDS: &[Entry] = &[
             "Switch an arm or leg of the rig between IK and FK, one undo step. With match on (the default) the controllers being switched to first take the limb's current pose: FK controllers copy the IK pose, or the IK hand (or reverse foot) and pole move to the FK pose. In the Animate context only the active mode's controllers show.",
             &[
             jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
-            jopt("limb", "string", "arm.L, arm.R, leg.L or leg.R (default the limb of the selected controller)."),
+            jopt("limb", "string", "Limb module id, such as arm.L, leg.R, or frontLeg.L (defaults to the selected controller’s limb)."),
             jopt("to", "string", "ik, fk or toggle (default toggle)."),
             jopt("match", "boolean", "Match the pose before switching (default true)."),
         ],
-            crate::character_rig_commands::run,
+            crate::rigging::acs3_quad_leg::switch,
         )
         .undo()
         .operandi()
         .example("operandi.acs.ikfk limb:arm.L to:ik"),
     script("operandi.acs.panelSet", Items, "Set Panel Channel (ACS3 port phase 2): one of an Auto Rig panel controller's channels: IK/FK blend, auto stepped blending, IK stretching, soft IK, twist (auto, minimum, maximum, manual), isolate orientation, spine stretch, show controllers, cycle mode.")
         .on_editor(
-            "Set a channel of one of the rig's panel controllers, one undo step, keyed per Auto Key like any user channel. Leg and Arm panels: IKFKBlend, AutoSteppedBlending, IKStretching, SoftIK, IsolateOrientation, Thigh/Shin/Arm/Forearm AutoTwist and ManualTwist, MinimumTwist and MaximumTwist. Spine: StretchAmount, IsolateOrientation. Head and Eyes: Targeting, SteppedBlending, PinToTarget, TargetStretchAmount, IsolateOrientation. Shoulders: Targeting, PinToTarget, AutoStretchAmount. Base: CycleMode. Neck and fingers: IsolateOrientation, IndControllersVisible.",
+            "Set a channel of one of the rig's panel controllers, one undo step, keyed per Auto Key like any user channel. Leg and Arm panels: IKFKBlend, AutoSteppedBlending, IKStretching, SoftIK, IsolateOrientation, Thigh/Shin/Arm/Forearm AutoTwist and ManualTwist, MinimumTwist and MaximumTwist. Spine: StretchAmount, IsolateOrientation. Head and Eyes: Targeting, SteppedBlending, PinToTarget, TargetStretchAmount, IsolateOrientation. Shoulders: Targeting, PinToTarget, AutoStretchAmount. Base: CycleMode. Neck and fingers: IsolateOrientation, IndControllersVisible. Car Body: Offset, FrontWheelsPathOffset, EnableAutoBanking, AutoBankingStrength, MaximumAutoBankingAngle.",
             &[
             jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
             jreq("panel", "string", "The panel: its part (leg.L, arm.R, spine, neck, head, eyes, shoulder.L, base, thumb.L ...), its role (leg.L.panel) or its id."),
@@ -658,6 +658,25 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.acs.retargetMapLoad filename:/tmp/mixamo.json"),
+    // The Retarget Biped's retarget skeleton (acs3_retarget_skeleton.rs; ACS3 by Lukasz Pazera, MIT).
+    script("operandi.acs.retargetSkeletonAttach", Items, "Attach Retarget Skeleton (ACS3 Retargeting module, RB-06): the Retarget Biped's controllers take the turns of its retarget skeleton, by the Retargeting panel's weights.")
+        .on_editor(
+            "Attach the rig's retarget skeleton, one undo step in the Form context: each mapped controller turns by its retarget joint's turn away from rest (the Root also moves with it), times the Retargeting panel's Blending and the part's weight; the controllers keep their own keys on top. Attaching again measures rest anew.",
+            &[jopt("rig", "integer", "The rig's root (default the selected rig, else the newest).")],
+            crate::rigging::acs3_retarget_skeleton_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.retargetSkeletonAttach"),
+    script("operandi.acs.retargetSkeletonDetach", Items, "Detach Retarget Skeleton (ACS3 Retargeting module, RB-06): the controllers stop following the retarget skeleton.")
+        .on_editor(
+            "Detach the rig's retarget skeleton, one undo step in the Form context: the controllers go back to their own keys only.",
+            &[jopt("rig", "integer", "The rig's root (default the selected rig, else the newest).")],
+            crate::rigging::acs3_retarget_skeleton_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.retargetSkeletonDetach"),
     script("operandi.acs.presetSave", Items, "Save Rig Preset (ACS3 Save Guide / Save Pose / Save Action): writes the rig's guide, pose or action to a .rigpreset file.")
         .on_editor(
             "Write a preset of kind guide (every guide's channels and the reference size), pose (the selected controllers' channels, or all controllers' when none is selected) or action (every keyed controller channel's curve) to filename. Changes nothing in the scene.",
@@ -673,13 +692,13 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.acs.presetSave kind:pose filename:/tmp/wave.rigpreset"),
     script("operandi.acs.presetLoad", Items, "Load Rig Preset (ACS3 apply preset): puts a guide, pose or action preset on the rig.")
         .on_editor(
-            "Load a .rigpreset file onto the rig, one undo step. A guide preset places the guides (Setup mode) and sets the reference size; a pose preset sets and keys the controllers at the current time, mirrored when mirror is true (auto: when a one-sided pose loads onto a selected controller of the other side); an action preset replaces its channels' curves.",
+            "Load a .rigpreset file (or an ACS3 pose or action .lxp, matched to the controllers by name) onto the rig, one undo step. A guide preset places the guides (Setup mode) and sets the reference size; a pose preset sets and keys the controllers at the current time, mirrored when mirror is true (auto: when a one-sided pose loads onto a selected controller of the other side); an action preset replaces its channels' curves.",
             &[
             jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
-            jreq("filename", "string", "The .rigpreset file to read."),
+            jreq("filename", "string", "The .rigpreset (or ACS3 .lxp pose or action) file to read."),
             jopt("mirror", "string", "Pose presets: auto (default), true or false."),
         ],
-            crate::rigging::acs3_preset_commands::run,
+            crate::lxo::acs3_lxp_presets::run,
         )
         .undo()
         .operandi()
@@ -969,4 +988,301 @@ pub(super) const COMMANDS: &[Entry] = &[
         .side_effect()
         .operandi()
         .example("operandi.view.playblast scale:0.5"),
+    // UIC-225: writing a scene copy adds no undo step.
+    script(crate::Scene::STANDARDIZE_AUTO_RIG, Items, "Save a copy of the scene with one Auto Rig converted to ordinary items.")
+        .on_editor(
+            "Save <scene><suffix>.opscene beside the saved scene and leave the open scene unchanged. Remove the selected Auto Rig's record while keeping its joints, controllers, constraints, IK and skin.",
+            &[
+                jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+                jopt("suffix", "string", "Append to the scene name (default _std)."),
+                jopt("delGuide", "boolean", "Delete the rig's guides and Guides group (default true)."),
+            ],
+            crate::rigging::acs3_standardize::run,
+        )
+        .side_effect()
+        .operandi()
+        .example("operandi.acs.standardize suffix:_std delGuide:true"),
+    script("operandi.acs.skeletonBake", Items, "Skeleton Bake: makes an independent, animated copy of the rig's bind skeleton.")
+        .on_editor(
+            "Bake the evaluated bind joints into a separate plain joint hierarchy. The Unreal presets apply export names and orientation offsets. Each whole frame in the inclusive range is keyed, in one undo step.",
+            &[
+                jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+                jopt("preset", "string", "none (default), unrealBiped or unrealRetargetBiped."),
+                jopt("start", "number", "First frame (default the rig's first key, or 0)."),
+                jopt("end", "number", "Last frame (default the rig's last key, or 1)."),
+            ],
+            crate::rigging::acs3_skeleton_bake::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.skeletonBake preset:unrealBiped start:0 end:24"),
+    // Auto Rig module commands (ACS3 parity lane 2f; acs3_module_commands.rs).
+    script("operandi.acs.moduleAdd", Items, "Add Module (ACS3 rs.module.add): adds a Joint, Adv Joint, Aim At Joint or FK Chain module to an Auto Rig, plugged into another module's socket.")
+        .on_editor(
+            "Add a module of kind with new guides above its socket (or at at), one undo step made in Setup. Build Skeleton then makes its joints and controller. Spines, arms and legs come from duplicating or mirroring one the rig has.",
+            &[
+            jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+            jreq("kind", "string", "std.joint, std.advJoint, std.aimAtJoint or std.fkChain."),
+            jreq("name", "string", "Its name: letters and digits, starting with a letter (tail)."),
+            jopt("side", "string", "center (default), left or right."),
+            jopt("plug", "string", "The module it plugs into (spine.C); default none (a root module)."),
+            jopt("socket", "string", "The socket it plugs into (default that module's end: a chain's end, a limb's last joint)."),
+            jopt("count", "integer", "A chain's segments, 1 to 16 (default 1)."),
+            jopt("controller", "boolean", "Whether it gets FK controllers (default true)."),
+            jopt("at", "string", "x,y,z world place of its first guide (default above its socket)."),
+        ],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleAdd kind:std.fkChain name:tail plug:spine.C socket:root count:4"),
+    script("operandi.acs.moduleDelete", Items, "Delete Module (ACS3 rs.module.delete): removes an Auto Rig module, its submodules and their guides.")
+        .on_editor(
+            "Delete a module with its submodules and guides, one undo step made in Setup. A right (lead side) module takes its left mirror twin along, as in ACS3; modules plugged into it are disconnected. Build Skeleton then removes its joints and controllers.",
+            &[jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."), jreq("module", "string", "The module's id: name.side (arm.L, neck.C).")],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleDelete module:pinky.L"),
+    script("operandi.acs.moduleDuplicate", Items, "Duplicate Module (ACS3 rs.module.duplicate): copies an Auto Rig module and its submodules with their guides.")
+        .on_editor(
+            "Duplicate a module and its submodules, one undo step made in Setup. The copy is named after it with a number (index2) and its guides move by offX, offY, offZ.",
+            &[
+            jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+            jreq("module", "string", "The module's id: name.side (arm.L, neck.C)."),
+            jopt("offX", "number", "Guide offset X in metres (default -0.1)."),
+            jopt("offY", "number", "Guide offset Y in metres (default 0)."),
+            jopt("offZ", "number", "Guide offset Z in metres (default 0.1)."),
+        ],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleDuplicate module:index.L"),
+    script("operandi.acs.moduleMirror", Items, "Mirror Module (ACS3 rs.module.mirror): copies a left or right Auto Rig module to the other side with mirrored guides.")
+        .on_editor(
+            "Copy a left or right module and its submodules to the other side, guides mirrored across the rig's X = 0 plane, one undo step made in Setup. Plugs into sided modules go to their twins. With symmetry true the two become mirror twins. Centre modules don't mirror.",
+            &[
+            jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+            jreq("module", "string", "The module's id: name.side (arm.L, neck.C)."),
+            jopt("symmetry", "boolean", "Link the copy and the original as mirror twins (default false)."),
+        ],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleMirror module:tentacle.L symmetry:true"),
+    script("operandi.acs.moduleRename", Items, "Rename Module (ACS3 rs.module.name): gives an Auto Rig module a new name; its parts and guides follow.")
+        .on_editor(
+            "Rename a module, one undo step made in Setup. Its guides, joints and controllers keep their items and take the new name in their roles; plugs, owners and twins naming it follow. Built-in features (IK, stretch, panels) find the Biped's arms, legs and spine by their names, so renaming those turns their features off.",
+            &[
+            jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+            jreq("module", "string", "The module's id: name.side (arm.L, neck.C)."),
+            jreq("name", "string", "The new name: letters and digits, starting with a letter."),
+        ],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleRename module:tail.C name:tailA"),
+    script("operandi.acs.moduleSet", Items, "Module Properties (ACS3 module properties, rs.module.side): sets an Auto Rig module's side, segment count, controller, plug or socket.")
+        .on_editor(
+            "Set one or more properties of a module, one undo step made in Setup: side (with its submodules), count (a chain's segments; it then stops following the rig-wide option), controller, plug (another module, or none) and socket. Build Skeleton applies them.",
+            &[
+            jopt("rig", "integer", "The rig's root (default the selected rig, else the newest)."),
+            jreq("module", "string", "The module's id: name.side (arm.L, neck.C)."),
+            jopt("side", "string", "center, left or right."),
+            jopt("count", "integer", "A chain's segments, 1 to 16."),
+            jopt("controller", "boolean", "Whether it has FK controllers."),
+            jopt("plug", "string", "The module it plugs into, or none."),
+            jopt("socket", "string", "The socket it plugs into."),
+        ],
+            crate::rigging::acs3_module_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.moduleSet module:neck.C count:3"),
+    script("operandi.acs.guideFlip", Items, "Flip Guide Direction (FC-02): turn a Quadruped or Rex FK chain’s first guide by 180 degrees around Y.")
+        .on_editor(
+            "Flip the first guide of a Quadruped or Rex FK chain. Build Skeleton applies its new direction.",
+            &[
+                jopt("rig", "integer", "Rig root item id (default: selected or newest rig)."),
+                jopt("module", "string", "FK chain module id, for example tail.C or tail2.C."),
+            ],
+            crate::rigging::acs3_preset_quadruped::flip_guide,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.guideFlip module:tail.C"),
+    script("operandi.acs.eyelids", Items, "Toggle the Eyes module's paired eyelids.")
+        .on_editor(
+            "Add or remove both eyelid modules, one undo step. On a built rig this updates the skeleton and the eye panels.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to the selected rig)."),
+                jopt("enabled", "boolean", "True adds eyelids, false removes them. Omit to toggle."),
+            ],
+            crate::rigging::acs3_eyelids::run,
+        )
+        .undo()
+        .operandi(),
+    script("operandi.acs.muscleDeform", Items, "Toggle a muscle joint's deformation.")
+        .on_editor(
+            "Add or remove the muscle's deformation tip and skin eligibility, one undo step. Select the muscle, or specify its module id.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to the selected rig)."),
+                jopt("module", "string", "Muscle module id, such as pectoralisMajor.L."),
+                jopt("enabled", "boolean", "True enables deformation, false disables it. Omit to toggle."),
+            ],
+            crate::rigging::acs3_muscle_joint::run,
+        )
+        .undo()
+        .operandi(),
+    script("operandi.acs.carSetPathFromMesh", Items, "Set Path From Mesh: copy a selected curve into the Car's path mesh.")
+        .on_editor(
+            "Copy a mesh containing a curve into the built Car's internal path mesh, preserving the source and its world geometry. The first curve supplies the route. One undo step.",
+            &[
+                jopt("rig", "integer", "The Car rig's root (default the selected Car, else the newest Car)."),
+                jopt("mesh", "integer", "The source mesh (default the first selected mesh)."),
+            ],
+            crate::rigging::acs3_car::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.carSetPathFromMesh"),
+    script("operandi.acs.carSelectPathMesh", Items, "Select Path Mesh: add the Car's internal path mesh to the item selection.")
+        .on_editor(
+            "Add the built Car's internal path mesh to the item selection.",
+            &[jopt("rig", "integer", "The Car rig's root (default the selected Car, else the newest Car).")],
+            crate::rigging::acs3_car::run,
+        )
+        .ui()
+        .operandi()
+        .example("operandi.acs.carSelectPathMesh"),
+    script("operandi.acs.carRearAxles", Items, "Rear Axles: change how many rear axles the Car has.")
+        .on_editor(
+            "Set the Car's rear axle count. A built skeleton updates in the same undo step. Removing joints in use by a skin is refused.",
+            &[
+                jopt("rig", "integer", "The Car rig's root (default the selected Car, else the newest Car)."),
+                jreq("count", "integer or string", "Rear axle count (zero or more), more or fewer."),
+            ],
+            crate::rigging::acs3_car::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.carRearAxles count:2"),
+    script("operandi.acs.carFrontAxle", Items, "Front Axle: add or remove the Car's front axle.")
+        .on_editor(
+            "Add or remove the Car's front axle. A built skeleton updates in the same undo step. Removing joints in use by a skin is refused.",
+            &[
+                jopt("rig", "integer", "The Car rig's root (default the selected Car, else the newest Car)."),
+                jreq("enabled", "boolean or string", "True, false, or toggle."),
+            ],
+            crate::rigging::acs3_car::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.carFrontAxle enabled:false"),
+    script("operandi.acs.rootMotion", Items, "Set the Base module's Root Motion option.")
+        .on_editor(
+            "Add or remove the Base root-motion controller and bind joint in one undo step. Rebuilds a built rig.",
+            &[
+                jopt("rig", "integer", "Rig root item id (default: selected or newest rig)."),
+                jreq("on", "boolean", "True adds root motion, false removes it."),
+            ],
+            crate::rigging::acs3_root_motion::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.rootMotion on:true"),
+    script("operandi.acs.namingScheme", Items, "Change the naming scheme for an Auto Rig.")
+        .on_editor(
+            "Rename the Auto Rig's items in one undo step.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to selected or newest rig)."),
+                jreq("scheme", "string", "standard or alternate."),
+            ],
+            crate::rigging::acs3_naming::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.namingScheme scheme:alternate"),
+    script("operandi.acs.colorScheme", Items, "Change the viewport colour scheme for an Auto Rig.")
+        .on_editor(
+            "Set the palette used by the Auto Rig's guides and controllers.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to selected or newest rig)."),
+                jreq("scheme", "string", "rbstd, rbdrk, rbvvd, rgstd, rgdrk, ymono or default."),
+            ],
+            crate::rigging::acs3_colour_scheme::set_scheme,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.colorScheme scheme:rbstd"),
+    script("operandi.acs.itemColor", Items, "Choose a palette colour for one Auto Rig guide or controller.")
+        .on_editor(
+            "Set an item colour by its palette identifier, or clear the override.",
+            &[
+                jopt("item", "integer", "Guide or controller id (defaults to first selected item)."),
+                jreq("color", "string", "Palette colour id, such as ctrl1Wire or guide1, or none."),
+            ],
+            crate::rigging::acs3_colour_scheme::set_item,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.itemColor color:guide1"),
+    script("operandi.acs.clayAutoSetup", Items, "Build Rig Clay polygon regions from bind weights, attached meshes or polygon selection sets.")
+        .on_editor(
+            "Build Rig Clay polygon regions in one undo step.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to the selected rig)."),
+                jopt("mesh", "integer", "One rig mesh (defaults to the selected meshes or the current resolution)."),
+                jopt("source", "string", "Default (weights and attachments), weights, attachments, or selectionSets."),
+                jopt("symmetry", "string", "None (default), axis (local X), or topological."),
+            ],
+            crate::rigging::acs3_rig_clay::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.clayAutoSetup"),
+    script("operandi.acs.clayAssign", Items, "Assign polygons to a Rig Clay module or controller.")
+        .on_editor(
+            "Assign polygons to a Rig Clay region in one undo step.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to the selected rig)."),
+                jopt("mesh", "integer", "Rig mesh (defaults to the selected meshes)."),
+                jopt("polygons", "array of integers", "Zero-based polygon indices (defaults to the polygon selection)."),
+                jopt("module", "string", "Module id, such as arm.L."),
+                jopt("controller", "string", "Controller role, such as arm.L.hand, in place of a module."),
+                jopt("symmetry", "string", "None (default), axis (local X), or topological."),
+            ],
+            crate::rigging::acs3_rig_clay::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.clayAssign module:arm.L"),
+    script("operandi.acs.clayClear", Items, "Clear a Rig Clay module or controller's polygon region.")
+        .on_editor(
+            "Clear a Rig Clay polygon region in one undo step.",
+            &[
+                jopt("rig", "integer", "Rig root id (defaults to the selected rig)."),
+                jopt("mesh", "integer", "Limit clearing to this rig mesh (defaults to every rig mesh)."),
+                jopt("module", "string", "Module id, such as arm.L."),
+                jopt("controller", "string", "Controller role, such as arm.L.hand, in place of a module."),
+                jopt("symmetry", "string", "None (default), axis, or topological. Axis and topological also clear the twin region."),
+            ],
+            crate::rigging::acs3_rig_clay::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.acs.clayClear module:arm.L"),
+    script("operandi.acs.clayMode", Items, "Toggle Rig Clay picking in Animate Context.")
+        .on_editor(
+            "Turn Rig Clay viewport picking on or off for the open scene.",
+            &[jopt("enabled", "boolean", "True enables Rig Clay, false disables it. Omit to toggle.")],
+            crate::rigging::acs3_rig_clay::run,
+        )
+        .ui()
+        .operandi()
+        .example("operandi.acs.clayMode enabled:true"),
 ];

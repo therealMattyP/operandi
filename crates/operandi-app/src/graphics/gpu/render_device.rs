@@ -21,10 +21,13 @@ impl ViewportGpu {
             return false;
         }
         #[cfg(not(target_os = "macos"))]
-        if let Some(render) = cycles_pci(&card.device_id)
-            && let Some(view) = viewport_pci(&self.state)
         {
-            return render == view;
+            let render = render_pcis(&card.device_id);
+            if !render.is_empty()
+                && let Some(view) = viewport_pci(&self.state)
+            {
+                return render.contains(&view);
+            }
         }
         let info = self.state.adapter.get_info();
         // A model name is only an identity when unique on this backend.
@@ -37,6 +40,15 @@ impl ViewportGpu {
             .count();
         !name.is_empty() && info.name.eq_ignore_ascii_case(name) && matching == 1
     }
+}
+
+/// The PCI slots of the cards a render uses. Several cards sharing a
+/// render arrive as their ids joined with "|" (the bridge's
+/// `reported_device_ids`); the viewport shares the render's memory when its
+/// card is any of them.
+#[cfg(any(test, not(target_os = "macos")))]
+fn render_pcis(ids: &str) -> Vec<[u32; 3]> {
+    ids.split('|').filter_map(cycles_pci).collect()
 }
 
 /// CUDA, HIP and oneAPI append the PCI address to Cycles' persistent id.
@@ -125,7 +137,7 @@ fn dx12_pci(state: &egui_wgpu::RenderState) -> Option<[u32; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::cycles_pci;
+    use super::{cycles_pci, render_pcis};
     #[test]
     fn freeze_device_matches_the_physical_slot_for_identical_card_models() {
         assert_eq!(cycles_pci("CUDA_GPU_0000:af:01_OptiX"), Some([0, 175, 1]));
@@ -139,5 +151,15 @@ mod tests {
         );
         assert_eq!(cycles_pci("CPU"), None);
         assert_eq!(cycles_pci("CUDA_no_pci_address"), None);
+    }
+
+    #[test]
+    fn several_render_cards_each_count_for_the_viewport_match() {
+        assert_eq!(
+            render_pcis("CUDA_GPU_0000:01:00_OptiX|CUDA_GPU_0000:02:00_OptiX"),
+            vec![[0, 1, 0], [0, 2, 0]]
+        );
+        assert_eq!(render_pcis("HIP_GPU_0000:03:00"), vec![[0, 3, 0]]);
+        assert!(render_pcis("CPU").is_empty());
     }
 }

@@ -9,10 +9,10 @@
 //! with and a theme change makes it again.
 use super::uv_cache::UvData;
 use super::uv_gpu::{Fills, Layer, Segments};
-use super::uv_partners::{PickRevision, selection_marks};
+use super::uv_partners::selection_marks;
 use super::*;
 use operandi_core::SharedList;
-use operandi_core::uv_copy_selection::Corner;
+use operandi_core::uv_copy_selection::{Corner, UvEdgePicks};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -45,7 +45,7 @@ fn memo<K: PartialEq>(cell: &Memo<K>, key: K, make: impl FnOnce() -> Arc<Layer>)
 struct SelectionKey {
     components: SelectedComponents,
     colours: [Color32; 3],
-    edge_picks: Option<PickRevision>,
+    edge_picks: Option<Arc<UvEdgePicks>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -66,6 +66,8 @@ pub(super) struct GpuLayers {
     flipped: Memo<()>,
     wire: Memo<Color32>,
     seams: Memo<Color32>,
+    borders: Memo<Color32>,
+    islands: Memo<()>,
     points: Memo<[Color32; 2]>,
     selection: Memo<(SelectionKey, Option<PointPicks>)>,
 }
@@ -89,6 +91,12 @@ impl GpuLayers {
                 &mut fresh.seams,
                 &geometry.seams,
                 &changes.seams,
+            ),
+            (
+                &mut self.borders,
+                &mut fresh.borders,
+                &geometry.borders,
+                &changes.borders,
             ),
         ] {
             let Some((colour, mut layer)) = current.get_mut().take() else {
@@ -131,8 +139,17 @@ pub(super) fn layers(
             tinted(&mut data.distortion(mesh).iter().map(|&c| Some(c)))
         }));
     }
-    let picks = uv.edge_picks.borrow();
-    let selection = selection_layers(data, sel, picks.active(&data.key.map, sel));
+    if uv.show_islands {
+        out.push(memo(&g.islands, (), || {
+            let islands = data.islands();
+            tinted(
+                &mut islands
+                    .iter()
+                    .map(|&n| Some(super::uv_islands::island_tint(n))),
+            )
+        }));
+    }
+    let selection = selection_layers(data, sel);
     if sel.mode == Mode::Polygon {
         out.push(selection.clone());
     }
@@ -151,6 +168,13 @@ pub(super) fn layers(
         let mut s = Segments::default();
         for &(a, b) in &data.geometry.wire {
             s.line(a, b, WIRE_WIDTH, wire);
+        }
+        s.finish()
+    }));
+    out.push(memo(&g.borders, wire, || {
+        let mut s = Segments::default();
+        for &(a, b) in &data.geometry.borders {
+            s.line(a, b, super::uv_islands::BORDER_WIDTH, wire);
         }
         s.finish()
     }));
@@ -190,11 +214,7 @@ fn points_layer(data: &UvData, wire: Color32, seam: Color32) -> Arc<Layer> {
 }
 
 /// The selection's layer for the mode: polygon fills, edge strokes or dots.
-fn selection_layers(
-    data: &UvData,
-    sel: &operandi_core::Selection,
-    picks: Option<&PickSides>,
-) -> Arc<Layer> {
+fn selection_layers(data: &UvData, sel: &operandi_core::Selection) -> Arc<Layer> {
     use theme::viewport as palette;
     let key = SelectionKey {
         components: match sel.mode {
@@ -208,7 +228,7 @@ fn selection_layers(
             palette::selection(),
             palette::uv_seam_partner(),
         ],
-        edge_picks: picks.map(PickSides::revision),
+        edge_picks: sel.uv_edge_picks(&data.key.map).cloned(),
     };
     // The selected point IDs can stay the same when the picked corners change.
     // Compare the corner record by reference and copy it only on a cache miss.
@@ -220,7 +240,7 @@ fn selection_layers(
     {
         return layer.clone();
     }
-    let layer = draw_selection(data, sel, picks, key.colours);
+    let layer = draw_selection(data, sel, key.edge_picks.as_deref(), key.colours);
     *slot = Some(((key, point_picks.cloned()), layer.clone()));
     layer
 }
@@ -228,7 +248,7 @@ fn selection_layers(
 fn draw_selection(
     data: &UvData,
     sel: &operandi_core::Selection,
-    picks: Option<&PickSides>,
+    picks: Option<&UvEdgePicks>,
     [fill, selected, partner]: [Color32; 3],
 ) -> Arc<Layer> {
     if sel.mode == Mode::Polygon {

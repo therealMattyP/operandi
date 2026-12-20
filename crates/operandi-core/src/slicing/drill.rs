@@ -48,7 +48,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 // ── Options ─────────────────────────────────────────────────────────────
 
 /// DRILL-10..13: the Operation, in the command's numeric order (Q2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum DrillOp {
     /// Q4 default.
     #[default]
@@ -88,7 +90,9 @@ impl DrillOp {
 }
 
 /// Axis Drill's direction of projection (Q3: Y by default).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum DrillAxis {
     X,
     #[default]
@@ -156,7 +160,8 @@ pub const STENCIL_MATERIAL: &str = "Stencil";
 
 /// The dialogs' and commands' options (DRILL-05/06). `axis` is used by
 /// Axis Drill only, `material` by Stencil only.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DrillOptions {
     pub op: DrillOp,
     pub axis: DrillAxis,
@@ -464,12 +469,7 @@ fn inside_2d(poly: &[DVec2], q: DVec2) -> bool {
 }
 
 fn newell(points: &[DVec3]) -> DVec3 {
-    let mut n = DVec3::ZERO;
-    for i in 0..points.len() {
-        let (a, b) = (points[i], points[(i + 1) % points.len()]);
-        n += a.cross(b);
-    }
-    n * 0.5
+    crate::geometry::polygon_maths::cross_sum(points) * 0.5
 }
 
 // ── Triangle–triangle crossing ──────────────────────────────────────────
@@ -1740,11 +1740,13 @@ fn own_counts(g: &Gathered) -> (usize, usize) {
 /// Solid Drill's last-used options (DRILL-08).
 pub enum SolidDrillPreset {}
 impl crate::PresetKey for SolidDrillPreset {
+    const NAME: &str = "SolidDrillPreset";
     type Value = DrillOptions;
 }
 /// Axis Drill's last-used options (DRILL-08).
 pub enum AxisDrillPreset {}
 impl crate::PresetKey for AxisDrillPreset {
+    const NAME: &str = "AxisDrillPreset";
     type Value = DrillOptions;
 }
 

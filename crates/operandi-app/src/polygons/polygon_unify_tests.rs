@@ -134,13 +134,13 @@ fn force_command_and_modal_ownership() {
 fn remapped_key_and_text_focus() {
     let mut a = fixture();
     let c = context();
-    a.bindings.insert("Unify".into(), "C".into());
+    a.bindings.insert("Unify".into(), "F12".into());
     frame(&mut a, &c, vec![]);
     let p = a.viewport_rect.center();
     c.memory_mut(|m| m.request_focus(Id::new("command-entry")));
     frame(&mut a, &c, vec![]);
     let key = |pressed| Event::Key {
-        key: Key::C,
+        key: Key::F12,
         physical_key: None,
         pressed,
         repeat: false,
@@ -159,7 +159,7 @@ fn remapped_key_and_text_focus() {
 fn options_cancel_keeps_parked_extrude_redo() {
     let mut a = Operandi::empty();
     a.editor.scene = serde_json::from_str(include_str!(
-        "../../../../docs/i2/expectations/graphs/G0.json"
+        "../../../../fixtures/i2/expectations/graphs/G0.json"
     ))
     .unwrap();
     a.editor.dispatch(Command::Activate(Tool::Extrude)).unwrap();
@@ -188,14 +188,14 @@ fn saved_remap_help_and_ack_blocks_second_edit() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("unify-{}.json", std::process::id()));
     assert!(!path.exists());
-    std::fs::write(&path, br#"{"Unify":"C"}"#).unwrap();
+    std::fs::write(&path, br#"{"Unify":"F12"}"#).unwrap();
     let mut a = fixture();
     a.bindings = input::load_bindings(&path);
-    assert_eq!(a.bindings["Unify"], "C");
-    assert!(a.shortcut("Unify").contains("C"));
+    assert_eq!(a.bindings["Unify"], "F12");
+    assert!(a.shortcut("Unify").contains("F12"));
     a.execute("help poly.unify");
     assert!(
-        a.status.contains("poly.unify") && a.status.contains("Current shortcut: C"),
+        a.status.contains("poly.unify") && a.status.contains("Current shortcut: F12"),
         "{}",
         a.status
     );
@@ -211,7 +211,7 @@ fn saved_remap_help_and_ack_blocks_second_edit() {
         .find(|n| {
             n.role() == Role::Button
                 && n.label().is_some_and(|s| {
-                    s.starts_with("Unify...") && s.contains("[C]") && !s.contains("poly.unify")
+                    s.starts_with("Unify...") && s.contains("[F12]") && !s.contains("poly.unify")
                 })
         })
         .expect("remapped Unify button label");
@@ -234,13 +234,13 @@ fn saved_remap_help_and_ack_blocks_second_edit() {
     assert!(
         labels
             .iter()
-            .any(|s| s.contains("Unify") && s.contains("[C]") && !s.contains("poly.unify")),
+            .any(|s| s.contains("Unify") && s.contains("[F12]") && !s.contains("poly.unify")),
         "tooltip: {labels:?}"
     );
     frame(&mut a, &c, vec![]);
     let p = a.viewport_rect.center();
     let key = |pressed| Event::Key {
-        key: Key::C,
+        key: Key::F12,
         physical_key: None,
         pressed,
         repeat: false,

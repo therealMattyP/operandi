@@ -9,9 +9,11 @@
 
 1. Press **3** for Polygons and select the polygons.
 2. Click **Spike** on the **Polygon** tool tab.
-3. Click in the 3D view, or click **Apply**. The spikes appear and Spike
-   stays on.
-4. Change **Spike Strength**, or drag up or down in the view. The spikes
+3. Drag left or right anywhere in the 3D view. The spikes appear as you
+   drag: right raises the points, left pushes them in. Spike stays on.
+   (A click in the view, or **Apply**, spikes with the current **Spike
+   Strength** instead.)
+4. Change **Spike Strength**, or drag left or right again. The spikes
    you just made change as you go, and it all stays one undo step.
 5. Click again (or **Apply**) to spike the new polygons again, or press
    **Q** to keep the result and turn Spike off. **Cancel** removes the

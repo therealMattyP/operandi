@@ -10,6 +10,8 @@ pub(crate) struct ConeFields;
 
 impl ToolFields for ConeFields {
     type P = ConeParameters;
+    // UIC-326: its number fields carry haul icons.
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Cone);
     fn params(app: &Operandi) -> Option<ConeParameters> {
         app.editor
             .session

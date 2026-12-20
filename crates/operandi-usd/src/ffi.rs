@@ -483,13 +483,18 @@ pub fn ready() -> Result<()> {
         .clone()
 }
 
-/// OpenUSD's plugin descriptions in an app bundle: Contents/Resources/usd
-/// (code signing keeps Frameworks for code only). Elsewhere (tests, a
-/// development build) OpenUSD finds them next to its own library.
+/// OpenUSD's plugin descriptions in a packaged app: Contents/Resources/usd
+/// in the macOS bundle (code signing keeps Frameworks for code only),
+/// usr/lib/usd in the Linux AppImage (beside usr/bin, next to libusd_ms,
+/// scripts/build-release.sh). Elsewhere (tests, a development build)
+/// OpenUSD finds them next to its own library.
 fn plugin_folder() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let folder = exe.parent()?.parent()?.join("Resources/usd");
-    folder.join("plugInfo.json").is_file().then_some(folder)
+    let root = exe.parent()?.parent()?;
+    ["Resources/usd", "lib/usd"]
+        .into_iter()
+        .map(|sub| root.join(sub))
+        .find(|folder| folder.join("plugInfo.json").is_file())
 }
 
 /// "0.26.8".

@@ -249,7 +249,7 @@ pub(crate) const DEBUG_MEMORY: operandi_core::command_registry::Entry =
 
 pub(crate) fn debug_memory(a: &mut Operandi, _: &operandi_core::command_runtime::Call<'_>) {
     let line = a.memory_readout().line();
-    eprintln!("operandi.debug.memory {line}");
+    crate::log_ring::log_line!("operandi.debug.memory {line}");
     a.status = line;
 }
 

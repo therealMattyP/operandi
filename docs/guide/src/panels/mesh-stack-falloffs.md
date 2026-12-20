@@ -1,4 +1,4 @@
-<!-- help-ids: meshop.falloffAdd, meshop.falloffLink, meshop.falloffLinkSet, meshop.falloffMove, meshop.falloffUnlink, meshop.falloffSet, meshop.falloffGroup, meshop.falloffUngroup, Falloffs, Add Falloff, Falloff Row ; template: concept ; since: 0.1.2 -->
+<!-- help-ids: meshop.falloffAdd, meshop.falloffLink, meshop.falloffLinkSet, meshop.falloffMove, meshop.falloffUnlink, meshop.falloffSet, meshop.falloffGroup, meshop.falloffUngroup, Falloffs, Weight Map Falloff, Add Falloff, Falloff Row ; template: concept ; since: 0.1.2 -->
 # Falloffs in the Mesh Stack
 
 A falloff sets the strength of a Mesh Stack edit across the mesh or
@@ -10,7 +10,8 @@ own **Falloffs** row, so a falloff shapes only the steps it's plugged into.
 1. In the **Mesh Stack**, click the arrow on the step's row to show its
    **Falloffs** row.
 2. Click **(Add Falloff)** under it.
-3. Under **New**, pick **Linear**, **Radial**, **Cylinder** or **Noise**.
+3. Under **New**, pick **Linear**, **Radial**, **Cylinder** or **Noise**
+   (a [Noise falloff](../deform/noise-falloff.md) has a **Noise Type** menu).
 
 The new falloff is fitted to the step's shape: a Linear falloff runs along
 a primitive's axis, from full at its top to nothing at its base. It is
@@ -18,6 +19,26 @@ an item of its own, named after its type (**Linear Falloff**). While only
 this mesh's steps use it, the **Items** list shows it under the mesh's
 **Stack Helpers** row; once steps on another mesh use it too, it is
 listed at the top level like any other item.
+
+## Shape a step with a weight map
+
+A **Weight Map Falloff** shapes a step with the values you painted into a
+[weight map](vertex-maps.md) instead of a position in space.
+
+1. Click **(Add Falloff)** under the step's **Falloffs** row and pick
+   **New → Weight Map Falloff**. Primitives don't offer it: they are shaped
+   by position.
+2. On its tab, choose the map in **Weight Map**. The falloff's name follows
+   it, for example **Weight Map Falloff (Weight)**.
+3. Set **Strength** to scale every value (100% uses them as painted).
+
+Each point takes its value from the map exactly: 0.5 moves it half as far,
+a negative value pushes the other way and a value over 1 goes further.
+Points with no value in the map don't move. With **Weight Map** set to
+**(none)** every point gets the full effect; a map the mesh doesn't have
+moves nothing. The row's **Invert** uses 1 minus the value, before
+**Strength**. A stack that holds a Weight Map Falloff isn't kept between
+0% and 100%, so those values come through.
 
 ## Use a custom curve
 
@@ -158,8 +179,8 @@ that used it.
 - Deformers (**Bend**, **Twist**, **Magnet**, **Lattice**, **Wrap** ...)
   move each point by the falloff's strength there, on top of their own
   **Strength**.
-- **Polygon Bevel** and **Smooth Shift** weigh their shift and inset by
-  it, as their tools do.
+- **Polygon Bevel**, **Smooth Shift** and **Thicken** weigh their shift
+  and inset by it, as their tools do.
 - Primitives (**Cube**, **Sphere**, **Cylinder**, **Cone**, **Capsule**,
   **Ellipsoid**, **Torus**) use the weight as a shape profile, just like
   their direct modelling tools. At the default **Falloff Scale** of 0%,
@@ -170,7 +191,14 @@ that used it.
   at zero weight. Set it to 100% to turn off the radius taper.
   **Falloff Offset** and **Falloff Twist** still reach their full values
   at full weight.
-- A step that adds or removes points, such as **Subdivide**, and the UV
+- The clone steps (**Array**, **Clone**, **Mirror**, **Radial Array**,
+  **Radial Sweep**, **Scatter Clone**, **Curve Clone**, **Pen Clone** and
+  **Curve Extrude**) have a **Falloffs** row and keep the falloffs you
+  plug in, but the falloffs don't change them: every copy keeps its
+  place, size and count. To fade copies, put a step that moves points,
+  such as **Push**, above the clone step and give that step the falloff.
+- A step that adds or removes points, such as **Subdivide** or the
+  slices (**Loop Slice**, **Primitive Slice** ...), and the UV
   and vertex map steps aren't shaped yet: their row says "Not shaped by
   falloffs yet".
 

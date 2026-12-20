@@ -17,8 +17,8 @@ scripts/release.sh v0.1.0             # the real thing
 ```
 
 This is the only command that makes a release. The other one that uploads
-is `scripts/test-build.sh`, which only ever replaces the files on the
-"Test build" page ("Test builds", below). Your everyday builds
+is `scripts/test-build.sh --publish`, which only ever replaces the files on
+the "Test build" page ("Test builds", below). Your everyday builds
 (`scripts/bundle-dev.sh` and friends) never upload.
 
 What it does, in order:
@@ -67,6 +67,14 @@ every push to `main` ("Just landed on main") and after every new test build
 request that changes no shipped file (docs, CI, scripts, agent files such as
 `AGENTS.md` and `.claude/skills`, tests, dependency locks) is left off.
 
+Other Discord servers can get the "New test build" post, and only that one,
+through the optional `DISCORD_TESTBUILD_WEBHOOKS` secret (one or more webhook
+URLs, separated by spaces, commas or new lines). To add one, ask that
+server's admin for a webhook URL (channel settings > Integrations >
+Webhooks > New Webhook > Copy Webhook URL), then add it to the secret under
+Settings > Secrets and variables > Actions. Never paste a webhook URL into
+chat, an issue or a commit: anyone who has it can post to that channel.
+
 **While the repo is private, only its collaborators can see the release.**
 Everyone else gets "page not found" until the repo goes public.
 
@@ -78,7 +86,6 @@ The files are named `Operandi-<version>-macOS.dmg`,
 All three include Cycles rendering, 3D painting and rigid-body physics.
 Physics is on by default since 2026-12-09 (maintainer). USD import/export is in
 the Mac version only for now (it isn't built for Windows or Linux yet).
-`OPERANDI_PAINTING=0` leaves painting out of a build.
 
 ### One-time setup
 
@@ -119,11 +126,30 @@ changes address:
 
     https://github.com/operandi3d/operandi/releases/tag/test-build
 
-To put a new test build there, run on the Mac:
+A test build goes there only after you have tried it by hand and said
+it's good (2026-12-16). So it's two steps:
 
-```bash
-cd ~/Developer/Operandi && OPERANDI_WINDOWS_SSH=<user>@<windows machine> scripts/test-build.sh
-```
+1. **Build.** The nightly run does this by itself every night `main`
+   moved and the tests passed (`scripts/nightly-test-build.sh`). It puts
+   the build in `~/Developer/Operandi-Builds/nightly/<date> <commit>/`,
+   with the Mac app ready to open, the Windows build unzipped on the
+   Windows machine, and `CHECK.md`, the list of what to check: the open
+   Things to try cards for what changed since the public build, then the
+   pull requests merged since then. `latest-test-build.md` in the test
+   results folder says where everything is. To build one by hand:
+
+   ```bash
+   cd ~/Developer/Operandi && OPERANDI_WINDOWS_SSH=<user>@<windows machine> scripts/test-build.sh
+   ```
+
+2. **Publish** the build you approved, exactly as you tried it (nothing
+   is rebuilt):
+
+   ```bash
+   cd ~/Developer/Operandi && scripts/test-build.sh --publish "<the build's folder>"
+   ```
+
+   It needs all three systems from one commit, and refuses otherwise.
 
 (`OPERANDI_WINDOWS_SSH` is the ssh login of the Windows build machine;
 `docs/RELEASE_BUILDS.md` sets it up. Linux builds on GitHub's own Linux
@@ -132,20 +158,26 @@ it; the script waits for it and fetches the AppImage. To build Linux on a
 machine of your own instead, add `OPERANDI_LINUX_SSH=<user>@<linux
 machine>`: it builds in its checkout at `~/Development/Operandi`, or
 `OPERANDI_LINUX_SSH_REPO`, inside the older-Linux container, so it needs
-podman there.)
+podman there. Or add `OPERANDI_LINUX_WSL=<user>@<windows machine>` to
+build in the Debian WSL on a Windows machine, the same way; see
+"Linux in WSL" in `docs/RELEASE_BUILDS.md`. Both keep their builds
+between runs, so they are much faster than GitHub's machine, which starts
+from nothing each time. If the machine can't be reached, Linux builds on
+GitHub's machine instead.)
 
 It builds GitHub's `main` (give a branch name at the end to build a pushed
 branch instead): the Mac app here, the Windows zip on its machine and the Linux
-AppImage on GitHub's, all at the same time. It checks none of them has files that mustn't be shared, and replaces the
-files on the page. The page is a GitHub
+AppImage on GitHub's, all at the same time, and checks none of them has
+files that mustn't be shared. `--publish` replaces the files on the page.
+The page is a GitHub
 *pre-release* called "Test build", so it never shows up as the latest
 release, and real releases like v0.1.0 are left alone.
 
 - `--platforms mac` (or `windows`, `linux`, or a list like `mac,linux`)
-  builds and replaces just those files; the page still says which commit
-  the others came from.
-- `--no-upload` builds and checks without uploading; the files are in
-  `~/Developer/Operandi-Builds/test-build/upload`.
+  builds just those (such a build can't be published).
+- Builds made by hand land in `~/Developer/Operandi-Builds/test-build`
+  (its `upload` folder holds the three files); the script prints the
+  `--publish` line for it.
 - It builds in its own folder, `~/Developer/Operandi-test-build`, made the
   first time, so it never switches branches in your main checkout.
 - Only commits that are on GitHub can be built, so anyone can get the

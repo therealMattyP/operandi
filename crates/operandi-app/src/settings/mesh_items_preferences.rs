@@ -97,8 +97,8 @@ impl crate::prefs_file::PrefsFile for MeshItemsPreferences {
     const INVALID: &'static str = "Invalid mesh items preference";
     fn valid(&self) -> bool {
         self.version == 1
-            && self.subdivision_level <= operandi_core::subdivision::MAX_LEVEL
-            && self.catmull_clark_level <= operandi_core::subdivision::MAX_LEVEL
+            && self.subdivision_level <= operandi_core::subdivision::HARD_MAX_LEVEL
+            && self.catmull_clark_level <= operandi_core::subdivision::HARD_MAX_LEVEL
             && POLYGON_TYPES
                 .iter()
                 .any(|(p, _)| *p == self.primitive_polygon)
@@ -112,7 +112,7 @@ fn tabs() -> Vec<crate::form::panel::Tab> {
     use crate::form::panel::{Section, Tab};
     use crate::form::{Row, Unit, When};
     let d = MeshItemsPreferences::default();
-    let max = f64::from(operandi_core::subdivision::MAX_LEVEL);
+    let max = f64::from(operandi_core::subdivision::HARD_MAX_LEVEL);
     let polygon = POLYGON_TYPES
         .iter()
         .position(|(p, _)| *p == d.primitive_polygon)

@@ -38,7 +38,7 @@ pub fn start(ctx: &eframe::egui::Context) -> Option<Box<dyn Source>> {
         Ok(Some(source)) => return Some(Box::new(source)),
         Ok(None) => None,
         Err(problem) => {
-            eprintln!("3D mouse: 3DxWare is installed but unusable: {problem}");
+            crate::log_ring::log_line!("3D mouse: 3DxWare is installed but unusable: {problem}");
             Some(problem)
         }
     };
@@ -85,7 +85,7 @@ mod hid {
                 .spawn(move || run(&send, &flag, &ctx, driver_problem.as_deref()));
             if let Err(error) = spawned {
                 // The receiver stays empty: no device, no harm.
-                eprintln!("3D mouse: could not start its reader: {error}");
+                crate::log_ring::log_line!("3D mouse: could not start its reader: {error}");
             }
             Self { events, stop }
         }

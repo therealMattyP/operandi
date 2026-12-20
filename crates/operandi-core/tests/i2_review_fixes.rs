@@ -3,7 +3,7 @@ use glam::DVec3;
 use operandi_core::*;
 fn armed() -> Editor {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/i2/expectations/graphs/G0.json");
+        .join("../../fixtures/i2/expectations/graphs/G0.json");
     let mut e = Editor {
         scene: serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap(),
         ..Default::default()

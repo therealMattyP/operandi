@@ -60,7 +60,7 @@ enum Drag {
     },
     Zoom {
         last: Pos2,
-        time: bool,
+        axes: ZoomAxes,
     },
     /// Shift+right / Shift+middle: scale time or value around `at`.
     Scale {
@@ -91,6 +91,15 @@ enum Drag {
         index: usize,
         to: f64,
     },
+}
+
+/// Which axes a zoom drag scales (GE-20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoomAxes {
+    Time,
+    Value,
+    /// The 3D view's own zoom chord (#1015): time and value together.
+    Both,
 }
 
 /// Which part of the Box Scale box a drag holds (GE-44).
@@ -1149,6 +1158,9 @@ impl Operandi {
             // GE-20: box zoom.
             return Drag::BoxZoom { from: p, to: p };
         }
+        if primary && let Some(drag) = self.graph_preset_view_drag(p, mods) {
+            return drag;
+        }
         if let Some(b) = boxed
             && let Some(part) = box_part(box_rect(&map, b), p)
         {
@@ -1174,7 +1186,11 @@ impl Operandi {
                 // Alt+Shift+middle zooms values, Alt+Shift+right times.
                 Drag::Zoom {
                     last: p,
-                    time: !middle,
+                    axes: if middle {
+                        ZoomAxes::Value
+                    } else {
+                        ZoomAxes::Time
+                    },
                 }
             } else {
                 Drag::Pan { last: p }
@@ -1219,6 +1235,26 @@ impl Operandi {
         Drag::Box { from: p, to: p }
     }
 
+    /// #1015: the left-button pan and zoom chords of the user's 3D
+    /// navigation preset (Preferences > Input) pan and zoom the graph too,
+    /// so "Operandi (native)" users get Alt+Shift+left pan and
+    /// Alt+Ctrl+left zoom. Only left-button chords are taken: the middle
+    /// and right buttons keep their GE-20/GE-40 graph meanings.
+    fn graph_preset_view_drag(&self, p: Pos2, mods: Modifiers) -> Option<Drag> {
+        match self
+            .input_preferences
+            .navigation
+            .navigation(PointerButton::Primary, mods)?
+        {
+            crate::input::NavigationKind::Pan => Some(Drag::Pan { last: p }),
+            crate::input::NavigationKind::Zoom => Some(Drag::Zoom {
+                last: p,
+                axes: ZoomAxes::Both,
+            }),
+            _ => None,
+        }
+    }
+
     /// A drag in progress: the pointer's place, or the view for pan and
     /// zoom drags.
     fn graph_drag_move(&mut self, p: Pos2, map: Map) {
@@ -1239,28 +1275,26 @@ impl Operandi {
                 self.graph.view = Some([map.f0 + df, map.f1 + df, map.v0 + dv, map.v1 + dv]);
                 *last = p;
             }
-            Some(Drag::Zoom { last, time }) => {
+            Some(Drag::Zoom { last, axes }) => {
                 let d = (p.x - last.x) as f64;
                 let k = (1.0 - d * 0.005).clamp(0.5, 2.0);
                 let (cf, cv) = (
                     map.f((map.rect.left() + map.rect.right()) / 2.),
                     map.v(map.rect.center().y),
                 );
-                self.graph.view = Some(if *time {
-                    [
-                        cf - (cf - map.f0) * k,
-                        cf + (map.f1 - cf) * k,
-                        map.v0,
-                        map.v1,
-                    ]
+                let time = matches!(axes, ZoomAxes::Time | ZoomAxes::Both);
+                let value = matches!(axes, ZoomAxes::Value | ZoomAxes::Both);
+                let (f0, f1) = if time {
+                    (cf - (cf - map.f0) * k, cf + (map.f1 - cf) * k)
                 } else {
-                    [
-                        map.f0,
-                        map.f1,
-                        cv - (cv - map.v0) * k,
-                        cv + (map.v1 - cv) * k,
-                    ]
-                });
+                    (map.f0, map.f1)
+                };
+                let (v0, v1) = if value {
+                    (cv - (cv - map.v0) * k, cv + (map.v1 - cv) * k)
+                } else {
+                    (map.v0, map.v1)
+                };
+                self.graph.view = Some([f0, f1, v0, v1]);
                 *last = p;
             }
             _ => {}
@@ -1636,61 +1670,50 @@ impl Operandi {
         }
     }
 
+    /// The Pre / Post Behaviour menus and the Cycle button of the graph
+    /// toolbar (GE-61, GE-62).
+    fn graph_curve_behaviour_buttons(&self, ui: &mut Ui, lines: &mut Vec<String>) {
+        for (side, icon) in [("pre", Icon::PreBehaviour), ("post", Icon::PostBehaviour)] {
+            let r = ui.add(crate::icons::button(ui, icon, "")).on_hover_text(format!(
+                "{} Behaviour: what the curve does {} the keys (GE-61)\noperandi.curve.behavior {side}:…",
+                if side == "pre" { "Pre" } else { "Post" },
+                if side == "pre" { "before" } else { "after" }
+            ));
+            egui::Popup::menu(&r).show(|ui| {
+                for (name, b) in Behavior::NAMES {
+                    if ui.button(b.label()).clicked() {
+                        lines.push(format!("operandi.curve.behavior {side}:{name}"));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        // #1221: Cycle is a toggle like Box Scale and Retime: lit while it's
+        // on for every channel it acts on, and a click on the lit button
+        // turns it off again (UIC-134: icon toggles are lit when on).
+        let cycled = self.editor.curve_cycle_on();
+        let line = format!("operandi.curve.cycle on:{}", !cycled);
+        let tip = if cycled {
+            "Cycle is on: the last key matches the first. Click to turn it off (GE-62)"
+        } else {
+            "Cycle: the last key matches the first (GE-62)"
+        };
+        if ui
+            .add(crate::icons::button(ui, Icon::CycleCurve, "").selected(cycled))
+            .on_hover_text(format!("{tip}\n{line}"))
+            .clicked()
+        {
+            lines.push(line);
+        }
+    }
+
     fn graph_toolbar(&mut self, ui: &mut Ui) {
         let rate = self.editor.scene.time.rate;
         let sel = self.editor.live_selected_keys();
         let has = !sel.is_empty();
         let mut lines: Vec<String> = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            // GE-03: Frame and Value of the selected keys, "(mixed)".
-            let values: Vec<f64> = sel
-                .iter()
-                .filter_map(|(k, t)| {
-                    let c = &self.editor.scene.animation.channels.get(k)?.curve;
-                    c.key_at(*t).map(|i| c.keys[i].value)
-                })
-                .collect();
-            let frames: Vec<f64> = sel
-                .iter()
-                .map(|(_, t)| animation::frames(rate, *t))
-                .collect();
-            let shown = |v: &[f64]| match v.first() {
-                None => String::new(),
-                Some(a) if v.iter().all(|b| (a - b).abs() < 1e-9) => fmt(*a),
-                Some(_) => crate::form::rows::MIXED.to_owned(),
-            };
-            for (label, list, cmd, text) in [
-                ("Frame", &frames, "operandi.key.setFrame frame:", 0),
-                ("Value", &values, "operandi.key.setValue value:", 1),
-            ] {
-                ui.label(label);
-                let slot = if text == 0 {
-                    &mut self.graph.frame_text
-                } else {
-                    &mut self.graph.value_text
-                };
-                let mut t = slot.clone().unwrap_or_else(|| shown(list));
-                let r = ui.gated(
-                    crate::unavailable::unless(has, "Select keys first"),
-                    egui::TextEdit::singleline(&mut t).desired_width(64.),
-                );
-                self.text_editors.insert(r.id);
-                crate::numeric_tab::register(ui, &r, Some(&t));
-                let slot = if text == 0 {
-                    &mut self.graph.frame_text
-                } else {
-                    &mut self.graph.value_text
-                };
-                if r.has_focus() {
-                    *slot = Some(t.clone());
-                }
-                if r.lost_focus() {
-                    *slot = None;
-                    if ui.input(|i| i.key_pressed(Key::Enter)) && t.trim().parse::<f64>().is_ok() {
-                        lines.push(format!("{cmd}{}", t.trim()));
-                    }
-                }
-            }
+            self.graph_key_fields(ui, &sel, rate, has, &mut lines);
             ui.separator();
             let shown_channels: Vec<String> =
                 self.graph.shown_keys.clone();
@@ -1715,53 +1738,7 @@ impl Operandi {
                 ));
             }
             ui.separator();
-            // GE-52 presets.
-            for (text, line, tip) in [
-                ("Auto", "operandi.key.slope type:auto", "Slopes Auto"),
-                (
-                    "Manual",
-                    "operandi.key.slope type:manual",
-                    "Slopes Manual (keeps today's shape)",
-                ),
-                (
-                    "Smooth Flat",
-                    "operandi.key.slope type:smoothFlat",
-                    "Smooth Flat (TK-12)",
-                ),
-                (
-                    "Auto Flat",
-                    "operandi.key.slope type:autoFlat",
-                    "Auto, flat next to equal values",
-                ),
-                ("Flat", "operandi.key.slope type:flat", "Flat"),
-                (
-                    "Linear",
-                    "operandi.key.slope type:linear",
-                    "Linear (right-click: In / Out)",
-                ),
-                ("Stepped", "operandi.key.slope type:stepped", "Stepped"),
-            ] {
-                let r = ui
-                    .gated(
-                        crate::unavailable::unless(has, "Select keys first"),
-                        egui::Button::new(text),
-                    )
-                    .on_hover_text(tip);
-                if r.clicked() {
-                    lines.push(line.into());
-                }
-                if text == "Linear" {
-                    r.context_menu(|ui| {
-                        for (t, l) in [("Linear In", "linearIn"), ("Linear Out", "linearOut")] {
-                            if ui.button(t).clicked() {
-                                lines.push(format!("operandi.key.slope type:{l}"));
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            }
-            ui.separator();
+            self.graph_slope_presets(ui, has, &mut lines);
             for (icon, tip, line) in [
                 (Icon::BreakTangents, "Break Handles: each side moves alone (GE-51)", "operandi.key.break"),
                 (Icon::UnifyTangents, "Unify Handles: one straight line (GE-51)", "operandi.key.unify"),
@@ -1810,28 +1787,7 @@ impl Operandi {
                 });
             }
             ui.separator();
-            for (side, icon) in [("pre", Icon::PreBehaviour), ("post", Icon::PostBehaviour)] {
-                let r = ui.add(crate::icons::button(ui, icon, "")).on_hover_text(format!(
-                    "{} Behaviour: what the curve does {} the keys (GE-61)\noperandi.curve.behavior {side}:…",
-                    if side == "pre" { "Pre" } else { "Post" },
-                    if side == "pre" { "before" } else { "after" }
-                ));
-                egui::Popup::menu(&r).show(|ui| {
-                    for (name, b) in Behavior::NAMES {
-                        if ui.button(b.label()).clicked() {
-                            lines.push(format!("operandi.curve.behavior {side}:{name}"));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            if ui
-                .add(crate::icons::button(ui, Icon::CycleCurve, ""))
-                .on_hover_text("Cycle: the last key matches the first (GE-62)\noperandi.curve.cycle")
-                .clicked()
-            {
-                lines.push("operandi.curve.cycle on:true".into());
-            }
+            self.graph_curve_behaviour_buttons(ui, &mut lines);
             ui.separator();
             for (icon, on, line, tip) in [
                 (Icon::BoxScale, self.graph.box_scale, "operandi.graph.view boxScale:toggle", "Box Scale: a box around the selected keys to move and scale them (GE-44)"),
@@ -1841,34 +1797,7 @@ impl Operandi {
                     lines.push(line.into());
                 }
             }
-            // GE-83: envelope presets.
-            let presets = ui.add(crate::icons::button(ui, Icon::CurvePresets, "")).on_hover_text("Envelope presets: save the shown channels' curves, or put one on them (GE-83)");
-            let folder = self.envelope_folder();
-            egui::Popup::menu(&presets).show(|ui| {
-                if ui.button("Save Envelope…").clicked() {
-                    lines.push("@save-envelope".into());
-                    ui.close();
-                }
-                ui.separator();
-                let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
-                    .map(|d| {
-                        d.filter_map(|e| e.ok().map(|e| e.path()))
-                            .filter(|p| p.extension().is_some_and(|x| x == operandi_core::anim_graph::ENVELOPE_EXTENSION))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                files.sort();
-                if files.is_empty() {
-                    ui.weak("No envelopes saved yet");
-                }
-                for f in files {
-                    let name = f.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-                    if ui.button(&name).clicked() {
-                        lines.push(format!("operandi.curve.applyEnvelope path:{{{}}}", f.display()));
-                        ui.close();
-                    }
-                }
-            });
+            self.graph_envelope_menu(ui, &mut lines);
             ui.separator();
             if ui.button("Set Frame…").clicked() && has {
                 self.timeline_value_dialog("Set Frame", "Frame", "operandi.key.setFrame frame:{}");
@@ -1904,6 +1833,163 @@ impl Operandi {
             }
             self.execute(&line);
         }
+    }
+
+    /// GE-03: the Frame and Value fields of the selected keys, "(mixed)"
+    /// when they differ.
+    fn graph_key_fields(
+        &mut self,
+        ui: &mut Ui,
+        sel: &[(ChannelKey, Tick)],
+        rate: operandi_core::time_tick::FrameRate,
+        has: bool,
+        lines: &mut Vec<String>,
+    ) {
+        // GE-03: Frame and Value of the selected keys, "(mixed)".
+        let values: Vec<f64> = sel
+            .iter()
+            .filter_map(|(k, t)| {
+                let c = &self.editor.scene.animation.channels.get(k)?.curve;
+                c.key_at(*t).map(|i| c.keys[i].value)
+            })
+            .collect();
+        let frames: Vec<f64> = sel
+            .iter()
+            .map(|(_, t)| animation::frames(rate, *t))
+            .collect();
+        let shown = |v: &[f64]| match v.first() {
+            None => String::new(),
+            Some(a) if v.iter().all(|b| (a - b).abs() < 1e-9) => fmt(*a),
+            Some(_) => crate::form::rows::MIXED.to_owned(),
+        };
+        for (label, list, cmd, text) in [
+            ("Frame", &frames, "operandi.key.setFrame frame:", 0),
+            ("Value", &values, "operandi.key.setValue value:", 1),
+        ] {
+            ui.label(label);
+            let slot = if text == 0 {
+                &mut self.graph.frame_text
+            } else {
+                &mut self.graph.value_text
+            };
+            let mut t = slot.clone().unwrap_or_else(|| shown(list));
+            let r = ui.gated(
+                crate::unavailable::unless(has, "Select keys first"),
+                crate::controls::field_edit::singleline(&mut t).desired_width(64.),
+            );
+            self.text_editors.insert(r.id);
+            crate::numeric_tab::register(ui, &r, Some(&t));
+            let slot = if text == 0 {
+                &mut self.graph.frame_text
+            } else {
+                &mut self.graph.value_text
+            };
+            if r.has_focus() {
+                *slot = Some(t.clone());
+            }
+            if r.lost_focus() {
+                *slot = None;
+                if ui.input(|i| i.key_pressed(Key::Enter)) && t.trim().parse::<f64>().is_ok() {
+                    lines.push(format!("{cmd}{}", t.trim()));
+                }
+            }
+        }
+    }
+
+    /// GE-52: the slope preset buttons (Linear's right-click: In / Out).
+    fn graph_slope_presets(&mut self, ui: &mut Ui, has: bool, lines: &mut Vec<String>) {
+        // GE-52 presets.
+        for (text, line, tip) in [
+            ("Auto", "operandi.key.slope type:auto", "Slopes Auto"),
+            (
+                "Manual",
+                "operandi.key.slope type:manual",
+                "Slopes Manual (keeps today's shape)",
+            ),
+            (
+                "Smooth Flat",
+                "operandi.key.slope type:smoothFlat",
+                "Smooth Flat (TK-12)",
+            ),
+            (
+                "Auto Flat",
+                "operandi.key.slope type:autoFlat",
+                "Auto, flat next to equal values",
+            ),
+            ("Flat", "operandi.key.slope type:flat", "Flat"),
+            (
+                "Linear",
+                "operandi.key.slope type:linear",
+                "Linear (right-click: In / Out)",
+            ),
+            ("Stepped", "operandi.key.slope type:stepped", "Stepped"),
+        ] {
+            let r = ui
+                .gated(
+                    crate::unavailable::unless(has, "Select keys first"),
+                    egui::Button::new(text),
+                )
+                .on_hover_text(tip);
+            if r.clicked() {
+                lines.push(line.into());
+            }
+            if text == "Linear" {
+                r.context_menu(|ui| {
+                    for (t, l) in [("Linear In", "linearIn"), ("Linear Out", "linearOut")] {
+                        if ui.button(t).clicked() {
+                            lines.push(format!("operandi.key.slope type:{l}"));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        }
+        ui.separator();
+    }
+
+    /// GE-83: the envelope presets menu (save the shown curves, or put a
+    /// saved one on them).
+    fn graph_envelope_menu(&mut self, ui: &mut Ui, lines: &mut Vec<String>) {
+        // GE-83: envelope presets.
+        let presets = ui
+            .add(crate::icons::button(ui, Icon::CurvePresets, ""))
+            .on_hover_text(
+                "Envelope presets: save the shown channels' curves, or put one on them (GE-83)",
+            );
+        let folder = self.envelope_folder();
+        egui::Popup::menu(&presets).show(|ui| {
+            if ui.button("Save Envelope…").clicked() {
+                lines.push("@save-envelope".into());
+                ui.close();
+            }
+            ui.separator();
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
+                .map(|d| {
+                    d.filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|p| {
+                            p.extension()
+                                .is_some_and(|x| x == operandi_core::anim_graph::ENVELOPE_EXTENSION)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            files.sort();
+            if files.is_empty() {
+                ui.weak("No envelopes saved yet");
+            }
+            for f in files {
+                let name = f
+                    .file_stem()
+                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                if ui.button(&name).clicked() {
+                    lines.push(format!(
+                        "operandi.curve.applyEnvelope path:{{{}}}",
+                        f.display()
+                    ));
+                    ui.close();
+                }
+            }
+        });
     }
 
     /// GE-83: where envelope presets are kept: "Envelopes" in the presets

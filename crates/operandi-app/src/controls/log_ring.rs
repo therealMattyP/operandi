@@ -2,13 +2,16 @@
 //! reports (bug_report.rs). Nothing is written to disk or sent anywhere from
 //! here; a report includes the tail only when the user asks for one.
 //!
-//! `log_line!` prints to stderr like `eprintln!` and also keeps the line.
+//! `log_line!` prints to stderr like `eprintln!` and also keeps the line;
+//! Window > Diagnostics shows the kept lines (diagnostics_window.rs).
 //! Status-bar messages are recorded once per change by `note_status`.
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// Lines kept; reports use the last ~30.
-const CAPACITY: usize = 200;
+/// Lines kept. Reports use the last ~30; Window > Diagnostics shows them
+/// all (on Windows it stands in for the console window, so it keeps a
+/// longer stretch than reports need; 1000 short lines is under 0.5 MB).
+pub(crate) const CAPACITY: usize = 1000;
 /// A single line longer than this is cut, so one huge message can't crowd
 /// out the rest of a report.
 const MAX_LINE: usize = 400;

@@ -127,7 +127,7 @@ impl Operandi {
             ui.selectable_value(&mut self.passes_ui.combinations, true, "Combinations")
                 .on_hover_text("Combine one pass of each of several groups and render them");
             ui.separator();
-            egui::ComboBox::from_id_salt("passes-group")
+            crate::controls::dropdown::ComboBox::from_id_salt("passes-group")
                 .selected_text(current.as_ref().map_or("(no group)", |c| c.1.as_str()))
                 .show_ui(ui, |ui| {
                     for (id, name, output) in &groups {
@@ -150,7 +150,7 @@ impl Operandi {
             if draft.is_empty() {
                 *draft = "Passes".into();
             }
-            let field = ui.add(egui::TextEdit::singleline(draft).desired_width(90.));
+            let field = ui.add(crate::controls::field_edit::singleline(draft).desired_width(90.));
             self.text_editors.insert(field.id);
             crate::numeric_tab::register(ui, &field, Some(draft.as_str()));
             let selected = self.editor.anim.selected_channels.len();
@@ -167,185 +167,16 @@ impl Operandi {
                 ));
             }
             if let Some((gid, _)) = &current {
-                ui.menu_button("⋯", |ui| {
-                    if ui
-                        .gated(
-                            crate::unavailable::unless(
-                                selected > 0,
-                                "Select channels first (click their labels)",
-                            ),
-                            egui::Button::new(format!("Add Selected Channels ({selected})")),
-                        )
-                        .clicked()
-                    {
-                        lines.push(format!("operandi.passGroup.addChannels group:{gid}"));
-                        ui.close();
-                    }
-                    if ui
-                        .gated(
-                            crate::unavailable::unless(
-                                selected > 0,
-                                "Select channels first (click their labels)",
-                            ),
-                            egui::Button::new(format!("Remove Selected Channels ({selected})")),
-                        )
-                        .clicked()
-                    {
-                        lines.push(format!("operandi.passGroup.removeChannels group:{gid}"));
-                        ui.close();
-                    }
-                    // #188: the group's own item list (also in the Groups panel).
-                    let items = self.editor.scene.selected_items();
-                    let ids = items
-                        .iter()
-                        .map(u64::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    let n = items.len();
-                    if ui
-                        .gated(
-                            crate::unavailable::unless(n > 0, "Select some items first"),
-                            egui::Button::new(format!("Add Selected Items ({n})")),
-                        )
-                        .on_hover_text("Add the selected items to the group's Items")
-                        .clicked()
-                    {
-                        lines.push(format!(
-                            "operandi.passGroup.addItems group:{gid} items:{ids}"
-                        ));
-                        ui.close();
-                    }
-                    if ui
-                        .gated(
-                            crate::unavailable::unless(n > 0, "Select some items first"),
-                            egui::Button::new(format!("Remove Selected Items ({n})")),
-                        )
-                        .on_hover_text("Take the selected items out of the group's Items")
-                        .clicked()
-                    {
-                        lines.push(format!(
-                            "operandi.passGroup.removeItems group:{gid} items:{ids}"
-                        ));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Sort Passes A–Z (changes the scene)").clicked() {
-                        lines.push(format!("operandi.pass.sort group:{gid}"));
-                        ui.close();
-                    }
-                    if ui.button("Make Pass Names Unique").clicked() {
-                        lines.push(format!("operandi.pass.uniqueNames group:{gid}"));
-                        ui.close();
-                    }
-                    if ui.button("Deactivate Passes").clicked() {
-                        lines.push(format!("operandi.pass.activate group:{gid} pass:none"));
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.checkbox(&mut self.passes_ui.as_rows, "Passes as Rows");
-                    ui.checkbox(&mut self.passes_ui.highlight, "Highlight Differences");
-                    ui.separator();
-                    if ui.button("Shared Channels…").clicked() {
-                        let shared = self.editor.scene.shared_pass_channels();
-                        self.status = if shared.is_empty() {
-                            "No channel is in more than one pass group".into()
-                        } else {
-                            shared
-                                .iter()
-                                .map(|(a, g)| {
-                                    format!("{} in {}", a.label(&self.editor.scene), g.join(", "))
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" · ")
-                        };
-                        ui.close();
-                    }
-                    if ui.button("Delete Group").clicked() {
-                        lines.push(format!("operandi.passGroup.delete group:{gid}"));
-                        ui.close();
-                    }
-                });
-                if ui
-                    .button("+ Pass")
-                    .on_hover_text("A new pass; it stores nothing yet")
-                    .clicked()
-                {
-                    lines.push(format!("operandi.pass.create group:{gid}"));
-                }
-                let gid = *gid;
-                ui.menu_button("Channels ▾", |ui| self.channel_picker(ui, gid, lines))
-                    .response
-                    .on_hover_text(
-                        "Every channel of the selected items, the selected shader layers \
-                         and the scene: tick one to add it to the group, untick to remove it",
-                    );
+                self.pass_group_actions(ui, *gid, selected, lines);
             }
             ui.separator();
-            if busy {
-                let (done, all) = self
-                    .passes_ui
-                    .job
-                    .as_ref()
-                    .map_or((0, 0), PassJob::progress);
-                ui.label(format!("Rendering {done}/{all}"));
-                if ui
-                    .button("Stop")
-                    .on_hover_text("Stop after the current picture")
-                    .clicked()
-                {
-                    lines.push("operandi.pass.render cancel:true".into());
-                }
-            } else if self.passes_ui.combinations {
-                let n = self
-                    .editor
-                    .scene
-                    .render_passes
-                    .combinations
-                    .iter()
-                    .filter(|c| c.render)
-                    .count();
-                if ui
-                    .gated(
-                        crate::unavailable::unless(n > 0, "Tick Render for at least one"),
-                        egui::Button::new(format!("▶ Render ({n})")),
-                    )
-                    .on_hover_text("Render every ticked combination, one picture each")
-                    .clicked()
-                {
-                    let frames = if self.passes_ui.frames { " frames:true" } else { "" };
-                    lines.push(format!("operandi.pass.render combinations:true{frames}"));
-                }
-                ui.checkbox(&mut self.passes_ui.frames, "Frames")
-                    .on_hover_text("Render each combination over the current frame range, one picture per frame");
-            } else if let Some((gid, _)) = &current {
-                let n = self
-                    .editor
-                    .scene
-                    .pass_group(*gid)
-                    .map_or(0, |g| g.render_list().len());
-                if ui
-                    .gated(
-                        crate::unavailable::unless(n > 0, "Tick Render for at least one"),
-                        egui::Button::new(format!("▶ Render ({n})")),
-                    )
-                    .on_hover_text(
-                        "Render every pass whose Render box is ticked, one picture each \
-                         (<name>_<pass>.png in the renders folder)",
-                    )
-                    .clicked()
-                {
-                    let frames = if self.passes_ui.frames { " frames:true" } else { "" };
-                    lines.push(format!("operandi.pass.render group:{gid}{frames}"));
-                }
-                ui.checkbox(&mut self.passes_ui.frames, "Frames")
-                    .on_hover_text("Render each pass over the current frame range, one picture per frame (<name>_<pass>_<frame>.png)");
-            }
+            self.passes_render_buttons(ui, busy, current.as_ref().map(|(g, _)| *g), lines);
         });
         if !self.passes_ui.combinations {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Filter");
                 let f = ui.add(
-                    egui::TextEdit::singleline(&mut self.passes_ui.filter)
+                    crate::controls::field_edit::singleline(&mut self.passes_ui.filter)
                         .desired_width(110.)
                         .hint_text("channel or pass"),
                 );
@@ -356,6 +187,208 @@ impl Operandi {
                 ui.checkbox(&mut self.passes_ui.differences_only, "differences only")
                     .on_hover_text("Hide rows where every pass shows the same value");
             });
+        }
+    }
+
+    /// The current pass group's ⋯ menu and Channels picker.
+    fn pass_group_actions(
+        &mut self,
+        ui: &mut Ui,
+        gid: u64,
+        selected: usize,
+        lines: &mut Vec<String>,
+    ) {
+        let gid = &gid;
+        ui.menu_button("⋯", |ui| {
+            if ui
+                .gated(
+                    crate::unavailable::unless(
+                        selected > 0,
+                        "Select channels first (click their labels)",
+                    ),
+                    egui::Button::new(format!("Add Selected Channels ({selected})")),
+                )
+                .clicked()
+            {
+                lines.push(format!("operandi.passGroup.addChannels group:{gid}"));
+                ui.close();
+            }
+            if ui
+                .gated(
+                    crate::unavailable::unless(
+                        selected > 0,
+                        "Select channels first (click their labels)",
+                    ),
+                    egui::Button::new(format!("Remove Selected Channels ({selected})")),
+                )
+                .clicked()
+            {
+                lines.push(format!("operandi.passGroup.removeChannels group:{gid}"));
+                ui.close();
+            }
+            // #188: the group's own item list (also in the Groups panel).
+            let items = self.editor.scene.selected_items();
+            let ids = items
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let n = items.len();
+            if ui
+                .gated(
+                    crate::unavailable::unless(n > 0, "Select some items first"),
+                    egui::Button::new(format!("Add Selected Items ({n})")),
+                )
+                .on_hover_text("Add the selected items to the group's Items")
+                .clicked()
+            {
+                lines.push(format!(
+                    "operandi.passGroup.addItems group:{gid} items:{ids}"
+                ));
+                ui.close();
+            }
+            if ui
+                .gated(
+                    crate::unavailable::unless(n > 0, "Select some items first"),
+                    egui::Button::new(format!("Remove Selected Items ({n})")),
+                )
+                .on_hover_text("Take the selected items out of the group's Items")
+                .clicked()
+            {
+                lines.push(format!(
+                    "operandi.passGroup.removeItems group:{gid} items:{ids}"
+                ));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Sort Passes A–Z (changes the scene)").clicked() {
+                lines.push(format!("operandi.pass.sort group:{gid}"));
+                ui.close();
+            }
+            if ui.button("Make Pass Names Unique").clicked() {
+                lines.push(format!("operandi.pass.uniqueNames group:{gid}"));
+                ui.close();
+            }
+            if ui.button("Deactivate Passes").clicked() {
+                lines.push(format!("operandi.pass.activate group:{gid} pass:none"));
+                ui.close();
+            }
+            ui.separator();
+            ui.checkbox(&mut self.passes_ui.as_rows, "Passes as Rows");
+            ui.checkbox(&mut self.passes_ui.highlight, "Highlight Differences");
+            ui.separator();
+            if ui.button("Shared Channels…").clicked() {
+                let shared = self.editor.scene.shared_pass_channels();
+                self.status = if shared.is_empty() {
+                    "No channel is in more than one pass group".into()
+                } else {
+                    shared
+                        .iter()
+                        .map(|(a, g)| {
+                            format!("{} in {}", a.label(&self.editor.scene), g.join(", "))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                };
+                ui.close();
+            }
+            if ui.button("Delete Group").clicked() {
+                lines.push(format!("operandi.passGroup.delete group:{gid}"));
+                ui.close();
+            }
+        });
+        if ui
+            .button("+ Pass")
+            .on_hover_text("A new pass; it stores nothing yet")
+            .clicked()
+        {
+            lines.push(format!("operandi.pass.create group:{gid}"));
+        }
+        let gid = *gid;
+        ui.menu_button("Channels ▾", |ui| self.channel_picker(ui, gid, lines))
+            .response
+            .on_hover_text(
+                "Every channel of the selected items, the selected shader layers \
+                 and the scene: tick one to add it to the group, untick to remove it",
+            );
+    }
+
+    /// The toolbar's Render (or Stop) button and its Frames switch.
+    fn passes_render_buttons(
+        &mut self,
+        ui: &mut Ui,
+        busy: bool,
+        current: Option<u64>,
+        lines: &mut Vec<String>,
+    ) {
+        if busy {
+            let (done, all) = self
+                .passes_ui
+                .job
+                .as_ref()
+                .map_or((0, 0), PassJob::progress);
+            ui.label(format!("Rendering {done}/{all}"));
+            if ui
+                .button("Stop")
+                .on_hover_text("Stop after the current picture")
+                .clicked()
+            {
+                lines.push("operandi.pass.render cancel:true".into());
+            }
+        } else if self.passes_ui.combinations {
+            let n = self
+                .editor
+                .scene
+                .render_passes
+                .combinations
+                .iter()
+                .filter(|c| c.render)
+                .count();
+            if ui
+                .gated(
+                    crate::unavailable::unless(n > 0, "Tick Render for at least one"),
+                    egui::Button::new(format!("▶ Render ({n})")),
+                )
+                .on_hover_text("Render every ticked combination, one picture each")
+                .clicked()
+            {
+                let frames = if self.passes_ui.frames {
+                    " frames:true"
+                } else {
+                    ""
+                };
+                lines.push(format!("operandi.pass.render combinations:true{frames}"));
+            }
+            ui.checkbox(&mut self.passes_ui.frames, "Frames")
+                .on_hover_text(
+                    "Render each combination over the current frame range, one picture per frame",
+                );
+        } else if let Some(gid) = &current {
+            let n = self
+                .editor
+                .scene
+                .pass_group(*gid)
+                .map_or(0, |g| g.render_list().len());
+            if ui
+                .gated(
+                    crate::unavailable::unless(n > 0, "Tick Render for at least one"),
+                    egui::Button::new(format!("▶ Render ({n})")),
+                )
+                .on_hover_text(
+                    "Render every pass whose Render box is ticked, one picture each \
+                     (<name>_<pass>.png in the renders folder)",
+                )
+                .clicked()
+            {
+                let frames = if self.passes_ui.frames {
+                    " frames:true"
+                } else {
+                    ""
+                };
+                lines.push(format!("operandi.pass.render group:{gid}{frames}"));
+            }
+            ui.checkbox(&mut self.passes_ui.frames, "Frames")
+                .on_hover_text("Render each pass over the current frame range, one picture per frame (<name>_<pass>_<frame>.png)");
         }
     }
 
@@ -597,7 +630,7 @@ impl Operandi {
         if let Some((rid, text)) = &mut self.passes_ui.renaming
             && *rid == pid
         {
-            let r = ui.add(egui::TextEdit::singleline(text).desired_width(90.));
+            let r = ui.add(crate::controls::field_edit::singleline(text).desired_width(90.));
             self.text_editors.insert(r.id);
             crate::numeric_tab::register(ui, &r, Some(text.as_str()));
             r.request_focus();
@@ -726,7 +759,7 @@ impl Operandi {
             && *epid == pid
             && *eaddr == row.addr
         {
-            let r = ui.add(egui::TextEdit::singleline(text).desired_width(80.));
+            let r = ui.add(crate::controls::field_edit::singleline(text).desired_width(80.));
             self.text_editors.insert(r.id);
             crate::numeric_tab::register(ui, &r, Some(text.as_str()));
             r.request_focus();
@@ -874,7 +907,7 @@ impl Operandi {
                 if pick.is_none_or(|p| g.pass(p).is_none()) {
                     *pick = g.passes.first().map(|p| p.id);
                 }
-                egui::ComboBox::from_id_salt(("combo-pick", *gid))
+                crate::controls::dropdown::ComboBox::from_id_salt(("combo-pick", *gid))
                     .selected_text(
                         pick.and_then(|p| g.pass(p))
                             .map_or("—", |p| p.name.as_str()),
@@ -918,49 +951,13 @@ impl Operandi {
         ui.separator();
         let list = rp.combinations.clone();
         ui.horizontal_wrapped(|ui| {
-            let ticked = list.iter().filter(|c| c.render).count();
-            ui.label(format!("{} combinations, {ticked} ticked", list.len()));
-            if ui
-                .gated(
-                    crate::unavailable::unless(!list.is_empty(), "The list is empty"),
-                    egui::Button::new("Tick All / None"),
-                )
-                .clicked()
-            {
-                lines.push("operandi.passCombo.setRender all:true".into());
-            }
-            if ui
-                .gated(
-                    crate::unavailable::unless(!list.is_empty(), "The list is empty"),
-                    egui::Button::new("Clear List"),
-                )
-                .clicked()
-            {
-                lines.push("operandi.passCombo.remove all:true".into());
-            }
-            let draft = &mut self.passes_ui.to_group;
-            if draft.is_empty() {
-                *draft = "Combinations".into();
-            }
-            let f = ui.add(egui::TextEdit::singleline(draft).desired_width(100.));
-            self.text_editors.insert(f.id);
-            crate::numeric_tab::register(ui, &f, Some(draft.as_str()));
-            if ui
-                .gated(
-                    crate::unavailable::unless(ticked > 0, "Tick at least one combination"),
-                    egui::Button::new("To Pass Group"),
-                )
-                .on_hover_text(
-                    "Write the ticked combinations as passes of this group, so the table \
-                     and anything else that knows passes can use them",
-                )
-                .clicked()
-            {
-                lines.push(format!(
-                    "operandi.passCombo.toGroup name:{}",
-                    arg(self.passes_ui.to_group.trim())
-                ));
-            }
+            Self::combinations_bar(
+                ui,
+                &mut self.passes_ui,
+                &mut self.text_editors,
+                &list,
+                lines,
+            );
         });
         egui::ScrollArea::vertical()
             .id_salt("combo-list")
@@ -986,6 +983,60 @@ impl Operandi {
                     });
                 }
             });
+    }
+
+    /// The row above the combinations list: counts, Tick All, Clear and
+    /// To Pass Group with its name field.
+    fn combinations_bar(
+        ui: &mut Ui,
+        passes_ui: &mut PassesUi,
+        text_editors: &mut std::collections::HashSet<egui::Id>,
+        list: &[render_passes::Combination],
+        lines: &mut Vec<String>,
+    ) {
+        let ticked = list.iter().filter(|c| c.render).count();
+        ui.label(format!("{} combinations, {ticked} ticked", list.len()));
+        if ui
+            .gated(
+                crate::unavailable::unless(!list.is_empty(), "The list is empty"),
+                egui::Button::new("Tick All / None"),
+            )
+            .clicked()
+        {
+            lines.push("operandi.passCombo.setRender all:true".into());
+        }
+        if ui
+            .gated(
+                crate::unavailable::unless(!list.is_empty(), "The list is empty"),
+                egui::Button::new("Clear List"),
+            )
+            .clicked()
+        {
+            lines.push("operandi.passCombo.remove all:true".into());
+        }
+        let draft = &mut passes_ui.to_group;
+        if draft.is_empty() {
+            *draft = "Combinations".into();
+        }
+        let f = ui.add(crate::controls::field_edit::singleline(draft).desired_width(100.));
+        text_editors.insert(f.id);
+        crate::numeric_tab::register(ui, &f, Some(draft.as_str()));
+        if ui
+            .gated(
+                crate::unavailable::unless(ticked > 0, "Tick at least one combination"),
+                egui::Button::new("To Pass Group"),
+            )
+            .on_hover_text(
+                "Write the ticked combinations as passes of this group, so the table \
+                 and anything else that knows passes can use them",
+            )
+            .clicked()
+        {
+            lines.push(format!(
+                "operandi.passCombo.toGroup name:{}",
+                arg(passes_ui.to_group.trim())
+            ));
+        }
     }
 
     // ------------------------------------------------------------ batch

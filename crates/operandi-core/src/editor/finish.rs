@@ -19,6 +19,16 @@ impl Editor {
                 return Err(e);
             }
         }
+        // #1694: Apply on an Axis Slice that waits for its first click
+        // cuts at the panel's values, as that click would (AXR-07).
+        if let Some(l) = self.session.live.as_ref()
+            && l.tool == Tool::AxisSlice
+            && !l.params.slice.axis_slice.started
+        {
+            let mut p = l.params.clone();
+            p.slice.axis_slice.started = true;
+            self.dispatch(Command::Preview(p))?;
+        }
         if let Some(l) = self
             .session
             .live
@@ -226,16 +236,16 @@ impl Editor {
     }
 
     pub(super) fn handle_drop(&mut self) -> Result<AfterCommand> {
+        // Sessions whose Drop only closes them (their work is recorded).
+        if self.session.channel_haul.take().is_some()
+            || self.session.bridge.take().is_some()
+            || self.session.spike.take().is_some()
+        {
+            self.revision = self.revision.wrapping_add(1);
+            return Ok(AfterCommand::Done);
+        }
         if self.session.reduction.is_some() {
             self.drop_reduction()?;
-            self.revision = self.revision.wrapping_add(1);
-            return Ok(AfterCommand::Done);
-        }
-        if self.session.bridge.take().is_some() {
-            self.revision = self.revision.wrapping_add(1);
-            return Ok(AfterCommand::Done);
-        }
-        if self.session.spike.take().is_some() {
             self.revision = self.revision.wrapping_add(1);
             return Ok(AfterCommand::Done);
         }
@@ -281,6 +291,7 @@ impl Editor {
             // RPT-08: dropping the tool forgets the amount a middle-click
             // repeats.
             self.session.last_transform_step = None;
+            self.remember_live(&l);
             if l.tool.is_smooth_shift() {
                 self.retain_surface(l.tool, l.params.smooth_shift);
             }
@@ -397,6 +408,7 @@ impl Editor {
         self.cancel_live_spike()?;
         self.session.bridge = None;
         self.session.spike = None;
+        self.session.channel_haul = None;
         self.session.ellipsoid = None;
         self.session.shape = None;
         self.session.cone = None;

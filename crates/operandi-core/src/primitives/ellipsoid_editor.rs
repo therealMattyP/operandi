@@ -12,11 +12,15 @@ impl Editor {
         // A moved mesh takes the Ellipsoid where it is drawn (mapped into its
         // local space); only a zero-scale transform is refused.
         self.scene.world_to_local(target)?;
-        if self.action_context != ActionContext::default() {
-            return Err(
-                // Spec: EA-Q03
-                "Ellipsoid supports only the None or World action center".into(),
-            );
+        // Automatic uses the same axes as (none), and the draw sets its own center.
+        if !matches!(
+            self.action_context,
+            ActionContext {
+                center: CenterMode::None | CenterMode::Automatic,
+                axis: AxisOrientation::World,
+            }
+        ) {
+            return Err("Set Action Center to (none) or Automatic for Ellipsoid".into());
         }
         Ok(item)
     }
@@ -25,11 +29,8 @@ impl Editor {
     }
     pub(crate) fn arm_ellipsoid(&mut self) -> Result<()> {
         self.numeric_arm_guard("Ellipsoid")?;
-        let target = self
-            .scene
-            .active()
-            .ok_or("Select a mesh; use New Mesh before Ellipsoid")?
-            .id;
+        // PNM-02..04, PNM-D1: find or make the mesh.
+        let target = self.primitive_target()?;
         self.ellipsoid_target(target)?;
         if self
             .presets

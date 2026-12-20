@@ -47,8 +47,11 @@ fn triangle_obj(path: &Path, x: f64) {
 }
 
 fn add(e: &mut Editor, file: &Path) -> u64 {
-    e.dispatch(Command::Reference(ReferenceEdit::Add { file: s(file) }))
-        .unwrap();
+    e.dispatch(Command::Reference(ReferenceEdit::Add {
+        file: s(file),
+        parent: None,
+    }))
+    .unwrap();
     e.scene.selection.item.unwrap()
 }
 
@@ -189,6 +192,7 @@ fn a_missing_file_keeps_the_item_and_the_scene_still_opens() {
     let err = e
         .dispatch(Command::Reference(ReferenceEdit::Add {
             file: s(&dir.join("nope.usda")),
+            parent: None,
         }))
         .unwrap_err();
     assert!(err.contains("missing"), "{err}");
@@ -274,5 +278,122 @@ fn make_local_turns_the_contents_into_items_as_one_undo_step() {
         e.dispatch(Command::Reference(ReferenceEdit::MakeLocal { item: mesh }))
             .is_err()
     );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A new Reference item goes to the top of the scene whatever is
+/// selected, or under the item `parent` names (Jason, 2026-12-13: placing
+/// it next to the selection nested every new part inside the last one).
+#[test]
+fn a_reference_goes_to_the_top_or_under_its_parent_never_next_to_the_selection() {
+    let dir = scratch("parent");
+    let prop = dir.join("prop.opscene");
+    save_prop(&prop);
+    let mut e = Editor::default();
+    let first = add(&mut e, &prop);
+    // A child of the first is selected: the next one still goes to the top.
+    e.dispatch(Command::NewMesh).unwrap();
+    let child = e.scene.selection.item.unwrap();
+    e.scene.set_parent(child, Some(first), false).unwrap();
+    e.dispatch(Command::SelectItem(Some(child))).unwrap();
+    let second = add(&mut e, &prop);
+    assert_eq!(e.scene.item(second).unwrap().parent, None);
+    // Under a parent: its child, the file showing in the parent's place.
+    e.scene.item_mut(first).unwrap().transform.translation = DVec3::new(5., 0., 0.);
+    e.dispatch(Command::Reference(ReferenceEdit::Add {
+        file: s(&prop),
+        parent: Some(first),
+    }))
+    .unwrap();
+    let third = e.scene.selection.item.unwrap();
+    assert_eq!(e.scene.item(third).unwrap().parent, Some(first));
+    assert_eq!(
+        e.scene.item(third).unwrap().transform.translation,
+        DVec3::ZERO
+    );
+    // A missing parent is refused, nothing changed.
+    let undo = e.history.undo.len();
+    let err = e
+        .dispatch(Command::Reference(ReferenceEdit::Add {
+            file: s(&prop),
+            parent: Some(9999),
+        }))
+        .unwrap_err();
+    assert!(err.contains("9999"), "{err}");
+    assert_eq!(e.history.undo.len(), undo);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The `reference.*` commands run without a window (bridge, scripts):
+/// add with a parent, reload one item or one file, Make Local by id.
+#[test]
+fn reference_commands_run_headless() {
+    let dir = scratch("headless");
+    let (a, b) = (dir.join("a.opscene"), dir.join("b.opscene"));
+    save_prop(&a);
+    save_prop(&b);
+    let run = |e: &mut Editor, line: serde_json::Value| {
+        let serde_json::Value::Object(m) = line["args"].clone() else {
+            unreachable!()
+        };
+        command_exec::run(e, line["name"].as_str().unwrap(), &m)
+    };
+    let mut e = Editor::default();
+    run(
+        &mut e,
+        serde_json::json!({"name": "reference.add", "args": {"filename": s(&a)}}),
+    )
+    .unwrap();
+    let ra = e.scene.selection.item.unwrap();
+    run(
+        &mut e,
+        serde_json::json!({"name": "reference.add", "args": {"filename": s(&b), "parent": ra}}),
+    )
+    .unwrap();
+    let rb = e.scene.selection.item.unwrap();
+    assert_eq!(e.scene.item(rb).unwrap().parent, Some(ra));
+    assert!(
+        run(
+            &mut e,
+            serde_json::json!({"name": "reference.add", "args": {}})
+        )
+        .is_err()
+    );
+
+    // Reload by item and by file; a file no item links is an error.
+    let undo = e.history.undo.len();
+    run(
+        &mut e,
+        serde_json::json!({"name": "reference.reload", "args": {"item": rb}}),
+    )
+    .unwrap();
+    run(
+        &mut e,
+        serde_json::json!({"name": "reference.reload", "args": {"filename": s(&a)}}),
+    )
+    .unwrap();
+    assert_eq!(e.history.undo.len(), undo, "Reload isn't an undo step");
+    let err = run(
+        &mut e,
+        serde_json::json!({"name": "reference.reload", "args": {"filename": "/nope.opscene"}}),
+    )
+    .unwrap_err();
+    assert!(err.contains("No Reference item links"), "{err}");
+    let err = run(
+        &mut e,
+        serde_json::json!({"name": "reference.reload", "args": {"item": 9999}}),
+    )
+    .unwrap_err();
+    assert!(err.contains("isn't a Reference item"), "{err}");
+
+    // Make Local by id, whatever is selected.
+    e.dispatch(Command::SelectItem(None)).unwrap();
+    run(
+        &mut e,
+        serde_json::json!({"name": "reference.makeLocal", "args": {"item": ra}}),
+    )
+    .unwrap();
+    assert!(e.scene.item(ra).unwrap().reference.is_none());
+    assert!(e.scene.item(rb).unwrap().reference.is_some());
     std::fs::remove_dir_all(dir).ok();
 }

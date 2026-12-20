@@ -39,6 +39,9 @@ impl Editor {
             }
             ModeRouteEligibility::Direct => {
                 self.scene.selection.mode = mode;
+                if mode != Mode::Polygon {
+                    self.uv_tear_off = false;
+                }
                 // Any mode button leaves a tag selection mode.
                 self.scene.selection.tag = None;
                 self.revision = self.revision.wrapping_add(1);

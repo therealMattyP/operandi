@@ -59,6 +59,14 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("group", INT, N), arg("node", TEXT, N), opt("type", TEXT, N, None), opt("x", FLOAT, N, None), opt("y", FLOAT, N, None)])
         .undo()
         .example("operandi.nodes.add group:5 node:noise3d type:color3"),
+    script("operandi.nodes.addToPage", Shading, "Puts node-view boxes taken off the page back on it (NG-201). One undo step.")
+        .operandi()
+        .headless("Put boxes taken off a Material Group's board back on its page.", &[
+            jreq("group", "integer", "The Material Group's layer id."),
+            jreq("node", "string", "Box names or node graph keys (free:Noise), comma-separated."),
+        ])
+        .args(&[arg("group", INT, N), arg("node", TEXT, N)])
+        .undo(),
     script("operandi.nodes.connect", Shading, "Wires a free node's output into a free node's input or a Material layer's channel, which it then drives (NE-03). One undo step.")
         .operandi()
         .headless("Wire a free node into <node>.<input> or layer:<id>.<channel>; the input's own value is kept but stops applying.", &[
@@ -103,6 +111,14 @@ pub(super) const COMMANDS: &[Entry] = &[
             jreq("y", "number", "Canvas y."),
         ])
         .args(&[arg("group", INT, N), arg("node", TEXT, N), arg("x", FLOAT, N), arg("y", FLOAT, N)])
+        .undo(),
+    script("operandi.nodes.removeFromPage", Shading, "Takes node-view boxes off the board's page; their wires stay and show as stubs, the layer or node stays in the material (NG-201). One undo step.")
+        .operandi()
+        .headless("Take boxes off a Material Group's board page; renders don't change.", &[
+            jreq("group", "integer", "The Material Group's layer id."),
+            jreq("node", "string", "Box names or node graph keys (free:Noise), comma-separated."),
+        ])
+        .args(&[arg("group", INT, N), arg("node", TEXT, N)])
         .undo(),
     script("operandi.nodes.setValue", Shading, "Sets a free node's input value (NE-01). One undo step; a drag is one step on release.")
         .operandi()

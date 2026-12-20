@@ -261,10 +261,12 @@ fn form_editor_names_a_live_list_as_one_item() {
 
 // ------------------------------------------------------------ snapshots
 
-/// The states each menu is snapshotted in.
-pub(crate) fn snapshot_states() -> Vec<(&'static str, Operandi)> {
+/// The states each menu is snapshotted in. Each app is boxed: a whole
+/// app is big, and a debug build copies every app moved by value through
+/// the stack, which overflowed the test thread's 8 MB on macOS.
+pub(crate) fn snapshot_states() -> Vec<(&'static str, Box<Operandi>)> {
     let mesh = || {
-        let mut a = Operandi::empty();
+        let mut a = Box::new(Operandi::empty());
         a.run(Command::NewMesh);
         a.editor.scene.active_mut().unwrap().mesh =
             operandi_core::Mesh::box_mesh(DVec3::new(2., 3., 4.), DVec3::ONE, 0)
@@ -274,7 +276,7 @@ pub(crate) fn snapshot_states() -> Vec<(&'static str, Operandi)> {
         a.run(Command::Mode(Mode::Polygon));
         a
     };
-    let empty = Operandi::empty();
+    let empty = Box::new(Operandi::empty());
     let mut scenes = mesh();
     scenes.execute("scene.new");
     scenes.switch_scene(0);
@@ -359,14 +361,9 @@ pub(crate) fn snapshot(id: &str) -> String {
     crate::menu_chord_text::OTHER_SYSTEM_TEXT.with(|o| o.set(true));
     let ctx = Context::default();
     let mut out = String::new();
-    for (state, a) in snapshot_states() {
+    for (state, mut a) in snapshot_states() {
         // Painting's menu entries are checked in painting_tests.rs.
-        #[cfg(feature = "painting")]
-        let a = {
-            let mut a = a;
-            a.painting.hide_menus = true;
-            a
-        };
+        a.painting.hide_menus = true;
         #[cfg_attr(not(feature = "physics"), allow(unused_mut))]
         let mut menu = find_menu(&a, &ctx, id);
         // Animate > Dynamics shows only in a physics build; it is checked
@@ -383,10 +380,6 @@ pub(crate) fn snapshot(id: &str) -> String {
 /// Checks (or, with OPERANDI_BLESS_MENUS=1, writes) menu `id`'s snapshot.
 fn check_snapshot(id: &str, golden: &str) {
     let now = snapshot(id);
-    // Snapshots are taken on macOS; where the MCP bridge has no transport
-    // yet (Windows, mcp.rs) its menu entry is greyed with this reason.
-    #[cfg(not(unix))]
-    let now = now.replace(" (greyed: The MCP bridge needs macOS or Linux)", "");
     if std::env::var_os("OPERANDI_BLESS_MENUS").is_some() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/menus/menu_snapshots")

@@ -47,11 +47,25 @@ pub enum ShaderTreeEdit {
         tag: String,
         image: (String, u32, u32),
     },
+    /// OS file drop in the Shader Tree. Images and their locators are
+    /// inserted in drop order, all in one undo step.
+    AddImages {
+        drop: Drop,
+        images: Vec<(String, u32, u32)>,
+    },
     /// An Image Map layer's Image: a picture file (added to the scene's
     /// images if new) or `None` to clear it.
     SetImage {
         node: NodeId,
         image: Option<(String, u32, u32)>,
+    },
+    /// The Images list's edits on one scene image (clip_edits.rs, MIT).
+    Clip(ClipEdit),
+    /// A scene image's Colorspace (RP-02, image_colorspace.rs): how
+    /// renders read it, for every layer showing it.
+    SetImageColorspace {
+        image: u64,
+        colorspace: crate::backdrop::ImageColorspace,
     },
     /// The Texture Locator sub-tab: a locator item's settings and transform
     /// (Position, Rotation and order, Size = scale). `continuing` folds a
@@ -198,7 +212,15 @@ fn apply_edit(
         ShaderTreeEdit::AddImageForTag { tag, image } => {
             add_image_for_tag(candidate, next, tag, image)?
         }
+        ShaderTreeEdit::AddImages { drop, images } => {
+            add_images(candidate, next, drop, images)?;
+            "Add Image Maps".into()
+        }
         ShaderTreeEdit::SetImage { node, image } => set_image(candidate, node, image)?,
+        ShaderTreeEdit::Clip(edit) => super::clip_edits::clip_edit(candidate, edit)?,
+        ShaderTreeEdit::SetImageColorspace { image, colorspace } => {
+            crate::render::image_colorspace::set(candidate, image, colorspace)?
+        }
         ShaderTreeEdit::SetLocator {
             locator,
             settings,
@@ -297,18 +319,28 @@ fn add_layer(
 ) -> crate::Result<String> {
     Ok({
         let id = candidate.shader_tree.add(layer, selected)?;
-        // Every texture layer gets its own locator (spec §1).
-        let node = candidate.shader_tree.get(id).expect("just added").clone();
-        if let NodeKind::Texture(t) = &node.kind {
-            let settings = crate::Scene::starting_locator(&t.source);
-            let locator = candidate.add_texture_locator(next, &node.name, settings)?;
-            let i = candidate.shader_tree.index(id).expect("just added");
-            if let NodeKind::Texture(t) = &mut candidate.shader_tree.nodes[i].kind {
-                t.locator = Some(locator);
-            }
-        }
+        attach_texture_locator(candidate, next, id)?;
         format!("Add {}", layer.label())
     })
+}
+
+/// Every new texture layer gets its own locator (spec §1).
+fn attach_texture_locator(
+    candidate: &mut crate::Scene,
+    next: &mut u64,
+    id: NodeId,
+) -> crate::Result<()> {
+    let i = candidate.shader_tree.index(id).expect("just added");
+    let node = &candidate.shader_tree.nodes[i];
+    if let NodeKind::Texture(t) = &node.kind {
+        let settings = crate::Scene::starting_locator(&t.source);
+        let name = node.name.clone();
+        let locator = candidate.add_texture_locator(next, &name, settings)?;
+        if let NodeKind::Texture(t) = &mut candidate.shader_tree.nodes[i].kind {
+            t.locator = Some(locator);
+        }
+    }
+    Ok(())
 }
 
 /// A Material Group masking `tag` (`operandi.shader.addGroup`).
@@ -341,11 +373,30 @@ fn remove_layers(candidate: &mut crate::Scene, ids: Vec<NodeId>) -> crate::Resul
         // references (layer menu §3, §4).
         let ids = candidate.shader_tree.with_references(&ids);
         let ids = candidate.shader_tree.with_instances(&ids);
-        let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-        candidate.shader_tree.remove(&ids)?;
-        candidate.drop_unused_locators(&before);
+        remove_layer_subtrees(candidate, &ids)?;
         "Delete Shader Layers".into()
     })
+}
+
+fn remove_layer_subtrees(candidate: &mut crate::Scene, ids: &[NodeId]) -> crate::Result<()> {
+    let tree = &mut candidate.shader_tree;
+    let locators = tree.locators_in(ids);
+    let stored_layers: Vec<_> = candidate
+        .materials
+        .keys()
+        .filter_map(|tag| Some((tag.clone(), tree.material_for_tag(tag)?)))
+        .collect();
+    tree.remove(ids)?;
+    // Set Material also stores settings in the legacy table. If the tree
+    // returns to its defaults, that table would bring deleted colours back
+    // (UIC-244). Keep polygon tags and any surviving material definitions.
+    for (tag, layer) in stored_layers {
+        if tree.get(layer).is_none() && tree.material_for_tag(&tag).is_none() {
+            candidate.materials.remove(&tag);
+        }
+    }
+    candidate.drop_unused_locators(&locators);
+    Ok(())
 }
 
 /// Drag layers to `drop`.
@@ -437,19 +488,49 @@ fn add_image_for_tag(
                                 if g.tag_type == TagType::Material && g.tag == mask)
             })
             .map(|n| n.id);
-        let id = candidate.shader_tree.add(NewLayer::ImageMap, group)?;
-        let mut node = candidate.shader_tree.get(id).expect("just added").clone();
-        if let NodeKind::Texture(t) = &mut node.kind {
-            let settings = crate::Scene::starting_locator(&t.source);
-            t.locator = Some(candidate.add_texture_locator(next, &node.name, settings)?);
-            if let TextureSource::ImageMap { image: slot, .. } = &mut t.source {
-                let (path, width, height) = image;
-                *slot = Some(candidate.image_for_path(&path, width, height)?);
-            }
-        }
-        candidate.shader_tree.replace(node)?;
+        let drop = candidate.shader_tree.add_target(NewLayer::ImageMap, group);
+        add_image_at(candidate, next, drop, image)?;
         "Add Image Map".into()
     })
+}
+
+fn add_image_at(
+    candidate: &mut crate::Scene,
+    next: &mut u64,
+    drop: Drop,
+    image: (String, u32, u32),
+) -> crate::Result<()> {
+    // MIT-09 (Jason 2026-12-19: drops too): named after the picture.
+    let (path, width, height) = &image;
+    let clip = candidate.image_for_path(path, *width, *height)?;
+    let clip_name = candidate
+        .images
+        .iter()
+        .find(|i| i.id == clip)
+        .map_or_else(String::new, |i| i.name.clone());
+    let tree = &mut candidate.shader_tree;
+    let name = tree.unique_name(&crate::shader_tree::image_layer_name(&clip_name));
+    let id = tree.add_named_at(NewLayer::ImageMap, drop, name)?;
+    attach_texture_locator(candidate, next, id)?;
+    set_image(candidate, id, Some(image))?;
+    candidate.apply_name_effect(id);
+    Ok(())
+}
+
+fn add_images(
+    candidate: &mut crate::Scene,
+    next: &mut u64,
+    mut drop: Drop,
+    images: Vec<(String, u32, u32)>,
+) -> crate::Result<()> {
+    drop.index = drop
+        .index
+        .min(candidate.shader_tree.children(drop.parent).count());
+    for image in images {
+        add_image_at(candidate, next, drop, image)?;
+        drop.index += 1;
+    }
+    Ok(())
 }
 
 /// An Image Map layer's Image.
@@ -468,11 +549,14 @@ fn set_image(
         else {
             return Err("Only an Image Map layer has an Image".into());
         };
+        let old = *slot;
         *slot = match image {
             Some((path, width, height)) => Some(candidate.image_for_path(&path, width, height)?),
             None => None,
         };
         candidate.shader_tree.replace(layer)?;
+        // MIT-12: a name still made for the old image follows the new one.
+        candidate.follow_image_name(node, old);
         "Shader Image".into()
     })
 }
@@ -539,9 +623,7 @@ fn dereference_and_remove(
             candidate.dereference(next, &refs)?;
         }
         let ids = candidate.shader_tree.with_instances(&ids);
-        let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-        candidate.shader_tree.remove(&ids)?;
-        candidate.drop_unused_locators(&before);
+        remove_layer_subtrees(candidate, &ids)?;
         "Delete Shader Layers".into()
     })
 }
@@ -658,9 +740,7 @@ fn node_edit(
                 .shader_tree
                 .with_references(&applied.remove_layers);
             let ids = candidate.shader_tree.with_instances(&ids);
-            let before: Vec<u64> = candidate.shader_tree.locators_in(&ids);
-            candidate.shader_tree.remove(&ids)?;
-            candidate.drop_unused_locators(&before);
+            remove_layer_subtrees(candidate, &ids)?;
         }
         if applied.continuing {
             *fold = Some(group);
@@ -731,6 +811,8 @@ impl crate::Editor {
         let mut next = self.scene.next_id.max(self.next_item_id);
         let mut fold = None;
         let label = apply_edit(&mut candidate, &mut next, &mut fold, &mut unlocking, edit)?;
+        // MIT-19/21: a renamed image layer takes the map its name asks for.
+        candidate.apply_name_effects(&tree_before);
         // Instances follow their sources; edits made on an instance become
         // its overrides (layer menu §3).
         candidate.shader_tree.sync_instances(Some(&tree_before))?;

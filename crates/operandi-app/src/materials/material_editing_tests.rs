@@ -1,5 +1,6 @@
 //! Material editing items 5–7: image thumbnails in the Image Map's Image
-//! list, the Image Viewer from the Image field and shader tree rows, and
+//! list, the Image Preview from the Image field and shader tree rows
+//! (IP-01; image_preview_tests.rs covers the window), and
 //! material presets dropped on a material group row.
 use crate::*;
 
@@ -46,29 +47,6 @@ fn image_thumbnails_decode_once_in_the_background() {
     assert!(a.image_thumbnail("").is_none());
 }
 
-#[test]
-fn image_viewer_shows_a_scene_image_once() {
-    let mut a = image_app();
-    let path = std::path::PathBuf::from(&a.editor.scene.images[0].path);
-    let before = a.render.history.slots.len();
-    a.show_image_in_viewer(&path);
-    assert!(a.render.open, "{}", a.status);
-    assert_eq!(a.render.history.slots.len(), before + 1, "{}", a.status);
-    let slot = a.render.history.slots.first().unwrap().clone();
-    assert_eq!(slot.kind, crate::image_viewer::SlotKind::Loaded);
-    assert_eq!(slot.saved.as_deref(), Some(path.as_path()));
-    assert_eq!(a.render.viewer.primary, Some(slot.id));
-    // Shown again: the same slot, no second copy.
-    a.render.open = false;
-    a.show_image_in_viewer(&path);
-    assert!(a.render.open);
-    assert_eq!(a.render.history.slots.len(), before + 1);
-    assert_eq!(a.render.viewer.primary, Some(slot.id));
-    // A missing file says so and adds nothing.
-    a.show_image_in_viewer(std::path::Path::new("/no/such/picture.png"));
-    assert_eq!(a.render.history.slots.len(), before + 1);
-}
-
 const SIZE: Vec2 = vec2(1440., 900.);
 
 /// `image_app` with the Shading tab shown and drawn.
@@ -101,7 +79,7 @@ fn double_click(a: &mut Operandi, ctx: &egui::Context, at: Pos2) {
 }
 
 #[test]
-fn double_clicking_an_image_layer_row_opens_the_image_viewer() {
+fn double_clicking_an_image_layer_row_opens_the_image_preview() {
     let (mut a, ctx) = shading_image_app();
     let tree = &a.editor.scene.shader_tree;
     let layer = tree
@@ -120,17 +98,21 @@ fn double_clicking_an_image_layer_row_opens_the_image_viewer() {
         .unwrap()
         .path
         .clone();
+    let slots = a.render.history.slots.len();
     assert!(!a.render.open);
     let at = a.shading.row_rects[&layer][1].center();
     double_click(&mut a, &ctx, at);
-    assert!(a.render.open, "{}", a.status);
-    let slot = a.render.history.slots.first().unwrap();
+    assert!(a.image_preview.open, "{}", a.status);
     assert_eq!(
-        slot.saved.as_deref(),
+        a.image_preview.path.as_deref(),
         Some(std::path::Path::new(&path)),
         "{}",
         a.status
     );
+    assert_eq!(a.image_preview.clip, Some(image));
+    // IP-02: not the Render window, no history slot.
+    assert!(!a.render.open);
+    assert_eq!(a.render.history.slots.len(), slots);
     // Not a rename (UIC-39).
     assert!(a.shading.tree.rename.is_none());
 }
@@ -147,7 +129,8 @@ fn double_clicking_a_group_row_still_selects_its_children() {
         .expect("a parent row");
     let at = a.shading.row_rects[&group][1].center();
     double_click(&mut a, &ctx, at);
-    assert!(!a.render.open, "a group shows no image");
+    assert!(!a.image_preview.open, "a group shows no image");
+    assert!(!a.render.open);
     assert!(a.shading.selected.len() > 1, "UIC-38");
 }
 
@@ -254,4 +237,55 @@ fn dropping_on_a_group_row_replaces_its_contents_in_one_step() {
     assert!(kids.iter().any(|n| matches!(n.kind, NodeKind::Material(_))));
     a.run(Command::Undo);
     assert_eq!(a.editor.scene, before);
+}
+
+/// #1743: the chosen image's preview has a row of its own under the Image
+/// field, a big square in the field column clear of the name, between the
+/// field and Browse…; double-clicking it shows the image in the Image
+/// Preview (IP-01). A layer with no image has no preview.
+#[test]
+fn image_field_preview_has_room_of_its_own() {
+    use operandi_core::shader_tree::NewLayer;
+    let (mut a, ctx) = shading_image_app();
+    let tree = &a.editor.scene.shader_tree;
+    let layer = tree
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .find(|&id| tree.layer_image(id).is_some())
+        .expect("the fixture has an Image Map with an image");
+    a.shading.selected = vec![layer];
+    crate::tests::draw(&mut a, &ctx, SIZE, vec![]);
+    crate::ui_inventory::take_rects();
+    crate::tests::draw(&mut a, &ctx, SIZE, vec![]);
+    let rects = crate::ui_inventory::take_rects();
+    let image = rects["Image"];
+    let preview = rects["Image Preview"];
+    let browse = rects["Browse…"];
+    assert!(
+        preview.top() >= image.bottom() - 0.5,
+        "under the field, not over its name: {image:?} {preview:?}"
+    );
+    assert!(browse.top() >= preview.bottom() - 0.5, "Browse… below it");
+    assert!((preview.left() - image.left()).abs() < 0.5, "field column");
+    assert!(
+        preview.height() >= 64. && (preview.width() - preview.height()).abs() < 0.5,
+        "a square big enough to read: {preview:?}"
+    );
+    assert!(!a.image_preview.open);
+    double_click(&mut a, &ctx, preview.center());
+    assert!(a.image_preview.open, "{}", a.status);
+    assert!(!a.render.open, "IP-02");
+
+    // A layer without an image: no preview row.
+    let empty = a.editor.scene.shader_tree.next_id;
+    a.shading_add(NewLayer::ImageMap);
+    a.choosing = None;
+    a.shading.selected = vec![empty];
+    crate::tests::draw(&mut a, &ctx, SIZE, vec![]);
+    crate::ui_inventory::take_rects();
+    crate::tests::draw(&mut a, &ctx, SIZE, vec![]);
+    let rects = crate::ui_inventory::take_rects();
+    assert!(rects.contains_key("Image"));
+    assert!(!rects.contains_key("Image Preview"));
 }

@@ -34,14 +34,10 @@ impl Operandi {
     ) -> Response {
         // Wide enough for the base and every variant, so a held key never
         // reflows the bar (MB: the button keeps its width).
-        let font = crate::typography::standard_font();
-        let label_text = |this: &Self, shown: &button_variants::Shown| {
-            format!(
-                "{}{}",
-                shown.label,
-                this.shortcut(shown.action.shortcut_action().unwrap_or_default())
-            )
-        };
+        let font = FontId::proportional(icons::MODE_BAR_LABEL_SIZE);
+        // The label alone: no "[1]" key hint on the mode buttons (Jason,
+        // 2026-12-14; the tooltip still names the key, button_variants.rs).
+        let label_text = |_: &Self, shown: &button_variants::Shown| shown.label.to_string();
         let text_width = std::iter::once(button_variants::Mods::NONE)
             .chain(button_variants::variants(button).iter().map(|v| v.mods))
             .map(|mods| {
@@ -63,14 +59,18 @@ impl Operandi {
             button_variants::ButtonAction::Mode(mode) => mode,
             _ => Mode::Polygon,
         };
+        // UIC-22, UIC-23. Keep the same icon slot for every mode and
+        // leave the active colour to the button background.
+        let icon = match mode {
+            Mode::Vertex => icons::Icon::Vertex,
+            Mode::Edge => icons::Icon::Edge,
+            Mode::Item => icons::Icon::SelectItem,
+            _ => icons::Icon::Polygon,
+        };
         icons::paint(
             ui,
             Rect::from_min_size(rect.min + vec2(2., 1.), vec2(20., 20.)),
-            match mode {
-                Mode::Vertex => icons::Icon::Vertex,
-                Mode::Edge => icons::Icon::Edge,
-                _ => icons::Icon::Polygon,
-            },
+            icon,
         );
         ui.painter().text(
             rect.left_center() + vec2(25., 0.),
@@ -176,18 +176,28 @@ impl Operandi {
     pub(crate) fn shading_tab(&self) -> bool {
         self.front_panel(panel_registry::PanelKind::ShaderTree)
     }
-    /// The Mesh Stack tab is in front with an op of the active mesh selected:
-    /// Properties shows that op (MO-10, MO-19).
+    /// The front Shader Tree supplies Properties, except lights use item rows.
+    pub(crate) fn shader_properties_active(&self) -> bool {
+        self.shading_tab() && !self.shading_light_selected()
+    }
+    /// Whether Properties shows the selected Mesh Stack operation (MO-10, MO-19).
     pub(crate) fn mesh_op_tab(&self) -> bool {
-        let Some((item, op)) = self.selected_mesh_op() else {
+        // UIC-101, #1287: both panels can be in front in different groups.
+        // The tabs must follow the same Shader Tree context as the rows.
+        if self.shader_properties_active() {
+            return false;
+        }
+        // MFP-16: a selected effector shows its own rows, with its step
+        // still marked in the stack.
+        if self.editor.scene.active().is_some_and(|i| i.is_effector()) {
+            return false;
+        }
+        if self.selected_mesh_op().is_none() {
             // MSS-95: a selection row picked on its own shows its tab.
             return self.picked_row_alone().is_some()
                 && self.front_panel(panel_registry::PanelKind::MeshStack);
-        };
-        // #162: an op picked in the Item List shows its values too.
+        }
         self.front_panel(panel_registry::PanelKind::MeshStack)
-            || matches!(self.rig_row, Some(crate::items_tree::ItemKey::MeshOp(_, i, o))
-                if i == item.id && o == op)
     }
     /// Is `kind` the front tab of either panel group?
     pub(crate) fn front_panel(&self, kind: panel_registry::PanelKind) -> bool {
@@ -204,6 +214,12 @@ impl Operandi {
     pub(crate) fn focus_scene_list(&mut self, ui: &Ui, kind: panel_registry::PanelKind) {
         self.scene_focus_tab = Some(kind);
         ui.memory_mut(|m| m.request_focus(Id::new("scene-list-focus")));
+    }
+    /// Does scene list `kind` have the keyboard focus (its last click was
+    /// in it)?
+    pub(crate) fn scene_list_focused(&self, ui: &Ui, kind: panel_registry::PanelKind) -> bool {
+        self.scene_focus_tab == Some(kind)
+            && ui.memory(|m| m.has_focus(Id::new("scene-list-focus")))
     }
     /// The upper panel group (Items, Shader Tree, Groups by default).
     pub(crate) fn items_section(&mut self, ui: &mut Ui, upper: Rect) {
@@ -389,10 +405,18 @@ impl Operandi {
         // #140: a texture layer's Layer / Texture Locator choice is the
         // Shader Tree's (its locator row opens the Texture Locator tab), so
         // the strip shows and sets that.
-        let locator_tabs =
-            self.shading_tab() && tabs.len() == 2 && tabs[1] == crate::shading_panel::LOCATOR_TAB;
+        // Tabs after those two (User Channels, Tags; RS-T10) are ordinary.
+        let locator_tabs = self.shader_properties_active()
+            && tabs.get(1) == Some(&crate::shading_panel::LOCATOR_TAB);
+        let later = tabs
+            .iter()
+            .skip(2)
+            .position(|t| *t == self.properties_tab)
+            .map(|k| k + 2);
         let active = if locator_tabs {
-            usize::from(self.shading.layer_tab == crate::shading_panel::LayerTab::TextureLocator)
+            later.unwrap_or(usize::from(
+                self.shading.layer_tab == crate::shading_panel::LayerTab::TextureLocator,
+            ))
         } else {
             tabs.iter()
                 .position(|t| *t == self.properties_tab)
@@ -400,6 +424,7 @@ impl Operandi {
         };
         let tab = tabs.get(active).copied().unwrap_or("");
         let content = if tabs.is_empty() {
+            self.properties_tab_rects.clear();
             body
         } else {
             let strip = Rect::from_min_max(
@@ -463,7 +488,7 @@ impl Operandi {
     }
     /// One Properties tab's rows.
     pub(crate) fn properties_tab_rows(&mut self, ui: &mut Ui, tab: &str) {
-        if self.shading_tab() && !self.shading_light_selected() {
+        if self.shader_properties_active() {
             self.shading_properties(ui);
         } else if self.mesh_op_tab() {
             self.mesh_op_properties_panel(ui, tab);
@@ -478,12 +503,17 @@ impl Operandi {
             return vec![crate::mesh_stack_ui::MESH_OP_TAB];
         }
         // #279: a light picked in the Shader Tree shows its own tabs.
-        if self.shading_tab() && !self.shading_light_selected() {
+        if self.shader_properties_active() {
             use crate::environment_ui::{
                 ENVIRONMENT_MATERIAL_TAB, ENVIRONMENT_TAB, EnvironmentRow,
             };
             match self.shading.environment {
-                Some(EnvironmentRow::Item(_)) => return vec![ENVIRONMENT_TAB],
+                // RS-T10: it ends with User Channels and Tags like every
+                // item (the generic item tabs: it is a scene item).
+                Some(EnvironmentRow::Item(_)) => {
+                    use crate::item_extras_ui::{CHANNELS_TAB, TAGS_TAB};
+                    return vec![ENVIRONMENT_TAB, CHANNELS_TAB, TAGS_TAB];
+                }
                 Some(EnvironmentRow::Material(_)) => return vec![ENVIRONMENT_MATERIAL_TAB],
                 Some(EnvironmentRow::Layer(item, layer)) => {
                     // #140: a texture layer adds its Texture Locator tab.
@@ -512,11 +542,19 @@ impl Operandi {
             if matches!(node.kind, NodeKind::Material(_)) {
                 return crate::material_layout::TABS.to_vec();
             }
+            // Every layer ends with User Channels and Tags (RS-T10; a
+            // Material lists them in TABS).
+            use crate::material_layout::{TAGS_TAB, USER_CHANNELS_TAB};
             // #140: a texture layer's Texture Locator is its second tab.
             if matches!(node.kind, NodeKind::Texture(_)) {
-                return vec!["Texture", crate::shading_panel::LOCATOR_TAB];
+                return vec![
+                    "Texture",
+                    crate::shading_panel::LOCATOR_TAB,
+                    USER_CHANNELS_TAB,
+                    TAGS_TAB,
+                ];
             }
-            return vec![match node.kind {
+            let own = match node.kind {
                 NodeKind::RenderOutput(_) => "Render Output",
                 NodeKind::Material(_) => crate::material_layout::MATERIAL_REF_TAB,
                 NodeKind::Shader(_) => "Shader",
@@ -524,7 +562,8 @@ impl Operandi {
                 NodeKind::Folder => "Folder",
                 NodeKind::Texture(_) => "Texture",
                 NodeKind::NodeMaterial(_) => "Node Material",
-            }];
+            };
+            return vec![own, USER_CHANNELS_TAB, TAGS_TAB];
         }
         // Display and Assembly come with every item kind (shared tabs,
         // item_common_ui.rs); a light's own tab is named after its kind
@@ -564,11 +603,16 @@ impl Operandi {
             Some(i) if i.splats.is_some() => vec![crate::splat_ui::SPLATS_TAB],
             Some(i) if i.kit.is_some() => vec![crate::items::kit_item_ui::KIT_ITEM_TAB],
             Some(i) if i.is_falloff() => vec![crate::mesh_stack_falloff_ui::FALLOFF_TAB],
-            // ENVIRONMENT-PLACEMENT §2: only its own tab (Intensity, the
-            // Visible to … switches and the LPE label); no Transform and
-            // none of the shared item tabs.
+            // ENVIRONMENT-PLACEMENT §2: its own tab (Intensity, the
+            // Visible to … switches and the LPE label); no Transform, no
+            // Display or Assembly. RS-T10: User Channels and Tags last.
             Some(i) if i.environment.is_some() => {
-                return vec![crate::environment_ui::ENVIRONMENT_TAB];
+                use crate::item_extras_ui::{CHANNELS_TAB, TAGS_TAB};
+                return vec![
+                    crate::environment_ui::ENVIRONMENT_TAB,
+                    CHANNELS_TAB,
+                    TAGS_TAB,
+                ];
             }
             Some(i) => match &i.light {
                 Some(l) => vec![l.kind.tab_name()],
@@ -618,7 +662,7 @@ impl Operandi {
         let edit = crate::form::rows::row(ui, "Name", |ui| {
             ui.add_sized(
                 [ui.available_width(), crate::option_row::ROW_HEIGHT],
-                TextEdit::singleline(&mut self.name)
+                crate::controls::field_edit::singleline(&mut self.name)
                     .horizontal_align(Align::LEFT)
                     .background_color(palette::list())
                     .text_color(palette::field_text()),
@@ -818,16 +862,21 @@ impl Operandi {
                 self.link_modes.insert(prefix.into(), mode.next());
             }
         }
-        self.item_transform_scrub(ui, selected, row, arrows, mode, current);
         let response = ui.put(
             text_rect,
-            TextEdit::singleline(self.item_fields.entry(key.clone()).or_default())
-                .id_salt(("item", &key))
-                .horizontal_align(Align::LEFT)
-                .background_color(palette::list())
-                .text_color(palette::field_text()),
+            crate::controls::field_edit::singleline(
+                self.item_fields.entry(key.clone()).or_default(),
+            )
+            .id_salt(("item", &key))
+            .horizontal_align(Align::LEFT)
+            .background_color(palette::list())
+            .text_color(palette::field_text()),
         );
         self.note_item_field(&key, &response);
+        // Dragging the value itself scrubs too; a still click types.
+        let shown = self.item_fields.get(&key).cloned().unwrap_or_default();
+        let body = crate::scrub::body(ui, &response, &shown);
+        self.item_transform_scrub(ui, selected, row, (arrows, body.as_ref()), mode, current);
         crate::numeric_tab::register(
             ui,
             &response,
@@ -860,13 +909,14 @@ impl Operandi {
         ui: &mut Ui,
         selected: &[operandi_core::Item],
         row: TransformRow,
-        arrows: Rect,
+        (arrows, body): (Rect, Option<&Response>),
         mode: crate::link_mode::LinkMode,
         current: f64,
     ) {
         let TransformRow { prefix, axis, .. } = row;
         let key = row.key();
         let drag = crate::scrub::handle(ui, arrows, &format!("item-{key}"), false);
+        let drag = crate::scrub::driver(drag, body);
         self.field_rects
             .insert(format!("item-{key}-arrows"), arrows);
         let start_id = Id::new(("item-scrub-start", &key));
@@ -1252,6 +1302,8 @@ impl Operandi {
                 self.locator_shape_properties(ui, item);
             }
         } else if item.is_plain_locator() {
+            // MFP-05: an effector is a Locator with its own rows first.
+            self.effector_properties(ui, item);
             self.locator_shape_properties(ui, item);
         } else if item.replicator.is_some() {
             self.replicator_properties(ui, item);
@@ -1402,7 +1454,7 @@ impl Operandi {
     }
     /// SDV-03 per-mesh subdivision settings. Each change is one undo step.
     fn subdivision_properties(&mut self, ui: &mut Ui, item: &operandi_core::Item) {
-        use operandi_core::subdivision::{BoundaryRule, MAX_LEVEL};
+        use operandi_core::subdivision::{BoundaryRule, HARD_MAX_LEVEL};
         crate::form::rows::section(ui, "Subdivision", true, |ui| {
             let current = item.subdivision.clone().unwrap_or_default();
             let mut next = current.clone();
@@ -1411,22 +1463,22 @@ impl Operandi {
                         (
                             "Subdivision Level",
                             &mut next.subdivision_level,
-                            "Tab polygons. Above level 1 the surface is provisional (SDV-Q01).",
+                            "Subdivision polygons. Above level 1 the surface is provisional (SDV-Q01).",
                         ),
                         (
                             "Catmull-Clark Level",
                             &mut next.catmull_clark_level,
-                            "Shift+Tab polygons",
+                            "Catmull-Clark polygons",
                         ),
                         (
                             "Subdivision Render Level",
                             &mut next.subdivision_render_level,
-                            "Tab polygons in Cycles renders",
+                            "Subdivision polygons in Cycles renders",
                         ),
                         (
                             "Catmull-Clark Render Level",
                             &mut next.catmull_clark_render_level,
-                            "Shift+Tab polygons in Cycles renders",
+                            "Catmull-Clark polygons in Cycles renders",
                         ),
                     ] {
                         ui.horizontal(|ui| {
@@ -1434,7 +1486,7 @@ impl Operandi {
                             crate::option_row::fill(ui, |ui| {
                                 ui.add(
                                     crate::numeric_tab::DragValue::new(level)
-                                        .range(0..=MAX_LEVEL)
+                                        .range(0..=HARD_MAX_LEVEL)
                                         .speed(0.05),
                                 )
                                 .on_hover_text(hint);
@@ -1464,6 +1516,22 @@ impl Operandi {
                             (BoundaryRule::CreaseEdges, "Crease Edges"),
                         ],
                     );
+                    // SUV-05: corners of UV borders on Catmull-Clark
+                    // polygons; SUV-07: Linear UVs skips the smoothing.
+                    crate::option_row::choice(
+                        ui,
+                        "subdivision-uv-boundary-rule",
+                        "UV Boundary Rule",
+                        &mut next.uv_boundary_rule,
+                        &[
+                            (BoundaryRule::Crease, "Crease"),
+                            (BoundaryRule::Smooth, "Smooth"),
+                            (BoundaryRule::CreaseEdges, "Crease Edges"),
+                        ],
+                    );
+                    crate::option_row::check(ui, "Linear UVs", &mut next.linear_uvs).on_hover_text(
+                        "Split the UVs straight on the smooth surface instead of smoothing them with it",
+                    );
                     let can_freeze = operandi_core::subdivision::slot_has_smooth(&item.mesh)
                         || operandi_core::patch_live::has_patches(&item.mesh);
                     if ui
@@ -1492,7 +1560,7 @@ impl Operandi {
         ui.horizontal(|ui| {
             ui.label("Command");
             let response = ui.add(
-                TextEdit::singleline(&mut self.command)
+                crate::controls::field_edit::singleline(&mut self.command)
                     .id(Id::new("command-entry"))
                     .font(FontId::proportional(11.))
                     .desired_width(ui.available_width())
@@ -1520,6 +1588,11 @@ impl Operandi {
                     || command::canonical_pen_payload(&command).is_some()
                 {
                     self.command = command.clone();
+                }
+                if self.arcade.launch(&command) {
+                    response.surrender_focus();
+                    ui.ctx().request_repaint();
+                    return;
                 }
                 // HIS-60: the line joins the history (and the undo list
                 // when undoable) as typed.
@@ -1564,7 +1637,7 @@ impl Operandi {
         let set = self.editor.action_context != ActionContext::default();
         let label = self.action_center_label();
         egui::containers::menu::MenuButton::from_button(
-            icons::button(ui, icons::Icon::ActionCenter, &label).selected(set),
+            icons::mode_bar_button(ui, icons::Icon::ActionCenter, &label).selected(set),
         )
         .ui(ui, |ui| self.action_center_menu(ui));
     }
@@ -1575,7 +1648,11 @@ impl Operandi {
             "Falloff: {}",
             self.editor.spatial_falloff.map_or("None", |f| f.label())
         );
-        let response = ui.add(icons::button(ui, icons::Icon::Falloff, &label));
+        let response = ui.add(icons::mode_bar_button(ui, icons::Icon::Falloff, &label));
+        #[cfg(test)]
+        self.layouts
+            .mode_bar_rects
+            .insert("Falloff".into(), response.rect);
         Popup::menu(&response).show(|ui| self.falloff_menu(ui));
     }
 
@@ -1615,7 +1692,7 @@ impl Operandi {
         );
         let snapping = ui
             .add(
-                icons::button(ui, icons::Icon::Snapping, label)
+                icons::mode_bar_button(ui, icons::Icon::Snapping, label)
                     .selected(self.snapping.enabled && !options),
             )
             .on_hover_text(tip);
@@ -1641,8 +1718,8 @@ impl Operandi {
     pub(crate) fn work_plane_button(&mut self, ui: &mut Ui) {
         let settings = ui.input(|i| i.modifiers.alt);
         let fixed = self.editor.scene.workplane.fixed;
-        let workplane =
-            icons::button(ui, icons::Icon::Workplane, "Work Plane").selected(fixed && !settings);
+        let workplane = icons::mode_bar_button(ui, icons::Icon::Workplane, "Work Plane")
+            .selected(fixed && !settings);
         let tip = if fixed {
             "Work plane fixed · click: back to automatic (follows the view)"
         } else {
@@ -1775,7 +1852,7 @@ impl Operandi {
         // UIC-01/UIC-23: lit in the accent colour while Symmetry is on, like
         // the Snapping button (Jason, 2026-11-14).
         egui::containers::menu::MenuButton::from_button(
-            icons::button(ui, icons::Icon::Symmetry, &label).selected(current.axis.is_some()),
+            icons::mode_bar_button(ui, icons::Icon::Symmetry, &label).selected(current.axis.is_some()),
         )
         .ui(ui, |ui| {
             self.menu_owned_input = true;
@@ -2013,45 +2090,7 @@ impl Operandi {
             open = open && still_open;
         }
         self.show_plane = open;
-        let mut open = self.show_diagnostics;
-        if open {
-            let (still_open, _) = self.palette_window(
-                ctx,
-                "diagnostics",
-                "Diagnostics",
-                [520., 360.],
-                None,
-                |app, ui| {
-                    ui.label(&app.gpu);
-                    let font = crate::typography::report(ctx);
-                    ui.label(format!(
-                        "UI font: {} {} · size {} · source {} · face {:?}",
-                        font.family, font.face, font.standard_size, font.source, font.face_index
-                    ));
-                    ui.label(format!(
-                        "Fallback: {}",
-                        font.fallback
-                            .as_deref()
-                            .unwrap_or("none (missing glyphs use egui defaults)")
-                    ));
-                    ui.label(format!(
-                        "Scale: {} pixels/point · native {:?}",
-                        ctx.pixels_per_point(),
-                        ctx.input(|i| i.viewport().native_pixels_per_point)
-                    ));
-                    ui.label(format!("Viewport drawable: {:?}", app.last_drawable));
-                    ui.label("Modeling development build · feature acceptance remains bounded");
-                    ui.label(format!(
-                        "Executable: {}",
-                        std::env::current_exe()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    ));
-                },
-            );
-            open = open && still_open;
-        }
-        self.show_diagnostics = open;
+        self.diagnostics_window(ctx);
     }
     pub(crate) fn load_layout(&mut self, ctx: &Context) {
         let path = self.environment.paths().layout();

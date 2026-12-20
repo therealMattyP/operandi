@@ -22,6 +22,8 @@ pub struct TransformStep {
     pub identity_base: Option<IdentityScene>,
     pub applied: bool,
     pub(crate) point_copy_drag: bool,
+    /// Only a released 3D viewport drag can be refined in Tool Properties.
+    pub(crate) editable_in_fields: bool,
     /// The step applies while its result matches the visible scene, including
     /// when in-tool Undo or Redo restores both.
     pub after: Scene,
@@ -63,6 +65,42 @@ impl Editor {
         Some((live, step))
     }
 
+    fn editable_transform_step(&self) -> Option<(&Live, &TransformStep)> {
+        let live = self.session.live.as_ref()?;
+        if !live.tool.transforms_items() || live.params.uv.is_some() {
+            return None;
+        }
+        let neutral = if live.tool == Tool::Scale {
+            glam::DVec3::ONE
+        } else {
+            glam::DVec3::ZERO
+        };
+        // A still click can preview the neutral values for the next drag.
+        if live.applied
+            && (live.params.delta != neutral
+                || live.params.rotation_delta != glam::DVec3::ZERO
+                || live.params.scale_delta != glam::DVec3::ONE)
+        {
+            return None;
+        }
+        self.current_transform_step()
+            .filter(|(_, step)| step.editable_in_fields && step.params.uv.is_none())
+    }
+
+    /// UIC-76/114: 3D transform fields describe the last drag while the
+    /// handles are ready for a fresh drag from its result.
+    pub fn transform_field_params(&self) -> Option<&Parameters> {
+        self.editable_transform_step().map(|(_, step)| &step.params)
+    }
+
+    pub(crate) fn resume_editable_transform_step(&mut self) -> Result<()> {
+        let (live, step) = self
+            .editable_transform_step()
+            .ok_or("No recent 3D transform to adjust")?;
+        self.session.live = Some(step.resume(live));
+        Ok(())
+    }
+
     /// HM-02: take up the last committed drag again, so a Shift-drag adds to
     /// its values. With nothing to continue the next drag starts fresh.
     pub(crate) fn continue_transform_step(&mut self) -> Result<()> {
@@ -83,13 +121,14 @@ impl Editor {
             return Ok(());
         }
         let resumed = step.resume(live);
+        let editable_in_fields = step.editable_in_fields;
         let params = resumed.params.clone();
         self.session.live = Some(resumed);
         // Use the normal preview inside this falloff command's transaction.
         // Dispatching a new Preview would record a separate in-tool tweak.
         self.preview(params, false)?;
         // Keep the drag's values even when the new weights hide its effect.
-        self.finish_transform_step(true)
+        self.finish_transform_step(true, editable_in_fields)
     }
 
     /// HM-04: the live tool's values with the previous drag's amounts

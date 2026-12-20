@@ -11,11 +11,11 @@ use std::cell::RefCell;
 /// The action name of the mode button and its key (4).
 pub(crate) const ACTION: &str = "Materials";
 
-/// The modes bar icon for each tag type (batch 9 icons).
+/// The modes bar icon for each tag type.
 pub(crate) fn tag_kind_icon(kind: PolygonTagKind) -> icons::Icon {
     match kind {
-        PolygonTagKind::Material => icons::Icon::TagMaterial,
-        PolygonTagKind::Part => icons::Icon::TagPart,
+        PolygonTagKind::Material => icons::Icon::ModeMaterial,
+        PolygonTagKind::Part => icons::Icon::ModePart,
         PolygonTagKind::SmoothingGroup => icons::Icon::TagSmoothingGroup,
         PolygonTagKind::SelectionSet => icons::Icon::TagSelectionSet,
     }
@@ -127,19 +127,9 @@ impl Operandi {
                 (button, arrow)
             })
             .inner;
-        // UIC-25: press and hold opens the list. The hold is the toolkit's
-        // longest click (egui's default `max_click_duration`), so the
-        // release that follows is never a click that would toggle the mode
-        // or close the list again.
-        const HOLD_SECS: f64 = 0.8;
-        let pressed_for = ui.input(|i| i.pointer.press_start_time().map(|t| i.time - t));
-        let holding = button.is_pointer_button_down_on() && button.contains_pointer();
-        let held = holding && pressed_for.is_some_and(|t| t > HOLD_SECS);
-        if holding && !held {
-            let left = HOLD_SECS - pressed_for.unwrap_or(0.) + 0.01;
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.01)));
-        }
+        // UIC-25: press and hold opens the list (the shared hold, which
+        // also lets the same press slide onto a tag type and let go).
+        let held = crate::controls::press_hold::hold_opens(ui, &button);
         let open = if arrow.clicked() {
             Some(egui::SetOpenCommand::Toggle)
         } else if button.secondary_clicked() || held {
@@ -192,8 +182,11 @@ impl Operandi {
                 icons::button(ui, tag_kind_icon(kind), kind.label()).selected(current == kind);
             if let Some(reason) = kind.unavailable_reason() {
                 ui.gated(Some(reason), button);
-            } else if ui.add(button).clicked() {
-                chosen = Some(kind);
+            } else {
+                let (row, slid) = crate::controls::press_hold::slide_row(ui, |ui| ui.add(button));
+                if row.clicked() || slid {
+                    chosen = Some(kind);
+                }
             }
         }
         chosen
@@ -232,6 +225,9 @@ impl Operandi {
             })
             .collect();
         if !ids.is_empty() {
+            // #1230: open the folders above the groups so the rows show.
+            self.shading
+                .reveal_layers(&self.editor.scene.shader_tree, &ids);
             self.shading.selected = ids;
         }
         SYNCED.with(|s| *s.borrow_mut() = Some(regions));
@@ -292,6 +288,40 @@ mod tests {
         assert!(!app.tag_mode_active());
     }
 
+    /// #1230: a material group inside a collapsed folder is shown when the
+    /// viewport picks its polygons.
+    #[test]
+    fn picking_a_material_opens_the_folder_it_is_in() {
+        use operandi_core::shader_tree::NewLayer;
+        let (mut app, item) = app();
+        let tree = &mut app.editor.scene.shader_tree;
+        let folder = tree.add(NewLayer::Folder, None).unwrap();
+        let group = tree
+            .nodes
+            .iter()
+            .find(
+                |n| matches!(&n.kind, NodeKind::Group(g) if g.tag == TagMask::Name("Glass".into())),
+            )
+            .map(|n| n.id)
+            .unwrap();
+        tree.nodes
+            .iter_mut()
+            .find(|n| n.id == group)
+            .unwrap()
+            .parent = Some(folder);
+        app.shading.collapsed_for_test(folder);
+        app.execute(ACTION);
+        app.run(Command::Select {
+            item,
+            hit: Component::Polygon(1),
+            replace: true,
+            remove: false,
+        });
+        app.sync_tag_shader_selection();
+        assert!(!app.shading.is_collapsed(folder), "the folder is open");
+        assert_eq!(app.shading.selected.first().copied(), Some(group));
+    }
+
     #[test]
     fn the_mode_key_is_four_and_free() {
         let four: Vec<_> = crate::input::ACTIONS
@@ -308,8 +338,8 @@ mod tests {
         assert_eq!(
             icons,
             [
-                icons::Icon::TagMaterial,
-                icons::Icon::TagPart,
+                icons::Icon::ModeMaterial,
+                icons::Icon::ModePart,
                 icons::Icon::TagSmoothingGroup,
                 icons::Icon::TagSelectionSet,
             ]

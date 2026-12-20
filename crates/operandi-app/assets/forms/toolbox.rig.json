@@ -313,10 +313,102 @@
       "id": "rig-auto-rig"
     },
     {
-      "command": "operandi.acs.rigAdd",
-      "label": "New Biped Rig",
-      "icon": "biped-rig",
-      "tooltip": "A Biped rig with guides to fit to your character (ACS-10). Auto Rig, ported from Auto Character System 3 by Lukasz Pazera (MIT) · operandi.acs.rigAdd"
+      "form": {
+        "style": "flyout",
+        "controls": [
+          {
+            "command": "operandi.acs.rigAdd",
+            "label": "New Biped Rig",
+            "icon": "biped-rig",
+            "tooltip": "Add a Biped rig with guides to fit to your character. Open the flyout for Biped variants and options"
+          },
+          {
+            "command": "operandi.acs.rigAdd preset:bipedGame name:{Biped Game}",
+            "label": "Biped Game",
+            "icon": "biped-rig",
+            "tooltip": "Add the Biped Game guides for a character without face controls"
+          },
+          {
+            "command": "operandi.acs.rigAdd preset:bipedUnreal name:{Biped Unreal}",
+            "label": "Biped Unreal",
+            "icon": "biped-rig",
+            "tooltip": "Add the Biped Unreal guides for a character without face controls"
+          },
+          {
+            "command": "operandi.acs.rigAdd preset:bipedAdv name:{Biped Advanced}",
+            "label": "Biped Advanced",
+            "icon": "biped-rig",
+            "tooltip": "Add the Biped guides with pectoral and shoulder muscle joints"
+          },
+          {
+            "command": "operandi.acs.eyelids",
+            "label": "Toggle Eyelids",
+            "tooltip": "Add or remove the selected rig's paired eyelid guides and controls"
+          },
+          {
+            "command": "operandi.acs.muscleDeform",
+            "label": "Toggle Muscle Deformation",
+            "tooltip": "Enable or disable skin deformation for the selected muscle joint or controller"
+          }
+        ]
+      },
+      "id": "rig-biped-variants"
+    },
+    {
+      "command": "operandi.acs.rigAdd preset:retargetBiped",
+      "label": "New Retarget Biped Rig",
+      "tooltip": "A Retarget Biped rig: the Biped's limbs and face on a three-segment spine, with a retarget skeleton for motion capture after Build Skeleton · Shift+click: Retarget Biped Game · Alt+click: Retarget Biped Unreal (both without the face). After Auto Character System 3 by Lukasz Pazera (MIT) · operandi.acs.rigAdd preset:retargetBiped",
+      "variants": {
+        "shift": {
+          "line": "operandi.acs.rigAdd preset:retargetBipedGame",
+          "label": "New Retarget Biped Game Rig",
+          "tooltip": "A Retarget Biped Game rig: no jaw or eyes, two-segment spine · operandi.acs.rigAdd preset:retargetBipedGame"
+        },
+        "alt": {
+          "line": "operandi.acs.rigAdd preset:retargetBipedUnreal",
+          "label": "New Retarget Biped Unreal Rig",
+          "tooltip": "A Retarget Biped Unreal rig: no jaw or eyes, two-segment spine · operandi.acs.rigAdd preset:retargetBipedUnreal"
+        }
+      }
+    },
+    {
+      "form": {
+        "style": "flyout",
+        "controls": [
+          {
+            "command": "operandi.acs.rigAdd preset:car name:Car height:5",
+            "label": "New Car Rig",
+            "tooltip": "Add a Car rig with guides for the body and axles · operandi.acs.rigAdd"
+          },
+          {
+            "command": "operandi.acs.carSetPathFromMesh",
+            "label": "Set Path From Mesh",
+            "tooltip": "Copy the selected curve mesh into the Car’s path mesh · operandi.acs.carSetPathFromMesh"
+          },
+          {
+            "command": "operandi.acs.carSelectPathMesh",
+            "label": "Select Path Mesh",
+            "tooltip": "Add the Car’s internal path mesh to the item selection · operandi.acs.carSelectPathMesh"
+          },
+          {
+            "command": "operandi.acs.carFrontAxle enabled:toggle",
+            "label": "Toggle Front Axle",
+            "tooltip": "Add or remove the front axle · operandi.acs.carFrontAxle"
+          },
+          {
+            "command": "operandi.acs.carRearAxles count:more",
+            "label": "Add Rear Axle",
+            "tooltip": "Add an axle behind the last rear axle · operandi.acs.carRearAxles"
+          },
+          {
+            "command": "operandi.acs.carRearAxles count:fewer",
+            "label": "Remove Rear Axle",
+            "tooltip": "Remove the last rear axle · operandi.acs.carRearAxles"
+          }
+        ]
+      },
+      "label": "Car",
+      "tooltip": "Create a Car rig, choose its path or change its axles"
     },
     {
       "command": "operandi.acs.guideFit",
@@ -741,6 +833,16 @@
       "tooltip": "Forget the source skeleton and links; baked keys stay · operandi.acs.retargetCleanUp"
     },
     {
+      "command": "operandi.acs.retargetSkeletonAttach",
+      "label": "Attach Retarget Skeleton",
+      "tooltip": "Retarget Biped: the controllers follow the retarget skeleton's turns (Root also its moves) from their pose now, by the Retargeting panel's Blending and part weights; their own keys add on top. After Auto Character System 3 by Lukasz Pazera (MIT) · operandi.acs.retargetSkeletonAttach"
+    },
+    {
+      "command": "operandi.acs.retargetSkeletonDetach",
+      "label": "Detach Retarget Skeleton",
+      "tooltip": "Retarget Biped: the controllers stop following the retarget skeleton · operandi.acs.retargetSkeletonDetach"
+    },
+    {
       "divider": "Rig Presets",
       "id": "rig-presets"
     },
@@ -803,6 +905,14 @@
       "label": "Mirror Muscle",
       "icon": "mirror-muscle",
       "tooltip": "Make the selected muscle's twin on the other side, or bring the twin up to date (MU-82) · operandi.muscle.mirror"
+    },
+    {
+      "command": "operandi.acs.clayMode",
+      "label": "Rig Clay",
+      "tooltip": "Hover a mesh region to highlight it. Click to select its controller or Shift-click to add it."
+    },
+    {
+      "widget": "acs.clayControls"
     }
   ]
 }

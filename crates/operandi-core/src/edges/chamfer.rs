@@ -31,7 +31,8 @@ type UvSource = (u32, u32, f64);
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ChamferParameters {
     pub offset: f64,
     pub segments: u32,
@@ -678,6 +679,17 @@ fn folds_over(source: &Mesh, out: &Mesh, rail_face: &BTreeMap<Edge, usize>) -> b
         })
 }
 
+/// A negative Offset (a left drag) closed a cross edge or turned it
+/// around: the borders met or passed each other (provisional, Q-CE-07;
+/// only Absolute Size 0 closes a chamfer into a corner, rule 4).
+fn narrows_through(source: &Mesh, out: &Mesh, cross_edges: &BTreeSet<Edge>) -> bool {
+    cross_edges.iter().any(|&(x, y)| {
+        let before = source.vertices[y as usize] - source.vertices[x as usize];
+        let after = out.vertices[y as usize] - out.vertices[x as usize];
+        after.dot(before) <= 1e-9 * before.length_squared()
+    })
+}
+
 /// Adds each cross edge's interior profile points to `out`, ordered from
 /// the edge's low point id to its high one.
 fn add_profiles(
@@ -957,6 +969,9 @@ pub fn chamfer_geometry(source: &Mesh, selected: &[u32], p: ChamferParameters) -
     if folds_over(source, &out, &strips.rail_face) {
         return Err("Chamfer Offset reaches or crosses a side boundary".into());
     }
+    if narrows_through(source, &out, &cross_edges) {
+        return Err("Chamfer Offset narrows the chamfer to nothing or past it".into());
+    }
     let profile = add_profiles(&mut out, &strips.cross, &motion, p)?;
     rebuild_faces(source, &mut out, &strips, &profile, p);
     out.validate()
@@ -967,5 +982,6 @@ pub fn chamfer_geometry(source: &Mesh, selected: &[u32], p: ChamferParameters) -
 /// Chamfer's last-used values (preset_store.rs).
 pub enum ChamferPreset {}
 impl crate::PresetKey for ChamferPreset {
+    const NAME: &str = "ChamferPreset";
     type Value = ChamferParameters;
 }

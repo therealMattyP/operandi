@@ -27,6 +27,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -70,6 +71,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -113,6 +115,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -156,6 +159,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -199,6 +203,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -242,6 +247,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor
@@ -285,6 +291,7 @@ UI Build Mode	Ctrl+Shift+L (greyed: Finish the open dialog, menu or drag first)
   Shading (greyed: Finish the open dialog, menu or drag first)
   Groups (greyed: Finish the open dialog, menu or drag first)
   Vertex Maps (greyed: Finish the open dialog, menu or drag first)
+  Channels (greyed: Finish the open dialog, menu or drag first)
   Command History (greyed: Finish the open dialog, menu or drag first)
   Preset Browser (greyed: Finish the open dialog, menu or drag first)
   UV Editor (greyed: Finish the open dialog, menu or drag first)
@@ -328,6 +335,7 @@ UI Build Mode	Ctrl+Shift+L
   Shading
   Groups
   Vertex Maps
+  Channels
   Command History
   Preset Browser
   UV Editor

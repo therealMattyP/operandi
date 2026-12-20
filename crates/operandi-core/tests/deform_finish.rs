@@ -383,6 +383,61 @@ fn radial_align_polygon_mode_aligns_the_border_and_relaxes_inside() {
     );
 }
 
+#[test]
+fn radial_align_flatten_off_preserves_the_dome_at_default_smoothing() {
+    let mut m = grid(4);
+    for (v, height) in [
+        (6, 0.5),
+        (7, 0.75),
+        (8, 0.5),
+        (11, 0.75),
+        (12, 1.0),
+        (13, 0.75),
+        (16, 0.5),
+        (17, 0.75),
+        (18, 0.5),
+    ] {
+        m.vertices[v].y = height;
+    }
+    let sel = Selection {
+        mode: Mode::Polygon,
+        faces: (0..16).collect(),
+        ..Default::default()
+    };
+    let (runs, inner) = align_runs(&m, &sel);
+    let align = |options| radial_align_geometry(&m, &runs, &inner, &options, None).unwrap();
+    let defaults = RadialAlignOptions::default();
+    let unflattened = RadialAlignOptions {
+        flatten: false,
+        ..defaults
+    };
+    let relaxed = align(unflattened);
+    let peak = relaxed.vertices[12].y;
+    assert!(
+        (0.4..0.6).contains(&peak),
+        "expected a dome, got height {peak}"
+    );
+
+    let flattened = align(defaults);
+    for &v in &runs[0].points {
+        assert_eq!(relaxed.vertices[v as usize], flattened.vertices[v as usize]);
+    }
+    let unsmoothed = align(RadialAlignOptions {
+        smoothing_iterations: 0,
+        ..unflattened
+    });
+    let converged = align(RadialAlignOptions {
+        smoothing_iterations: 600,
+        ..unflattened
+    });
+    for &v in &inner {
+        let v = v as usize;
+        assert_eq!(unsmoothed.vertices[v], m.vertices[v]);
+        assert!(flattened.vertices[v].y.abs() < 1e-9);
+        assert!(converged.vertices[v].y.abs() < 1e-4);
+    }
+}
+
 // ---- Linear Align (DP-16..18) ----
 
 const LA_IN: [[f64; 3]; 10] = [
@@ -827,6 +882,7 @@ fn the_deform_ops_run_the_tools_functions() {
         notes: Default::default(),
         falloff: None,
         reads: &[],
+        effector: None,
     };
     let def = op_def(JITTER_OP).expect("Jitter is in the op table");
     // TYPE-IDS: the op's Seed starts at 137.

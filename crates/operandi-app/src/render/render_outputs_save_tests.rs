@@ -205,3 +205,47 @@ fn multilayer_save_has_every_output_and_cryptomatte() {
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// MCP report 2026-12-13: an EXR output beside a PNG render is
+/// "Render 3 (Depth).exr", not "Render 3 (Depth).png.exr"; a typed name
+/// with a picture extension gets the format's instead, and other
+/// extensions are kept.
+#[test]
+fn output_files_take_their_formats_extension() {
+    use operandi_core::render_outputs::RenderOutput;
+    let output = |filename: &str, format: &str| RenderOutput {
+        id: 1,
+        name: "Depth".into(),
+        effect: OutputEffect::Depth,
+        settings: OutputSettings {
+            filename: filename.into(),
+            format: format.into(),
+            ..Default::default()
+        },
+        in_group: false,
+    };
+    let render = PathBuf::from("/renders/Render 3.png");
+    let exr = SaveFormat::Exr.label();
+    let file = |o: &RenderOutput| crate::render_ui::output_file(&render, o).0;
+    assert_eq!(
+        file(&output("", exr)),
+        PathBuf::from("/renders/Render 3 (Depth).exr")
+    );
+    assert_eq!(
+        file(&output("depth.png", exr)),
+        PathBuf::from("/renders/depth.exr")
+    );
+    assert_eq!(
+        file(&output("depth.v2", exr)),
+        PathBuf::from("/renders/depth.v2.exr")
+    );
+    assert_eq!(
+        file(&output("depth.exr", exr)),
+        PathBuf::from("/renders/depth.exr")
+    );
+    // No format of its own: the render's.
+    assert_eq!(
+        file(&output("", "")),
+        PathBuf::from("/renders/Render 3 (Depth).png")
+    );
+}

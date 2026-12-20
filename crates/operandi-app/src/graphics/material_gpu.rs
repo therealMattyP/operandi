@@ -147,13 +147,11 @@ pub struct MaterialGpu {
     /// mip level's pixels, kept so a stroke rewrites only what it changed.
     painted: HashMap<u64, Painted>,
     /// Changed rectangles written into painted textures so far.
-    #[cfg_attr(not(feature = "painting"), allow(dead_code))]
     pub patches: u64,
 }
 
 /// A painted image on the card, with its mip levels' pixels (level 0
 /// first) as uploaded. Painting builds only make them.
-#[cfg_attr(not(feature = "painting"), allow(dead_code))]
 struct Painted {
     texture: wgpu::Texture,
     levels: Vec<(u32, u32, Vec<u8>)>,
@@ -240,7 +238,6 @@ impl MaterialGpu {
     /// row by row, into its texture, and the mip levels' pixels above it.
     /// `false` when `key` isn't a painted image on the card (the caller
     /// then uploads a new picture).
-    #[cfg(feature = "painting")]
     pub fn patch(
         &mut self,
         queue: &wgpu::Queue,
@@ -315,7 +312,6 @@ impl MaterialGpu {
 
     /// Painted picture `key`'s top level as the card was sent it (tests).
     #[cfg(test)]
-    #[cfg_attr(not(feature = "painting"), allow(dead_code))]
     pub fn painted_pixels(&self, key: u64) -> Option<&[u8]> {
         self.painted.get(&key).map(|p| p.levels[0].2.as_slice())
     }

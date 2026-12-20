@@ -3,7 +3,7 @@
 use crate::Result;
 use glam::DVec3;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BoxHandleMode {
     FromCenter,
     #[default]
@@ -280,5 +280,6 @@ pub fn segmented_cube(position: DVec3, size: DVec3, segments: [u32; 3]) -> Resul
 /// Cube's last-used values (preset_store.rs).
 pub enum CubePreset {}
 impl crate::PresetKey for CubePreset {
+    const NAME: &str = "CubePreset";
     type Value = crate::Parameters;
 }

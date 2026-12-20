@@ -305,7 +305,13 @@ fn every_parser_name_is_in_the_registry() {
     let missing: BTreeSet<String> = names
         .iter()
         .map(|n| n.trim().to_owned())
-        .filter(|n| !n.is_empty() && registry::find_line(n).is_none())
+        // The app's own host commands count too (the zone toggles' extra
+        // keys run `operandi.layout.zone`, window_pie.rs).
+        .filter(|n| {
+            !n.is_empty()
+                && registry::find_line(n).is_none()
+                && command_handlers::registry().find_line(n).is_none()
+        })
         .collect();
     assert!(
         missing.is_empty(),
@@ -1624,6 +1630,9 @@ const SHADER_LABEL_FIELDS: &[(&str, &str)] = &[
     ("Use Environment Color", "fog_use_environment"),
     ("Visible to Indirect Rays", "visible_to_indirect"),
     ("Visible to Occlusion Rays", "visible_to_occlusion"),
+    // An Occlusion texture's rays (it used to match the Render Output's
+    // own Occlusion Rays, which nothing rendered and is gone).
+    ("Occlusion Rays", "rays"),
     ("Visible to Reflection Rays", "visible_to_reflection"),
     ("Visible to Refraction Rays", "visible_to_refraction"),
     ("Mode", "link_mode"),
@@ -1991,12 +2000,11 @@ fn uic164_every_control_runs_a_command() {
                 }
             }
             None if CHROME_EXEMPT.contains(&control.key.as_str()) => {}
-            // Painting builds: later stages' placeholder buttons, greyed
-            // "Coming in a later stage" (painting_brush.rs), and the sculpt
-            // brushes' Inks, greyed for good (PNT-243).
-            None if cfg!(feature = "painting")
-                && (control.key.contains("operandi.paint.notYet")
-                    || control.key.contains("operandi.paint.sculptInks")) => {}
+            // Painting: later stages' placeholder buttons, greyed "Coming in
+            // a later stage" (painting_brush.rs), and the sculpt brushes'
+            // Inks, greyed for good (PNT-243).
+            None if control.key.contains("operandi.paint.notYet")
+                || control.key.contains("operandi.paint.sculptInks") => {}
             None => {
                 gaps.insert(control.key.clone(), control.area);
             }

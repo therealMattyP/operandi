@@ -272,6 +272,11 @@ impl Editor {
             return Err(error);
         }
         self.record("Mesh Cleanup".into(), before);
+        if let Some(counts) = &mut self.mesh_cleanup_counts {
+            for (total, count) in counts.iter_mut().zip(result.counts) {
+                *total += count;
+            }
+        }
         Ok(())
     }
 

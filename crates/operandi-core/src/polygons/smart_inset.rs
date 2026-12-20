@@ -345,13 +345,7 @@ impl Frame {
     }
 }
 
-fn signed_area(poly: &[DVec2]) -> f64 {
-    let n = poly.len();
-    (0..n)
-        .map(|i| poly[i].perp_dot(poly[(i + 1) % n]))
-        .sum::<f64>()
-        * 0.5
-}
+use crate::geometry::polygon_maths::signed_area;
 
 fn bounds_size(ps: &[DVec2]) -> f64 {
     let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));

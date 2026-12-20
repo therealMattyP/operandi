@@ -20,7 +20,8 @@ use std::collections::{HashMap, VecDeque};
 /// Packing never goes beyond this virtual resolution (texels per side).
 const MAX_PACK_RES: f64 = 65_536.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AtlasOptions {
     /// The UV map written; `None` is the mesh's usual one (made when
     /// missing).
@@ -356,6 +357,7 @@ impl Editor {
 /// Atlas Unwrap's last settings (uv_atlas.rs).
 pub enum UvAtlasPreset {}
 impl crate::PresetKey for UvAtlasPreset {
+    const NAME: &str = "UvAtlasPreset";
     type Value = AtlasOptions;
 }
 

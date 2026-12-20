@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Which side(s) of the chain Propagate relaxes (ER-11). Positive is the
 /// chain's right-hand side, looking down the face normal with the chain
 /// running from its lowest-numbered end (provisional).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PropagateSide {
     #[default]
     Both,
@@ -30,7 +30,7 @@ pub enum PropagateSide {
 
 /// How the relax strength goes from the first propagated row (full) to
 /// the last (Propagate Scale) (ER-11, provisional).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PropagateShape {
     #[default]
     Smooth,
@@ -41,7 +41,8 @@ pub enum PropagateShape {
 /// reference's: Tension and Depth 100 %, Propagate 0 on both sides,
 /// Propagate Scale 100 %, Shape smooth. Convergence and Arc Approximation
 /// are stored only: nothing measured depends on them yet (ALQ-3).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EdgeRelaxOptions {
     /// Handle length as a fraction (1.0 = 100 %); any value is allowed.
     pub tension: f64,

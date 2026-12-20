@@ -18,8 +18,10 @@ fn s1_t03_t04_field_normalization() {
 
 #[test]
 fn bridge_blocks_parked_i2_resume_and_cancel_closes_bridge() {
-    let scene: Scene =
-        serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G0.json")).unwrap();
+    let scene: Scene = serde_json::from_str(include_str!(
+        "../../../fixtures/i2/expectations/graphs/G0.json"
+    ))
+    .unwrap();
     let mut e = Editor {
         scene,
         ..Default::default()
@@ -53,8 +55,10 @@ fn bridge_blocks_parked_i2_resume_and_cancel_closes_bridge() {
 
 #[test]
 fn bridge_switches_from_active_i2_without_overlapping_owners() {
-    let scene: Scene =
-        serde_json::from_str(include_str!("../../../docs/i2/expectations/graphs/G0.json")).unwrap();
+    let scene: Scene = serde_json::from_str(include_str!(
+        "../../../fixtures/i2/expectations/graphs/G0.json"
+    ))
+    .unwrap();
     let mut e = Editor {
         scene,
         ..Default::default()

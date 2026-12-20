@@ -99,3 +99,53 @@ fn sk03_item_to_setup_and_restore_setup() {
     e.dispatch(Command::Undo).unwrap();
     assert!(e.scene.animation.channels.contains_key(&k));
 }
+
+/// #1518 (monkey seeds 1053, 1984): a scene saved with a character rig in
+/// Setup reopens in Setup, in the pose it was saved in, and saves the same
+/// again. (Setup mode itself is still not saved: it follows the rig's
+/// saved context. PROVISIONAL SKQ-1.)
+#[test]
+fn a_scene_saved_with_a_rig_in_setup_reopens_the_same() {
+    for steps in [
+        [
+            "operandi.key.add channel:{id}:pos.Y frame:6 value:1",
+            "operandi.acs.rigAdd height:1.8",
+            "operandi.acs.guideMirror from:left",
+        ],
+        [
+            "operandi.acs.rigAdd height:1.8",
+            "operandi.key.add channel:{id}:pos.Y frame:6 value:1",
+            "operandi.acs.eyelids",
+        ],
+    ] {
+        let mut e = Editor::default();
+        e.scene.new_mesh().unwrap();
+        let id = e.scene.items.last().unwrap().id;
+        for step in steps {
+            ok(&mut e, &step.replace("{id}", &id.to_string()));
+            let bytes = persistence::encode(&e.scene).unwrap();
+            let reopened = persistence::decode(&bytes).unwrap();
+            let rig = !e.scene.animation.rig.characters.is_empty();
+            assert_eq!(reopened.animation.setup, rig, "{step}: Setup with the rig");
+            assert!(
+                persistence::encode(&reopened).unwrap() == bytes,
+                "{step}: reopens differently"
+            );
+        }
+    }
+}
+
+/// With no rig, a scene saved with Setup turned on by hand reopens
+/// animated, and saves the same again; the open scene stays in Setup.
+#[test]
+fn a_scene_without_a_rig_reopens_animated() {
+    let (mut e, id) = keyed();
+    ok(&mut e, "operandi.anim.setup on:true");
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let reopened = persistence::decode(&bytes).unwrap();
+    assert!(!reopened.animation.setup);
+    assert_eq!(reopened.item(id).unwrap().transform.translation.y, 4.);
+    assert!(persistence::encode(&reopened).unwrap() == bytes);
+    assert!(e.scene.animation.setup);
+    assert_eq!(y(&e, id), 1., "saving doesn't change the open scene");
+}

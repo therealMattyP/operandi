@@ -346,6 +346,38 @@ fn edge_slice_inside_points_cut_into_a_polygon() {
 }
 
 #[test]
+fn select_more_continues_along_inside_edge_slice() {
+    let mut e = editor(grid(1), Mode::Polygon);
+    e.dispatch(Command::Activate(Tool::EdgeSlice)).unwrap();
+    let mut p = params(&e);
+    let inside = [
+        DVec3::new(0.2, 0., 0.2),
+        DVec3::new(0.5, 0., 0.6),
+        DVec3::new(0.8, 0., 0.8),
+    ];
+    p.slice.edge_slice.points = inside.map(|at| SlicePoint::Inside { face: 0, at }).to_vec();
+    preview(&mut e, p);
+    e.dispatch(Command::Drop).unwrap();
+    e.dispatch(Command::Mode(Mode::Edge)).unwrap();
+
+    let [a, b, c] = inside.map(|at| {
+        mesh(&e)
+            .vertices
+            .iter()
+            .position(|v| v.distance(at) < 1e-9)
+            .unwrap() as u32
+    });
+    let edge = |a: u32, b: u32| (a.min(b), a.max(b));
+    e.scene.selection.edges = vec![edge(0, a), edge(a, b)].into();
+    e.dispatch(Command::Selection(SelectionOperation::More))
+        .unwrap();
+    assert_eq!(
+        e.scene.selection.edges,
+        vec![edge(0, a), edge(a, b), edge(b, c)]
+    );
+}
+
+#[test]
 fn edge_slice_cuts_through_existing_points() {
     // Corner to opposite corner of one quad (SL-Q17): two triangles, no
     // new point.
@@ -385,6 +417,58 @@ fn edge_slice_cuts_through_existing_points() {
     bad.slice.edge_slice.points = vec![SlicePoint::Vertex { v: 0 }, SlicePoint::Vertex { v: 8 }];
     assert!(e.dispatch(Command::Preview(bad)).is_err());
     assert_eq!(e.scene, shown);
+}
+
+/// #1564: a new point slides all the way to either end of its edge, and
+/// there it welds onto that end's point instead of making a second one.
+#[test]
+fn edge_slice_points_slide_to_the_ends_and_weld_there() {
+    // Default Snap Value (0.5% steps): the last step is the end itself.
+    assert_eq!(EdgeSlice::default().snapped(0.998), 1.);
+    assert_eq!(EdgeSlice::default().snapped(0.002), 0.);
+    let o = EdgeSlice {
+        snap: 0.,
+        ..EdgeSlice::default()
+    };
+    assert_eq!(o.snapped(1.2), 1.);
+    assert_eq!(o.snapped(-0.1), 0.);
+    assert_eq!(o.snapped(0.9995), 0.9995);
+    let snapping = EdgeSlice {
+        snap: 0.25,
+        ..EdgeSlice::default()
+    };
+    assert_eq!(snapping.snapped(0.95), 1.);
+    assert_eq!(snapping.snapped(0.05), 0.);
+    // Both points at an end of their edge: the same cut as corner to
+    // corner, two triangles and no new point.
+    let mut e = editor(grid(1), Mode::Polygon);
+    e.dispatch(Command::Activate(Tool::EdgeSlice)).unwrap();
+    let mut p = params(&e);
+    p.slice.edge_slice.points = vec![
+        SlicePoint::Edge { a: 0, b: 1, t: 0. },
+        SlicePoint::Edge { a: 2, b: 3, t: 1. },
+    ];
+    preview(&mut e, p.clone());
+    assert_eq!(mesh(&e).vertices.len(), 4);
+    assert_eq!(mesh(&e).faces.len(), 2);
+    assert!(mesh(&e).faces.iter().all(|f| f.vertices.len() == 3));
+    // One end welded, the other mid-edge: a triangle and a quad, one new point.
+    p.slice.edge_slice.points = vec![
+        SlicePoint::Edge { a: 0, b: 1, t: 0. },
+        SlicePoint::Edge { a: 1, b: 3, t: 0.5 },
+    ];
+    preview(&mut e, p.clone());
+    assert_eq!(mesh(&e).vertices.len(), 5);
+    let mut sizes: Vec<usize> = mesh(&e).faces.iter().map(|f| f.vertices.len()).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![3, 4]);
+    // Dropping keeps it, and one undo puts the quad back.
+    gesture(&mut e, p);
+    e.dispatch(Command::Drop).unwrap();
+    assert_eq!(mesh(&e).vertices.len(), 5);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(mesh(&e).faces.len(), 1);
+    assert_eq!(mesh(&e).vertices.len(), 4);
 }
 
 #[test]

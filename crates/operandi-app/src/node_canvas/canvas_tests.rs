@@ -2,9 +2,10 @@
 //! `canvas::show`, and drawing models that have odd or missing parts.
 use super::canvas::{CanvasInput, CanvasOutput, show};
 use super::events::{CancelReason, CanvasEvent, MoveEnd, WireDrop};
+use super::geometry_tests::{node, port, wire};
 use super::gesture::CanvasState;
 use super::gesture_tests::{A_OUT, B_IN, EMPTY, accepts, editable};
-use super::model::{BoxId, BoxLook, CanvasModel, Interaction, PortRef, Side, Stub};
+use super::model::{BoxId, BoxLook, CanvasModel, Display, Interaction, PortRef, Side, Stub};
 use super::nav::SimpleNav;
 use super::style::{CanvasStyle, KeyFocus, StubStyle, WireWidth};
 use super::view::CanvasView;
@@ -12,8 +13,67 @@ use crate::tests::pointer;
 use eframe::egui::{
     self, CentralPanel, Color32, Context, Event, Frame, Modifiers, Pos2, Rect, pos2, vec2,
 };
+use std::time::{Duration, Instant};
 
 const SIZE: egui::Vec2 = egui::vec2(800., 600.);
+
+fn wired_grid(count: usize, display: Display) -> CanvasModel {
+    let mut model = CanvasModel::default();
+    for i in 0..count {
+        let id = i.to_string();
+        let mut b = node(
+            &id,
+            [(i % 32) as f32 * 120., (i / 32) as f32 * 80., 80., 40.],
+            vec![port("in", Side::Input, 30.), port("out", Side::Output, 30.)],
+        );
+        b.display = display;
+        model.boxes.push(b);
+        for offset in [1, 2, 3, 32] {
+            if let Some(from) = i.checked_sub(offset) {
+                model.wires.push(wire(
+                    &format!("{from}-{i}"),
+                    (&from.to_string(), "out"),
+                    (&id, "in"),
+                ));
+            }
+        }
+    }
+    model
+}
+
+#[test]
+fn large_wired_canvas_frames_scale_below_quadratic() {
+    // Eight times as many boxes and wires takes about 64 times the work
+    // when each port or wire scans the entire graph. Leave room for
+    // allocator/cache effects and take the best of interleaved samples.
+    // 24x failed on the Mac merge check at 31-34x (2026-12-17), where the
+    // 2048-box canvas no longer fits the caches; 40x still sits well below
+    // the 64x a quadratic scan costs.
+    const SIZES: [usize; 2] = [256, 2048];
+    const MAX_GROWTH: f64 = 40.;
+    const SAMPLES: usize = 5;
+    for display in [Display::Compact, Display::Expanded] {
+        let mut levels = SIZES.map(|size| Level::new(wired_grid(size, display)));
+        let contexts = SIZES.map(|_| Context::default());
+        let pointer = pos2(790., 590.);
+        for (level, ctx) in levels.iter_mut().zip(&contexts) {
+            level.move_to(ctx, pointer).unwrap();
+        }
+        let mut best = [Duration::MAX; 2];
+        for _ in 0..SAMPLES {
+            for ((level, ctx), best) in levels.iter_mut().zip(&contexts).zip(&mut best) {
+                let start = Instant::now();
+                std::hint::black_box(level.move_to(ctx, pointer).unwrap());
+                *best = (*best).min(start.elapsed());
+            }
+        }
+        eprintln!("{display:?} frame times for {SIZES:?} boxes: {best:?}");
+        assert!(
+            best[1].as_secs_f64() <= best[0].as_secs_f64() * MAX_GROWTH,
+            "{display:?} frame times for {SIZES:?} boxes: {best:?}"
+        );
+    }
+}
 
 /// A level that keeps one canvas and every event it reported.
 struct Level {
@@ -57,6 +117,8 @@ impl Level {
                     style: &self.style,
                     nav: &SimpleNav,
                     accepts: &accepts,
+                    tool: None,
+                    outside_wire: None,
                 };
                 out = Some(show(ui, &mut self.state, &mut self.view, &input));
             });
@@ -361,11 +423,13 @@ fn labelled_box() -> CanvasModel {
             title: "Noise".into(),
             header_h: 22.,
             look: BoxLook {
+                strip: None,
                 fill: Color32::from_gray(40),
                 header: Some(Color32::from_rgb(90, 60, 20)),
                 outline: Color32::from_gray(90),
                 text,
                 locked: false,
+                pinned: false,
             },
             ..CanvasBox::default()
         }],
@@ -391,6 +455,8 @@ fn paint_once(model: &CanvasModel, style: &CanvasStyle, zoom: f32) -> Vec<Shape>
                 style,
                 nav: &SimpleNav,
                 accepts: &accepts,
+                tool: None,
+                outside_wire: None,
             };
             show(ui, &mut CanvasState::default(), &mut view, &input);
         });
@@ -524,6 +590,8 @@ fn show_fitting_frames_before_the_frame() {
                 style: &style,
                 nav: &SimpleNav,
                 accepts: &accepts,
+                tool: None,
+                outside_wire: None,
             };
             let out = show_fitting(
                 ui,
@@ -546,4 +614,40 @@ fn show_fitting_frames_before_the_frame() {
     assert_eq!(view, want);
     // The frame already drew with the fitted view.
     assert_eq!(first.map(|t| t.zoom), Some(want.zoom));
+}
+
+/// Sylvain's QA of #1441: on the frame a move is let go, the dropped
+/// boxes are drawn where they landed, not at their old places (the page
+/// saves the new places only after that frame is painted).
+#[test]
+fn a_dropped_move_is_drawn_where_it_landed_on_its_last_frame() {
+    use super::canvas::with_dropped;
+    use super::geometry::ScreenGeometry;
+    use super::geometry_tests::{at, pair};
+    let model = pair();
+    let style = CanvasStyle::default();
+    let events = vec![
+        CanvasEvent::MovedWith {
+            boxes: vec![(BoxId::new("b"), [300., 100.], [350., 140.])],
+            end: MoveEnd::Finished,
+        },
+        CanvasEvent::MoveEnded {
+            id: BoxId::new("a"),
+            from: [0., 0.],
+            to: [40., 20.],
+            end: MoveEnd::Finished,
+        },
+    ];
+    let geo = with_dropped(ScreenGeometry::new(&model, &style, &at(1.)), &events);
+    assert_eq!(geo.rect(&BoxId::new("a")).unwrap().min, pos2(40., 20.));
+    assert_eq!(geo.rect(&BoxId::new("b")).unwrap().min, pos2(350., 140.));
+    // A cancelled move goes back: nothing is drawn moved.
+    let cancelled = vec![CanvasEvent::MoveEnded {
+        id: BoxId::new("a"),
+        from: [0., 0.],
+        to: [40., 20.],
+        end: MoveEnd::Cancelled(CancelReason::Escape),
+    }];
+    let geo = with_dropped(ScreenGeometry::new(&model, &style, &at(1.)), &cancelled);
+    assert_eq!(geo.rect(&BoxId::new("a")).unwrap().min, pos2(0., 0.));
 }

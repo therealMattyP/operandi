@@ -9,10 +9,11 @@
 //! reversed, so a further Next keeps moving away from the border
 //! (SEL-O-L2-01-Polygon-next: [3,7,11,15] → [14,10,6,2]).
 //!
-//! Edges (measured): Next and Previous both cross the polygon whose winding
-//! runs along the first selected edge from its lower to its higher point
-//! (the only polygon on a border edge); the measured X=2 loop gave X=1 for
-//! both commands. The opposite edge of that quad seeds a new edge loop; an
+//! Edges: Next crosses the polygon whose winding runs along the first
+//! selected edge from its lower to its higher point, Previous the polygon
+//! on the other side (a border edge has only one, so both cross it).
+//! Jason 2026-12-12 chose this over the earlier measurement (X=2 gave X=1
+//! for both), so Left/Right step edge loops both ways like polygons. The opposite edge of that quad seeds a new edge loop; an
 //! open-border edge gives the whole border loop, in walk order starting
 //! there (SEL-LP-03).
 //!
@@ -214,7 +215,7 @@ pub(crate) enum EdgeStep {
 
 /// Edge Next/Previous Loop from the first selected edge `seed` (stored low,
 /// high).
-pub(crate) fn edges(mesh: &Mesh, seed: (u32, u32)) -> Result<EdgeStep> {
+pub(crate) fn edges(mesh: &Mesh, seed: (u32, u32), next: bool) -> Result<EdgeStep> {
     let faces = mesh.point_faces();
     let using: Vec<usize> = faces
         .of(seed.0)
@@ -230,7 +231,7 @@ pub(crate) fn edges(mesh: &Mesh, seed: (u32, u32)) -> Result<EdgeStep> {
         [only] => *only,
         [_, _] => *using
             .iter()
-            .find(|&&f| sides(&mesh.faces[f].vertices).contains(&seed))
+            .find(|&&f| sides(&mesh.faces[f].vertices).contains(&seed) == next)
             .ok_or("Next/Previous Loop needs consistently wound polygons")?,
         _ => return Err("Next/Previous Loop needs edges with one or two polygons".into()),
     };

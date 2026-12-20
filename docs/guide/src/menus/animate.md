@@ -56,7 +56,7 @@ The entries of the **Animate** menu, in order. A **▸** opens a submenu. Keys i
 - **Channel Links** · `operandi.rig.links`
 - **Schematic** · `operandi.rig.schematicView`
 - **Timeline** · `operandi.anim.timeline`
-- **Graph Editor** · `operandi.graph.open`
+- **Graph Editor** (**F7**) · `operandi.graph.open`
 - **Animation Editors** · `operandi.anim.editors`
 - **Time Ranges…** · `operandi.anim.dialog kind:ranges`
 - **Settings…** · `operandi.anim.dialog kind:settings`

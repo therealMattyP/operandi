@@ -489,7 +489,7 @@ impl Writer<'_> {
                     .not_written
                     .push(format!("{}: moved to another parent", item.name));
             }
-            let (old, new) = (was.transform.matrix(), item.transform.matrix());
+            let (old, new) = (was.placement_matrix(), item.placement_matrix());
             let size = old
                 .to_cols_array()
                 .iter()
@@ -824,7 +824,7 @@ impl Writer<'_> {
             meta_lines.push(format!("prepend references = @{asset}@"));
         }
         let name = unique(&identifier(&item.name), taken);
-        let local = src.local_of_new(item.transform.matrix(), false, parent_lens);
+        let local = src.local_of_new(item.placement_matrix(), false, parent_lens);
         let mut body = transform_attrs(local, false);
         if !item.visible {
             body.push(visibility(false));

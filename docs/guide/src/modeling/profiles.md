@@ -15,6 +15,10 @@ Operandi comes with 16 profiles in two folders:
 
 Your own profiles go in a third folder, **My Profiles**.
 
+Every **Profile** list shows a small picture of each shape beside its name,
+drawn from the shape itself, so you can pick by look. Profiles you save get
+one too.
+
 ## How it affects tools
 
 - **Bevel**: pick a shape from **Profile**, or click one in

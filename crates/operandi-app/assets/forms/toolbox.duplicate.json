@@ -126,7 +126,7 @@
           {
             "command": "Curve Transform",
             "label": "Curve Transform",
-            "icon": "duplicate-transform"
+            "icon": "curve-transform"
           },
           {
             "command": "Bezier Clone",
@@ -146,7 +146,7 @@
           {
             "command": "Bezier Transform",
             "label": "Bezier Transform",
-            "icon": "duplicate-transform"
+            "icon": "bezier-transform"
           },
           {
             "command": "B-Spline Clone",
@@ -166,7 +166,7 @@
           {
             "command": "B-Spline Transform",
             "label": "B-Spline Transform",
-            "icon": "duplicate-transform"
+            "icon": "bspline-transform"
           },
           {
             "command": "Pen Clone",
@@ -186,7 +186,7 @@
           {
             "command": "Transform Pen",
             "label": "Transform Pen",
-            "icon": "duplicate-transform"
+            "icon": "pen-transform"
           }
         ]
       },
@@ -223,7 +223,7 @@
           {
             "command": "Transform Scatter",
             "label": "Transform Scatter",
-            "icon": "duplicate-transform"
+            "icon": "scatter-transform"
           }
         ]
       },
@@ -283,7 +283,7 @@
           {
             "command": "Transform Array",
             "label": "Transform Array",
-            "icon": "duplicate-transform"
+            "icon": "array-transform"
           }
         ]
       },
@@ -319,7 +319,7 @@
           {
             "command": "Transform Radial Array",
             "label": "Transform Radial Array",
-            "icon": "duplicate-transform"
+            "icon": "radial-array-transform"
           }
         ]
       },

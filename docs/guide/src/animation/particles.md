@@ -44,6 +44,8 @@ Particles are part of [rigid-body physics](rigid-body-physics.md): they belong t
 | **Size**, **Size Random** | A particle's size: 1 is the Particles item's **Radius**. Replicated copies scale with it. |
 | **Spin**, **Random Rotation** | How fast new particles turn, and whether each starts turned at random. |
 
+Every emitter setting but **Start Frame**, **End Frame** and the items it links to is a channel (`emitterRate`, `emitterSpeed`, `emitterSizeX`…). Key it, set it with `item.channel`, or map it on the emitter's node in the **Schematic** to drive it from another item. A keyed **Rate** changes during the simulation, so an emitter can fade in and out; the other settings are read at the solver's **Start Frame**.
+
 ## Particles settings
 
 | Row | What it does |

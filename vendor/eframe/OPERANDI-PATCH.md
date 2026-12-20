@@ -17,9 +17,16 @@ left edge jittered.
 
 **What the patch does** (`src/native/wgpu_integration.rs`,
 `run_ui_and_paint`'s event handler): a `Moved` event no longer ends the
-resize. Nothing else changes.
+resize.
+
+**Custom pointers (#1144, 2026-12-11):** winit makes a custom pointer
+image only from the event loop, so `run_ui_and_paint` calls
+`egui_winit::operandi_cursor::prepare(event_loop)` each frame; it makes
+the app's navigation pointers once. See vendor/egui-winit/OPERANDI-PATCH.md.
+
+Nothing else changes.
 
 **Upgrading eframe/egui:** copy the new eframe release here, re-apply
 `operandi.patch` (`patch -p0 < operandi.patch` from this folder, or by
 hand), and build. Drop this copy once eframe stops ending the resize on
-`Moved`.
+`Moved` and egui can show custom pointer images.

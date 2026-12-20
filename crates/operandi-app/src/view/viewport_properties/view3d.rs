@@ -27,6 +27,9 @@ pub(crate) const VIEW3D: &[(&str, &str)] = &[
     ("view3d.fillSelected", key::SELECTED_FILLING),
     ("view3d.outlineSelected", key::SELECTED_OUTLINE),
     ("view3d.showBackdrop", key::BACKDROPS),
+    // BD-77: an Operandi name until the command-name map has the
+    // reference's (docs/SPECIFICATION_QUESTIONS.md BD-Q16).
+    ("operandi.view3d.backdropOverlay", key::BACKDROP_OVERLAY),
     // An Operandi extra (Jason, 2026-11-14): hide the symmetry plane outline.
     ("operandi.view3d.showSymmetryPlane", key::SYMMETRY_PLANE),
     ("view3d.useTrackball", key::TRACKBALL),
@@ -123,6 +126,25 @@ pub(crate) fn view3d_for_label(label: &str) -> Option<&'static str> {
         return Some(MATCAP_COMMAND);
     }
     view3d_command(&row.key).map(|(c, _)| c)
+}
+
+/// The general on/off flip (OST-03, an Operandi extra).
+pub(crate) const TOGGLE_COMMAND: &str = "operandi.view3d.toggle";
+
+/// The name `operandi.view3d.toggle` takes for a view3d command: the part
+/// after `view3d.` (`orbitSelected`, `backdropOverlay`).
+fn setting_name(command: &str) -> &str {
+    command.rsplit_once("view3d.").map_or(command, |(_, n)| n)
+}
+
+/// Show Grid's flip (Jason, 2026-12-20): Never goes to Always, and a
+/// shown grid (Always or Inactive Work Plane) goes to Never. The new
+/// choice and its label.
+fn flipped_grid(current: usize) -> (Value, &'static str) {
+    const ALWAYS: usize = 0;
+    const NEVER: usize = 2;
+    let to = if current == NEVER { ALWAYS } else { NEVER };
+    (Value::Choice(to), SHOW_GRID[to].1)
 }
 
 /// The Matcap style's command (an Operandi extra; UIC-165 marks it
@@ -358,6 +380,92 @@ impl Operandi {
         true
     }
 
+    /// `operandi.view3d.toggle setting:<name> [bgmesh:0|1]` (OST-03):
+    /// flips the on/off row whose view3d command ends in `<name>`
+    /// (`orbitSelected` for `view3d.orbitSelected`), the same as clicking
+    /// its check box, and says the new state (OST-04). Like the check box
+    /// it is not an undo step (OST-05). A name that isn't an on/off row
+    /// changes nothing and says so. False when `text` isn't this command.
+    fn view3d_toggle(&mut self, text: &str) -> bool {
+        let Ok(args) = command::tokens(text) else {
+            return false;
+        };
+        if !args
+            .first()
+            .is_some_and(|c| c.eq_ignore_ascii_case(TOGGLE_COMMAND))
+        {
+            return false;
+        }
+        let usage = format!("Use {TOGGLE_COMMAND} setting:<name> [bgmesh:0|1]");
+        let (mut name, mut inactive) = (None::<&str>, false);
+        for arg in &args[1..] {
+            match arg.split_once(':') {
+                Some((k, v)) if k.eq_ignore_ascii_case("bgmesh") => {
+                    inactive = matches!(v, "1" | "true" | "on")
+                }
+                Some((k, v)) if k.eq_ignore_ascii_case("setting") && name.is_none() => {
+                    name = Some(v)
+                }
+                None if name.is_none() => name = Some(arg.as_str()),
+                _ => {
+                    self.status = usage;
+                    return true;
+                }
+            }
+        }
+        let Some(name) = name else {
+            self.status = usage;
+            return true;
+        };
+        match self.flip_view3d_row(name, inactive) {
+            Ok(status) | Err(status) => self.status = status,
+        }
+        true
+    }
+
+    /// Flip the check row named `name` (its view3d command's last part)
+    /// in the active view: the new state's status line, or why nothing
+    /// changed.
+    fn flip_view3d_row(&mut self, name: &str, inactive: bool) -> Result<String> {
+        let row_name = VIEW3D
+            .iter()
+            .chain(advanced::COMMANDS)
+            .find(|(c, _)| setting_name(c).eq_ignore_ascii_case(name))
+            .map(|&(_, row)| row)
+            .ok_or_else(|| format!("No Viewport Properties setting named {name}"))?;
+        let k = if GROUPED.contains(&row_name) {
+            key::group(!inactive, row_name)
+        } else {
+            row_name.to_owned()
+        };
+        let rows = view3d_rows();
+        let row = rows
+            .iter()
+            .find(|r| r.key == k)
+            .ok_or_else(|| format!("{name} has no such setting here"))?;
+        let grid = k == key::GRID;
+        if !grid && !matches!(row.kind, Kind::Check) {
+            return Err(format!("{} isn't an on/off setting", row.label));
+        }
+        let camera =
+            camera_light_ui::view_camera(&self.editor.scene).is_some() || self.camera.through;
+        let view = (!self.camera.through).then_some(self.camera.view);
+        let mut values = panel_values(&rows, &self.display.settings, view, camera);
+        let state = if grid {
+            let (value, word) = flipped_grid(values.choice(&k));
+            values.set(&k, value);
+            word
+        } else {
+            let on = !values.bool(&k);
+            values.set(&k, Value::Bool(on));
+            if on { "On" } else { "Off" }
+        };
+        if let Some(view) = apply_value(&mut self.display.settings, &values, &k, camera) {
+            self.choose_view_type(view);
+        }
+        Ok(format!("{}: {state}", row.label))
+    }
+
     /// Set the active view's matcap, or (`all`) every 3D view's, which
     /// also switches each to the Matcap style (MC-06).
     fn set_matcap(&mut self, choice: crate::matcap::Choice, all: bool) {
@@ -388,7 +496,10 @@ impl Operandi {
     /// one. `view3d.showVertices` is the Vertex panel's (vertex_panel.rs).
     pub(crate) fn view3d_canonical(&mut self, text: &str) -> bool {
         // The Matcap style's command (an Operandi extra).
-        if self.advanced_preset_command(text) || self.view3d_matcap(text) {
+        if self.advanced_preset_command(text)
+            || self.view3d_matcap(text)
+            || self.view3d_toggle(text)
+        {
             return true;
         }
         let Ok(args) = command::tokens(text) else {

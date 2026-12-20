@@ -92,3 +92,44 @@ fn a_python_error_is_an_error_and_changes_nothing() {
     let ok = call(&mut b, "python_run", json!({"code": "print(2 + 2)"})).unwrap();
     assert_eq!(ok["output"], "4\n");
 }
+
+/// Agents reach the bridge's own calls from a script: they read a
+/// transform, pick edges and run an interactive tool (Chamfer) without
+/// leaving Python, and the whole script stays one undo step.
+#[cfg(feature = "python")]
+#[test]
+fn a_script_reads_a_transform_picks_edges_and_chamfers() {
+    let mut b = Bridge::new();
+    let undo = b.editor.history.undo.len();
+    let out = call(
+        &mut b,
+        "python_run",
+        json!({"code": "import operandi
+cube = operandi.put_items([{'kind': 'mesh', 'name': 'Cube', 'position': [1, 2, 3],
+    'rotation': [0, 0.5, 0],
+    'points': [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)],
+    'polygons': [[0,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[1,2,6,5],[0,4,7,3]]}])[0]
+t = operandi.item_get(cube)['transform']
+print(t['translation'], t['rotation'][1])
+operandi.select('edge', item=cube, edges=[[4, 5], [5, 6], [6, 7], [7, 4]])
+operandi.tool_run('edge.chamfer', {'chamfer': {'offset': 0.1}})
+print(len(operandi.mesh_get(cube)['points']))
+"}),
+    )
+    .unwrap();
+    assert_eq!(out["output"], "[1.0, 2.0, 3.0] 0.5\n12\n");
+    assert_eq!(b.editor.history.undo.len(), undo + 1, "one step");
+}
+
+/// A call scripts can't make is refused with the list of those they can.
+#[cfg(feature = "python")]
+#[test]
+fn a_script_cannot_make_other_bridge_calls() {
+    let e = call(
+        &mut Bridge::new(),
+        "python_run",
+        json!({"code": "import operandi\noperandi._bridge('scene_new', {})"}),
+    )
+    .unwrap_err();
+    assert!(e.contains("scene_new isn't a bridge call"), "{e}");
+}

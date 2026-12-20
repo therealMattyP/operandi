@@ -30,14 +30,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const DEFAULT_FONT: &str = "Ubuntu Light";
 const HACK_FONT: &str = "Hack";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextLocation {
     Top,
     Middle,
     #[default]
     Bottom,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextJustification {
     #[default]
     Left,
@@ -46,7 +46,7 @@ pub enum TextJustification {
 }
 
 /// How the text is cut into pieces (LO-04; default by line).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextSplit {
     #[default]
     Line,
@@ -55,14 +55,15 @@ pub enum TextSplit {
 }
 /// What the text becomes (LO-04): filled polygons, or the glyph outlines
 /// as closed Bezier curves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextOutput {
     #[default]
     Polygon,
     Bezier,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TextParameters {
     pub text: String,
     pub font: String,
@@ -351,12 +352,7 @@ impl ttf_parser::OutlineBuilder for Outline {
     }
 }
 
-fn signed_area(c: &[DVec2]) -> f64 {
-    (0..c.len())
-        .map(|i| c[i].perp_dot(c[(i + 1) % c.len()]))
-        .sum::<f64>()
-        / 2.
-}
+use crate::geometry::polygon_maths::signed_area;
 fn inside(p: DVec2, c: &[DVec2]) -> bool {
     let mut odd = false;
     let mut j = c.len() - 1;

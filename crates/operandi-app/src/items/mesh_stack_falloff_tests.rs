@@ -64,6 +64,7 @@ fn the_tool_chain_opens_from_the_op_row_and_offers_add() {
     assert_eq!(
         keys(&a),
         [
+            OpKey::Mesh(op.item),
             OpKey::Op(op.item, op.op),
             // MSS-02: its Selection input comes first.
             OpKey::SelSlot(op.item, op.op),
@@ -203,7 +204,7 @@ fn the_browser_offers_existing_falloffs_to_share() {
         item: op.item,
         op: a.editor.meshop_row.unwrap().op.unwrap(),
     };
-    let catalog = crate::mesh_stack_falloff_ui::falloff_catalog(&a.editor.scene);
+    let catalog = crate::mesh_stack_falloff_ui::falloff_catalog(&a.editor.scene, None);
     let existing: Vec<&str> = catalog
         .entries
         .iter()

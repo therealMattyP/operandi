@@ -82,6 +82,7 @@ pub(crate) fn is_tweak_command(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::Preview(_)
+            | Command::AdjustTransformStep(_)
             // MN-05.4: a reset is one tweak, named "Reset <tool>".
             | Command::ResetToolAttributes
             // HM-02: taking up the last drag joins the Shift-drag's tweak.

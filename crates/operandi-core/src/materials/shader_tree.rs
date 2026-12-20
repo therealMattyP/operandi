@@ -869,11 +869,15 @@ impl ShaderTree {
         selected: Option<NodeId>,
         name: String,
     ) -> crate::Result<NodeId> {
+        let drop = self.add_target(layer, selected);
+        self.add_named_at(layer, drop, name)
+    }
+
+    fn add_named_at(&mut self, layer: NewLayer, drop: Drop, name: String) -> crate::Result<NodeId> {
         check_node_count(self.nodes.len() + 1)?;
         if self.next_id >= u64::MAX - 1 {
             return Err("Shader tree is full".into());
         }
-        let drop = self.add_target(layer, selected);
         let id = self.next_id;
         let node = Node {
             id,
@@ -1182,6 +1186,14 @@ pub use layers::*;
 mod edits;
 pub use edits::*;
 
+#[path = "shader_tree/clip_edits.rs"]
+mod clip_edits;
+pub use clip_edits::ClipEdit;
+
+#[path = "shader_tree/image_names.rs"]
+mod image_names;
+pub use image_names::{NameEffect, effect_for_name, image_layer_name};
+
 #[cfg(test)]
 #[path = "shader_tree/tests.rs"]
 mod tests;
@@ -1189,6 +1201,10 @@ mod tests;
 #[cfg(test)]
 #[path = "shader_tree/editor_tests.rs"]
 mod editor_tests;
+
+#[cfg(test)]
+#[path = "shader_tree/image_name_tests.rs"]
+mod image_name_tests;
 
 #[cfg(test)]
 #[path = "shader_tree/mask_tests.rs"]

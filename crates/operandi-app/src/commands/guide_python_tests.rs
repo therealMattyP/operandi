@@ -99,7 +99,7 @@ fn public_names(source: &str) -> Vec<PyName> {
 /// rule numbers the code cites for its developers ("(UIC-163)",
 /// "(IK-24, IK-40; angles in degrees)") left out, since the guide's
 /// readers don't need them.
-fn cell(s: &str) -> String {
+pub(super) fn cell(s: &str) -> String {
     plain(s)
         .replace('|', "\\|")
         .replace('<', "&lt;")

@@ -659,7 +659,11 @@ pub fn uv_tool_geometry(
             let faces = crate::uv_project::target_faces(scene)?;
             crate::uv_project::view_project_mesh(scene, &faces, &p.uv_view_project)?
         }
-        Tool::UvUnwrap => unwrap_scene(scene, &p.uv_unwrap)?,
+        // Nothing changes until Apply (Parameters::uv_unwrap_applied).
+        Tool::UvUnwrap => match &p.uv_unwrap_applied {
+            Some(o) => unwrap_scene(scene, o)?,
+            None => return Ok(None),
+        },
         Tool::UvPeeler => crate::uv_peel::peel_mesh(scene, &p.uv_peel)?,
         Tool::UvRelax => relax_mesh(scene, &p.uv_relax, weights)?,
         Tool::UvPelt => {

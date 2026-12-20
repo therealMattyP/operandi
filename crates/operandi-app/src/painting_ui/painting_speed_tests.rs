@@ -1,7 +1,7 @@
 //! Painting: how long a stroke's start takes (press to first dab on
 //! screen) and its frames, on a Sub-D sphere with a 2048 image. Opt-in
 //! probe, run optimised:
-//! `cargo test --release -p operandi-app --features painting paint_stroke_speed_probe -- --ignored --nocapture`
+//! `cargo test --release -p operandi-app paint_stroke_speed_probe -- --ignored --nocapture`
 use crate::tests::{draw, pointer};
 use crate::*;
 use std::sync::Arc;

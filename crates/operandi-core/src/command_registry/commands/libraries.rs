@@ -38,6 +38,11 @@ pub(super) const COMMANDS: &[Entry] = &[
             N,
         )])
         .ui(),
+    // The browser's layout toggle (Jason 2026-12-20).
+    script("operandi.pbview.layout", Presets, "The Preset Browser's layout: tree (0, the folder tree on the left) or folders (1, folders as tiles across the whole browser); bare toggles, ? returns it. Not undoable.")
+        .operandi()
+        .args(&[opt("layout", ArgType::Choice(&["tree", "folders"]), N, None)])
+        .ui(),
     script("operandi.pbview.onlyUsable", Presets, "Hides (true) or lists greyed (false) files the Preset Browser can't use; bare toggles, ? returns it. Not undoable.")
         .operandi()
         .args(&[opt("state", BOOL, N, None)])

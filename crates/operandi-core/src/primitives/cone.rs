@@ -22,7 +22,7 @@ use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
 
 /// Fill of one end of the cone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConeCap {
     None,
     /// One polygon over the base ring. At the apex, a fan of triangles.
@@ -34,7 +34,8 @@ pub enum ConeCap {
     Radial,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ConeParameters {
     pub position: DVec3,
     /// Signed world-named half-extents, not full widths or rotated radii.
@@ -505,5 +506,6 @@ impl Charts {
 /// Cone's last-used values (preset_store.rs).
 pub enum ConePreset {}
 impl crate::PresetKey for ConePreset {
+    const NAME: &str = "ConePreset";
     type Value = ConeParameters;
 }

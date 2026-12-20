@@ -9,6 +9,7 @@
 2. Open **Geometry > Mesh Cleanup...**.
 3. Check the repairs you want. All of them are on until you change them.
 4. Click **OK**. **Cancel** closes the dialog and changes nothing.
+5. Read the repair counts in the **Mesh Cleanup** message, then click **OK** to close it. When there was nothing to repair, the message says **No elements to clean.**
 
 The repairs run as one undo step, called **Mesh Cleanup**. If the mesh is already clean, nothing changes and no undo step is added. The dialog remembers your choices for next time.
 

@@ -3,6 +3,7 @@
 //! `crate::<module>` paths still work.
 
 pub mod best_fit;
+pub mod cloud_set;
 pub mod curve_generator;
 pub mod duplicate;
 pub mod duplicate_copier;
@@ -20,6 +21,7 @@ pub mod mesh_instance;
 pub mod point_set;
 pub mod push_apart;
 pub mod radial;
+pub mod replica_carry;
 pub mod replicator;
 pub mod surface_generator;
 pub mod transform_duplicate;

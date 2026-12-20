@@ -110,6 +110,23 @@ from `upstream/main`. If one is still open, read its diff so you know the
 new function names, and wait for it or ask Jason before building on top
 of it. Don't push to or edit those branches.
 
+### Who owns what (from 2026-12-14)
+
+Sylvain owns the node graph area (the spec in
+[docs/design/node-graph/](design/node-graph/00-overview.md) and its
+tracking issue [#1283](https://github.com/operandi3d/operandi/issues/1283)).
+From here on the work is split like this:
+
+| Who | What |
+| --- | --- |
+| Matty | Finishes step 5A, one Schematic editor ([#1323](https://github.com/operandi3d/operandi/pull/1323)). |
+| Sylvain | Once 5A lands: step 5B (canvas gestures: box select, cut, pan by navigation preset), step 6, and his #1283 plan. He may start item 1.1 (the graph data model, no UI) now, as long as it stays out of #1323's files. |
+| Matty | Smaller self-contained jobs: tests for the shared canvas, removing leftover old panel kinds once step 6 lands, and Schematic polish bugs. |
+
+Before starting a job, say so on its issue or in a draft pull request so
+two people don't build the same thing. The level command stays
+`operandi.graph.openLevel` (`graph.open` belongs to the Graph Editor).
+
 ## 4. Your steps
 
 Do them in order, one pull request each. The details, the code map, the

@@ -172,6 +172,8 @@ impl crate::Editor {
                 format!("Add {FALLOFF_GROUP_LABEL}")
             }
             FalloffEdit::Set { .. }
+            | FalloffEdit::AddWeightMap { .. }
+            | FalloffEdit::SetWeightMap { .. }
             | FalloffEdit::InGroup { .. }
             | FalloffEdit::Group { .. }
             | FalloffEdit::Ungroup { .. }

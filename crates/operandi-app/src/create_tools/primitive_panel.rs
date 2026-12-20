@@ -22,6 +22,8 @@ fn live_primitive(app: &Operandi) -> Option<&Live> {
 
 impl ToolFields for PrimitiveFields {
     type P = Parameters;
+    // UIC-326: its number fields carry haul icons.
+    const HAUL_PANEL: Option<crate::haul_view::Panel> = Some(crate::haul_view::Panel::Primitive);
     fn params(app: &Operandi) -> Option<Parameters> {
         live_primitive(app).map(|l| l.params.clone())
     }
@@ -47,6 +49,11 @@ impl ToolFields for PrimitiveFields {
         f
     }
     fn publish(app: &mut Operandi, p: Parameters) -> Result<()> {
+        // TLM2-02: before the first drag or Apply, a typed value only
+        // changes the panel; it never draws the remembered primitive.
+        if app.editor.hold_unstarted_primitive_values(p.clone())? {
+            return Ok(());
+        }
         app.editor.dispatch(Command::Preview(p))
     }
     fn published(app: &mut Operandi) {
@@ -89,9 +96,9 @@ const APPLY_STARTED: &str =
     "Apply works before the first drag; this one is already drawn. Drop it to keep it";
 
 /// TPN-03: Apply makes the primitive once from these values while the tool
-/// is picked and nothing is drawn yet, and keeps the tool picked. Once a
-/// drag or a typed value has drawn it, edits change that one and Apply is
-/// greyed with the reason (UIC-117).
+/// is picked and nothing is drawn yet, and keeps the tool picked. Typed
+/// values only fill the panel until then (TLM2-02). Once a drag has drawn
+/// it, edits change that one and Apply is greyed with the reason (UIC-117).
 fn apply_button(app: &Operandi) -> Button<Parameters> {
     let (ready, why) = if !app.editor.primitive_not_started() {
         (false, APPLY_STARTED)
@@ -293,7 +300,7 @@ fn rounding_rows(f: &mut ToolForm<Parameters>, p: &Parameters) {
             "radius_segments",
             "Radius Segments",
             (1., f64::from(max)),
-            "Radius Segments requires a whole number from 1 to 64",
+            "Radius Segments requires a whole number from 1 to 4096",
             |p: &Parameters| f64::from(p.cube_rounding.segments),
             |p, n| p.cube_rounding.segments = n,
         )
@@ -508,8 +515,8 @@ fn radial_form(f: &mut ToolForm<Parameters>, tool: Tool, p: &Parameters) {
         ));
     }
     f.separator()
-        .note(if radial.radius.min_element() == 0. {
-            "Flat draft · drag an axis handle for depth, or enter a positive Radius. Drop discards a flat draft."
+        .note(if radial.radius.abs().min_element() == 0. {
+            "Flat draft · drag an axis handle for depth, or enter a Radius other than 0. Drop discards a flat draft."
         } else if tool == Tool::Cylinder {
             "Radius Y = half height. Numeric edits create/update one solid."
         } else {
@@ -551,7 +558,7 @@ pub(crate) fn uv_map<P>(
         .editor
         .scene
         .active()
-        .map(|item| item.mesh.uv_maps.keys().cloned().collect())
+        .map(|item| operandi_core::vertex_map_order::ordered_uv_maps(&item.mesh))
         .unwrap_or_default();
     let mut options: Vec<(Option<String>, &str)> = vec![(None, "Texture (no map selected)")];
     options.extend(names.iter().map(|n| (Some(n.clone()), n.as_str())));

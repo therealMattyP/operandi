@@ -865,12 +865,18 @@ impl State {
                 }
             }
 
+            // OPERANDI PATCH: a symbol typed with Option (macOS Swiss-German
+            // Option+5 = "[") is the symbol, not Option+symbol.
+            let mut modifiers = self.egui_input.modifiers;
+            if operandi_keys::typed_with_option(logical_key, physical_key, modifiers.alt) {
+                modifiers.alt = false;
+            }
             self.egui_input.events.push(egui::Event::Key {
                 key: active_key,
                 physical_key,
                 pressed,
                 repeat: false, // egui will fill this in for us!
-                modifiers: self.egui_input.modifiers,
+                modifiers,
             });
         }
 
@@ -991,13 +997,25 @@ impl State {
             operandi_cursor::unstick_ibeam();
         }
 
+        // OPERANDI PATCH (custom pointers, #1144): a pointer image the app
+        // asked for this frame wins over egui's icon (`operandi_cursor`).
+        let is_pointer_in_window = self.pointer_pos_in_points.is_some();
+        if let Some(custom) = operandi_cursor::take(is_pointer_in_window) {
+            if let Some(cursor) = custom {
+                window.set_cursor_visible(true);
+                window.set_cursor(cursor);
+            }
+            // egui's icon goes back on once the custom pointer is let go.
+            self.current_cursor_icon = None;
+            return;
+        }
+
         if self.current_cursor_icon == Some(cursor_icon) {
             // Prevent flickering near frame boundary when Windows OS tries to control cursor icon for window resizing.
             // On other platforms: just early-out to save CPU.
             return;
         }
 
-        let is_pointer_in_window = self.pointer_pos_in_points.is_some();
         if is_pointer_in_window {
             self.current_cursor_icon = Some(cursor_icon);
 
@@ -1989,7 +2007,9 @@ pub mod operandi_keys {
 
     pub(crate) fn number(code: KeyCode) -> Option<(u8, bool)> {
         use KeyCode::*;
-        let main = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+        let main = [
+            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        ];
         let pad = [
             Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8,
             Numpad9,
@@ -2032,6 +2052,34 @@ pub mod operandi_keys {
             .unwrap_or_default()
     }
 
+    /// Whether this key event is a punctuation symbol that Option produced
+    /// on a key that is not the symbol's own (Swiss-German Option+5 types
+    /// "[", where a US keyboard has "[" on its own key). The shortcut then
+    /// means the symbol itself, so the caller drops Option from the chord.
+    /// Letters and the symbol's own key keep Option (Option+[ on a US
+    /// layout types a different character and stays Option+[).
+    pub fn typed_with_option(
+        logical: Option<egui::Key>,
+        physical: Option<egui::Key>,
+        alt: bool,
+    ) -> bool {
+        use egui::Key;
+        alt && logical.is_some()
+            && physical.is_some()
+            && logical != physical
+            && matches!(
+                logical,
+                Some(
+                    Key::OpenBracket
+                        | Key::CloseBracket
+                        | Key::OpenCurlyBracket
+                        | Key::CloseCurlyBracket
+                        | Key::Backslash
+                        | Key::Pipe
+                )
+            )
+    }
+
     /// Keypad Enter presses since the last call.
     pub fn take_keypad_enters() -> usize {
         KEYPAD_ENTERS.swap(0, Ordering::AcqRel)
@@ -2050,6 +2098,37 @@ pub mod operandi_keys {
             assert_eq!(number(KeyCode::Slash), Some((11, false)));
             assert_eq!(number(KeyCode::NumpadDivide), Some((11, true)));
             assert_eq!(number(KeyCode::KeyA), None);
+        }
+
+        #[test]
+        fn option_typed_brackets_lose_option() {
+            use egui::Key;
+            // Swiss-German: Option+5 types "[".
+            assert!(typed_with_option(
+                Some(Key::OpenBracket),
+                Some(Key::Num5),
+                true
+            ));
+            assert!(typed_with_option(
+                Some(Key::CloseBracket),
+                Some(Key::Num6),
+                true
+            ));
+            // Without Option, or on the symbol's own key, nothing changes.
+            assert!(!typed_with_option(
+                Some(Key::OpenBracket),
+                Some(Key::Num5),
+                false
+            ));
+            assert!(!typed_with_option(
+                Some(Key::OpenBracket),
+                Some(Key::OpenBracket),
+                true
+            ));
+            // Letters keep Option.
+            assert!(!typed_with_option(Some(Key::K), Some(Key::V), true));
+            // The oe/ae keys have no logical egui key: physical fallback.
+            assert!(!typed_with_option(None, Some(Key::OpenBracket), true));
         }
 
         #[test]
@@ -2092,6 +2171,103 @@ pub mod operandi_cursor {
             && last_set == Some(egui::CursorIcon::Default)
     }
 
+    // OPERANDI PATCH (custom pointers, #1144, 2026-12-11): the app can ask
+    // for one of its own pointer images instead of egui's cursor icon.
+    // winit makes a custom pointer only from the event loop, so eframe
+    // calls `prepare` with it each frame; the images come from the app
+    // (`set_images`) and the app asks for one per frame (`request`).
+    // Everything runs on the main thread, so the state is thread-local.
+
+    /// One pointer image: straight RGBA, `width` × `height` pixels, the
+    /// hot spot in pixels from the top left.
+    #[derive(Clone)]
+    pub struct CursorImage {
+        pub rgba: Vec<u8>,
+        pub width: u16,
+        pub height: u16,
+        pub hotspot_x: u16,
+        pub hotspot_y: u16,
+    }
+
+    #[derive(Default)]
+    struct Custom {
+        images: Vec<CursorImage>,
+        made: Vec<winit::window::CustomCursor>,
+        /// The image asked for this frame (taken when applied).
+        wanted: Option<usize>,
+        /// The image last put on the window.
+        shown: Option<usize>,
+    }
+
+    thread_local! {
+        static CUSTOM: std::cell::RefCell<Custom> = std::cell::RefCell::new(Custom::default());
+    }
+
+    /// Hands over the app's pointer images, once at start-up.
+    pub fn set_images(images: Vec<CursorImage>) {
+        CUSTOM.with_borrow_mut(|c| {
+            c.images = images;
+            c.made.clear();
+            c.shown = None;
+        });
+    }
+
+    /// Makes the pointers from the images, once (eframe calls this each
+    /// frame with the event loop). An image winit refuses is left out, and
+    /// asking for it then shows egui's icon instead.
+    pub fn prepare(event_loop: &winit::event_loop::ActiveEventLoop) {
+        CUSTOM.with_borrow_mut(|c| {
+            if !c.made.is_empty() || c.images.is_empty() {
+                return;
+            }
+            let made: Option<Vec<_>> = c
+                .images
+                .iter()
+                .map(|i| {
+                    winit::window::CustomCursor::from_rgba(
+                        i.rgba.clone(),
+                        i.width,
+                        i.height,
+                        i.hotspot_x,
+                        i.hotspot_y,
+                    )
+                    .ok()
+                    .map(|source| event_loop.create_custom_cursor(source))
+                })
+                .collect();
+            if let Some(made) = made {
+                c.made = made;
+            } else {
+                c.images.clear();
+            }
+        });
+    }
+
+    /// Asks for image `index` this frame (`None`: egui's icon). Ask again
+    /// every frame it should stay.
+    pub fn request(index: Option<usize>) {
+        CUSTOM.with_borrow_mut(|c| c.wanted = index);
+    }
+
+    /// The pointer asked for this frame, if it was made and the pointer is
+    /// in the window: `Some(None)` when it is already showing, `None` when
+    /// egui's icon applies. Takes the request.
+    pub(crate) fn take(pointer_in_window: bool) -> Option<Option<winit::window::CustomCursor>> {
+        CUSTOM.with_borrow_mut(|c| {
+            let wanted = c
+                .wanted
+                .take()
+                .filter(|&i| pointer_in_window && i < c.made.len());
+            let Some(i) = wanted else {
+                c.shown = None;
+                return None;
+            };
+            let change = c.shown != Some(i);
+            c.shown = Some(i);
+            Some(change.then(|| c.made[i].clone()))
+        })
+    }
+
     /// If macOS is still showing the I-beam, put the arrow back.
     #[cfg(target_os = "macos")]
     #[expect(unsafe_code, reason = "AppKit's NSCursor calls are unsafe in objc2")]
@@ -2110,6 +2286,26 @@ pub mod operandi_cursor {
     mod tests {
         use super::should_unstick;
         use egui::CursorIcon::{Default, Text};
+
+        /// #1144: a request lasts one frame, nothing is asked of winit while
+        /// the same pointer stays, and a pointer outside the window is left
+        /// alone. (No pointers are made without an event loop, so this
+        /// checks the bookkeeping on a hand-filled state.)
+        #[test]
+        fn a_custom_pointer_request_lasts_one_frame() {
+            use super::{CUSTOM, request, take};
+            // Nothing made: egui's icon applies.
+            request(Some(0));
+            assert!(take(true).is_none());
+            CUSTOM.with_borrow_mut(|c| c.shown = Some(0));
+            // Not asked again: egui's icon, and the shown one is forgotten.
+            assert!(take(true).is_none());
+            assert_eq!(CUSTOM.with_borrow(|c| c.shown), None);
+            // Outside the window the request is dropped.
+            request(Some(0));
+            assert!(take(false).is_none());
+            assert_eq!(CUSTOM.with_borrow(|c| c.wanted), None);
+        }
 
         #[test]
         fn checks_only_when_the_arrow_is_wanted_and_already_set() {

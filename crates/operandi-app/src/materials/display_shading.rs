@@ -74,6 +74,9 @@ impl ViewBasis {
 const GREY: f32 = 204.;
 /// Solid: flat, unlit, #999999 for the default grey (VS-3).
 pub const SOLID: f32 = 153. / GREY;
+/// Hidden Line's fill on the CPU previews (they have no view background):
+/// the default view background's grey.
+pub const HIDDEN_LINE_FILL: f32 = 0.2;
 /// The lit styles' (ambient, diffuse) as fractions of the material colour
 /// (VS-3): Shaded 29 + 184, Texture 22 + 139, Default 98 + 117 for the
 /// default grey.
@@ -191,6 +194,8 @@ struct Look {
   // Advanced: (material detail, textures, normal maps, bump maps) and
   // (ordered dither, shadow filter, area light samples, AO receiver).
   advanced: vec4<f32>, advanced_effects: vec4<f32>,
+  // The colour space (gpu/view_colour.wgsl): (0 sRGB, 1 Linear, 2 OCIO; -, -, -).
+  colour: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> look: Look;
 // A view-space direction in world space (display_shading.rs ViewBasis).
@@ -258,7 +263,9 @@ fn basic_direct(base: vec3<f32>, s: OpSurface, n: vec3<f32>, v: vec3<f32>, key: 
 
 fn advanced_shade(c: vec3<f32>, n: vec3<f32>, to_eye: vec3<f32>, head: vec3<f32>, p: vec3<f32>, shadows: bool, s: OpSurface) -> vec3<f32> {
   if (look.advanced.x < 0.5) {
-    return c * (0.72 + 0.28 * max(dot(n, head), 0.0));
+    // Simple: base light + view-lamp light, the levels a Lux preset sets
+    // (advanced_view.rs SimpleLevels; look.colour.yz).
+    return c * (look.colour.y + look.colour.z * max(dot(n, head), 0.0));
   }
   let g = vec3<f32>({grey});
   var ambient = op_decode(look.ambient.rgb * g) / op_decode(g);
@@ -321,6 +328,13 @@ fn shade_s(style: i32, c: vec3<f32>, map: vec3<f32>, n: vec3<f32>, to_eye: vec3<
     rgb = vec3<f32>(g);
   } else if (style == 6) {
     rgb = matcap(n);
+  } else if (style == 10) {
+    // Random: the colour fill_rgb picked for the item, lit like Vertex Map.
+    rgb = c * ({vmap_a} + {vmap_d} * l);
+  } else if (style == 11) {
+    // Hidden Line: surfaces in the view's background colour (gpu.rs puts
+    // it in look.cool), so only the wire in front shows.
+    rgb = look.cool.rgb;
   }
   return clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -434,6 +448,10 @@ pub fn shade(
         }
         Style::Solid => c * SOLID,
         Style::VertexMap => Vec3::from(map) * (VERTEX_MAP.0 + VERTEX_MAP.1 * l),
+        // The CPU previews have no item, so they show the plain colour lit
+        // as Random lights its colours.
+        Style::Random => c * (VERTEX_MAP.0 + VERTEX_MAP.1 * l),
+        Style::HiddenLine => Vec3::splat(HIDDEN_LINE_FILL),
         Style::Gooch => {
             let t = n.dot(view.to_world(GOOCH_LIGHT)).abs();
             Vec3::from(k.gooch_cool).lerp(Vec3::from(k.gooch_warm), t)

@@ -1,5 +1,6 @@
-//! Deformer steps in the Mesh Stack (batch 11): Weight, Push and Morph
-//! Influence read the mesh's vertex maps.
+//! Deformer steps in the Mesh Stack (batch 11): Push and Morph Influence
+//! read the mesh's vertex maps (Weight Influence is now every deformer's
+//! Weight Map influence, deformer_influence.rs).
 use crate::mesh_stack_tools::{add, cube, ok, with_base};
 use glam::DVec3;
 use operandi_core::mesh_stack::OpStatus;
@@ -34,16 +35,6 @@ fn fails(id: &str, values: Value) {
 }
 
 #[test]
-fn weight_influence_moves_by_the_maps_weight() {
-    let base = mapped();
-    let m = run("deform.weightInfluence.item", json!({}));
-    for (i, (p, was)) in m.vertices.iter().zip(&base.vertices).enumerate() {
-        let w = [1., 0.5].get(i).copied().unwrap_or(0.);
-        assert!(p.distance(*was + DVec3::Y * 0.5 * w) < 1e-9, "{i}");
-    }
-}
-
-#[test]
 fn push_influence_pushes_along_point_normals() {
     let base = mapped();
     let m = run("deform.pushInfluence.item", json!({ "distance": 0.2 }));
@@ -72,7 +63,6 @@ fn morph_influence_dials_in_the_morph() {
 
 #[test]
 fn influences_need_their_maps() {
-    fails("deform.weightInfluence.item", json!({ "mapName": "Nope" }));
     fails("deform.pushInfluence.item", json!({ "mapName": "Nope" }));
     fails("deform.morphInfluence.item", json!({ "mapName": "Nope" }));
 }

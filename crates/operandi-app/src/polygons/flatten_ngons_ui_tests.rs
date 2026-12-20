@@ -63,10 +63,10 @@ fn row_command_and_remap_share_literal_geometry_and_history() {
             0 => click_row(&mut a, &c),
             1 => a.execute(ACTION),
             _ => {
-                a.bindings.insert("Flatten Ngons".into(), "C".into());
+                a.bindings.insert("Flatten Ngons".into(), "F12".into());
                 frame(&mut a, &c, vec![]);
                 let p = a.viewport_rect.center();
-                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
             }
         }
         assert_eq!(a.editor.scene, expected, "route {route}: {}", a.status);
@@ -84,9 +84,9 @@ fn help_unassigned_remap_focus_and_malformed() {
     assert_eq!(input::default_bindings()["Flatten Ngons"], "");
     a.execute("help @ppi_flatten_ngons.py");
     assert!(a.status.contains("no shortcut assigned") && a.status.contains("active visible mesh"));
-    a.bindings.insert("Flatten Ngons".into(), "C".into());
+    a.bindings.insert("Flatten Ngons".into(), "F12".into());
     a.execute("help @ppi_flatten_ngons.py");
-    assert!(a.status.contains("shortcut C"));
+    assert!(a.status.contains("shortcut F12"));
     let before = a.editor.clone();
     a.execute("@ppi_flatten_ngons.py 1");
     assert!(a.status.contains("no arguments"));
@@ -95,7 +95,7 @@ fn help_unassigned_remap_focus_and_malformed() {
     theme::install(&c);
     frame(&mut a, &c, vec![]);
     c.memory_mut(|m| m.request_focus(Id::new("command-entry")));
-    frame(&mut a, &c, vec![key(Key::C), Event::Text("c".into())]);
+    frame(&mut a, &c, vec![key(Key::F12), Event::Text("c".into())]);
     assert_eq!(a.editor.scene, before.scene);
 }
 #[test]
@@ -131,10 +131,10 @@ fn active_tool_blocks_command_and_remap_without_confirmation() {
             0 => click_row(&mut a, &c),
             1 => a.execute(ACTION),
             _ => {
-                a.bindings.insert("Flatten Ngons".into(), "C".into());
+                a.bindings.insert("Flatten Ngons".into(), "F12".into());
                 frame(&mut a, &c, vec![]);
                 let p = a.viewport_rect.center();
-                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::C)]);
+                frame(&mut a, &c, vec![Event::PointerMoved(p), key(Key::F12)]);
             }
         }
         assert!(a.editor == before, "route {route}: {}", a.status);

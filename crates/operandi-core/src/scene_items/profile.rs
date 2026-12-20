@@ -43,7 +43,7 @@ impl ProfileGroup {
 
 /// One of Operandi's built-in profile shapes. The order is the list order;
 /// don't sort it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ProfileShape {
     /// A straight line (Bevel's former "Original Linear", PR-43).
     Linear,
@@ -396,7 +396,8 @@ impl CustomProfile {
 /// A profile a tool can use: a built-in shape or a user profile (PR-10).
 /// Tools keep a copy of a user profile's points (PR-14), so a scene still
 /// rebuilds if its file is gone.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SavedProfile", into = "SavedProfile")]
 pub enum Profile {
     Shape(ProfileShape),
     Custom(Arc<CustomProfile>),
@@ -482,9 +483,34 @@ pub fn resample(points: &[DVec2], count: usize) -> Vec<DVec2> {
     out
 }
 
+/// A [`Profile`] as saved tool memory writes it (the user profile's
+/// points, not the shared handle).
+#[derive(serde::Serialize, serde::Deserialize)]
+enum SavedProfile {
+    Shape(ProfileShape),
+    Custom(CustomProfile),
+}
+impl From<SavedProfile> for Profile {
+    fn from(saved: SavedProfile) -> Self {
+        match saved {
+            SavedProfile::Shape(shape) => Profile::Shape(shape),
+            SavedProfile::Custom(custom) => Profile::Custom(Arc::new(custom)),
+        }
+    }
+}
+impl From<Profile> for SavedProfile {
+    fn from(profile: Profile) -> Self {
+        match profile {
+            Profile::Shape(shape) => SavedProfile::Shape(shape),
+            Profile::Custom(custom) => SavedProfile::Custom((*custom).clone()),
+        }
+    }
+}
+
 /// The profile part of a tool's options: the picked shape and the switches
 /// that only mean something with one (PR-12; LS-42, LS-43).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProfilePick {
     /// `None` = no profile (the tool's plain behaviour).
     pub shape: Option<Profile>,

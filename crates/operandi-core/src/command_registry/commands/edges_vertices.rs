@@ -176,7 +176,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         ).undo(),
     script("vert.remove", Modeling, "Removes the selected points.")
         .headless(
-            "Remove the selected vertices (and their polygons).",
+            "Remove the selected vertices from their polygons; a polygon left with fewer than three corners is deleted, and unselected points stay.",
             &[],
         ).undo(),
     script("vert.removeEdge", Modeling, "Removes the selected points and their edges.")

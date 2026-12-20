@@ -332,3 +332,134 @@ fn detriangulate_opens_its_dialog_and_ok_is_one_step() {
     assert_eq!(a.editor.history.undo.len(), steps + 1);
     assert!(a.status.contains("No triangle pairs"), "{}", a.status);
 }
+
+/// Clone, a 2 x 2 grid face 0 cloned 1.5 m along X (CL-20), ready for
+/// its handle drags. The top view shows x and z from about -1.3 to 3.1.
+fn cloned_once(ctx: &Context, size: Vec2) -> Operandi {
+    let mut a = grid_app(ctx);
+    a.run(Command::Mode(Mode::Polygon));
+    a.editor.scene.selection.faces = vec![0].into();
+    draw(&mut a, ctx, size, vec![]);
+    a.activate(Tool::Clone);
+    draw(&mut a, ctx, size, vec![]);
+    let from = screen(&a, DVec3::new(0.5, 0., 0.5));
+    let to = screen(&a, DVec3::new(2., 0., 0.5));
+    drag(&mut a, ctx, size, from, to);
+    draw(&mut a, ctx, size, vec![]);
+    a
+}
+
+#[test]
+fn clone_axis_arrow_changes_one_offset_part() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = cloned_once(&ctx, size);
+    // CL-41: the Z arrow at the first copy changes Offset Z only.
+    let tip = a.duplicate_centre() + live_params(&a).duplicate.clone.offset;
+    let grip = a.clone_arrow(tip, 2, a.viewport_rect);
+    let from = screen(&a, grip);
+    let to = screen(&a, grip + DVec3::new(0.3, 0., 1.));
+    drag(&mut a, &ctx, size, from, to);
+    let offset = live_params(&a).duplicate.clone.offset;
+    assert!(
+        (offset - DVec3::new(1.5, 0., 1.)).length() < 0.05,
+        "{offset} {}",
+        a.status
+    );
+    assert_eq!(mesh(&a).faces.len(), 5);
+}
+
+#[test]
+fn clone_cube_moves_the_offset_end_freely() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = cloned_once(&ctx, size);
+    // CL-42: the cube at the first copy follows the pointer.
+    let tip = a.duplicate_centre() + live_params(&a).duplicate.clone.offset;
+    let from = screen(&a, tip);
+    let to = screen(&a, tip + DVec3::new(-1., 0., 1.));
+    drag(&mut a, &ctx, size, from, to);
+    let offset = live_params(&a).duplicate.clone.offset;
+    assert!(
+        (offset - DVec3::new(0.5, 0., 1.)).length() < 0.05,
+        "{offset}"
+    );
+}
+
+#[test]
+fn clone_drag_off_the_grips_nudges_instead_of_cloning_again() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = cloned_once(&ctx, size);
+    let steps = a.editor.history.undo.len();
+    // CL-44: a drag away from the grips moves the Offset end by the drag;
+    // the copy count stays and nothing is applied.
+    let from = screen(&a, DVec3::new(-0.5, 0., 2.));
+    let to = screen(&a, DVec3::new(-0.5, 0., 2.5));
+    drag(&mut a, &ctx, size, from, to);
+    let offset = live_params(&a).duplicate.clone.offset;
+    assert!(
+        (offset - DVec3::new(1.5, 0., 0.5)).length() < 0.05,
+        "{offset}"
+    );
+    assert_eq!(mesh(&a).faces.len(), 5);
+    assert_eq!(a.editor.history.undo.len(), steps);
+    a.run(Command::Drop);
+    assert_eq!(a.editor.history.undo.last().unwrap().label, "Clone");
+}
+
+#[test]
+fn scatter_range_cross_changes_one_axis() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::ScatterClone);
+    draw(&mut a, &ctx, size, vec![]);
+    let at = screen(&a, DVec3::new(2.5, 0., 2.5));
+    click(&mut a, &ctx, size, at);
+    assert!(live_params(&a).duplicate.placed, "{}", a.status);
+    draw(&mut a, &ctx, size, vec![]);
+    // SC-04: the X cross sets Range X; Y and Z stay 1 m.
+    let p = live_params(&a);
+    let grip = a.scatter_grip(&p, 0, a.viewport_rect);
+    let from = screen(&a, grip);
+    let to = screen(&a, grip + DVec3::new(1.5, 0., 0.));
+    drag(&mut a, &ctx, size, from, to);
+    let range = live_params(&a).duplicate.scatter.generator.range;
+    assert!(
+        (range - DVec3::new(2.5, 1., 1.)).length() < 0.05,
+        "{range} {}",
+        a.status
+    );
+    // SC-05: the centre grip moves Center.
+    draw(&mut a, &ctx, size, vec![]);
+    let from = screen(&a, DVec3::ZERO);
+    let to = screen(&a, DVec3::new(0., 0., 2.));
+    drag(&mut a, &ctx, size, from, to);
+    let centre = live_params(&a).duplicate.scatter.generator.centre;
+    assert!(
+        (centre.x).abs() < 0.05 && (centre.z - 2.).abs() < 0.05,
+        "{centre}"
+    );
+}
+
+#[test]
+fn radial_array_centre_cube_moves_the_centre() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::RadialArray);
+    draw(&mut a, &ctx, size, vec![]);
+    let at = screen(&a, DVec3::new(-0.5, 0., 1.));
+    click(&mut a, &ctx, size, at);
+    draw(&mut a, &ctx, size, vec![]);
+    // RA-40: the cube on the axis drags Center; nothing is copied again.
+    let from = screen(&a, DVec3::new(-0.5, 0., 1.));
+    let to = screen(&a, DVec3::new(-1.2, 0., 1.));
+    drag(&mut a, &ctx, size, from, to);
+    let c = live_params(&a).duplicate.radial.circle.center;
+    assert!((c.x + 1.2).abs() < 0.05 && (c.z - 1.).abs() < 0.05, "{c}");
+    assert_eq!(mesh(&a).faces.len(), 4 * 8);
+}

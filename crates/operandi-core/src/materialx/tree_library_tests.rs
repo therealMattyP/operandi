@@ -529,6 +529,7 @@ fn implementations_match_the_tree_at_shading_points() {
         path: "pic.png".into(),
         width: 8,
         height: 8,
+        colorspace: Default::default(),
     });
     let mut seen = std::collections::BTreeSet::new();
     for e in cases() {

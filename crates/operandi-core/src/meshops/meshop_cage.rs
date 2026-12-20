@@ -28,7 +28,7 @@
 //! deforms, without the exact carry. When the cage's point count changes
 //! after Bind the step passes the mesh through and asks for a Rebind.
 use crate::meshop_deformer_common::{FOLDER, deform_points, strength};
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, Typed, TypedOp};
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec3};
 use rayon::prelude::*;
@@ -318,8 +318,10 @@ pub fn bind(scene: &crate::Scene, item: u64, op: u64) -> Result<serde_json::Valu
     if stack.ops[index].kind.type_id() != CAGE_ID {
         return Err("Only a Cage Deformer step binds to a cage".into());
     }
-    let values: CageOp =
-        serde_json::from_value(stack.ops[index].kind.values()).map_err(|e| format!("Cage: {e}"))?;
+    let values: CageOp = serde_json::from_value(
+        crate::meshops::meshop_deformer_influence::own_values(&stack.ops[index].kind.values()),
+    )
+    .map_err(|e| format!("Cage: {e}"))?;
     if values.cage == 0 {
         return Err("Cage: pick a Cage first".into());
     }
@@ -358,18 +360,15 @@ pub fn bind(scene: &crate::Scene, item: u64, op: u64) -> Result<serde_json::Valu
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    crate::meshop_types::with_element(
-        vec![Arc::new(Typed::<CageOp>::new(
-            CAGE_ID,
-            "Cage Deformer",
-            FOLDER,
-            true,
-            vec![
-                Field::new("cage", "Cage", FieldKind::Item),
-                strength(),
-                Field::new("rest", "Rest Cage", FieldKind::Hidden),
-            ],
-        ))],
-        SelElement::Point,
-    )
+    crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(Typed::<CageOp>::new(
+        CAGE_ID,
+        "Cage Deformer",
+        FOLDER,
+        true,
+        vec![
+            Field::new("cage", "Cage", FieldKind::Item),
+            strength(),
+            Field::new("rest", "Rest Cage", FieldKind::Hidden),
+        ],
+    ))])
 }

@@ -16,8 +16,11 @@
 //! and snapping, and after the tool's handles get first pick (DL-01). Where
 //! the app checks for it is in `operandi-app/src/viewport/haul_view.rs`.
 use crate::Tool;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+
+pub mod overrides;
+pub mod saved;
 
 /// Provisional feel numbers, all in one place. Jason hasn't tried them at
 /// the mouse yet (QUESTIONS.md section C).
@@ -47,7 +50,8 @@ pub mod feel {
 const FACTORY_TOML: &str = include_str!("../../presets/factory-hauls.toml");
 
 /// A mouse button the layer can claim.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Button {
     Left,
     Middle,
@@ -55,12 +59,30 @@ pub enum Button {
 }
 
 /// Which screen direction drives a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// Left/right; right is more.
     Sideways,
     /// Up/down; up is more.
     Up,
+}
+
+/// One mouse button and direction: what a channel's Haul column cell holds
+/// (Channel Haul, CHL-181..184; `Animation::hauls`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    pub button: Button,
+    pub axis: Axis,
+}
+impl Slot {
+    /// CHL-181: what a selected channel with no assignment of its own
+    /// hauls with, the left button sideways.
+    pub const IMPLICIT: Slot = Slot {
+        button: Button::Left,
+        axis: Axis::Sideways,
+    };
 }
 
 /// One button's two values (field keys), either may be missing.
@@ -251,6 +273,68 @@ pub enum Rate {
     PerPixel(f64),
 }
 
+/// The user's drag feel (DF-01..DF-04, Jason 2026-12-14, approved
+/// departure): the ONE place every viewport drag that changes numbers
+/// (hauls, Channel Haul, a tool's drag off its handles, numeric drags)
+/// turns pointer travel into value travel, so they all feel the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Feel {
+    /// DF-01: up/down travel counts this many times (forward/back mouse
+    /// motion is harder than left/right).
+    pub vertical_gain: f32,
+    /// DF-02: on a two-value drag, the other direction is ignored this
+    /// many pixels near the press...
+    pub slip_px: f32,
+    /// ... and while the pointer stays within this many degrees of the
+    /// main direction, so the allowance grows with a long drag.
+    pub slip_deg: f32,
+}
+
+impl Feel {
+    /// No boost and no slip tolerance: pointer travel as it is.
+    pub const EVEN: Self = Self {
+        vertical_gain: 1.,
+        slip_px: 0.,
+        slip_deg: 0.,
+    };
+
+    /// Screen travel `d` from the press (x right, y DOWN) as value travel
+    /// (same axes). `main` is the drag's main direction, decided once the
+    /// pointer leaves the `AXIS_LOCK_PX` click zone and kept for the drag.
+    /// `None` while still inside it (DF-03: nothing moves yet, so the
+    /// first pixels can't nudge the other value). With `two_values` the
+    /// other direction gets the slip tolerance (DF-02), easing in from its
+    /// edge with no jump; up/down always gets the boost (DF-01).
+    pub fn travel(
+        &self,
+        d: [f32; 2],
+        two_values: bool,
+        main: &mut Option<Axis>,
+    ) -> Option<[f32; 2]> {
+        let [mut x, mut y] = d;
+        if main.is_none() && x.abs().max(y.abs()) >= feel::AXIS_LOCK_PX {
+            *main = Some(if x.abs() >= y.abs() {
+                Axis::Sideways
+            } else {
+                Axis::Up
+            });
+        }
+        let main = (*main)?;
+        if two_values {
+            let cone = self.slip_deg.clamp(0., 89.).to_radians().tan();
+            let ease = |minor: f32, major: f32| {
+                let allowance = self.slip_px.max(major.abs() * cone);
+                minor.signum() * (minor.abs() - allowance).max(0.)
+            };
+            match main {
+                Axis::Sideways => y = ease(y, x),
+                Axis::Up => x = ease(x, y),
+            }
+        }
+        Some([x, y * self.vertical_gain])
+    }
+}
+
 /// One haul in progress: where it started, and once the motion is clear,
 /// which axis it is locked to (DL-04).
 #[derive(Clone, Debug, PartialEq)]
@@ -294,8 +378,9 @@ impl Tracker {
     /// The pointer is at `at`: the locked axis and the signed distance
     /// along it from the press (right and up positive), or `None` while
     /// the pointer is still inside the dead zone. The lock is decided once
-    /// and kept for the drag.
-    pub fn update(&mut self, at: [f32; 2]) -> Option<(Axis, f32)> {
+    /// and kept for the drag. Up/down distance gets `feel`'s boost
+    /// (DF-01); a haul drives one direction only, so slip doesn't apply.
+    pub fn update(&mut self, at: [f32; 2], feel: &Feel) -> Option<(Axis, f32)> {
         let (dx, dy) = (at[0] - self.start[0], -(at[1] - self.start[1]));
         self.dragging |= self.moved(at);
         if !self.dragging {
@@ -317,7 +402,7 @@ impl Tracker {
             axis,
             match axis {
                 Axis::Sideways => dx,
-                Axis::Up => dy,
+                Axis::Up => dy * feel.vertical_gain,
             },
         ))
     }

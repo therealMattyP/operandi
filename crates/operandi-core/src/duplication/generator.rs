@@ -18,6 +18,15 @@ pub const DEFAULT_SPACING: f64 = 0.1;
 /// The smallest Spacing (metres); a 1 m² polygon then takes a million
 /// points.
 pub const MIN_SPACING: f64 = 0.001;
+/// Max Points when a generator starts (#1168): enough for most scattering,
+/// and a small Spacing on a big mesh can't flood the scene with copies.
+pub const DEFAULT_MAX_POINTS: u64 = 1_000;
+/// How many times the capped spacing is nudged wider before giving up and
+/// simply cutting the list at Max Points (each step widens by
+/// `CAP_SPACING_STEP`).
+const CAP_SPACING_TRIES: usize = 64;
+/// How much wider each nudge makes the capped spacing (1 %).
+const CAP_SPACING_STEP: f64 = 1.01;
 
 /// What a generator spreads its points over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +74,22 @@ pub struct Generator {
     /// the mesh's +Y as it can. Off, points take the mesh's own axes.
     #[serde(alias = "align_to_normal")]
     pub align: bool,
+    /// The most points the generator makes (#1168); 0 means no limit.
+    /// Past it the points spread wider, so they still cover the whole
+    /// source instead of stopping part way. Missing in older files and
+    /// scripts, it reads as 0 so their scenes don't change.
+    #[serde(default = "no_point_limit", skip_serializing_if = "is_zero")]
+    pub max_points: u64,
+}
+
+/// Max Points for settings saved before it existed: no limit.
+fn no_point_limit() -> u64 {
+    0
+}
+
+/// No limit isn't written, so such a scene keeps its older version.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Default for Generator {
@@ -75,6 +100,7 @@ impl Default for Generator {
             spacing: DEFAULT_SPACING,
             seed: 401,
             align: true,
+            max_points: DEFAULT_MAX_POINTS,
         }
     }
 }
@@ -105,34 +131,75 @@ fn source_of(scene: &Scene, id: u64) -> Option<(&Generator, &crate::Item)> {
     Some((generator, source))
 }
 
-/// Up to `limit` points of generator item `id`; `None` when `id` isn't a
-/// generator or it has no source mesh.
+/// How many points `g` makes on `mesh` at `spacing`, ignoring Max Points.
+fn count_at(g: &Generator, mesh: &crate::MeshSlot, spacing: f64) -> u64 {
+    match g.kind {
+        GeneratorKind::Surface => super::surface_generator::surface_count(mesh, spacing, g.seed),
+        GeneratorKind::Curve => super::curve_generator::curve_count(mesh, spacing),
+    }
+}
+
+/// The spacing `g` actually uses on `mesh`: its Spacing, or wider when
+/// that would make more than Max Points (#1168), so the points still
+/// cover the whole source. A surface's count falls with spacing², a
+/// curve's with spacing; the estimate is then nudged until it fits.
+fn capped_spacing(g: &Generator, mesh: &crate::MeshSlot) -> f64 {
+    let wanted = count_at(g, mesh, g.spacing);
+    if g.max_points == 0 || wanted <= g.max_points {
+        return g.spacing;
+    }
+    let ratio = wanted as f64 / g.max_points as f64;
+    let mut spacing = match g.kind {
+        GeneratorKind::Surface => g.spacing * ratio.sqrt(),
+        GeneratorKind::Curve => g.spacing * ratio,
+    };
+    for _ in 0..CAP_SPACING_TRIES {
+        if count_at(g, mesh, spacing) <= g.max_points {
+            break;
+        }
+        spacing *= CAP_SPACING_STEP;
+    }
+    spacing
+}
+
+/// Up to `limit` points of generator item `id` (and never more than its
+/// Max Points); `None` when `id` isn't a generator or it has no source
+/// mesh.
 pub fn generated(scene: &Scene, id: u64, limit: usize) -> Option<PointSet> {
     let (g, source) = source_of(scene, id)?;
+    let spacing = capped_spacing(g, &source.mesh);
+    let limit = match g.max_points {
+        0 => limit,
+        max => limit.min(usize::try_from(max).unwrap_or(usize::MAX)),
+    };
     let mut set = match g.kind {
-        GeneratorKind::Surface => super::surface_generator::surface_points(
-            &source.mesh,
-            g.spacing,
-            g.seed,
-            g.align,
-            limit,
-        ),
+        GeneratorKind::Surface => {
+            super::surface_generator::surface_points(&source.mesh, spacing, g.seed, g.align, limit)
+        }
         GeneratorKind::Curve => {
-            super::curve_generator::curve_points(&source.mesh, g.spacing, g.align, limit)
+            super::curve_generator::curve_points(&source.mesh, spacing, g.align, limit)
         }
     };
     set.world = scene.world_matrix(source.id).ok()?;
     Some(set)
 }
 
-/// How many points generator item `id` makes (0 when it makes none).
+/// How many points generator item `id` makes, Max Points included (0 when
+/// it makes none).
 pub fn generated_count(scene: &Scene, id: u64) -> u64 {
-    source_of(scene, id).map_or(0, |(g, source)| match g.kind {
-        GeneratorKind::Surface => {
-            super::surface_generator::surface_count(&source.mesh, g.spacing, g.seed)
+    source_of(scene, id).map_or(0, |(g, source)| {
+        let count = count_at(g, &source.mesh, capped_spacing(g, &source.mesh));
+        match g.max_points {
+            0 => count,
+            max => count.min(max),
         }
-        GeneratorKind::Curve => super::curve_generator::curve_count(&source.mesh, g.spacing),
     })
+}
+
+/// How many points generator item `id` would make at its Spacing with no
+/// Max Points (shown when the limit holds it back).
+pub fn uncapped_count(scene: &Scene, id: u64) -> u64 {
+    source_of(scene, id).map_or(0, |(g, source)| count_at(g, &source.mesh, g.spacing))
 }
 
 /// An empty, visible item at the root with no component yet: what a
@@ -143,6 +210,7 @@ pub(crate) fn blank_item(id: u64, name: String) -> crate::ItemData {
         name,
         visible: true,
         transform: Transform::default(),
+        transform_stack: None,
         mesh: Mesh::default().into(),
         parent: None,
         source_id: None,

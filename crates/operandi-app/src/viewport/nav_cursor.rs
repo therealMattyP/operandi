@@ -4,6 +4,11 @@
 //! four-way cross for pan, a magnifier for zoom and so on. Until 2026-12-01
 //! Operandi hid the pointer and drew its own signs in the frame, which
 //! trailed the mouse.
+//!
+//! #1144 (spec NC-20..31): the shapes are Operandi's own orbit, pan and
+//! zoom pointers (`input_devices/nav_pointer.rs`), still drawn by the
+//! computer (egui-winit's `operandi_cursor`); the egui icons below stay as
+//! the fallback where a custom pointer can't be made.
 use super::input::NavigationKind;
 
 /// The sign a left drag would start with `mods` held, shown while the
@@ -19,6 +24,12 @@ pub(crate) fn waiting(
         return None;
     }
     preset.navigation(eframe::egui::PointerButton::Primary, mods)
+}
+
+/// Shows `kind`'s navigation pointer this frame (`nav_pointer::show`),
+/// with the egui icon as the fallback.
+pub(crate) fn show(ctx: &eframe::egui::Context, kind: NavigationKind, dragging: bool) {
+    crate::input_devices::nav_pointer::show(ctx, kind, icon(kind, dragging));
 }
 
 /// The system pointer `kind` shows: the computer draws it, so it keeps

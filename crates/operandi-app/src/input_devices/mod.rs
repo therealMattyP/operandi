@@ -8,6 +8,9 @@ pub(crate) mod custom_modifiers_tests;
 pub(crate) mod drop_keys;
 #[cfg(test)]
 pub(crate) mod drop_keys_tests;
+pub(crate) mod frame_panel;
+#[cfg(test)]
+pub(crate) mod frame_panel_tests;
 pub(crate) mod input;
 #[cfg(test)]
 pub(crate) mod input_focus_tests;
@@ -34,7 +37,12 @@ pub(crate) mod mouse_rule_tests;
 pub(crate) mod native;
 #[cfg(test)]
 pub(crate) mod nav_lock_hide_tests;
+pub(crate) mod nav_pointer;
 pub(crate) mod parity_keys;
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) mod pen_feed;
+#[cfg(target_os = "linux")]
+pub(crate) mod pen_x11;
 pub(crate) mod reference_keymap;
 #[cfg(test)]
 pub(crate) mod reference_keymap_tests;

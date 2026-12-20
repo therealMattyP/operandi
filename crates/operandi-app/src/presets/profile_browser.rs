@@ -139,7 +139,7 @@ impl ProfileBrowser {
             ui.selectable_value(&mut self.view, Presentation::Grid, "Grid");
         });
         let response = ui.add(
-            TextEdit::singleline(&mut self.search)
+            crate::controls::field_edit::singleline(&mut self.search)
                 .hint_text("Find profiles")
                 .char_limit(256),
         );

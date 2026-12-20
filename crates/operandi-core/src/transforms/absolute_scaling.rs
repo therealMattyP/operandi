@@ -85,7 +85,7 @@ impl ScaleCenter {
 /// (`Parameters::delta`), so typed values, undo and repeat work as for
 /// Scale. Size Absolute names them Absolute (the base) and Relative (the
 /// size you want).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AbsoluteHandles {
     /// Base length per axis in metres (Scale Absolute starts at 1.2,
     /// Size Absolute at 1; spec D).

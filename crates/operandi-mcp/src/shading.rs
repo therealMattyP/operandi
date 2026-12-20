@@ -195,9 +195,10 @@ fn set_channels(node: &mut Node, given: &[(&String, &Value)]) -> Result<()> {
                 format!("{} has no channel {key}", node_type(node))
             } else {
                 format!(
-                    "{} has no channel {key}; its channels are {}",
+                    "{} has no channel {key} and no setting of that name; its channels are {} (at the top level or under channels), its settings {}",
                     node_type(node),
-                    names.join(", ")
+                    names.join(", "),
+                    LAYER_KEYS.join(", ")
                 )
             });
         };
@@ -489,11 +490,22 @@ pub fn material_set(e: &mut Editor, args: &Map<String, Value>) -> Result<()> {
     let mut settings = args.clone();
     settings.remove("material");
     settings.remove("layer");
-    // Flat channel keys join any `channels` object.
+    let settings = flat_channels_joined(settings)?;
+    if settings.is_empty() {
+        return Err("Give at least one channel to set; material_get lists them".into());
+    }
+    edit_layer(e, id, &settings)
+}
+
+/// Settings with every key that isn't a layer setting moved into
+/// `channels`, so a channel can be given at the top level
+/// (`"roughness": 0.3`) or under `channels`; a top-level value wins. An
+/// unknown name then fails in `set_channels`, listing the layer's channels.
+fn flat_channels_joined(mut settings: Map<String, Value>) -> Result<Map<String, Value>> {
     let mut channels = match settings.remove("channels") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m,
-        Some(_) => return Err("channels must be an object".into()),
+        Some(_) => return Err("channels must be an object of channel values by name".into()),
     };
     for key in settings.keys().cloned().collect::<Vec<_>>() {
         if !LAYER_KEYS.contains(&key.as_str()) {
@@ -503,32 +515,23 @@ pub fn material_set(e: &mut Editor, args: &Map<String, Value>) -> Result<()> {
     if !channels.is_empty() {
         settings.insert("channels".into(), Value::Object(channels));
     }
-    if settings.is_empty() {
-        return Err("Give at least one channel to set; material_get lists them".into());
-    }
-    edit_layer(e, id, &settings)
+    Ok(settings)
 }
 
 /// `shader_layer_set`: settings of any layer, one undo step.
 pub fn layer_set(e: &mut Editor, args: &Map<String, Value>) -> Result<()> {
-    let mut known = LAYER_KEYS.to_vec();
-    known.push("layer");
-    crate::commands::check_keys("shader_layer_set", args, &known)?;
     let id = args
         .get("layer")
         .and_then(Value::as_u64)
         .ok_or("layer is required (a layer id; shader_tree_get lists them)")?;
     let mut settings = args.clone();
     settings.remove("layer");
-    edit_layer(e, id, &settings)
+    edit_layer(e, id, &flat_channels_joined(settings)?)
 }
 
 /// `shader_layer_add`: a new layer with its settings, one undo step.
 /// Returns its id.
 pub fn layer_add(e: &mut Editor, args: &Map<String, Value>) -> Result<NodeId> {
-    let mut known = LAYER_KEYS.to_vec();
-    known.extend(["type", "parent", "material"]);
-    crate::commands::check_keys("shader_layer_add", args, &known)?;
     let kind = new_layer(
         args.get("type")
             .and_then(Value::as_str)
@@ -577,6 +580,7 @@ pub fn layer_add(e: &mut Editor, args: &Map<String, Value>) -> Result<NodeId> {
     for k in ["type", "parent", "material"] {
         settings.remove(k);
     }
+    let settings = flat_channels_joined(settings)?;
     if !settings.is_empty() {
         edit_layer(e, id, &settings)?;
     }

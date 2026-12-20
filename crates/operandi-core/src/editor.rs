@@ -3,6 +3,8 @@ use glam::DVec3;
 
 mod activate;
 mod command;
+#[cfg(test)]
+mod command_cost_probe;
 mod context;
 mod dispatch;
 mod dispatch_commands;
@@ -25,7 +27,10 @@ mod preview_polygons;
 mod preview_primitives;
 mod preview_transform;
 mod preview_vertices;
+mod script_items;
 mod tool;
+pub mod tool_memory;
+mod transform_stack_edit;
 
 /// The Transform tool's batch 4 options (switches, hands-on rows).
 pub use crate::transforms::transform_options;
@@ -173,7 +178,6 @@ pub struct Editor {
     /// every tool starts at once as before (scripts, staged one-shots).
     pub auto_activate_flags: bool,
     /// 3D painting's saved-image record and last-made image and layer.
-    #[cfg(feature = "painting")]
     pub paint: crate::paint::PaintSession,
     pub surface_states: std::collections::BTreeMap<
         String,
@@ -186,6 +190,9 @@ pub struct Editor {
     #[doc(hidden)]
     pub kit_observers: Option<Box<kit_events::Observers>>,
     pub action_context: crate::ActionContext,
+    /// Automatic's Action Axis: main axis, handle setting, turned frame
+    /// (auto_axis.rs, AAX). Tool context; never an undo step.
+    pub auto_axis: crate::auto_axis::AutoAxis,
     /// Shared Symmetry setting (SYM-ST-01); tool context, not scene data.
     pub symmetry: crate::Symmetry,
     /// The document's key time, channel/key selections and playback
@@ -254,6 +261,9 @@ pub struct Editor {
     pub remesh_prepared: Option<Box<crate::remesh::RemeshPrepared>>,
     /// What the last successful Boolean wants on the status line.
     pub boolean_note: Option<String>,
+    /// Mesh Cleanup counts collected for an interactive run. The app opens
+    /// the collection before dispatch and takes it when dispatch returns.
+    pub mesh_cleanup_counts: Option<[usize; 12]>,
     /// Mesh Stack results (mesh_stack.rs): a cache shared by clones, never part
     /// of the scene (SAFE-03).
     pub mesh_stack: crate::mesh_stack::Runtime,
@@ -338,7 +348,7 @@ pub(crate) fn extrude_caps_on_drop(l: &Live, faces: &[u32]) -> Option<Vec<u32>> 
 
 /// Index of a primitive tool in per-primitive settings (Cube, Sphere, Cylinder).
 /// The size and position a primitive finished with (`Editor::primitive_place`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PrimitivePlace {
     pub position: DVec3,
     pub size: DVec3,

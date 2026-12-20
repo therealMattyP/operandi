@@ -56,7 +56,7 @@ fn node_view_opens_the_selected_group_or_the_group_a_layer_is_in() {
 }
 
 #[test]
-fn node_view_with_no_material_group_says_so() {
+fn node_view_with_no_material_group_opens_empty_and_says_so() {
     let mut app = box_app();
     app.editor
         .scene
@@ -67,6 +67,8 @@ fn node_view_with_no_material_group_says_so() {
     app.graph_window.group = None;
     app.execute("operandi.window.nodeView");
     assert_eq!(app.graph_window.group, None);
+    // #1190: the panel is still revealed (empty), not silently skipped.
+    assert!(app.graph_window.reveal);
     assert_eq!(app.status, NOTHING_TO_SHOW);
 }
 

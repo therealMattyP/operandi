@@ -68,7 +68,11 @@ const GROUP_NOTE: &str = "A falloff group: its rows are under it in the Mesh Sta
 /// The Add browser's contents: New falloffs of each kind, and the scene's
 /// falloff items under Existing (MSF-21). Ids are `new:<kind>` and
 /// `existing:<item id>`.
-pub(crate) fn falloff_catalog(scene: &operandi_core::Scene) -> crate::add_browser::Catalog {
+/// `op_type`: the op's type id, for the entries only some ops take.
+pub(crate) fn falloff_catalog(
+    scene: &operandi_core::Scene,
+    op_type: Option<&str>,
+) -> crate::add_browser::Catalog {
     let mut entries: Vec<crate::add_browser::Entry> = FalloffKind::ALL
         .into_iter()
         .map(|k| crate::add_browser::Entry {
@@ -78,6 +82,16 @@ pub(crate) fn falloff_catalog(scene: &operandi_core::Scene) -> crate::add_browse
             icon: Some(crate::icons::Icon::Falloff),
         })
         .collect();
+    // WMF-01: Weight Map Falloff, only on ops that weigh points by number
+    // (WMF-Q6, Jason 2026-12-14).
+    if op_type.is_some_and(operandi_core::meshop_weight_map_falloff::takes_weight_map_falloff) {
+        entries.push(crate::add_browser::Entry {
+            id: crate::items::mesh_stack_weight_map_falloff_ui::NEW_WEIGHT_MAP_ID.into(),
+            label: operandi_core::meshop_weight_map_falloff::WEIGHT_MAP_FALLOFF_LABEL.into(),
+            folder: vec!["New".into()],
+            icon: Some(crate::icons::Icon::Falloff),
+        });
+    }
     // MSS-80: a group, after the falloff types.
     entries.push(crate::add_browser::Entry {
         id: crate::items::mesh_stack_falloff_groups_ui::NEW_GROUP_ID.into(),
@@ -104,6 +118,9 @@ pub(crate) fn falloff_catalog(scene: &operandi_core::Scene) -> crate::add_browse
 pub(crate) fn picked_edit(id: &str, op: OpRef) -> Option<FalloffEdit> {
     if id == crate::items::mesh_stack_falloff_groups_ui::NEW_GROUP_ID {
         return Some(FalloffEdit::AddGroup { op });
+    }
+    if id == crate::items::mesh_stack_weight_map_falloff_ui::NEW_WEIGHT_MAP_ID {
+        return Some(FalloffEdit::AddWeightMap { op });
     }
     if let Some(word) = id.strip_prefix("new:") {
         return Some(FalloffEdit::Add {
@@ -273,24 +290,43 @@ pub(crate) fn falloff_layer_rows(
             shape_row(ui, &mut f.shape);
             core_row(ui, &mut f.solid_core);
         }
-        Falloff::Noise(f) => {
-            light("noiseScale");
-            rows::number_d(
-                ui,
-                "Noise Scale",
-                &mut f.scale,
-                1.,
-                Unit::Distance,
-                -1e9..=1e9,
-                "Size of the noise blobs",
-            );
-        }
+        Falloff::Noise(f) => noise_rows(ui, f, light),
         _ => {}
     }
     (first != kept.first && first.validate().is_ok()).then(|| operandi_core::ShapeWeights {
         first,
         added: kept.added.clone(),
     })
+}
+
+/// The Noise falloff's rows: its Type (falloff_noise_type.rs; a dropdown,
+/// UIC-88) and Scale.
+fn noise_rows(ui: &mut egui::Ui, f: &mut operandi_core::NoiseFalloff, light: &dyn Fn(&str)) {
+    use crate::form::{Unit, rows};
+    use operandi_core::deformers::falloff_noise_type::NoiseFalloffType;
+    let types: Vec<(NoiseFalloffType, &str)> = NoiseFalloffType::ALL
+        .into_iter()
+        .map(|t| (t, t.label()))
+        .collect();
+    // UIC-88: a dropdown; Smooth is the original noise.
+    rows::choice_d(
+        ui,
+        "Noise Type",
+        &mut f.kind,
+        &NoiseFalloffType::Smooth,
+        &types,
+        "Which noise sets the weights: Smooth is the original; the others are the texture noises",
+    );
+    light("noiseScale");
+    rows::number_d(
+        ui,
+        "Noise Scale",
+        &mut f.scale,
+        1.,
+        Unit::Distance,
+        -1e9..=1e9,
+        "Size of the noise blobs",
+    );
 }
 
 fn edit_falloff_row(
@@ -465,7 +501,11 @@ impl Operandi {
 
     /// The Add Tool Chain browser while it's open; runs what was picked.
     pub(crate) fn add_falloff_browser(&mut self, ctx: &egui::Context) {
-        let catalog = falloff_catalog(&self.editor.scene);
+        let op_type = self.add_falloff_target.and_then(|op| {
+            let s = self.editor.scene.item(op.item)?.mesh_stack.as_ref()?;
+            Some(s.ops[s.index_of(op.op)?].kind.type_id().to_owned())
+        });
+        let catalog = falloff_catalog(&self.editor.scene, op_type.as_deref());
         if let Some(id) = self.show_add_browser(ctx, ADD_FALLOFF, "Add Falloff", catalog)
             && let Some(op) = self.add_falloff_target
             && let Some(edit) = picked_edit(&id, op)
@@ -581,6 +621,7 @@ impl Operandi {
             .zip(link)
             .and_then(|(op, link)| edit_falloff_row(ui, op, link, &chain));
         let mut next = None;
+        let mut map_edit = None;
         let mut curve_edit = None;
         let mut unlink = false;
         let mut select = false;
@@ -589,8 +630,17 @@ impl Operandi {
                 rows::value(ui, "Falloff", &item.name);
             }
             // MSS-80: a group has rows, not values.
+            let weight_map = item.falloff.as_ref().and_then(|f| f.weight_map.as_ref());
             if item.falloff.as_ref().is_some_and(|f| f.is_group()) {
                 rows::note(ui, GROUP_NOTE);
+            } else if let Some(settings) = weight_map {
+                let meshes = users
+                    .iter()
+                    .filter_map(|r| scene.item(r.item))
+                    .map(|i| &*i.mesh);
+                map_edit = crate::items::mesh_stack_weight_map_falloff_ui::weight_map_rows(
+                    ui, settings, meshes,
+                );
             } else {
                 // Each value row's key light (UIC-112): the falloff item's
                 // own channels, whichever item is selected.
@@ -643,6 +693,15 @@ impl Operandi {
         }
         if let Some(edit) = curve_edit {
             self.edit_mesh_falloff_curve(ui, falloff, edit);
+        }
+        if let Some((map, strength)) = map_edit {
+            self.run(Command::MeshOpFalloff(Box::new(
+                FalloffEdit::SetWeightMap {
+                    falloff,
+                    map,
+                    strength,
+                },
+            )));
         }
         if let Some(edit) = row_edit {
             self.run(Command::MeshOpFalloff(Box::new(edit)));

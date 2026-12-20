@@ -295,7 +295,7 @@ fn subdivision_set_toggles_polygons_and_sets_levels() {
     let s = call(&mut b, "item_get", json!({})).unwrap()["subdivision"].clone();
     assert_eq!(s["face_polygons"], 6);
     // Bad values change nothing.
-    assert!(call(&mut b, "subdivision_set", json!({"subdivision_level": 9})).is_err());
+    assert!(call(&mut b, "subdivision_set", json!({"subdivision_level": 13})).is_err());
     assert!(call(&mut b, "subdivision_set", json!({})).is_err());
     assert!(call(&mut b, "subdivision_set", json!({"toggle": "loop"})).is_err());
     call(&mut b, "undo", json!({"count": 2})).unwrap();
@@ -359,4 +359,127 @@ fn light_render_takes_the_panel_names_and_on_off() {
         );
     }
     assert!(call(&mut b, "light_set", json!({"render": "Maybe"})).is_err());
+}
+
+#[test]
+fn render_outputs_are_added_listed_and_set() {
+    let mut b = Bridge::new();
+    let before = b.editor.history.undo.len();
+    let out = call(
+        &mut b,
+        "render_output_set",
+        json!({"effect": "depth", "name": "Depth for ControlNet",
+               "settings": {"filename": "/tmp/depth", "format": "OpenEXR (float)", "max_depth": 25.0}}),
+    )
+    .unwrap();
+    // One undo step, answered as render_outputs_get reports it.
+    assert_eq!(b.editor.history.undo.len(), before + 1);
+    let o = &out["output"];
+    assert_eq!(o["effect"], "depth");
+    assert_eq!(o["name"], "Depth for ControlNet");
+    assert_eq!(o["settings"]["max_depth"], 25.0);
+    assert_eq!(o["settings"]["format"], "OpenEXR (float)");
+    let id = o["output"].as_u64().unwrap();
+    // A Cryptomatte output in Material mode, then a partial change.
+    let c = call(
+        &mut b,
+        "render_output_set",
+        json!({"effect": "Cryptomatte", "settings": {"cryptomatte_type": "Material"}}),
+    )
+    .unwrap();
+    assert_eq!(c["output"]["settings"]["cryptomatte_type"], "Material");
+    call(
+        &mut b,
+        "render_output_set",
+        json!({"output": id, "enable": false, "settings": {"remap": true}}),
+    )
+    .unwrap();
+    let find = |b: &mut Bridge| {
+        let all = call(b, "render_outputs_get", json!({})).unwrap();
+        let one = all["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["output"] == id)
+            .unwrap()
+            .clone();
+        (all, one)
+    };
+    let (all, depth) = find(&mut b);
+    assert_eq!(depth["enable"], false);
+    assert_eq!(depth["settings"]["remap"], true);
+    assert_eq!(depth["settings"]["max_depth"], 25.0, "kept: {depth}");
+    assert!(
+        all["effects"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("segment_id"))
+    );
+    // Undo takes the edit back in one step.
+    call(&mut b, "undo", json!({})).unwrap();
+    let (_, depth) = find(&mut b);
+    assert_eq!(depth["enable"], true);
+    assert_eq!(depth["settings"]["remap"], false);
+}
+
+#[test]
+fn render_output_set_refuses_bad_input_and_changes_nothing() {
+    let mut b = Bridge::new();
+    let before = b.editor.history.undo.len();
+    for (args, says) in [
+        (json!({"effect": "sparkles"}), "Unknown output effect"),
+        (
+            json!({"effect": "depth", "settings": {"colour": 1}}),
+            "Unknown output setting colour",
+        ),
+        (
+            json!({"effect": "depth", "settings": {"max_depth": "far"}}),
+            "Output settings",
+        ),
+        (json!({}), "Give output"),
+        (json!({"output": 99999}), "No layer"),
+    ] {
+        let e = call(&mut b, "render_output_set", args).unwrap_err();
+        assert!(e.contains(says), "{e}");
+    }
+    assert_eq!(b.editor.history.undo.len(), before);
+}
+
+/// MCP report 2026-12-13: shader_layer_set and shader_layer_add take
+/// channel values at the top level as material_set does, and a wrong name
+/// says where channels go.
+#[test]
+fn layer_channels_can_be_given_at_the_top_level() {
+    let mut b = red_cube();
+    let m = call(&mut b, "material_get", json!({"material": "Red"})).unwrap();
+    let layer = m["layer"].clone();
+    call(
+        &mut b,
+        "shader_layer_set",
+        json!({"layer": layer, "roughness": 0.4, "channels": {"metallic": 0.5}}),
+    )
+    .unwrap();
+    let m = call(&mut b, "material_get", json!({"material": "Red"})).unwrap();
+    assert_eq!(m["channels"]["roughness"], 0.4);
+    assert_eq!(m["channels"]["metallic"], 0.5);
+    let out = call(
+        &mut b,
+        "shader_layer_add",
+        json!({"type": "constant", "material": "Red", "value": 0.25, "opacity": 0.5}),
+    )
+    .unwrap();
+    let got = call(&mut b, "shader_tree_get", json!({"layer": out["layer"]})).unwrap();
+    assert_eq!(got["channels"]["value"], 0.25, "{got}");
+    assert_eq!(got["opacity"], 0.5);
+    let e = call(
+        &mut b,
+        "shader_layer_set",
+        json!({"layer": layer, "roughnes": 0.4}),
+    )
+    .unwrap_err();
+    assert!(e.contains("no channel roughnes and no setting"), "{e}");
+    assert!(
+        e.contains("roughness") && e.contains("under channels"),
+        "{e}"
+    );
 }

@@ -56,6 +56,11 @@ const Q7: &str = "ACR-Q29: AC-RULES v6 A-LOCAL puts Z on the cluster's normal fo
 /// across the plane off (ACS-H-select-x-PC-scale and -pairstraddle-scale):
 /// such a polygon counts whole for A-SEL, which is the frame they were
 /// recorded with (ACR-Q10).
+///
+/// AFS-Q13 (answered 2026-12-14, provisional: a handle drag follows the
+/// same rules as typed values) took the two Local hand drags off
+/// (ACS-HL-rotate-local-dragRing, ACS-HL-scale-local-dragX): `run_local`
+/// checks them against AFS-12 instead of their recorded points.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     ("ACS-HL-rotate-local-typedRY30", Q7),
     ("ACS-H-select-x-pair-rotate", Q5),
@@ -428,38 +433,105 @@ fn run_local(case: &Value) -> std::result::Result<(), String> {
     e.dispatch(Command::Activate(tool))
         .map_err(|x| x.to_string())?;
     let mut p = e.session.live.as_ref().unwrap().params.clone();
+    let before = list(&case["input"]["points"]);
+    let recorded = list(&case["expected_points"]);
+    let pieces = islands(&e);
+    let first = first_piece(&e, &pieces);
     p.delta = if id.ends_with("dragX") {
         dvec3(6.08, 1., 1.)
     } else if id.ends_with("typedRY30") {
         dvec3(0., 30., 0.)
     } else {
         // "About 113.8 degrees in all": a free turn whose axis the case
-        // doesn't record. Island A (flat, square; its A-LOCAL frame is Z
-        // up its normal, X the item's X laid into it, Y = Z × X) shows the
-        // turn; it is taken from A's points, read in A's frame, and every
-        // other island must take the same turn in its own frame (ACS-11).
-        let before = list(&case["input"]["points"]);
-        let after = list(&case["expected_points"]);
-        let frame = |p: &[DVec3]| {
-            let u = (p[1] - p[0]).normalize();
-            let w = u.cross(p[3] - p[0]).normalize();
-            glam::DMat3::from_cols(u, w, u.cross(w))
-        };
-        let turn = frame(&after[0..4]) * frame(&before[0..4]).transpose();
-        let a_axes = glam::DMat3::from_cols(DVec3::X, -DVec3::Z, DVec3::Y);
-        let turn = a_axes.transpose() * turn * a_axes;
-        let (x, y, z) = glam::DQuat::from_mat3(&turn).to_euler(glam::EulerRot::XYZ);
+        // doesn't record. The first island (A, the lowest polygon) turns
+        // about the world axes (AFS-12: its turn is the identity), so the
+        // turn is read from A's recorded points in world space.
+        let turn = recorded_turn(first, &before, &recorded, &pieces);
         let angle = glam::DQuat::from_mat3(&turn).to_axis_angle().1.to_degrees();
         let angle = angle.min(360. - angle);
         if (angle - 113.8).abs() > 0.5 {
             return Err(format!("island A turned {angle} degrees"));
         }
+        let (x, y, z) = glam::DQuat::from_mat3(&turn).to_euler(glam::EulerRot::XYZ);
         dvec3(x.to_degrees(), y.to_degrees(), z.to_degrees())
     };
     e.dispatch(Command::Preview(p)).map_err(|x| x.to_string())?;
     e.dispatch(Command::Drop).map_err(|x| x.to_string())?;
     let tolerance = case["tolerance"].as_f64().unwrap_or(1e-3);
-    same_order(&points(&e), &list(&case["expected_points"]), tolerance)
+    let want = if id.contains("-drag") {
+        afs12_expected(first, &before, &recorded, &pieces, id.ends_with("dragX"))?
+    } else {
+        recorded
+    };
+    same_order(&points(&e), &want, tolerance)
+}
+
+/// The Local islands of a case's editor: each point's piece index, and the
+/// pieces (item space; the cases' item sits at the origin).
+fn islands(e: &Editor) -> (Vec<usize>, Vec<LocalPiece>) {
+    let mesh = &e.scene.active().unwrap().mesh;
+    let moved: std::collections::BTreeSet<u32> = (0..mesh.vertices.len() as u32).collect();
+    let clusters = local_clusters(mesh, &moved, &e.scene.selection);
+    (clusters.of.values().copied().collect(), clusters.pieces)
+}
+
+/// The first piece (AFS-12: the one holding the lowest polygon, whose
+/// turn is the identity): the piece of polygon 0's first point.
+fn first_piece(e: &Editor, pieces: &(Vec<usize>, Vec<LocalPiece>)) -> usize {
+    let mesh = &e.scene.active().unwrap().mesh;
+    pieces.0[mesh.faces[0].vertices[0] as usize]
+}
+
+/// The world turn that took the first island's points from `before` to
+/// `after`: its frame of two edges, before and after.
+fn recorded_turn(
+    first: usize,
+    before: &[DVec3],
+    after: &[DVec3],
+    pieces: &(Vec<usize>, Vec<LocalPiece>),
+) -> glam::DMat3 {
+    let own: Vec<usize> = (0..before.len())
+        .filter(|&i| pieces.0[i] == first)
+        .collect();
+    let frame = |p: &[DVec3]| {
+        let u = (p[own[1]] - p[own[0]]).normalize();
+        let w = u.cross(p[own[2]] - p[own[0]]).normalize();
+        glam::DMat3::from_cols(u, w, u.cross(w))
+    };
+    frame(after) * frame(before).transpose()
+}
+
+/// AFS-12 (AFS-Q13: a drag follows the typed rules): the first island
+/// keeps its recorded points; every other island i takes the first
+/// island's change T carried by its turn Q_i about its own centre,
+/// `c_i + Q_i · T · Q_iᵀ · (p − c_i)`. T is the recorded turn for Rotate;
+/// for Scale it is the recorded scale along the first island's X,
+/// `F · diag(6.08, 1, 1) · Fᵀ`.
+fn afs12_expected(
+    first: usize,
+    before: &[DVec3],
+    recorded: &[DVec3],
+    pieces: &(Vec<usize>, Vec<LocalPiece>),
+    scale: bool,
+) -> std::result::Result<Vec<DVec3>, String> {
+    let change = if scale {
+        let f = pieces.1[first].axes.ok_or("the first island has no axes")?;
+        f * glam::DMat3::from_diagonal(dvec3(6.08, 1., 1.)) * f.transpose()
+    } else {
+        recorded_turn(first, before, recorded, pieces)
+    };
+    Ok(before
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            let piece = pieces.1[pieces.0[i]];
+            if pieces.0[i] == first {
+                return recorded[i];
+            }
+            let q = piece.turn.unwrap_or(glam::DMat3::IDENTITY);
+            piece.center + q * change * q.transpose() * (p - piece.center)
+        })
+        .collect())
 }
 
 fn group(case: &Value) -> &'static str {

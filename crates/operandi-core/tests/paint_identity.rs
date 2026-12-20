@@ -1,8 +1,7 @@
 //! Painting speed pass (2026-11-27): strokes give exactly the pixels they
 //! gave before the speed work (tiled images, placing by patch, dabs on
 //! every core). Each case's whole image is hashed; the hashes were taken
-//! on main at cec83b6e with this same file. Only with `--features painting`.
-#![cfg(feature = "painting")]
+//! on main at cec83b6e with this same file.
 use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_stroke::*;
@@ -180,7 +179,9 @@ fn strokes_paint_the_same_pixels_as_before_the_speed_pass() {
         ("sharpen", 0x3766798527fde541),
         ("clone", 0x55c1e8c4300aed6f),
         ("eraser rgb", 0x3a535428f74c9e3f),
-        ("airbrush subd angled", 0xa24cbc2df2f68419),
+        // Changed on purpose 2026-12-15: the Sub-D surface now smooths its
+        // UVs (SUV-01), so the stroke lands on other pixels.
+        ("airbrush subd angled", 0x0af830c4c096cf5b),
         ("paintbrush float", 0x5b4d423c8b00c9f4),
         ("airbrush 1024", 0xab3e1e000de82edd),
     ];

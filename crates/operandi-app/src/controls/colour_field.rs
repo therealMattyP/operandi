@@ -57,6 +57,13 @@ pub fn take_gang() -> Option<GangDrag> {
     })
 }
 
+/// A number field's drag changed its value this frame as part of drag
+/// `gesture`: the app folds the commands it runs into one undo step, as
+/// for a colour drag.
+pub fn note_frame_gesture(gesture: u64) {
+    FRAME_CHANGE.with(|c| c.set(Some((gesture, None))));
+}
+
 /// A fresh gesture id for one undoable change.
 pub fn next_gesture() -> u64 {
     NEXT_GESTURE.with(|n| {
@@ -286,33 +293,13 @@ pub fn show(ui: &mut Ui, rgb: &mut [f64; 3], options: Options) -> FieldResponse 
         out.gesture = Some(next_gesture());
     }
 
-    // Draw: fill, then the numbers.
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2., fill_color(*rgb, options.encoded));
-    painter.rect_stroke(
-        rect,
-        2.,
-        Stroke::new(1_f32, crate::theme::border()),
-        egui::StrokeKind::Inside,
-    );
-    // Text contrast follows the fill as drawn.
-    let fill = fill_color(*rgb, options.encoded);
-    let drawn = [fill.r(), fill.g(), fill.b()]
-        .map(|c| operandi_core::colour_math::srgb_to_linear(f64::from(c) / 255.));
-    let ink = if light_text_over(drawn) {
-        Color32::from_gray(235)
+    // UIC-118, MLE-04: selected layers disagree on any component: the
+    // whole colour shows mixed.
+    let mixed = crate::value_display::take_mixed();
+    if mixed {
+        paint_mixed(ui, rect);
     } else {
-        Color32::from_gray(20)
-    };
-    let font = FontId::proportional(11.5);
-    for (i, zone) in zones(rect).into_iter().enumerate() {
-        painter.text(
-            zone.center(),
-            Align2::CENTER_CENTER,
-            format(rgb[i], options.encoded),
-            font.clone(),
-            ink,
-        );
+        paint_swatch(ui, rect, rgb, options);
     }
     if response.hovered() && state.press.is_none() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -378,6 +365,77 @@ pub fn show(ui: &mut Ui, rgb: &mut [f64; 3], options: Options) -> FieldResponse 
          Click: color picker",
     );
     out
+}
+
+/// Draws the field: its fill in the colour, then the three numbers in an
+/// ink that reads over it.
+fn paint_swatch(ui: &Ui, rect: Rect, rgb: &[f64; 3], options: Options) {
+    // Draw: fill, then the numbers.
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2., fill_color(*rgb, options.encoded));
+    painter.rect_stroke(
+        rect,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    // Text contrast follows the fill as drawn.
+    let fill = fill_color(*rgb, options.encoded);
+    let drawn = [fill.r(), fill.g(), fill.b()]
+        .map(|c| operandi_core::colour_math::srgb_to_linear(f64::from(c) / 255.));
+    let ink = if light_text_over(drawn) {
+        Color32::from_gray(235)
+    } else {
+        Color32::from_gray(20)
+    };
+    let font = FontId::proportional(11.5);
+    for (i, zone) in zones(rect).into_iter().enumerate() {
+        painter.text(
+            zone.center(),
+            Align2::CENTER_CENTER,
+            format(rgb[i], options.encoded),
+            font.clone(),
+            ink,
+        );
+    }
+}
+
+/// Squares of the mixed field's checker pattern, in points.
+const MIXED_CHECKER: f32 = 6.;
+
+/// A mixed colour (MLE-04): a grey checker pattern for the swatch and
+/// "..." for each number.
+fn paint_mixed(ui: &Ui, rect: Rect) {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2., Color32::from_gray(150));
+    let dark = Color32::from_gray(110);
+    let (cols, rows) = (
+        (rect.width() / MIXED_CHECKER).ceil() as usize,
+        (rect.height() / MIXED_CHECKER).ceil() as usize,
+    );
+    for row in 0..rows {
+        for col in (row % 2..cols).step_by(2) {
+            let min = rect.min + vec2(col as f32, row as f32) * MIXED_CHECKER;
+            let square = Rect::from_min_size(min, vec2(MIXED_CHECKER, MIXED_CHECKER));
+            painter.rect_filled(square.intersect(rect), 0., dark);
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    let font = FontId::proportional(11.5);
+    for zone in zones(rect) {
+        painter.text(
+            zone.center(),
+            Align2::CENTER_CENTER,
+            "...",
+            font.clone(),
+            Color32::from_gray(20),
+        );
+    }
 }
 
 #[cfg(test)]

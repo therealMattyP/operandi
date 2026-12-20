@@ -1,9 +1,7 @@
 # 3D painting stage 1: GUI check
 
-Build: a painting QA app (`--features painting`), named
-"Operandi PAINTING <sha>.app" in ~/Developer/Operandi-Builds. A normal QA
-or release build must show none of this (File and Texture menus as
-before).
+Build: any QA app (`scripts/bundle-dev.sh`); painting is always built in
+(2026-12-11).
 
 Start with a new scene, Create > Cube (it has UVs).
 

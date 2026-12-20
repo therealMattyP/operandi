@@ -13,9 +13,10 @@ use egui::containers::PopupCloseBehavior;
 /// The mode bar's parts, left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModeBarPart {
-    /// Vertices, Edges, Polygons (MB-01..15).
+    /// Vertices, Edges, Polygons (MB-01..15), then Items.
     Components,
-    /// Materials (polygon tag) mode and its tag type (Note 04).
+    /// Materials (polygon tag) mode and its tag type (Note 04), then the
+    /// nested Center / Pivot button to its right (Jason, 2026-12-14).
     Tags,
     ActionCenter,
     Falloff,
@@ -53,7 +54,7 @@ impl ModeBarPart {
     pub(crate) fn name(self) -> &'static str {
         match self {
             ModeBarPart::Components => "Selection Modes",
-            ModeBarPart::Tags => "Materials Mode",
+            ModeBarPart::Tags => "Materials, Center and Pivot",
             ModeBarPart::ActionCenter => "Action Center",
             ModeBarPart::Falloff => "Falloff",
             ModeBarPart::Symmetry => "Symmetry",
@@ -138,6 +139,10 @@ impl Operandi {
                 self.mode_bar_part(ui, part);
             });
             widths[k] = drawn.response.rect.width();
+            #[cfg(test)]
+            self.layouts
+                .mode_bar_rects
+                .insert(format!("part:{}", part.name()), drawn.response.rect);
         }
         ui.data_mut(|d| d.insert_temp(widths_id(), widths));
         let hidden = &ModeBarPart::ALL[count..];
@@ -195,15 +200,24 @@ impl Operandi {
         match part {
             ModeBarPart::Components => {
                 use crate::window_layout::button_variants::ButtonId;
+                // SMB-01: the four selection switches come first.
+                self.selection_toggles(ui);
                 // MB-01..15: each mode button swaps to its variants while
                 // Shift, Ctrl or Alt is held (button_variants.rs).
-                for button in [ButtonId::Vertices, ButtonId::Edges, ButtonId::Polygons] {
+                for button in [
+                    ButtonId::Vertices,
+                    ButtonId::Edges,
+                    ButtonId::Polygons,
+                    ButtonId::Items,
+                ] {
                     let response = self.component_button(ui, button);
                     self.variant_click(ui, button, &response);
                 }
-                self.item_frame_mode_buttons(ui);
             }
-            ModeBarPart::Tags => self.tag_mode_controls(ui),
+            ModeBarPart::Tags => {
+                self.tag_mode_controls(ui);
+                self.center_pivot_button(ui);
+            }
             ModeBarPart::ActionCenter => self.action_center_button(ui),
             ModeBarPart::Falloff => self.falloff_button(ui),
             ModeBarPart::Symmetry => self.symmetry_menu(ui),

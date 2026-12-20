@@ -58,7 +58,7 @@ fn along_one_edge(mesh: &Mesh, face: usize, p: SlicePoint, q: SlicePoint) -> boo
 }
 
 /// Loop Slice's Mode: where the slices sit across the ring.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LoopSliceMode {
     /// Each slice anywhere.
     #[default]
@@ -70,7 +70,7 @@ pub enum LoopSliceMode {
 }
 
 /// Loop Slice's Edit: what a press on the slider bar does.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LoopSliceEdit {
     #[default]
     Move,
@@ -79,7 +79,8 @@ pub enum LoopSliceEdit {
 }
 
 /// Loop Slice options and its rings.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LoopSlice {
     pub edit: LoopSliceEdit,
     pub mode: LoopSliceMode,
@@ -214,8 +215,14 @@ impl LoopSlice {
                 if n % 2 == 1 {
                     self.positions[n / 2] = 0.5;
                 }
-                // A left slice dragged past the middle swaps sides.
+                // A left slice dragged past the middle swaps sides. The
+                // current slice stays the one that moved (PF-06: its index
+                // used to stay put, so another slice became current).
+                let kept = self.positions.get(self.current.min(n - 1)).copied();
                 self.positions.sort_by(f64::total_cmp);
+                if let Some(at) = kept.and_then(|k| self.positions.iter().position(|&p| p == k)) {
+                    self.current = at;
+                }
             }
             LoopSliceMode::Free => {}
         }
@@ -257,7 +264,7 @@ impl LoopSlice {
 }
 
 /// A cut point placed with Edge Slice, in the session's base mesh.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SlicePoint {
     /// On edge `a`–`b`, `t` (0..1) from `a`.
     Edge { a: u32, b: u32, t: f64 },
@@ -268,7 +275,7 @@ pub enum SlicePoint {
 }
 
 /// Edge Slice's Show readout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SliceShow {
     None,
     /// Percent along the edge.
@@ -278,7 +285,8 @@ pub enum SliceShow {
     Distance,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EdgeSlice {
     pub points: Vec<SlicePoint>,
     /// The path was closed on its first point.
@@ -296,6 +304,10 @@ pub struct EdgeSlice {
     pub inside: bool,
     pub always_raycast: bool,
     pub multi_slice: bool,
+    /// The path was started by a Shift-click that ended the previous one
+    /// (#1671). Until a second point follows, it cuts nothing, even on
+    /// Drop (ESS-05). A tool session flag: cleared with the points.
+    pub new_chain: bool,
 }
 impl Default for EdgeSlice {
     fn default() -> Self {
@@ -311,24 +323,52 @@ impl Default for EdgeSlice {
             inside: true,
             always_raycast: true,
             multi_slice: false,
+            new_chain: false,
         }
     }
 }
+/// How near an end of its edge an Edge Slice point welds onto that end
+/// (the cut itself refuses points closer than this, slice_cut.rs).
+const END_WELD: f64 = 1e-9;
+
+impl SlicePoint {
+    pub(super) fn with_end_welded(self) -> Self {
+        match self {
+            Self::Edge { a, t, .. } if t <= END_WELD => Self::Vertex { v: a },
+            Self::Edge { b, t, .. } if t >= 1. - END_WELD => Self::Vertex { v: b },
+            point => point,
+        }
+    }
+}
+
 impl EdgeSlice {
-    /// A placement `t` on an edge with Snap Value applied, kept off the ends.
+    /// A placement `t` on an edge with Snap Value applied. It slides all
+    /// the way to either end (#1564): a point at an end welds onto that
+    /// end's point when the cut is made (`with_ends_welded`).
     pub fn snapped(&self, t: f64) -> f64 {
         let t = if self.snap > 0. {
             (t / self.snap).round() * self.snap
         } else {
             t
         };
-        let margin = if self.snap > 0. { self.snap } else { 0.001 }.min(0.25);
-        t.clamp(margin, 1. - margin)
+        t.clamp(0., 1.)
+    }
+
+    /// The path with every edge point slid to an end of its edge replaced
+    /// by that end's point, so the cut goes through the existing point
+    /// instead of making a second one on top of it (#1564, the reported
+    /// "auto weld" at 0% and 100%; provisional, SL-Q-1564).
+    pub fn with_ends_welded(&self) -> Self {
+        let mut o = self.clone();
+        for p in &mut o.points {
+            *p = p.with_end_welded();
+        }
+        o
     }
 }
 
 /// Polygon Slice's Offset Side: where the Gap sits relative to the plane.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OffsetSide {
     /// Centred on the plane (first choice; label provisional, PS-Q2).
     #[default]
@@ -339,7 +379,7 @@ pub enum OffsetSide {
 
 /// Polygon Slice's Axis (SL-04): the direction the slice plane contains,
 /// so a cut is the Start→End line seen looking down it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PlaneSliceAxis {
     X,
     #[default]
@@ -369,7 +409,7 @@ impl PlaneSliceAxis {
 /// One Polygon Slice cut: the drawn line, in world space, and the work
 /// plane's normal at the time. The cutting plane holds the line and stands
 /// perpendicular to the work plane.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlaneCut {
     pub start: DVec3,
     pub end: DVec3,
@@ -383,7 +423,8 @@ impl PlaneCut {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PolygonSlice {
     /// Every cut so far; the last is the current one the fields edit.
     pub cuts: Vec<PlaneCut>,
@@ -452,7 +493,8 @@ impl PolygonSlice {
 
 /// Options and placed cuts of the three Slice tools. Each tool reads its
 /// own part.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SliceParameters {
     pub loop_slice: LoopSlice,
     pub edge_slice: EdgeSlice,
@@ -474,6 +516,7 @@ impl SliceParameters {
         p.loop_slice.current = 0;
         p.edge_slice.points.clear();
         p.edge_slice.closed = false;
+        p.edge_slice.new_chain = false;
         // TPN-10: the last cut's line and plane are where the next
         // session starts, so Apply before a drag repeats that cut.
         if let Some(last) = p.polygon_slice.cuts.last().copied() {
@@ -490,6 +533,7 @@ impl SliceParameters {
         p.curve_slice.points.clear();
         p.primitive_slice.place = None;
         p.primitive_slice.held = false;
+        p.axis_slice.started = false;
         p
     }
 }
@@ -2310,6 +2354,10 @@ fn preview_axis_slice(
     symmetry: crate::Symmetry,
     selected_faces: &[u32],
 ) -> Result<()> {
+    // AXR-01/05: nothing is cut until a click or drag starts the tool.
+    if !p.axis_slice.started {
+        return Ok(());
+    }
     let item = scene.active().ok_or("Select a mesh to slice")?;
     let mode = scene.selection.mode;
     let world = scene.world_matrix(item.id)?;
@@ -2383,11 +2431,14 @@ pub(crate) fn preview(
                 }
             }
         }
+        // ESS-05: a chain started with Shift leaves no point on its own.
+        Tool::EdgeSlice if p.edge_slice.new_chain && p.edge_slice.points.len() < 2 => {}
         Tool::EdgeSlice => {
-            let (mut mesh, _) = edge_slice_geometry(&item.mesh, &p.edge_slice)?;
+            let welded = p.edge_slice.with_ends_welded();
+            let (mut mesh, _) = edge_slice_geometry(&item.mesh, &welded)?;
             // SYM3-10 / class D: the mirrored path is cut too, found again
             // in the first cut's result by position.
-            if let Some(o) = mirrored_edge_slice(&item.mesh, &mesh, &p.edge_slice, symmetry) {
+            if let Some(o) = mirrored_edge_slice(&item.mesh, &mesh, &welded, symmetry) {
                 mesh = edge_slice_geometry(&mesh, &o)?.0;
             }
             scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
@@ -2422,6 +2473,42 @@ pub(crate) fn preview(
         _ => return Err("Not a Slice tool".into()),
     }
     Ok(())
+}
+
+/// The current Loop Slice loop on the base scene's active mesh, as pairs
+/// of mesh-local points, so the viewport can draw it in the same orange as
+/// the bar's current marker (Jason 2026-12-14, PF-06; provisional SL-Q:
+/// see docs/SPECIFICATION_QUESTIONS.md). Cut on its own with every other
+/// option kept, it lands where the full preview puts that slice. Empty
+/// when a profile or Add Loop distances decide the loops (no current one).
+pub fn loop_slice_current_loop(
+    scene: &Scene,
+    p: &SliceParameters,
+    symmetry: crate::Symmetry,
+) -> Result<Vec<(DVec3, DVec3)>> {
+    let o = &p.loop_slice;
+    let Some(&t) = o.positions.get(o.current) else {
+        return Ok(Vec::new());
+    };
+    if o.profile.active() || !o.distances.is_empty() || o.rings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let item = scene.active().ok_or("Select a mesh to slice")?;
+    let mode = scene.selection.mode;
+    let selected_faces: Vec<u32> = if mode == Mode::Polygon {
+        scene.selection.faces.iter().copied().collect()
+    } else {
+        Vec::new()
+    };
+    let mut one = o.clone();
+    one.positions = vec![t];
+    one.current = 0;
+    one.keep_quads = false;
+    one.rings = mirrored_rings(&item.mesh, &o.rings, symmetry);
+    let edge_selection = mode == Mode::Edge && !scene.selection.edges.is_empty();
+    let (mesh, edges, _) = loop_slice_cut(&item.mesh, &one, &selected_faces, edge_selection)?;
+    let at = |i: u32| mesh.vertices[i as usize];
+    Ok(edges.iter().map(|&(a, b)| (at(a), at(b))).collect())
 }
 
 /// Starting parameters of a Slice session: the kept options, with Loop
@@ -2467,6 +2554,7 @@ pub(crate) fn start(tool: Tool, scene: &Scene, preset: &SliceParameters) -> Slic
 /// The Slice tools' options from their last session.
 pub enum SlicePreset {}
 impl crate::PresetKey for SlicePreset {
+    const NAME: &str = "SlicePreset";
     type Value = SliceParameters;
 }
 

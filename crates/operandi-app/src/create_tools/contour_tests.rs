@@ -40,7 +40,7 @@ fn a_drag_across_the_background_lays_a_curve_on_release() {
     a.slice_drag(&drag, right, r, Modifiers::NONE);
     // Fast Slice: nothing yet while dragging.
     assert!(a.editor.scene.active().unwrap().mesh.faces.is_empty());
-    a.slice_release(&drag);
+    a.slice_release(&drag, right, r);
     let mesh = &a.editor.scene.active().unwrap().mesh;
     assert_eq!(mesh.faces.len(), 1, "{}", a.status);
     assert_eq!(mesh.faces[0].vertices.len(), 10);
