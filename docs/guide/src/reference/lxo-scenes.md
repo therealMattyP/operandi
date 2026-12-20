@@ -35,6 +35,8 @@ The import report lists everything it didn't bring in, by kind. The common ones:
 - Sculpt and multiresolution levels. The base mesh comes in, and the report names the layers whose sculpt levels were left out.
 - Animated morph amounts (the shapes come in, still).
 - Deformers other than skins, most rig modifiers (including matrix blends, and Math's remainder and average), physics, particles and baked point caches.
+- Custom channels on assemblies (and on other items that don't come in), and channel links to or from an assembly's channels. Assemblies themselves open flattened onto their page.
+- A modifier input wired from another modifier, or from a channel Operandi doesn't have, is read as the value saved in the file. The modifier still comes in, and the report counts each such input, so you can rewire it.
 - Texture layers, selection-set material masks, and keys on materials and shader layers.
 - Extra animation layers; only the main animation comes in.
 - Render pass groups when you use **File > Import** (use **File > Open** for them).

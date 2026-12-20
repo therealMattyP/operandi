@@ -1253,7 +1253,7 @@ fn scene(
     scene.render_camera = super::import_extras::render_camera(&items, &scene);
     // Rig pieces, then keys and the scene's time (they key piece channels
     // too), then what needs the setup pose (spec lxo-import-anim-rig).
-    super::user_channels::create(&mut scene, &items, &mut report);
+    super::rig_import_report::user_channels(&mut scene, &items, &extras.clinks, &mut report);
     let pieces = super::rig_import::pieces(&mut scene, &items, &extras, &rig_plan, &mut report)?;
     super::anim_import::apply(&mut scene, &items, &extras, &pieces, &mut report)?;
     super::rig_import::finish(&mut scene, &rig_plan, &mut report);

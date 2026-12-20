@@ -25,6 +25,7 @@ mod q001;
 mod render_pass_import;
 mod render_settings_import;
 mod rig_import;
+mod rig_import_report;
 mod schematic_import;
 mod shader_settings_import;
 mod shading_import;
