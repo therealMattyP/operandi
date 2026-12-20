@@ -85,8 +85,8 @@ impl CanvasView {
     /// Frames `bounds` (page units) in the panel (SC-66) and marks the
     /// view fitted. Returns false, leaving the view as it was, when there
     /// is nothing sensible to frame: no bounds, non-finite numbers, or
-    /// (for `ShrinkPanel`) bounds with no area, or a pan too large to
-    /// hold.
+    /// (for `ShrinkPanel`) bounds with no area, or a pan too large
+    /// to hold.
     pub(crate) fn fit(
         &mut self,
         panel: Rect,
@@ -115,10 +115,10 @@ impl CanvasView {
             return false;
         }
         let zoom = style.zoom.clamp(zoom);
-        // The middle as min + half the size: `Rect::center` adds the two
-        // corners first, which overflows for bounds near the float limit.
-        let middle = bounds.min + bounds.size() / 2.;
-        let pan = panel.center().to_vec2() - origin(panel, anchor) - middle.to_vec2() * zoom;
+        // Bounds near the float limit can have finite corners but a centre
+        // or pan that overflows; such a view couldn't be pointed at.
+        let centre = bounds.center();
+        let pan = panel.center().to_vec2() - origin(panel, anchor) - centre.to_vec2() * zoom;
         if !(pan.x.is_finite() && pan.y.is_finite()) {
             return false;
         }
