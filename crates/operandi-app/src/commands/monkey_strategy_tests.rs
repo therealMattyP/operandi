@@ -332,7 +332,11 @@ fn topology(a: &Operandi, materials_before: &BTreeSet<String>) -> std::result::R
     Ok(())
 }
 
+/// Materials the scene's polygons use, plus the default one: a new primitive
+/// gets the default material even when an earlier step left no polygons
+/// (a boolean subtract of an item from its own instance empties it).
 fn materials(a: &Operandi) -> BTreeSet<String> {
+    let default = std::iter::once(operandi_core::Tag::default().as_str().to_owned());
     a.editor
         .scene
         .items
@@ -344,6 +348,7 @@ fn materials(a: &Operandi) -> BTreeSet<String> {
                 .map(|f| f.material.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
+        .chain(default)
         .collect()
 }
 
