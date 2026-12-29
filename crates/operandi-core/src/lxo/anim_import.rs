@@ -83,7 +83,7 @@ pub fn target(
     modo: u32,
     channel: &str,
 ) -> Option<ChannelKey> {
-    if let Some((id, kind)) = pieces.and_then(|p| p.get(&modo)) {
+    if let Some((id, kind)) = pieces.and_then(|p| p.get(&modo)).and_then(|l| l.first()) {
         return piece_channel(kind, channel).map(|c| ChannelKey::new(*id, &c));
     }
     let item = items.get(&modo)?;
@@ -277,6 +277,15 @@ pub fn apply(
         {
             dropped_edits += 1;
         }
+        // A Modo item with several outputs made several pieces: each one
+        // gets the same keys (G3).
+        for k in sibling_keys(pieces, item, &key) {
+            let copy = AnimChannel {
+                curve: curve.clone(),
+                rest,
+            };
+            scene.animation.channels.insert(k, copy);
+        }
         scene
             .animation
             .channels
@@ -317,6 +326,21 @@ pub fn apply(
         report.omissions.insert(format!("{what} not imported"), n);
     }
     Ok(())
+}
+
+/// The same channel on the other pieces the Modo item `modo` made, after
+/// the first (whose channel is `key`).
+fn sibling_keys(pieces: &Pieces, modo: u32, key: &ChannelKey) -> Vec<ChannelKey> {
+    let Some(list) = pieces.get(&modo) else {
+        return Vec::new();
+    };
+    if list.first().is_none_or(|(id, _)| *id != key.item) {
+        return Vec::new();
+    }
+    list[1..]
+        .iter()
+        .map(|(id, _)| ChannelKey::new(*id, &key.channel))
+        .collect()
 }
 
 /// Whether Operandi can key `key` (transforms, the item tables, pieces).

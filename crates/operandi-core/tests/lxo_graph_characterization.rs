@@ -580,11 +580,10 @@ fn an_imported_graph_keeps_its_page_and_evaluates_the_same_after_reopening() {
 }
 
 #[test]
-fn gap_a_modifier_with_two_outputs_has_only_one_node_on_its_page() {
+fn a_modifier_with_two_outputs_has_a_node_for_each_on_its_page() {
     // One Math modifier wired to B.pos.X and B.pos.Y becomes two pieces
-    // (Operandi pieces drive one channel each); both evaluate. Only the
-    // last is remembered for the file's modifier, so only it gets the
-    // page place; the other shows on "Unplaced".
+    // (Operandi pieces drive one channel each); both evaluate, and both
+    // take the file node's place (stacked so they don't overlap).
     let mut f = File::new();
     page(&mut f);
     let links = [
@@ -612,8 +611,15 @@ fn gap_a_modifier_with_two_outputs_has_only_one_node_on_its_page() {
         .filter(|n| n.key.starts_with("piece:"))
         .map(|n| n.key.as_str())
         .collect();
-    let last = format!("piece:{}", c.scene.animation.rig.pieces[1].id);
-    assert_eq!(placed, [last.as_str()]);
+    let pieces: Vec<String> = c
+        .scene
+        .animation
+        .rig
+        .pieces
+        .iter()
+        .map(|p| format!("piece:{}", p.id))
+        .collect();
+    assert_eq!(placed, pieces);
 }
 
 #[test]
@@ -1164,4 +1170,97 @@ fn two_bone_chain(f: &mut File) {
         ],
     );
     locator(f, 4, "Goal", [1., 1., 0.], &[], &[]);
+}
+
+// --- keys on rig pieces -----------------------------------------------------
+
+/// The `enable` channel's index in `NAMES`.
+const ENABLE: u32 = 8;
+
+/// A channel index or envelope id as Modo writes it: two bytes when small.
+fn vx(out: &mut Vec<u8>, v: u32) {
+    if v < 0xff00 {
+        u16(out, v as u16);
+    } else {
+        u32(out, v | 0xff00_0000);
+    }
+}
+
+/// A scene action keying channel `name_index` of `item` with envelope
+/// `envelope` (rest value `rest`).
+fn keyed_action(f: &mut File, item: u32, name_index: u32, envelope: u32, rest: f64) {
+    let mut d = Vec::new();
+    text(&mut d, "scene");
+    text(&mut d, "scene");
+    u32(&mut d, 1);
+    let mut owner = Vec::new();
+    u32(&mut owner, item);
+    let mut chan = Vec::new();
+    vx(&mut chan, name_index);
+    u16(&mut chan, 18);
+    vx(&mut chan, envelope);
+    f32(&mut chan, rest);
+    for (id, body) in [(b"ITEM", owner), (b"CHAN", chan)] {
+        d.extend_from_slice(id);
+        u16(&mut d, body.len() as u16);
+        d.extend_from_slice(&body);
+        if body.len() % 2 == 1 {
+            d.push(0);
+        }
+    }
+    f.chunk(b"ACTN", &d);
+}
+
+#[test]
+fn keys_on_a_modifier_with_two_outputs_reach_both_its_pieces() {
+    let mut f = File::new();
+    let links = [
+        clink("chanLinks", "pos.X", 40, "input1"),
+        clink("chanLinks", "pos.Y", 40, "input2"),
+    ];
+    locator(&mut f, A, "A", [2., 3., 0.], &links, &[]);
+    locator(&mut f, B, "B", [0.; 3], &[], &[]);
+    math(
+        &mut f,
+        40,
+        "add",
+        &[],
+        &[(pos(B), "pos.X"), (pos(B), "pos.Y")],
+    );
+    f.envelope(0, &[(0., 1.), (1., 0.)]);
+    keyed_action(&mut f, 40, ENABLE, 0, 1.);
+    let c = import(&f);
+    let s = &c.scene;
+    assert_eq!(kinds(s), ["mod.math", "mod.math"]);
+    for p in &s.animation.rig.pieces {
+        let key = ChannelKey::new(p.id, "enable");
+        let half = operandi_core::time_tick::Tick::from_seconds(0.5);
+        let channel = s.animation.channels.get(&key);
+        let v = channel.unwrap_or_else(|| panic!("piece {} has no enable keys", p.id));
+        assert!(close(v.curve.value_at(half), 0.5), "piece {}", p.id);
+    }
+}
+
+#[test]
+fn keys_on_a_modifier_with_one_output_stay_on_its_piece() {
+    let mut f = File::new();
+    let links = [
+        clink("chanLinks", "pos.X", 40, "input1"),
+        clink("chanLinks", "pos.Y", 40, "input2"),
+    ];
+    locator(&mut f, A, "A", [2., 3., 0.], &links, &[]);
+    locator(&mut f, B, "B", [0.; 3], &[], &[]);
+    math(&mut f, 40, "add", &[], &[(pos(B), "pos.X")]);
+    f.envelope(0, &[(0., 1.), (1., 0.)]);
+    keyed_action(&mut f, 40, ENABLE, 0, 1.);
+    let c = import(&f);
+    let s = &c.scene;
+    let p = &s.animation.rig.pieces[0];
+    let keyed: Vec<&ChannelKey> = s
+        .animation
+        .channels
+        .keys()
+        .filter(|k| k.channel == "enable")
+        .collect();
+    assert_eq!(keyed, [&ChannelKey::new(p.id, "enable")]);
 }

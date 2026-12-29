@@ -304,7 +304,7 @@ fn members(scene: &Scene, file: &File<'_>, raw: &RawItem, actor: &mut Actor, lef
         let Some(member) = file.items.get(to) else {
             continue;
         };
-        let id = match file.pieces.get(to) {
+        let id = match file.pieces.get(to).and_then(|l| l.first()) {
             Some((id, _)) => *id,
             None => u64::from(*to) + 1,
         };

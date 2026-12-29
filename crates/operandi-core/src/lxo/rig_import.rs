@@ -271,9 +271,10 @@ pub fn plan(items: &BTreeMap<u32, RawItem>, extras: &Extras) -> Plan {
     plan
 }
 
-/// Modo rig items made into pieces: piece id and Operandi kind, by the
-/// Modo item's reference ID (anim_import keys their channels).
-pub type Pieces = BTreeMap<u32, (u64, &'static str)>;
+/// Modo rig items made into pieces: piece ids and Operandi kind, by the
+/// Modo item's reference ID (anim_import keys their channels). A Modo item
+/// with several outputs makes one piece per output, in file order.
+pub type Pieces = BTreeMap<u32, Vec<(u64, &'static str)>>;
 
 fn new_id(scene: &mut Scene) -> Result<u64> {
     if scene.next_id >= u64::MAX - 1 {
@@ -408,6 +409,12 @@ impl Maker<'_> {
 
     fn leave(&mut self, what: String) {
         *self.left.entry(what).or_default() += 1;
+    }
+
+    /// Records that the Modo item `modo` made piece `id` of `kind`; a
+    /// modifier with several outputs makes several, in file order.
+    fn remember(&mut self, modo: u32, id: u64, kind: &'static str) {
+        self.map.entry(modo).or_default().push((id, kind));
     }
 
     fn count(&mut self, what: &'static str) {
@@ -555,7 +562,7 @@ impl Maker<'_> {
                     .find(|k| **k == p.kind)
                     .copied()
                     .unwrap_or("position");
-                self.map.insert(modo, (p.id, kind));
+                self.remember(modo, p.id, kind);
                 self.count(if kind == "dynamicParent" {
                     "dynamic parents"
                 } else {
@@ -659,17 +666,12 @@ impl Maker<'_> {
                         p.names.insert("op".into(), op.into());
                     }
                 }
-                self.map.insert(
-                    m.id,
-                    (
-                        p.id,
-                        if kind == "mod.math" {
-                            "mod.math"
-                        } else {
-                            "mod.expression"
-                        },
-                    ),
-                );
+                let kind = if kind == "mod.math" {
+                    "mod.math"
+                } else {
+                    "mod.expression"
+                };
+                self.remember(m.id, p.id, kind);
                 self.scene.animation.rig.pieces.push(p);
                 self.count("modifiers");
             }
@@ -761,7 +763,7 @@ impl Maker<'_> {
             if let Some(b) = items.get(&ik.solver).and_then(|s| number(s, "blend")) {
                 let _ = p.set("blend", b);
             }
-            self.map.insert(ik.solver, (p.id, kind));
+            self.remember(ik.solver, p.id, kind);
             self.scene.animation.rig.pieces.push(p);
             if kind == crate::ik::CHAIN {
                 // LXA-131: Operandi's chain solver isn't the planar three-bar
@@ -812,7 +814,7 @@ impl Maker<'_> {
                 p.names.insert("driver".into(), driver.channel.clone());
                 p.names.insert("mode".into(), "relationship".into());
                 p.curve = Some(curve.clone());
-                self.map.insert(r.id, (p.id, "link"));
+                self.remember(r.id, p.id, "link");
                 self.scene.animation.rig.pieces.push(p);
                 self.count("channel relationships");
             }
@@ -864,7 +866,7 @@ impl Maker<'_> {
                 set_group(&mut p, "offset.rot.", xyz(c, "offsetRot", 0.));
             }
             set_group(&mut p, "offset.pos.", xyz(c, "offsetPos", 0.));
-            self.map.insert(c.id, (p.id, kind_name(kind)));
+            self.remember(c.id, p.id, kind_name(kind));
             self.scene.animation.rig.pieces.push(p);
             self.count("constraints");
         }

@@ -98,11 +98,14 @@ pub fn apply(
             }
         }
     }
-    let key_of = |modo: u32| -> Option<String> {
-        if let Some((piece, _)) = pieces.get(&modo) {
-            return Some(format!("piece:{piece}"));
+    // Every piece a Modo item made shares its node's place (G3);
+    // clear_overlaps then stacks them.
+    let keys_of = |modo: u32| -> Vec<String> {
+        if let Some(list) = pieces.get(&modo) {
+            return list.iter().map(|(p, _)| format!("piece:{p}")).collect();
         }
-        scene.item(oid(modo)).map(|_| format!("item:{}", oid(modo)))
+        let item = scene.item(oid(modo)).map(|_| format!("item:{}", oid(modo)));
+        item.into_iter().collect()
     };
     let mut places: BTreeMap<u32, Vec<(String, f32, f32)>> = BTreeMap::new();
     let mut dropped = 0usize;
@@ -147,18 +150,17 @@ pub fn apply(
             }
             _ => {}
         }
-        let Some(key) = key_of(shown.id) else {
+        let keys = keys_of(shown.id);
+        if keys.is_empty() {
             dropped += 1;
             continue;
-        };
+        }
         let Some((x, y)) = r.tags.get("NPOS").and_then(|t| pair(t, "x", "y")) else {
             dropped += 1;
             continue;
         };
-        places
-            .entry(ws)
-            .or_default()
-            .push((key, x * SCALE, y * SCALE));
+        let list = places.entry(ws).or_default();
+        list.extend(keys.into_iter().map(|key| (key, x * SCALE, y * SCALE)));
     }
     let m = Metrics::default();
     let full = crate::rig_schematic::build(scene);
