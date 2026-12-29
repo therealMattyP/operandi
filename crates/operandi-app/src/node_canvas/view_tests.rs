@@ -224,3 +224,19 @@ fn a_drawn_transform_scrolls_in_whole_points() {
         );
     }
 }
+
+#[test]
+fn fit_refuses_a_pan_too_large_to_hold_and_leaves_the_view_alone() {
+    // Bounds with a finite centre that, times even the smallest fit zoom,
+    // lands past the float limit cannot be framed: the view stays as it was.
+    let bounds = Rect::from_min_max(pos2(1e38, 0.), pos2(1.0001e38, 10.));
+    assert!(bounds.center().is_finite());
+    let wide = FitStyle {
+        zoom: ZoomLimits { min: 5., max: 10. },
+        ..SHRINK_FIT
+    };
+    let mut v = view([3., 4.], 1.5);
+    let before = v;
+    assert!(!v.fit(panel(), INSET, bounds, wide));
+    assert_eq!(v, before);
+}

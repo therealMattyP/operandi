@@ -186,7 +186,6 @@ fn fit_with_large_bounds_and_shrink_margin_sets_zoom_to_min_limit() {
 }
 
 #[test]
-#[ignore = "defect: the centre of bounds near f32::MAX overflows, so fit returns true with an infinite pan"]
 fn fit_with_bounds_near_the_float_limit_fails_or_stays_finite() {
     let mut v = CanvasView::default();
     let bounds = Rect::from_min_max(pos2(1e38, 1e38), pos2(3e38, 3e38));
