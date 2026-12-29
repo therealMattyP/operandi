@@ -1,7 +1,9 @@
 //! Set to Work Plane (MWP-01..53). The destination is a scene frame.
 use super::drop_action::matched_world;
 use crate::editor::{Command, Editor};
-use crate::scene_items::center_pivot::{frame, set_center, set_pivot, validate_targets};
+use crate::scene_items::center_pivot::{
+    CenterEdit, frame, set_center, set_pivot, validate_targets,
+};
 use crate::{DropAction, Mode, Result};
 use glam::DMat4;
 
@@ -108,14 +110,18 @@ impl Editor {
             }
             let world = matched_world(edit.part.action(), source, destination);
             match subject {
-                Subject::Center => set_center(&mut next, id, world)?,
+                Subject::Center => set_center(&mut next, id, world, CenterEdit::Command)?,
                 Subject::Pivot => set_pivot(&mut next, id, world)?,
                 Subject::Selection | Subject::Item => next.set_matched_world(id, world)?,
             }
         }
         if next != *before {
             let before = std::mem::replace(&mut self.scene, next);
-            self.record(edit.part.label().into(), before);
+            if subject == Subject::Pivot {
+                self.record_pivot_edit(edit.part.label().into(), before);
+            } else {
+                self.record(edit.part.label().into(), before);
+            }
         }
         Ok(())
     }

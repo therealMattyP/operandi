@@ -226,6 +226,9 @@ struct Saved {
     kind_filter: Bucket,
     /// Folder tree or folder tiles (files saved before it: the tree).
     layout: BrowserLayout,
+    /// The same, for the browser in a viewport zone (files saved before
+    /// it: Folder Tiles, the zone's default).
+    zone_layout: BrowserLayout,
 }
 
 impl Default for Saved {
@@ -249,6 +252,7 @@ impl Default for Saved {
             known_packs: Vec::new(),
             kind_filter: Bucket::All,
             layout: BrowserLayout::Tree,
+            zone_layout: BrowserLayout::Folders,
         }
     }
 }
@@ -353,7 +357,19 @@ pub(crate) struct PresetBrowser {
     pub folder: Option<PathBuf>,
     pub expanded: BTreeSet<PathBuf>,
     pub view: ViewMode,
+    /// The layout the browser draws with: in the side panels and its own
+    /// window this one; while it draws in a viewport zone, `zone_layout`
+    /// is swapped in (`swap_zone_layout`).
     pub layout: BrowserLayout,
+    /// A viewport zone's layout (Jason 2026-12-20: a zone is roomy, so
+    /// the browser opens there on Folder Tiles; its footer toggle still
+    /// switches it, and the zone keeps what it was given).
+    pub zone_layout: BrowserLayout,
+    /// `zone_layout` is in `layout` now: the browser is drawing in a zone.
+    in_zone: bool,
+    /// The browser last drew in a zone, so `operandi.pbview.layout`
+    /// switches the zone's layout (the one on screen).
+    pub last_in_zone: bool,
     pub sort: SortBy,
     pub thumb_size: f32,
     pub only_usable: bool,
@@ -420,6 +436,9 @@ pub(crate) struct PresetBrowser {
     /// Where the browser was drawn last (main window or its own), for
     /// folders dropped from the Finder.
     pub body_rect: Option<(Rect, bool)>,
+    /// The body was drawn since the last `tick_preset_browser`, wherever it
+    /// lives (side column, viewport zone, dock pane, floating group).
+    pub drawn: bool,
     /// A drop out of the browser, run in the main window's frame.
     pub deferred_drop: Option<(Entry, Pos2)>,
     /// The keys held when the last drop out of the browser was released
@@ -472,6 +491,7 @@ impl PresetBrowser {
             expanded: saved.expanded.iter().cloned().collect(),
             view: saved.view,
             layout: saved.layout,
+            zone_layout: saved.zone_layout,
             sort: saved.sort,
             thumb_size: saved.thumb_size.clamp(THUMB_MIN, THUMB_MAX),
             only_usable: saved.only_usable,
@@ -512,6 +532,9 @@ impl PresetBrowser {
             folder_drop: None,
             copy_job: None,
             body_rect: None,
+            drawn: false,
+            in_zone: false,
+            last_in_zone: false,
             deferred_drop: None,
             drop_modifiers: egui::Modifiers::NONE,
             drag_in_window: false,
@@ -550,6 +573,7 @@ impl PresetBrowser {
             known_packs: self.known_packs.clone(),
             kind_filter: self.kind_filter,
             layout: self.layout,
+            zone_layout: self.zone_layout,
         }
     }
 
@@ -575,6 +599,21 @@ impl PresetBrowser {
             }
         }
         browser
+    }
+
+    /// Puts the viewport zone's layout in `layout` (`in_zone` true) or
+    /// the side panels' back (false), around drawing the browser in a
+    /// zone, so the drawing code reads one field wherever it is.
+    pub(crate) fn set_in_zone(&mut self, in_zone: bool) {
+        if self.in_zone != in_zone {
+            std::mem::swap(&mut self.layout, &mut self.zone_layout);
+            self.in_zone = in_zone;
+        }
+    }
+
+    /// Whether the browser is drawing in a viewport zone now.
+    pub(crate) fn in_zone(&self) -> bool {
+        self.in_zone
     }
 
     /// Write the settings when they changed.
@@ -1256,11 +1295,6 @@ impl Operandi {
             .join("Thumbnails")
     }
 
-    /// The browser is the front tab of a side panel group.
-    pub(crate) fn panel_shown(&self, kind: crate::panel_registry::PanelKind) -> bool {
-        self.upper_frame.front() == Some(kind) || self.lower_frame.front() == Some(kind)
-    }
-
     /// A preview render is running.
     pub(crate) fn preview_busy(&self) -> bool {
         self.preview.busy()
@@ -1769,11 +1803,14 @@ impl Operandi {
         let name = entry.name.clone();
         let mut keep_going = |_: &str| true;
         let mut control = operandi_core::lxo::Control::new(&mut keep_going);
-        let read = if entry.kind == EntryKind::ModoMeshPreset {
-            operandi_core::lxo::load_mesh_preset(&entry.path, &mut control)
-        } else {
-            operandi_core::lxo::load(&entry.path, &mut control)
-        };
+        let read = operandi_core::interchange::guarded(|| {
+            if entry.kind == EntryKind::ModoMeshPreset {
+                operandi_core::lxo::load_mesh_preset(&entry.path, &mut control)
+            } else {
+                operandi_core::lxo::load(&entry.path, &mut control)
+            }
+            .map_err(|e| e.to_string())
+        });
         let candidate = match read {
             Ok(c) => c,
             Err(e) => {
@@ -1788,7 +1825,7 @@ impl Operandi {
         let tags: BTreeSet<String> = scene
             .items
             .iter()
-            .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.clone()))
+            .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.to_string()))
             .filter(|t| !t.is_empty() && !operandi_core::material::is_default_name(t))
             .collect();
         for tag in tags {
@@ -1873,7 +1910,12 @@ impl Operandi {
         {
             return Some(point);
         }
-        camera.plane_point(at, rect, self.actual_plane(), self.workplane_center())
+        // The drop may be over another view than the active one.
+        let plane = match camera.turned() {
+            Some(turned) => camera.plane_faced(turned.axes),
+            None => self.world_plane(),
+        };
+        camera.plane_point(at, rect, plane, self.workplane_center())
     }
 
     /// The mesh and polygon under a main-window point, if it's a mesh with
@@ -1925,7 +1967,7 @@ impl Operandi {
             .collect();
         Some(DropHover {
             item,
-            tag: tag.clone(),
+            tag: tag.to_string(),
             faces,
         })
     }
@@ -2409,8 +2451,10 @@ impl Operandi {
             ctx.request_repaint();
         }
         self.note_missing_matcap();
-        let shown = self.preset_browser.window_open
-            || self.panel_shown(crate::panel_registry::PanelKind::PresetBrowser);
+        // Panels draw before this runs, so `drawn` covers every place that
+        // can hold the browser; its own window draws after it.
+        let drawn = std::mem::take(&mut self.preset_browser.drawn);
+        let shown = self.preset_browser.window_open || drawn;
         // A34: online libraries' roots, downloads and thumbnails.
         self.tick_online_library(ctx, shown);
         if !shown {

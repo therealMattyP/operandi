@@ -9,11 +9,14 @@
 //! allocation is counted once: walking the history from the newest step
 //! back, a step pays for allocations not already held by the scene, the
 //! redo list or a newer step. Trimming the oldest step then frees about
-//! what it was charged.
+//! what it was charged. The scene's own data (animation, shader tree,
+//! materials, images) is counted the same way in undo_memory/scene_data.rs.
 use crate::{Face, Item, MeshAttributes, MeshSlot, MeshView, NormalRow, Scene, Shared};
 use glam::{DVec2, DVec3, DVec4};
 use std::collections::{BTreeMap, HashSet};
 use std::mem::size_of;
+
+mod scene_data;
 
 /// The bytes of one polygon list, remembered per allocation.
 struct FaceBytes(usize);
@@ -34,9 +37,6 @@ fn faces_bytes(faces: &Shared<Vec<Face>>) -> usize {
                                 + f.uv
                                     .as_ref()
                                     .map_or(0, |u| u.capacity() * size_of::<DVec2>())
-                                + f.material.capacity()
-                                + f.part.as_ref().map_or(0, String::capacity)
-                                + f.material_label.as_ref().map_or(0, String::capacity)
                         })
                         .sum::<usize>(),
             )
@@ -202,6 +202,18 @@ fn list_bytes(a: &MeshAttributes) -> usize {
         + a.current_uv_map.as_ref().map_or(0, String::capacity)
 }
 
+/// True when both slots hold the same mesh in the same memory. Copies of
+/// one packed mesh have the same stamp, but each opens a mesh of its own
+/// when it is read.
+fn same_memory(a: &MeshSlot, b: &MeshSlot) -> bool {
+    MeshSlot::same(a, b)
+        && match (a.open_handle(), b.open_handle()) {
+            (Some(a), Some(b)) => Shared::same(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+}
+
 /// The allocations already counted.
 pub(crate) struct Tally<'a> {
     stamps: HashSet<u64>,
@@ -225,6 +237,7 @@ impl<'a> Tally<'a> {
             thorough: false,
         };
         tally.shared.insert(root.items.addr());
+        scene_data::count_root(&mut tally.shared, root);
         tally
     }
 
@@ -250,6 +263,11 @@ impl<'a> Tally<'a> {
         }
     }
 
+    /// `add_scene`, with the scene's own data (scene_data.rs).
+    fn add_step_scene(&mut self, scene: &Scene, previous: &Scene) -> usize {
+        scene_data::add(&mut self.shared, scene, previous) + self.add_scene(scene, Some(previous))
+    }
+
     /// Counts `scene`'s allocations not seen yet and returns their bytes.
     /// `previous` is the scene walked just before: items whose mesh is the
     /// same slot at the same place are skipped without hashing, which keeps
@@ -268,14 +286,14 @@ impl<'a> Tally<'a> {
         // the other way round (the trail in stamped_items.rs), has every
         // other item in common with it: only the touched ones are looked
         // at, so a long history of a scene with very many items is walked
-        // by its changes, not by its size (huge-scene D7). (An item whose
-        // open mesh copy was shed, `static_mesh::shed_open_copies`, is a
-        // fresh handle the trail doesn't name; its few bytes go uncounted.)
+        // by its changes, not by its size (huge-scene D7). Unless one of
+        // the two lists had its items swapped for equal ones since, which
+        // is other memory that the trail doesn't name (`replaced_since`).
         let touched = previous.filter(|_| !self.thorough).and_then(|p| {
             scene
                 .items
-                .changed_since(&p.items)
-                .or_else(|| p.items.changed_since(&scene.items))
+                .replaced_since(&p.items)
+                .or_else(|| p.items.replaced_since(&scene.items))
         });
         match touched {
             Some(touched) => {
@@ -302,11 +320,16 @@ impl<'a> Tally<'a> {
         // The same item as in the scene walked just before: counted there,
         // and known without a look in the set.
         let same = !self.thorough && before.is_some_and(|b| Item::same(b, item));
-        if same || !self.shared.insert(item.addr()) {
+        // Nor is the current scene's own item charged, while the current
+        // scene is still to be walked: a step can put back the item that
+        // a newer one changed.
+        let current = self.root.and_then(|root| root.items.get(i));
+        if same || current.is_some_and(|c| Item::same(c, item)) || !self.shared.insert(item.addr())
+        {
             return 0;
         }
         let mut bytes = size_of::<crate::ItemData>();
-        if !before.is_some_and(|b| MeshSlot::same(&b.mesh, &item.mesh)) {
+        if !before.is_some_and(|b| same_memory(&b.mesh, &item.mesh)) {
             // Another item of the current scene may share this mesh.
             self.need_root();
             bytes += self.add_mesh(&item.mesh);
@@ -325,8 +348,7 @@ impl<'a> Tally<'a> {
                 }
             }
             MeshView::Open(_) => {
-                // Open already: `shared()` doesn't open anything here.
-                let open = slot.shared();
+                let open = slot.open_handle().expect("an open view has an open form");
                 let mut bytes = 0;
                 if self.shared.insert(open.addr()) {
                     bytes += open.vertices.capacity() * size_of::<glam::DVec3>()
@@ -354,20 +376,23 @@ pub(crate) fn step_costs(
     undo: &[std::sync::Arc<crate::Checkpoint>],
     redo: &[std::sync::Arc<crate::Checkpoint>],
 ) -> Vec<usize> {
-    let costs = step_costs_with(Tally::of(scene), scene, undo, redo);
+    let quick = || step_costs_with(Tally::of(scene), scene, undo, redo);
+    let costs = quick();
     // Huge-scene D4, here too: in debug builds, so in every test run, the
-    // short ways are held against the walk that takes none. A packed mesh
-    // excuses a difference: an item whose open copy was shed is a fresh
-    // handle that the list's trail doesn't name (`add_scene`).
+    // short ways are held against the walk that takes none. Another thread
+    // may read a packed mesh, and so open it, between the two walks; a real
+    // difference is there every time.
+    let thorough = || step_costs_with(Tally::thorough(scene), scene, undo, redo);
     debug_assert!(
-        costs == step_costs_with(Tally::thorough(scene), scene, undo, redo)
-            || std::iter::once(scene)
-                .chain(undo.iter().chain(redo).flat_map(|s| [&s.before, &s.after]))
-                .any(|s| s.items.iter().any(|i| i.mesh.is_packed())),
+        costs == thorough() || (1..WALK_TRIES).any(|_| quick() == thorough()),
         "the undo memory count missed something"
     );
     costs
 }
+
+/// How often debug builds compare the two walks before they call it a
+/// miscount (`step_costs`).
+const WALK_TRIES: usize = 3;
 
 fn step_costs_with<'a>(
     mut tally: Tally<'a>,
@@ -377,8 +402,8 @@ fn step_costs_with<'a>(
 ) -> Vec<usize> {
     let mut previous = scene;
     for step in redo {
-        tally.add_scene(&step.before, Some(previous));
-        tally.add_scene(&step.after, Some(&step.before));
+        tally.add_step_scene(&step.before, previous);
+        tally.add_step_scene(&step.after, &step.before);
         previous = &step.after;
     }
     let mut previous = scene;
@@ -386,8 +411,8 @@ fn step_costs_with<'a>(
         .iter()
         .rev()
         .map(|step| {
-            let cost = tally.add_scene(&step.after, Some(previous))
-                + tally.add_scene(&step.before, Some(&step.after));
+            let cost = tally.add_step_scene(&step.after, previous)
+                + tally.add_step_scene(&step.before, &step.after);
             previous = &step.before;
             cost
         })

@@ -4,6 +4,7 @@
 //! replaying steps needs the scene, so those methods stay on `Editor`
 //! (editor/history.rs); this is only the state.
 use crate::Checkpoint;
+use std::sync::Arc;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct History {
@@ -45,10 +46,21 @@ pub struct History {
     pub settings: crate::HistorySettings,
     /// The undo memory budget in bytes; `None` is `UNDO_MEMORY_BUDGET`.
     pub undo_memory_budget: Option<usize>,
+    /// How many old undo steps the memory budget has dropped so far, so
+    /// the app and scripts can say so (#1964). Never saved.
+    pub memory_dropped: usize,
     /// Set while a multi-mesh command records one step per mesh that it
     /// then joins into one (multi_tools.rs): trimming in between would
     /// shift the steps it is about to join (Astra P9-001).
     pub undo_trim_paused: bool,
+    /// The `history_mark` where a script that is running now began: its
+    /// steps become one step when it ends, so the limits treat them as one
+    /// and join its oldest steps instead of dropping them (GitHub #2219).
+    /// Set only while the script is being answered (`Script::pump`).
+    pub open_group: Option<u64>,
+    /// The mark of the newest step a limit has dropped, so whoever holds an
+    /// older mark can tell that Undo no longer reaches back to it.
+    pub dropped_mark: u64,
     /// The lines a command ran as its parts (a `graph.*` edit's rig
     /// lines, NG-353), for the app to record as that command's
     /// sub-commands (UIC-227). The app takes them after every line;
@@ -58,6 +70,9 @@ pub struct History {
     /// (a `graph.*` edit that named nodes is recorded with their keys,
     /// NG-362a). The app takes it after every line; never saved.
     pub recorded_as: Option<String>,
+    /// The drag going on in a material graph, with the history as it found
+    /// it (editor/graph_drag.rs).
+    pub(crate) graph_drag: Option<Arc<crate::editor::graph_drag::GraphDrag>>,
 }
 
 impl History {
@@ -80,12 +95,52 @@ impl History {
     }
 
     /// Max Undo Level: drops the oldest steps past it (at least one step
-    /// is always allowed).
+    /// is always allowed). An open group counts as the one step it will be,
+    /// and keeps up to the same number of steps of its own meanwhile.
     pub(crate) fn trim_to_max_undo_level(&mut self) {
-        let excess = self
-            .undo
-            .len()
-            .saturating_sub(self.settings.max_undo_level.max(1));
-        self.undo.drain(..excess);
+        let most = self.settings.max_undo_level.max(1);
+        let own = self.open_group_steps();
+        let older = self.undo.len() - own;
+        self.drop_oldest(older.saturating_sub(most - own.min(1)));
+        self.join_oldest_of_group(own.saturating_sub(most));
+    }
+    /// How many of the newest steps belong to the open group.
+    pub(crate) fn open_group_steps(&self) -> usize {
+        self.open_group.map_or(0, |mark| self.steps_since(mark))
+    }
+    /// Drops the `count` oldest steps.
+    pub(crate) fn drop_oldest(&mut self, count: usize) {
+        if let Some(last) = self.undo.drain(..count).next_back() {
+            self.dropped_mark = self.dropped_mark.max(last.mark);
+        }
+    }
+    /// Joins the open group's oldest step with the `count` after it.
+    pub(crate) fn join_oldest_of_group(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let at = self.undo.len() - self.open_group_steps();
+        let cap = self.settings.max_sub_commands as usize;
+        let later: Vec<_> = self.undo.drain(at + 1..=at + count).collect();
+        let first = Arc::make_mut(&mut self.undo[at]);
+        for step in later {
+            first.join(Arc::unwrap_or_clone(step), cap);
+        }
+    }
+}
+
+impl Checkpoint {
+    /// Makes this step also do what `next`, the step right after it, did,
+    /// keeping at most `cap` command records.
+    pub(crate) fn join(&mut self, next: Checkpoint, cap: usize) {
+        self.records.extend_capped(next.records.0, cap);
+        self.after = next.after;
+        self.identity_after = next.identity_after;
+        if let Some(later) = next.falloff {
+            match &mut self.falloff {
+                Some(change) => change.after = later.after,
+                None => self.falloff = Some(later),
+            }
+        }
     }
 }

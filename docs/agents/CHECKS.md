@@ -37,7 +37,8 @@ main merged in, and main moves only when both halves pass (2026-11-29):
   Those three jobs are advisory; see docs/CI.md. **On a pull request only
   Linux runs, and only for the crates the change can break**
   (`scripts/test-scope.py`); macOS and Windows run on main and nightly
-  (the maintainer, 2026-12-17).
+  (the maintainer, 2026-12-17). Linux also compiles the Cycles and USD
+  code and tests, without running them.
 - **The Mac half**, `scripts/merge-check.sh` on the maintainer's Mac: only
   what the cloud can't run. That's the Cycles and USD extras (they only
   build with `--features cycles` / `usd`, and their libraries are only
@@ -81,7 +82,8 @@ machine notes" in GIT_AND_MACHINES.md.
   dependency features than for the workspace and recompiles core and part
   of its dependencies a second time (1-1.5 min). Use the script,
   `--workspace` with a name filter after `--`, or `-p operandi-app`.
-- Core's integration tests are one test program, `tests/all.rs`; run one
+- Core's integration tests are one test program, `tests/all.rs` (so are
+  the bridge's, in `operandi-mcp`); run one
   file with `cargo test --locked --workspace -- <file>::`. A new
   `tests/*.rs` file needs its two lines in `all.rs`; the
   `every_test_file_is_listed` test fails, naming them, until it has them.

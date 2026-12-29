@@ -563,6 +563,13 @@ fn write_panic(info: &std::panic::PanicHookInfo) {
     thread_local! {
         static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
+    // A damaged file its reader gave up on: the import says so, and
+    // nothing crashed. The log keeps the place, for a bug report.
+    if operandi_core::interchange::is_guarded() {
+        let place = info.location().map(ToString::to_string);
+        log_ring::log_line!("Import reader stopped at {}", place.unwrap_or_default());
+        return;
+    }
     // A panic while writing the file must not loop.
     if IN_HOOK.with(|f| f.replace(true)) {
         return;

@@ -18,6 +18,8 @@
 //! PART tags become polygon parts
 //! (Q-LX-05); `visible` values other than `default` and `off` import as
 //! visible and are reported (Q-LX-06).
+use super::transform_stack_import::{is_extra_type, pivot_row};
+use super::vmap_read::{self, Domain};
 use super::wire::{Chunk, Reader};
 use super::{Candidate, Control, Error, MAX_LAYER_SETTINGS_BYTES, Report, Result};
 use crate::scene_items::transform_stack::{StackKind, TransformStack};
@@ -25,7 +27,6 @@ use crate::statistics::MapKind;
 use crate::{
     Face,
     Mesh,
-    MeshCrease,
     PolygonRepresentation,
     Scene,
     // Items are built here as their data and pushed as that
@@ -57,10 +58,14 @@ pub(super) struct RawItem {
     pub(super) channels: BTreeMap<String, Value>,
     /// (graph, target reference, ordinal)
     pub(super) links: Vec<(String, u32, u32)>,
+    /// Time markers (`TMRK`): start and end in seconds.
+    pub(super) markers: Vec<[f64; 2]>,
     /// User channels (`UCHN`, LXA-100), in file order.
     pub(super) user: Vec<super::user_channels::UserDef>,
     /// Gradient channels (`GRAD`): channel name → envelope (LXA-33/110).
     pub(super) grads: BTreeMap<String, u32>,
+    /// The form of each curve in `grads`, under the same name.
+    pub(super) grad_forms: BTreeMap<String, super::actions::GradForm>,
     /// Item tags (`ITAG`): tag id → text (schematic places, SC-90).
     pub(super) tags: BTreeMap<String, String>,
 }
@@ -104,8 +109,12 @@ pub(super) struct Extras {
     pub(super) envelopes: BTreeMap<u32, super::envelope::Envelope>,
     pub(super) actions: super::actions::Actions,
     pub(super) clinks: Vec<ChannelLink>,
+    /// The files the scene refers to (`IASS`, LSS-09).
+    pub(super) files: Vec<super::texture_import::FileReference>,
     /// Text records that weren't UTF-8 (read as Windows-1252).
     pub(super) not_utf8: usize,
+    /// A dynamics simulation Modo cached with the scene (`BAKE` chunks).
+    pub(super) sim_cache: super::sim_cache_import::SimCache,
 }
 
 #[derive(Default)]
@@ -122,11 +131,9 @@ struct Layer {
     /// Per map name: point values (VMAP) and (point, polygon) values (VMAD).
     point_uvs: BTreeMap<String, BTreeMap<u32, DVec2>>,
     corner_uvs: BTreeMap<String, BTreeMap<(u32, usize), DVec2>>,
-    creases: BTreeMap<(u32, u32), f64>,
-    /// Weight maps (`VMAP WGHT`, LXA-62) and morph maps (`VMAP MORF`,
-    /// LXA-90, offsets with Z negated like the points).
-    weights: BTreeMap<String, BTreeMap<u32, f64>>,
-    morphs: BTreeMap<String, BTreeMap<u32, DVec3>>,
+    /// Weight (LXA-62), morph (LXA-90), colour and normal maps, selection
+    /// sets and subdivision weights (LXV-03), for `vmap_read::apply`.
+    gathered: vmap_read::Gathered,
     /// Every read map in file order, which the mesh keeps (VMO-02).
     map_order: Vec<(MapKind, String)>,
 }
@@ -154,11 +161,11 @@ pub(super) fn read(
 ) -> Result<Candidate> {
     let (layers, mut items, mut extras, mut report) = gather(chunks, c)?;
     // ACS3 rigs are rebuilt as Auto Rigs, not copied (spec lxo-acs3-rigs).
-    let acs3 = super::acs3_import::plan(bytes, &mut items, &mut report, false);
+    let acs3 = super::acs3_import::plan(bytes, &mut items, &mut report, false, c);
     let shaders = if preset {
         None
     } else {
-        super::shading_import::build(&items, &mut report, c)?
+        super::shading_import::build(&items, &extras, &mut report, c)?
     };
     // Render passes are planned while the file's items are at hand (the
     // scene conversion consumes them) and added once the scene exists.
@@ -186,7 +193,8 @@ pub(super) fn read(
     if let Some(shaders) = shaders {
         // The tree was validated separately. Item masks name the same
         // mesh IDs as the scene conversion above.
-        candidate.scene.shader_tree = shaders.tree;
+        candidate.scene.shader_tree = shaders.tree.into();
+        super::texture_import::place(&mut candidate, shaders.source, shaders.made)?;
     }
     super::render_pass_import::apply(&mut candidate.scene, passes, &mut candidate.report);
     super::acs3_import::rebuild(&mut candidate, acs3);
@@ -246,6 +254,9 @@ pub(super) fn keyed_curves(
 
 type Gathered = (Vec<Layer>, BTreeMap<u32, RawItem>, Extras, Report);
 
+/// Working memory charged for one channel an item keeps, besides its name.
+const CHANNEL_COST: usize = 96;
+
 /// One `ITEM` chunk, header (type, name, reference ID) and sub-chunks,
 /// as a [`RawItem`]; channel links go to `extras.clinks`.
 /// Split out of [`gather`] with no change in behaviour (split when
@@ -270,11 +281,24 @@ fn read_item(
         let mut s = Reader::new(sub.data, sub.offset);
         match &sub.id {
             b"VNAM" => item.visible_name = Some(s.string(c)?),
+            // AF-13: what follows the two times isn't worked out. Only an
+            // actor's and its actions' are used; the others stay counted.
+            b"TMRK" if matches!(item.kind.as_str(), "group" | "actionclip") => {
+                if let (Ok(start), Ok(end)) = (s.f32(), s.f32()) {
+                    item.markers.push([start, end]);
+                }
+            }
             b"UCHN" => item.user.push(super::user_channels::read(&mut s, c)?),
             b"GRAD" => {
                 let (name, _) = s.text(c)?;
-                let env = s.vx()?;
-                item.grads.insert(name, env);
+                let envelope = s.vx()?;
+                let (interpolation, types) = super::preset_items::gradient_tail(&mut s, c);
+                let form = super::actions::GradForm {
+                    interpolation,
+                    types,
+                };
+                item.grad_forms.insert(name.clone(), form);
+                item.grads.insert(name, envelope);
             }
             b"ITAG" => {
                 let tag = s.id()?;
@@ -309,6 +333,7 @@ fn read_item(
                 let index = s.vx()? as usize;
                 let kind = s.u16()?;
                 if let (Some(name), Some(v)) = (names.get(index), value(&mut s, kind, c)?) {
+                    c.charge(name.len() + CHANNEL_COST)?;
                     item.channels.insert(name.clone(), v);
                 }
             }
@@ -384,14 +409,13 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             }
             b"TAGS" => {
                 while !r.done() {
-                    c.record(true)?;
                     tags.push(r.string(c)?);
                 }
             }
             b"CHNM" => {
                 let n = r.u32()? as usize;
                 if n > r.data.len() / 2 {
-                    return Err(r.error("resource_limit", "CHNM count exceeds its payload"));
+                    return Err(r.error("truncated_payload", "CHNM count exceeds its payload"));
                 }
                 for _ in 0..n {
                     names.push(r.string(c)?);
@@ -399,8 +423,9 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             }
             b"LAYR" => {
                 if layers.len() >= crate::MAX_SCENE_ITEMS {
-                    return Err(r.error("resource_limit", "Mesh layer count"));
+                    return Err(r.error("scene_size_limit", "Too many meshes"));
                 }
+                c.charge(size_of::<Layer>() * 2)?;
                 let _index = r.u16()?;
                 let _flags = r.u16()?;
                 let pivot = DVec3::new(r.f32()?, r.f32()?, r.f32()?);
@@ -437,8 +462,9 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             }
             b"ITEM" => {
                 if items.len() >= 4 * crate::MAX_SCENE_ITEMS {
-                    return Err(r.error("resource_limit", "Item count"));
+                    return Err(r.error("scene_size_limit", "Too many items"));
                 }
+                c.charge(size_of::<RawItem>() * 2)?;
                 let mut item = read_item(&mut r, &names, &mut extras, &mut skipped_records, c)?;
                 item.order = items.len();
                 let id = item.id;
@@ -448,12 +474,19 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
                     );
                 }
             }
+            b"IASS" => {
+                extras.files = super::texture_import::file_references(ch, c)?;
+            }
             b"ENVL" => {
                 let env = super::envelope::read(ch, c)?;
                 extras.envelopes.insert(env.index, env);
             }
             b"ACTN" => {
                 extras.not_utf8 += super::actions::read(ch, &names, &mut extras.actions, c)?;
+            }
+            b"BAKE" => super::sim_cache_import::read(&mut r, &mut extras.sim_cache, c)?,
+            b"3GRP" | b"3SRF" | b"VRTS" if extras.sim_cache.reading_points() => {
+                super::sim_cache_import::read_points(&mut r, &ch.id, &mut extras.sim_cache, c)?;
             }
             other => {
                 *skipped_chunks
@@ -498,196 +531,266 @@ fn geometry(
     skipped_records: &mut BTreeMap<String, usize>,
     c: &mut Control<'_>,
 ) -> Result<()> {
-    let mut skip = |record: String| *skipped_records.entry(record).or_default() += 1;
     let mut r = Reader::new(ch.data, ch.offset);
-    let point = |r: &Reader<'_>, layer: &Layer, v: u32| {
-        if (v as usize) < layer.points.len() {
-            Ok(v)
-        } else {
-            Err(r.error("invalid_point_index", "A point index is out of range"))
-        }
-    };
     match &ch.id {
-        b"PNTS" => {
-            if !ch.data.len().is_multiple_of(12) {
-                return Err(r.error("invalid_points", "PNTS size is not a multiple of 12"));
-            }
-            c.charge(ch.data.len() / 12 * 48)?;
-            while !r.done() {
-                // Q-LX-04: stored points are absolute; the pivot doesn't
-                // move them.
-                let p = DVec3::new(r.f32()?, r.f32()?, r.f32()?);
-                layer.points.push(DVec3::new(p.x, p.y, -p.z));
-            }
+        b"PNTS" => points_chunk(layer, ch, &mut r, c),
+        b"POLS" => polygons_chunk(layer, &mut r, skipped_types, skipped_records, c),
+        b"PTAG" => tag_chunk(layer, &mut r, tags, skipped_records),
+        b"VMAP" | b"VMAD" => map_chunk(layer, ch, &mut r, skipped_records, c),
+        b"VMED" => edge_map_chunk(layer, ch, &mut r, skipped_records, c),
+        _ => Ok(()),
+    }
+}
+
+/// A point index read from `r`, checked against the layer's points.
+fn point(r: &Reader<'_>, layer: &Layer, v: u32) -> Result<u32> {
+    if (v as usize) < layer.points.len() {
+        Ok(v)
+    } else {
+        Err(r.error("invalid_point_index", "A point index is out of range"))
+    }
+}
+
+/// Counts a record that isn't imported, for the report.
+fn skip(skipped_records: &mut BTreeMap<String, usize>, record: String) {
+    *skipped_records.entry(record).or_default() += 1;
+}
+
+/// `PNTS`: the layer's points, Z negated.
+fn points_chunk(
+    layer: &mut Layer,
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    c: &mut Control<'_>,
+) -> Result<()> {
+    if !ch.data.len().is_multiple_of(12) {
+        return Err(r.error("invalid_points", "PNTS size is not a multiple of 12"));
+    }
+    c.charge(ch.data.len() / 12 * 48)?;
+    while !r.done() {
+        // Q-LX-04: stored points are absolute; the pivot doesn't
+        // move them.
+        let p = DVec3::new(r.f32()?, r.f32()?, r.f32()?);
+        layer.points.push(DVec3::new(p.x, p.y, -p.z));
+    }
+
+    Ok(())
+}
+
+/// `POLS`: Face, Subdivs and Catmull-Clark polygons; other types skipped.
+fn polygons_chunk(
+    layer: &mut Layer,
+    r: &mut Reader<'_>,
+    skipped_types: &mut usize,
+    skipped_records: &mut BTreeMap<String, usize>,
+    c: &mut Control<'_>,
+) -> Result<()> {
+    let kind = r.id()?;
+    let representation = match &kind {
+        b"FACE" => Some(PolygonRepresentation::Face),
+        b"SUBD" => Some(PolygonRepresentation::Subdivs),
+        b"PSUB" => Some(PolygonRepresentation::CatmullClark),
+        _ => None,
+    };
+    layer.latest.clear();
+    if &kind == b"HCRV" && hermite_curves(r, layer, c)? {
+        return Ok(());
+    }
+    if representation.is_none() {
+        // Curves (BCRV, CURV, BEZR), text, bones and other types
+        // don't share the face record layout (a B-spline curve
+        // stores more after its count), so their records aren't
+        // parsed: the whole chunk is skipped and named in the
+        // report, and its PTAGs find no polygons.
+        skip(
+            skipped_records,
+            format!("POLS.{}", String::from_utf8_lossy(&kind)),
+        );
+        return Ok(());
+    }
+    while !r.done() {
+        c.check("polygons")?;
+        // The whole word is the corner count (LXI-Q01): CAD polygons can
+        // have thousands of corners.
+        let n = r.u16()? as usize;
+        let mut corners = Vec::with_capacity(n);
+        for _ in 0..n {
+            let v = r.vx()?;
+            corners.push(point(r, layer, v)?);
         }
-        b"POLS" => {
-            let kind = r.id()?;
-            let representation = match &kind {
-                b"FACE" => Some(PolygonRepresentation::Face),
-                b"SUBD" => Some(PolygonRepresentation::Subdivs),
-                b"PSUB" => Some(PolygonRepresentation::CatmullClark),
-                _ => None,
-            };
-            layer.latest.clear();
-            if &kind == b"HCRV" && hermite_curves(&mut r, layer, c)? {
-                return Ok(());
-            }
-            if representation.is_none() {
-                // Curves (BCRV, CURV, BEZR), text, bones and other types
-                // don't share the face record layout (a B-spline curve
-                // stores more after its count), so their records aren't
-                // parsed: the whole chunk is skipped and named in the
-                // report, and its PTAGs find no polygons.
-                skip(format!("POLS.{}", String::from_utf8_lossy(&kind)));
-                return Ok(());
-            }
-            while !r.done() {
-                c.check("polygons")?;
-                let n = (r.u16()? & 0x3ff) as usize;
-                let mut corners = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let v = r.vx()?;
-                    corners.push(point(&r, layer, v)?);
-                }
-                c.charge(256 + n * 64)?;
-                let Some(representation) = representation else {
-                    *skipped_types += 1;
-                    layer.latest.push(None);
-                    continue;
-                };
-                // Modo's corner order: the first corner, then the rest reversed.
-                if corners.len() > 1 {
-                    corners[1..].reverse();
-                }
-                layer.latest.push(Some(layer.faces.len()));
-                layer.faces.push(Face {
-                    vertices: corners,
-                    uv: None,
-                    material: "Default".into(),
-                    smooth: false,
-                    part: None,
-                    material_label: None,
-                });
-                layer.representations.push(representation);
-            }
+        c.charge(256 + n * 64)?;
+        let Some(representation) = representation else {
+            *skipped_types += 1;
+            layer.latest.push(None);
+            continue;
+        };
+        // Modo's corner order: the first corner, then the rest reversed.
+        if corners.len() > 1 {
+            corners[1..].reverse();
         }
-        b"PTAG" => {
-            let kind = r.id()?;
-            if !matches!(&kind, b"MATR" | b"PART") {
-                // Text and smoothing tags etc. aren't imported yet.
-                skip(format!("PTAG.{}", String::from_utf8_lossy(&kind)));
-                return Ok(());
+        layer.latest.push(Some(layer.faces.len()));
+        layer.faces.push(Face {
+            vertices: corners,
+            uv: None,
+            material: "Default".into(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        });
+        layer.representations.push(representation);
+    }
+
+    Ok(())
+}
+
+/// `PTAG`: material and part tags of the latest `POLS` chunk's polygons.
+fn tag_chunk(
+    layer: &mut Layer,
+    r: &mut Reader<'_>,
+    tags: &[String],
+    skipped_records: &mut BTreeMap<String, usize>,
+) -> Result<()> {
+    let kind = r.id()?;
+    if !matches!(&kind, b"MATR" | b"PART" | b"PICK") {
+        // Text and smoothing tags etc. aren't imported yet.
+        skip(
+            skipped_records,
+            format!("PTAG.{}", String::from_utf8_lossy(&kind)),
+        );
+        return Ok(());
+    }
+    while !r.done() {
+        let polygon = r.vx()? as usize;
+        // An index like the polygon's: four bytes from 0xFF00 on.
+        let tag = r.vx()? as usize;
+        let name = tags
+            .get(tag)
+            .ok_or_else(|| r.error("invalid_tag_index", "A tag index is out of range"))?;
+        let Some(Some(f)) = layer.latest.get(polygon).copied() else {
+            continue;
+        };
+        match &kind {
+            b"MATR" => {
+                layer.faces[f].material = name.as_str().into();
+                layer.faces[f].material_label = Some(name.as_str().into());
             }
-            while !r.done() {
-                let polygon = r.vx()? as usize;
-                let tag = r.u16()? as usize;
-                let name = tags
-                    .get(tag)
-                    .ok_or_else(|| r.error("invalid_tag_index", "A tag index is out of range"))?;
-                let Some(Some(f)) = layer.latest.get(polygon).copied() else {
-                    continue;
-                };
-                match &kind {
-                    b"MATR" => {
-                        layer.faces[f].material = name.clone();
-                        layer.faces[f].material_label = Some(name.clone());
-                    }
-                    b"PART" => layer.faces[f].part = Some(name.clone()),
-                    _ => {}
-                }
-            }
+            b"PART" => layer.faces[f].part = Some(name.as_str().into()),
+            // Polygon selection sets (LXV-12).
+            _ => layer.gathered.picks.push((f as u32, name.clone())),
         }
-        b"VMAP" | b"VMAD" => {
-            let kind = r.id()?;
-            let dimension = r.u16()? as usize;
-            let name = r.string(c)?;
-            let uv = &kind == b"TXUV" && dimension == 2;
-            let point_map = &ch.id == b"VMAP";
-            let weight = point_map && &kind == b"WGHT" && dimension == 1;
-            let morph = point_map && &kind == b"MORF" && dimension == 3;
-            if weight {
-                layer.weights.entry(name.clone()).or_default();
+    }
+
+    Ok(())
+}
+
+/// `VMAP` and `VMAD`: UV maps here, the other kinds in `gather_map`.
+fn map_chunk(
+    layer: &mut Layer,
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    skipped_records: &mut BTreeMap<String, usize>,
+    c: &mut Control<'_>,
+) -> Result<()> {
+    let kind = r.id()?;
+    let dimension = r.u16()?;
+    let name = r.string(c)?;
+    if &kind != b"TXUV" || dimension != 2 {
+        return gather_map(layer, ch, r, (kind, dimension, name), skipped_records, c);
+    }
+    layer.point_uvs.entry(name.clone()).or_default();
+    while !r.done() {
+        let v = r.vx()?;
+        let v = point(r, layer, v)?;
+        let polygon = if &ch.id == b"VMAD" {
+            Some(r.vx()? as usize)
+        } else {
+            None
+        };
+        let value = DVec2::new(r.f32()?, r.f32()?);
+        match polygon {
+            None => {
+                layer.point_uvs.get_mut(&name).unwrap().insert(v, value);
             }
-            if morph {
-                layer.morphs.entry(name.clone()).or_default();
-            }
-            if !uv && !weight && !morph {
-                skip(format!(
-                    "{}.{}",
-                    String::from_utf8_lossy(&ch.id),
-                    String::from_utf8_lossy(&kind)
-                ));
-            }
-            if uv {
-                layer.point_uvs.entry(name.clone()).or_default();
-            }
-            while !r.done() {
-                let v = r.vx()?;
-                let v = point(&r, layer, v)?;
-                let polygon = if &ch.id == b"VMAD" {
-                    Some(r.vx()? as usize)
-                } else {
-                    None
-                };
-                let mut values = Vec::with_capacity(dimension);
-                for _ in 0..dimension {
-                    values.push(r.f32()?);
-                }
-                if weight {
-                    c.charge(48)?;
-                    layer.weights.get_mut(&name).unwrap().insert(v, values[0]);
-                    continue;
-                }
-                if morph {
-                    c.charge(64)?;
+            Some(p) => {
+                if let Some(Some(f)) = layer.latest.get(p).copied() {
                     layer
-                        .morphs
-                        .get_mut(&name)
-                        .unwrap()
-                        .insert(v, DVec3::new(values[0], values[1], -values[2]));
-                    continue;
-                }
-                if !uv {
-                    continue;
-                }
-                let value = DVec2::new(values[0], values[1]);
-                match polygon {
-                    None => {
-                        layer.point_uvs.get_mut(&name).unwrap().insert(v, value);
-                    }
-                    Some(p) => {
-                        if let Some(Some(f)) = layer.latest.get(p).copied() {
-                            layer
-                                .corner_uvs
-                                .entry(name.clone())
-                                .or_default()
-                                .insert((v, f), value);
-                        }
-                    }
+                        .corner_uvs
+                        .entry(name.clone())
+                        .or_default()
+                        .insert((v, f), value);
                 }
             }
         }
-        b"VMED" => {
-            let kind = r.id()?;
-            let dimension = r.u16()? as usize;
-            let _name = r.string(c)?;
-            while !r.done() {
-                let a = r.vx()?;
-                let a = point(&r, layer, a)?;
+    }
+    Ok(())
+}
+
+/// `VMED`: subdivision weights and edge selection sets (`gather_map`).
+fn edge_map_chunk(
+    layer: &mut Layer,
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    skipped_records: &mut BTreeMap<String, usize>,
+    c: &mut Control<'_>,
+) -> Result<()> {
+    let head = (r.id()?, r.u16()?, r.string(c)?);
+    gather_map(layer, ch, r, head, skipped_records, c)
+}
+
+/// Weight, colour, normal and morph maps, selection sets and subdivision
+/// weights (LXV-03): gathered for `vmap_read::apply`. Other kinds are
+/// skipped and counted, their records still checked.
+fn gather_map(
+    layer: &mut Layer,
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    head: ([u8; 4], u16, String),
+    skipped_records: &mut BTreeMap<String, usize>,
+    c: &mut Control<'_>,
+) -> Result<()> {
+    let domain = Domain::of(&ch.id).expect("a map chunk");
+    if !vmap_read::supported(&head.0, head.1, domain) {
+        skip(
+            skipped_records,
+            format!(
+                "{}.{}",
+                String::from_utf8_lossy(&ch.id),
+                String::from_utf8_lossy(&head.0)
+            ),
+        );
+        return skip_map_records(layer, r, domain, head.1);
+    }
+    let latest = &layer.latest;
+    let face =
+        |_: &Reader<'_>, p: u32| Ok(latest.get(p as usize).copied().flatten().map(|f| f as u32));
+    let map = vmap_read::MapRecords::read(head, domain, r, layer.points.len(), &face, c)?;
+    layer.gathered.maps.push(map);
+    Ok(())
+}
+
+/// Reads past a skipped map's records, checking their points.
+fn skip_map_records(
+    layer: &Layer,
+    r: &mut Reader<'_>,
+    domain: Domain,
+    dimension: u16,
+) -> Result<()> {
+    while !r.done() {
+        let v = r.vx()?;
+        point(r, layer, v)?;
+        match domain {
+            Domain::Point => {}
+            Domain::Corner => {
+                r.vx()?;
+            }
+            Domain::Edge => {
                 let b = r.vx()?;
-                let b = point(&r, layer, b)?;
-                let mut values = Vec::with_capacity(dimension);
-                for _ in 0..dimension {
-                    values.push(r.f32()?);
-                }
-                if &kind == b"SUBV"
-                    && let Some(&w) = values.first()
-                {
-                    layer.creases.insert((a.min(b), a.max(b)), w);
-                }
+                point(r, layer, b)?;
             }
         }
-        _ => {}
+        for _ in 0..dimension {
+            r.f32()?;
+        }
     }
     Ok(())
 }
@@ -869,10 +972,10 @@ fn instance_source(item: &RawItem, items: &BTreeMap<u32, RawItem>) -> Option<u64
 
 /// An item's transform from its stack of transform items. Each of
 /// position, rotation and scale is read from the stack's main ("core")
-/// item of that kind; other transforms in the stack (zeroed transforms,
-/// shear) are left out, with a note when they aren't identity
-/// (provisional, LXO-AN-Q02).
-fn item_transform(
+/// item of that kind; the added and zeroed ones and the pivot make its
+/// `TransformStack`. Others are left out, with a note when they aren't
+/// identity.
+pub(super) fn item_transform(
     stack: &[(u32, &RawItem)],
     report: &mut Report,
 ) -> (Transform, Option<TransformStack>) {
@@ -887,7 +990,7 @@ fn item_transform(
         let all: Vec<&RawItem> = stack
             .iter()
             .map(|(_, t)| *t)
-            .filter(|t| t.kind == kind)
+            .filter(|t| t.kind == kind && pivot_row(t).is_none())
             .collect();
         let Some(main) = all
             .iter()
@@ -911,9 +1014,8 @@ fn item_transform(
         };
         mains.push(main as *const RawItem);
         for other in all.iter().filter(|t| !std::ptr::eq(**t, main)) {
-            // Entries the file adds become stack entries (ITS-61); only
-            // zero and pivot ones are still left out with the note.
-            if added_entry_type(other) {
+            // Added and zeroed ones become stack entries (ITS-61).
+            if is_extra_type(text(other, "type")) {
                 continue;
             }
             if (read(other) - DVec3::splat(default)).abs().max_element() > 1e-9 {
@@ -949,15 +1051,10 @@ fn item_transform(
     (transform, stack)
 }
 
-/// True for a transform item whose `type` word marks an added entry rather
-/// (provisional, see `transform_stack_import`).
-fn added_entry_type(t: &RawItem) -> bool {
-    text(t, "type") == Some(super::transform_stack_import::ADDED_TYPE)
-}
-
 /// The item's `TransformStack` when the file adds entries (ITS-61).
 fn item_stack(stack: &[(u32, &RawItem)], mains: &[*const RawItem]) -> Option<TransformStack> {
-    use super::transform_stack_import::{FileEntry, build};
+    use super::transform_stack_import::{FileEntry, FileSlot, build, inverse_row};
+    use crate::scene_items::item_pivot::PivotRow;
     let entries: Vec<(FileEntry, bool)> = stack
         .iter()
         .filter_map(|(_, t)| {
@@ -965,11 +1062,20 @@ fn item_stack(stack: &[(u32, &RawItem)], mains: &[*const RawItem]) -> Option<Tra
                 "translation" => (StackKind::Position, "pos", 0.),
                 "rotation" => (StackKind::Rotation, "rot", 0.),
                 "scale" => (StackKind::Scale, "scl", 1.),
+                "transform" => {
+                    let entry = FileEntry {
+                        slot: FileSlot::Pivot(inverse_row(t, stack)?),
+                        name: String::new(),
+                        type_word: None,
+                        value: DVec3::ZERO,
+                    };
+                    return Some((entry, false));
+                }
                 _ => return None,
             };
             let at = |axis: &str| number(t, &format!("{base}.{axis}")).unwrap_or(default);
             let entry = FileEntry {
-                kind,
+                slot: pivot_row(t).map_or(FileSlot::Entry(kind), FileSlot::Pivot),
                 // Added entries keep their visible name (VNAM), not the empty header name.
                 name: t.visible_name.clone().unwrap_or_else(|| t.name.clone()),
                 type_word: text(t, "type").map(str::to_string),
@@ -978,7 +1084,12 @@ fn item_stack(stack: &[(u32, &RawItem)], mains: &[*const RawItem]) -> Option<Tra
             Some((entry, mains.contains(&(*t as *const RawItem))))
         })
         .collect();
-    build(&entries)
+    let order = stack
+        .iter()
+        .find(|(_, t)| pivot_row(t) == Some(PivotRow::Rotation))
+        .and_then(|(_, t)| text(t, "order").and_then(rotation_order))
+        .unwrap_or(crate::scene::RotationOrder::Zxy);
+    build(&entries, order)
 }
 
 /// A Modo rotation order word (`zxy`).
@@ -1001,39 +1112,14 @@ pub(super) fn layer_item(id: u64, name: String, mesh: Mesh) -> Item {
     Item {
         id,
         name,
-        source_id: None,
-        source_display_name: None,
-        subdivision: None,
-        backdrop: None,
-        camera: None,
-        light: None,
-        texture: None,
-        locator: None,
-        environment: None,
-        common: Default::default(),
-        elements: Default::default(),
-        hides_children: false,
-        mesh_stack: None,
-        kit: None,
-        volume: None,
-        splats: None,
-        instance_of: None,
-        replicator: None,
-        generator: None,
-        push_apart: None,
-        falloff: None,
-        multires: None,
-        usd_origin: None,
-        reference: None,
         visible: true,
-        parent: None,
-        transform_stack: None,
         transform: Transform {
             zxy: true,
             order: None,
             ..Default::default()
         },
         mesh: mesh.into(),
+        ..Default::default()
     }
 }
 
@@ -1067,12 +1153,14 @@ fn split_layers(
 }
 
 /// Transform items grouped by the item they move (LINK graph xfrmCore), in stack order.
-fn transform_stacks(items: &BTreeMap<u32, RawItem>) -> BTreeMap<u32, Vec<(u32, &RawItem)>> {
+pub(super) fn transform_stacks(
+    items: &BTreeMap<u32, RawItem>,
+) -> BTreeMap<u32, Vec<(u32, &RawItem)>> {
     let mut stacks: BTreeMap<u32, Vec<(u32, &RawItem)>> = BTreeMap::new();
     for item in items.values() {
         if !matches!(
             item.kind.as_str(),
-            "translation" | "rotation" | "scale" | "shear"
+            "translation" | "rotation" | "scale" | "shear" | "transform"
         ) {
             continue;
         }
@@ -1110,16 +1198,16 @@ fn report_meshes(scene: &Scene, report: &mut Report) {
         for face in &item.mesh.faces {
             report.corners += face.vertices.len();
             if let Some(m) = &face.material_label {
-                materials.insert(m.clone());
+                materials.insert(*m);
             }
             if let Some(p) = &face.part {
-                parts.insert(p.clone());
+                parts.insert(*p);
             }
         }
     }
     report.uv_maps = uv;
-    report.materials = materials.into_iter().collect();
-    report.parts = parts.into_iter().collect();
+    report.materials = materials.into_iter().map(String::from).collect();
+    report.parts = parts.into_iter().map(String::from).collect();
 }
 
 fn scene(
@@ -1313,15 +1401,24 @@ fn note_map_order(ch: &Chunk<'_>, layer: &mut Layer, c: &mut Control<'_>) {
     let (Ok(kind), Ok(dimension), Ok(name)) = (r.id(), r.u16(), r.string(c)) else {
         return;
     };
-    let point_map = ch.id == *b"VMAP";
-    let kind = match (&kind, dimension) {
-        (b"TXUV", 2) => MapKind::Uv,
-        (b"WGHT", 1) if point_map => MapKind::Weight,
-        (b"MORF", 3) if point_map => MapKind::Morph,
-        _ => return,
+    let Some(kind) = vmap_read::order_kind(&kind).filter(|_| dimension > 0) else {
+        return;
     };
     if !layer.map_order.contains(&(kind, name.clone())) {
         layer.map_order.push((kind, name));
+    }
+}
+
+/// A skin's weight maps under its joints' names (LXA-61).
+fn rename_weight_maps(mesh: &mut Mesh, renames: &BTreeMap<String, String>) {
+    let a = &mut mesh.attributes;
+    for (from, to) in renames {
+        if let Some(values) = a.point_weights.remove(from) {
+            a.point_weights.insert(to.clone(), values);
+        }
+        if let Some(rows) = a.corner_weights.remove(from) {
+            a.corner_weights.insert(to.clone(), rows);
+        }
     }
 }
 
@@ -1337,11 +1434,18 @@ fn build_mesh(
         faces: layer.faces.into(),
         ..Default::default()
     };
-    // Weight maps (a skin's under its joints' names, LXA-61) and morph
-    // maps as relative morphs (LXA-90).
-    for (map, values) in layer.weights {
-        let map = renames.and_then(|r| r.get(&map)).cloned().unwrap_or(map);
-        mesh.attributes.point_weights.insert(map, values);
+    // Weight, morph (LXA-90), colour and normal maps, selection sets and
+    // subdivision weights (LXV-30); a skin's weight maps then take its
+    // joints' names (LXA-61).
+    let mut notes = Vec::new();
+    vmap_read::apply(
+        &mut mesh,
+        std::mem::take(&mut layer.gathered),
+        name,
+        &mut notes,
+    );
+    if let Some(renames) = renames {
+        rename_weight_maps(&mut mesh, renames);
     }
     let file_order: Vec<(MapKind, String)> = (layer.map_order.into_iter())
         .map(|(k, n)| match (k, renames.and_then(|r| r.get(&n))) {
@@ -1349,12 +1453,16 @@ fn build_mesh(
             _ => (k, n),
         })
         .collect();
-    mesh.attributes.relative_morphs = layer.morphs;
     // Every mesh carries a "Texture" UV map, empty when the file has none.
     let mut maps: BTreeSet<String> = layer.point_uvs.keys().cloned().collect();
     maps.extend(layer.corner_uvs.keys().cloned());
     maps.insert("Texture".into());
-    for name in maps {
+    let uvs = file_order.iter().filter(|(kind, _)| *kind == MapKind::Uv);
+    let extra = super::vmap_storage::uv_maps_past_the_limit(uvs.map(|(_, name)| name.as_str()));
+    if !extra.is_empty() {
+        notes.push(super::vmap_storage::extra_uv_maps_note(name, extra.len()));
+    }
+    for name in maps.difference(&extra).cloned() {
         let points = layer.point_uvs.get(&name);
         let corners = layer.corner_uvs.get(&name);
         let rows = mesh
@@ -1384,37 +1492,11 @@ fn build_mesh(
     {
         mesh.attributes.representations = layer.representations;
     }
-    // Edge weights are kept only on polygon edges. Modo also stores them
-    // on edges no polygon has (curve spans, edges of deleted polygons,
-    // a point paired with itself); those have nothing to crease.
-    let edges: BTreeSet<(u32, u32)> = if layer.creases.is_empty() {
-        BTreeSet::new()
-    } else {
-        mesh.edges().into_iter().collect()
-    };
-    let mut stray = 0usize;
-    mesh.attributes.creases = layer
-        .creases
-        .into_iter()
-        .filter(|&(_, w)| w != 0.)
-        .filter(|&(edge, w)| {
-            let keep = w.is_finite() && edges.contains(&edge);
-            stray += usize::from(!keep);
-            keep
-        })
-        .map(|((a, b), weight)| MeshCrease { a, b, weight })
-        .collect();
     // Modo keeps zero-area polygons and non-manifold edges; so does
     // Operandi, marked the way every other importer marks them.
-    let mut notes = Vec::new();
     if lines > 0 {
         notes.push(format!(
             "{name}: {lines} polygon(s) with only one or two points imported as lines"
-        ));
-    }
-    if stray > 0 {
-        notes.push(format!(
-            "{name}: {stray} edge weights on edges no polygon has were not imported"
         ));
     }
     crate::interchange::finish_mesh(&mut mesh, name, &mut notes).map_err(|e| {

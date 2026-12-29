@@ -71,9 +71,9 @@ fn shading_pie_has_the_trial_slots() {
     let want = [
         Some("Wire"),
         Some("Hidden Line"),
-        Some("Lux"),
+        Some("Quality"),
         Some("Materials"),
-        Some("Quick"),
+        Some("Performance"),
         Some("Random"),
         Some("VMap"),
         Some("Matcap"),
@@ -96,15 +96,15 @@ fn shading_pie_has_the_trial_slots() {
 fn viewport_preset_slots_apply_and_mark_built_ins() {
     let mut a = box_app();
     a.camera.view = crate::view::camera::View::Left;
-    a.execute("Viewport Preset Quick");
+    a.execute("Viewport Preset Performance");
     assert_eq!(a.display.settings.active.style, Style::Advanced);
     assert_eq!(a.display.settings.drawing.advanced.detail, Detail::Simple);
     assert_eq!(
-        a.pie_status("Viewport Preset Quick").mark,
+        a.pie_status("Viewport Preset Performance").mark,
         Mark::Choice(true)
     );
     assert_eq!(
-        a.pie_status("Viewport Preset Lux").mark,
+        a.pie_status("Viewport Preset Quality").mark,
         Mark::Choice(false)
     );
     a.execute("viewport preset random");
@@ -143,11 +143,11 @@ fn a_user_preset_replaces_a_shipped_slot() {
     a.execute("Shading Wireframe");
     a.execute(&slot.command);
     assert_eq!(a.display.settings.active.style, Style::Gooch);
-    assert!(!a.view_presets.delete("Lux"));
-    assert!(a.view_presets.all().iter().any(|p| p.name == "Lux"));
+    assert!(!a.view_presets.delete("Quality"));
+    assert!(a.view_presets.all().iter().any(|p| p.name == "Quality"));
 }
 
-/// New views start on the Quick preset (Jason 2026-12-19), not Default.
+/// New views start on the Performance preset (Jason 2026-12-19), not Default.
 #[test]
 fn new_views_start_on_simple() {
     let a = crate::Operandi::empty();
@@ -157,14 +157,81 @@ fn new_views_start_on_simple() {
     assert_eq!(d.applied, None);
 }
 
-/// The view's Display button says Quick, not Lux, at the Simple level.
+/// The view's Display button says Performance, not Quality, at the Simple level.
 #[test]
 fn display_button_names_simple() {
     let mut a = box_app();
-    a.execute("Viewport Preset Quick");
-    assert_eq!(a.shading_button_label(), "Quick");
-    a.execute("Viewport Preset Lux");
-    assert_eq!(a.shading_button_label(), "Lux");
+    a.display = a.new_view_display();
+    a.execute("Viewport Preset Performance");
+    assert_eq!(a.shading_button_label(), "Performance");
+    a.execute("Viewport Preset Quality");
+    assert_eq!(a.shading_button_label(), "Quality");
+}
+
+/// The Display menu lists Performance and ticks the look the button names. It
+/// had only Lux, ticked while the button read Quick (Jason 2026-12-22).
+#[test]
+fn display_menu_ticks_the_look_the_button_names() {
+    let mut a = box_app();
+    a.display = a.new_view_display();
+    let labels: Vec<_> = a.shading_looks().iter().map(|(l, _)| l.label()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Wireframe",
+            "Vertex Map",
+            "Matcap",
+            "Random",
+            "Quality",
+            "Performance"
+        ]
+    );
+    let ticked = |a: &crate::Operandi| -> Vec<&'static str> {
+        a.shading_looks()
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(look, _)| look.label())
+            .collect()
+    };
+    assert_eq!(a.shading_button_label(), "Performance");
+    assert_eq!(ticked(&a), ["Performance"]);
+    // Quality comes straight after Performance: it used to change nothing.
+    for name in [
+        "Quality",
+        "Performance",
+        "Wireframe",
+        "Quality",
+        "Matcap",
+        "Performance",
+    ] {
+        let (look, _) = a
+            .shading_looks()
+            .into_iter()
+            .find(|(look, _)| look.label() == name)
+            .unwrap();
+        a.pick_shading_look(look);
+        assert_eq!(a.shading_button_label(), name);
+        assert_eq!(ticked(&a), [name]);
+    }
+    // A retired style a saved view still uses shows, ticked.
+    a.display.settings.active.style = Style::Gooch;
+    assert_eq!(ticked(&a), ["Gooch Tone Shading"]);
+}
+
+/// Leaving Lux and coming back from the menu keeps the view's Lux Options.
+#[test]
+fn display_menu_lux_keeps_edited_options() {
+    use crate::menus::pie_lux::ShadingLook;
+    use crate::view::advanced_view::ShadowCascades;
+    let mut a = box_app();
+    a.execute("Viewport Preset Quality");
+    a.display.settings.drawing.advanced.shadow_cascades = ShadowCascades::Off;
+    a.pick_shading_look(ShadingLook::Style(Style::Wireframe));
+    a.pick_shading_look(ShadingLook::Quality);
+    assert_eq!(
+        a.display.settings.drawing.advanced.shadow_cascades,
+        ShadowCascades::Off
+    );
 }
 
 /// Hidden Line: one flat fill whatever the item's colour, wire on top.
@@ -182,12 +249,13 @@ fn hidden_line_fills_flat_with_the_wire_on() {
     assert_eq!(a.pie_status("Shading Hidden Line").mark, Mark::Choice(true));
 }
 
-/// Built-in presets restyle unselected meshes too (Jason 2026-12-19).
+/// Built-in presets restyle unselected meshes too (Jason 2026-12-19). In
+/// Quality and Performance those are Wireframe (preset_switch_tests.rs).
 #[test]
 fn built_in_presets_set_inactive_meshes_too() {
     let mut a = box_app();
+    a.display = a.new_view_display();
     for (name, style) in [
-        ("Quick", Style::Advanced),
         ("Matcap", Style::Reflection),
         ("Random", Style::Random),
         ("Vertex Map", Style::VertexMap),
@@ -195,35 +263,208 @@ fn built_in_presets_set_inactive_meshes_too() {
         a.execute(&format!("Viewport Preset {name}"));
         assert_eq!(a.display.settings.inactive.style, style, "{name}");
     }
-    let d = a.new_view_display();
-    assert_eq!(d.settings.inactive.style, Style::Advanced);
 }
 
-/// Lux with settings that aren't the Lux preset's reads "Lux*", so the
+/// Lux with settings that aren't the Lux preset's reads "Quality*", so the
 /// button never claims a look the view doesn't have (Jason 2026-12-20).
 #[test]
 fn lux_with_its_own_settings_reads_lux_star() {
     let mut a = box_app();
-    a.execute("Viewport Preset Lux");
-    assert_eq!(a.shading_button_label(), "Lux");
+    a.display = a.new_view_display();
+    a.execute("Viewport Preset Quality");
+    assert_eq!(a.shading_button_label(), "Quality");
     a.display.settings.drawing.advanced.shadow_cascades =
         crate::view::advanced_view::ShadowCascades::Off;
-    assert_eq!(a.shading_button_label(), "Lux*");
+    assert_eq!(a.shading_button_label(), "Quality*");
 }
 
-/// The Lux preset lights with the scene's lights (and the environment), so
-/// shadows follow a scene light's direction (Jason 2026-12-20).
+/// The Quality preset's own settings (Jason 2026-12-22). Performance has none of
+/// the costly ones.
 #[test]
-fn lux_preset_uses_scene_lights() {
+fn quality_preset_settings() {
+    use crate::view::advanced_view::{AmbientOcclusion, ScreenReflections, SurfaceAa, WireframeAa};
+    let mut a = box_app();
+    a.execute("Viewport Preset Quality");
+    let d = &a.display.settings.drawing;
+    assert!(d.shadows);
+    assert_eq!(d.advanced.screen_reflections, ScreenReflections::Fast);
+    assert_eq!(d.advanced.occlusion.mode, AmbientOcclusion::Hybrid);
+    assert_eq!(d.advanced.occlusion.intensity_percent, 100);
+    assert_eq!(d.advanced.surface_aa, SurfaceAa::System);
+    assert_eq!(d.advanced.wireframe_aa, WireframeAa::Full);
+    a.execute("Viewport Preset Performance");
+    let d = &a.display.settings.drawing;
+    assert_eq!(d.advanced.screen_reflections, ScreenReflections::Off);
+    assert_eq!(d.advanced.occlusion.mode, AmbientOcclusion::Off);
+}
+
+/// Switching viewport presets keeps the background the user chose
+/// (Jason 2026-12-22).
+#[test]
+fn presets_keep_the_background() {
+    use crate::view::view_display::{Background, built_in};
+    let mut a = box_app();
+    for background in [
+        Background::None,
+        Background::Gradient,
+        Background::Environment,
+    ] {
+        a.display.settings.drawing.background = background;
+        for preset in built_in() {
+            a.execute(&format!("Viewport Preset {}", preset.name));
+            assert_eq!(
+                a.display.settings.drawing.background, background,
+                "{}",
+                preset.name
+            );
+        }
+    }
+}
+
+/// Switching viewport presets keeps the lighting the user set up. It belongs
+/// to the preset, so the name gets its asterisk (Jason 2026-12-29).
+#[test]
+fn presets_keep_the_lighting() {
     use crate::view::advanced_view::Lighting;
     let mut a = box_app();
-    a.execute("Viewport Preset Lux");
-    let d = &a.display.settings.drawing;
-    assert_eq!(d.advanced.lighting, Some(Lighting::SceneEnvironment));
-    assert!(d.shadows);
-    // Lux shows the HDRI behind; Quick goes back to the plain background.
-    use crate::view::view_display::Background;
-    assert_eq!(d.background, Background::Environment);
+    a.display = a.new_view_display();
+    for (lighting, _) in Lighting::CHOICES {
+        let d = &mut a.display.settings.drawing;
+        d.advanced.lighting = Some(*lighting);
+        d.scene_lighting = lighting.scene();
+        d.ambient_intensity = 70;
+        d.ambient_color = [255, 200, 100];
+        for preset in crate::view::view_display::built_in() {
+            a.execute(&format!("Viewport Preset {}", preset.name));
+            let d = &a.display.settings.drawing;
+            assert_eq!(d.advanced.lighting, Some(*lighting), "{}", preset.name);
+            assert_eq!(d.scene_lighting, lighting.scene(), "{}", preset.name);
+            assert_eq!(d.ambient_intensity, 70, "{}", preset.name);
+            assert_eq!(d.ambient_color, [255, 200, 100], "{}", preset.name);
+        }
+        a.execute("Viewport Preset Quality");
+        assert_eq!(a.shading_button_label(), "Quality*");
+    }
+}
+
+/// A new view is lit by the built-in light and the environment, in
+/// Performance and after switching to Quality. The scene's own light, which
+/// every new scene has, stays out (Jason 2026-12-28).
+#[test]
+fn new_views_start_without_the_scene_lights() {
+    use crate::view::advanced_view::Lighting;
+    let mut a = box_app();
+    a.editor.scene.add_default_camera_and_light().unwrap();
+    a.display = a.new_view_display();
+    for name in ["Performance", "Quality"] {
+        a.execute(&format!("Viewport Preset {name}"));
+        let d = &a.display.settings.drawing;
+        assert_eq!(d.advanced.lighting, Some(Lighting::DefaultEnvironment));
+        assert!(!d.scene_lighting);
+        assert_eq!(d.ambient_intensity, 15);
+        let lights = crate::graphics::viewport_lighting::lights(
+            &a.editor.scene,
+            d.advanced.lighting,
+            d.scene_lighting,
+            glam::Vec3::Z,
+        );
+        assert_eq!(lights.len(), 1, "{name}: only the built-in light");
+    }
+}
+
+/// Show Scene Lighting survives a switch between the viewport presets.
+#[test]
+fn presets_keep_show_scene_lighting() {
+    use crate::view::advanced_view::Lighting;
+    let mut a = box_app();
+    for (on, source) in [
+        (true, Lighting::SceneEnvironment),
+        (false, Lighting::DefaultEnvironment),
+    ] {
+        let d = &mut a.display.settings.drawing;
+        d.advanced.lighting = None;
+        d.scene_lighting = on;
+        a.execute("Viewport Preset Quality");
+        let d = &a.display.settings.drawing;
+        assert_eq!(d.advanced.lighting, Some(source));
+        assert_eq!(d.scene_lighting, on);
+    }
+}
+
+/// A relaunch starts every view on Performance, even when the layout was saved
+/// with Lux (Jason 2026-12-20: a heavy scene must never open in Lux).
+/// Switching layouts in the session still brings their saved look.
+#[test]
+fn a_relaunch_starts_on_quick_whatever_the_layout_saved() {
+    use crate::window_layout::layouts_tests::{data_root, frames, launch};
+    let root = data_root();
+    let ctx = eframe::egui::Context::default();
+    let mut a = launch(&root, &ctx);
+    a.execute("Viewport Preset Quality");
+    assert_eq!(a.shading_button_label(), "Quality");
+    frames(&mut a, &ctx, 2);
+    let saved = a.display.settings;
+
+    let ctx2 = eframe::egui::Context::default();
+    let mut b = launch(&root, &ctx2);
+    assert_eq!(b.display.settings, saved, "the layout kept the Lux look");
+    b.start_views_on_new_look();
+    assert_eq!(b.shading_button_label(), "Performance");
+    assert_eq!(b.display.settings, b.new_view_display().settings);
+    assert!(
+        b.displays
+            .values()
+            .all(|d| d.settings == b.new_view_display().settings)
+    );
+}
+
+/// Pies, keys and scripts saved with a built-in's earlier name still run it
+/// (Jason 2026-12-22 renamed Quick and Lux).
+#[test]
+fn earlier_preset_names_still_work() {
+    let mut a = box_app();
+    a.display = a.new_view_display();
+    for (old, now) in [
+        ("Quick", "Performance"),
+        ("Lux", "Quality"),
+        ("simple", "Performance"),
+        ("lux", "Quality"),
+    ] {
+        a.execute(&format!("Viewport Preset {old}"));
+        assert_eq!(a.shading_button_label(), now, "{old}");
+        assert_eq!(a.status, format!("Viewport preset: {now}"));
+        let line = format!("Viewport Preset {old}");
+        assert_eq!(a.pie_status(&line).mark, Mark::Choice(true), "{old}");
+    }
+    // A user's own preset with an earlier name wins over it.
+    a.execute("Viewport Preset Wireframe");
+    let include = crate::view::view_display::Include {
+        drawing: true,
+        active: true,
+        inactive: true,
+    };
+    let settings = a.display.settings;
+    a.view_presets.save("Quick", &settings, include).unwrap();
+    a.execute("Viewport Preset Quality");
     a.execute("Viewport Preset Quick");
-    assert_eq!(a.display.settings.drawing.background, Background::None);
+    assert_eq!(a.display.settings.active.style, Style::Wireframe);
+}
+
+/// Lux Options > Presets: its own Quality reads "Quality (AVP)", so it isn't
+/// taken for the viewport preset; both old names still run.
+#[test]
+fn lux_options_presets_keep_their_old_command_names() {
+    let mut a = box_app();
+    for (old, now) in [("Quality", "Quality (AVP)"), ("Simple", "Performance")] {
+        a.execute(&format!("operandi.view3d.advancedPreset {{{now}}}"));
+        assert_eq!(a.status, format!("Viewport preset: {now}"));
+        let settings = a.display.settings;
+        a.execute("Viewport Preset Quality");
+        a.execute(&format!("operandi.view3d.advancedPreset {old}"));
+        assert_eq!(a.status, format!("Viewport preset: {now}"));
+        assert_eq!(
+            a.display.settings.drawing.advanced,
+            settings.drawing.advanced
+        );
+    }
 }

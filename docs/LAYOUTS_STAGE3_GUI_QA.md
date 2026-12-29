@@ -292,8 +292,9 @@ Every toolbox tab is a form now; Create is `toolbox.create.json`.
       Patch), Edit (Cut, Copy, Paste, Paste Tool), Merge (Unmerge, Merge),
       Align (Quick Align, Ground Align), Measure (Ruler, Protractor,
       Dimensions, Snaps and Precision). Same sizes, icons and spacing.
-- [ ] Hold Shift: every primitive cell shows an "Item" tag in its corner;
-      hold Control: "Unit". Shift+Control together: no tag. Let go: gone.
+- [ ] Hold Shift: every primitive cell shows a tiny mesh cube at its
+      icon's top right; hold Control: a gold ruler. Shift+Control
+      together: no badge. Let go: gone.
 - [ ] Hover Cube, then hold Shift: the tooltip reads "Cube Item · add a
       1 m primitive as a new mesh item...", then the variant list.
 - [ ] Fold each section; switch tabs and back: it stays as you left it.

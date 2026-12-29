@@ -53,28 +53,24 @@ impl Operandi {
     pub(super) fn schematic_arrange_line(&mut self, view: &PageView) -> Option<String> {
         match self.schematic_arrange_keys(view) {
             Ok(keys) if keys.len() > 1 => Some(format!(
-                "operandi.rig.schematicArrange workspace:{{ws}} nodes:{{{}}}{}{}{}",
+                "operandi.rig.schematicArrange workspace:{{ws}} nodes:{{{}}}{}{}{}{}",
                 keys.join(","),
                 // Down the page when the flow runs down (NG-212), at the
                 // nodes' drawn size (NG-212a).
-                if self.ui_preferences.rig_vertical {
+                if self.schematic_vertical() {
                     " vertical:true"
                 } else {
                     ""
                 },
-                if self.ui_preferences.graph_compact {
+                if self.schematic_compact() {
                     " compact:true"
                 } else {
                     ""
                 },
-                // The user's safe zone, when it isn't the default (NG-212f).
-                if self.ui_preferences.arrange_safe_zone
-                    == super::schematic_pin_ui::DEFAULT_SAFE_ZONE
-                {
-                    String::new()
-                } else {
-                    format!(" safeZone:{}", self.ui_preferences.arrange_safe_zone)
-                }
+                // The user's safe zone, when it isn't the default (NG-212f),
+                // and each unfolded stack's frame as one block (NG-212h).
+                self.safe_zone_arg(),
+                self.frames_for_arrange(self.frame_flow()).1
             )),
             Ok(_) => {
                 self.schematic.note = Some("Nothing to arrange on this page".into());

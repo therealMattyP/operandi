@@ -1,0 +1,10 @@
+{
+  "title": "Hold {key:Drop} to pick without losing your tool",
+  "text": "Your tool pauses while you select something else, and comes back when you let go. A quick tap of {key:Drop} still drops it.",
+  "news": true,
+  "keys": [
+    { "before": "Move", "action": "Move", "at": [107, 30] },
+    { "before": "Hold", "action": "Drop", "at": [300, 30], "down": true },
+    { "before": "Let go of", "action": "Drop", "at": [493, 30] }
+  ]
+}

@@ -43,15 +43,20 @@ fn scene(at: Vec3, frames: i32, emitter: impl FnOnce(&mut EmitterDesc)) -> SimSe
         bodies: vec![ground_body],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: vec![system],
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -98,6 +103,25 @@ both_solvers! {
         assert!((2..=3 * SECOND).any(|f| !particles(&sim, f, SYSTEM).hits.is_empty()));
     }
 
+    fn a_fast_small_particle_does_not_pass_a_thin_plate() {
+        // A 2 cm plate high above the ground; a 1 cm particle dropped from
+        // 3 m moves about 30 cm a frame when it gets there.
+        let mut setup = one_particle([0.0, 4.0, 0.0], 2 * SECOND);
+        setup.particles[0].radius = 0.005;
+        setup.particles[0].bounce = 0.0;
+        setup.particles[0].drag = 0.0;
+        let id = 7;
+        setup.bodies.push(body(id, BodyKind::Static, [0.0, 1.0, 0.0]));
+        let plate = ColliderShape::Box {
+            half_extents: [1.0, 0.01, 1.0],
+        };
+        setup.colliders.push(collider(BodyId(id), plate));
+        let sim = run(setup, 2 * SECOND);
+        let rest = particles(&sim, 2 * SECOND, SYSTEM);
+        let y = rest.positions[0][1];
+        assert!((y - 1.015).abs() < 0.01, "it lies at {y}, not on the plate");
+    }
+
     fn a_bouncy_particle_comes_back_up() {
         let mut setup = one_particle([0.0, 2.0, 0.0], 2 * SECOND);
         setup.particles[0].drag = 0.0;
@@ -123,11 +147,13 @@ both_solvers! {
         setup.particles[0].emitters[0].spread = 0.0;
         let sim = run(setup, SECOND);
         let p = particles(&sim, 12, SYSTEM);
-        // Friction turns sliding into rolling at 5/7 of the speed, then it
-        // rolls on.
+        // Friction turns sliding into rolling at 5/7 of the speed, then
+        // rolling resistance slows it (about 1 m/s² at Friction 0.5).
         let v = p.velocities[0][0];
         assert!((p.positions[0][1] - 0.05).abs() < 0.005, "on the floor: {:?}", p.positions[0]);
-        assert!((v - 2.0 * 5.0 / 7.0).abs() < 0.15, "{:?}", p.velocities[0]);
+        assert!(v > 0.7 && v < 2.0 * 5.0 / 7.0 - 0.2, "{:?}", p.velocities[0]);
+        let later = particles(&sim, SECOND, SYSTEM).velocities[0][0];
+        assert!(later < v - 0.2, "it slows down: {v} -> {later}");
         // Rolling along +X on a floor with normal +Y turns about -Z.
         assert!((p.spins[0][2] + v / 0.05).abs() < 2.0, "{:?}", p.spins[0]);
     }
@@ -180,6 +206,7 @@ both_solvers! {
         setup.settings.gravity = [0.0; 3];
         setup.particles[0].drag = 0.0;
         let push = ForceDesc {
+        by_value: None,
             id: ForceId(300),
             kind: ForceKind::Directional,
             frame: Pose {
@@ -192,6 +219,7 @@ both_solvers! {
             falloff: None,
             bodies: Some(vec![BodyId(SYSTEM)]),
             track: None,
+            surface: None,
         };
         setup.forces.push(push.clone());
         let sim = run(setup.clone(), SECOND);

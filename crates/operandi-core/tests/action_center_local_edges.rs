@@ -1,9 +1,8 @@
 //! Action Center Local on separate selected edges, points and polygons
 //! (the "Model the Mug" tutorial, 2026-11-21; specifications from the
 //! action-centers rulebook AC-73..75, tests AC-T73a/b/c, AC-T74, AC-T75).
-//! Each edge is its own cluster: the tool axis nearest it is turned onto
-//! it, so a Scale along that axis lengthens it along itself about its own
-//! middle.
+//! Each edge is its own cluster with Y along it, so Scale Y lengthens it
+//! along itself about its own middle (`action_center_lone_edges.rs`).
 use glam::DVec3;
 use operandi_core::*;
 
@@ -13,7 +12,7 @@ fn quad(v: [u32; 4]) -> Face {
     Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -118,18 +117,20 @@ fn local_scale_y_lengthens_each_edge_about_its_own_centre() {
     }
 }
 
-/// Move and Rotate use the same frames: each edge moves along the handle's
-/// own axes and turns about its own centre.
+/// Each edge moves along its own axes (Y up the wall, Z out along its
+/// normal, X = Y × Z) and turns about its own centre (LCE-10, 20, 33).
 #[test]
-fn local_move_and_rotate_act_on_each_edge_in_the_tool_axes() {
+fn local_move_and_rotate_act_on_each_edge_in_its_own_axes() {
     let mut e = mug(CenterMode::Local);
     let before = points(&e);
     let moved = preview(&mut e, Tool::Move, DVec3::new(0.5, 0., 0.));
     e.dispatch(Command::Cancel).unwrap();
-    for v in [8, 16, 12, 20] {
+    // The mug's walls face inward: X = Y × -X on the wall at +X, and
+    // Y × +X on the one opposite.
+    for (v, x) in [(8, 0.5), (16, 0.5), (12, -0.5), (20, -0.5)] {
         close(
             moved[v],
-            before[v] + DVec3::new(0.5, 0., 0.),
+            before[v] + DVec3::new(0., 0., x),
             &format!("moved {v}"),
         );
     }
@@ -173,7 +174,7 @@ fn local_scale_x_keeps_each_edge_in_place() {
 
 /// AC-T73a: two leaning side edges of the tapered tube, Scale Y 200%:
 /// each doubles along its own slant about its own middle; a Y rotation
-/// spins each about itself, so it stays put.
+/// turns the first about the world's Y through its middle (LCE-20).
 #[test]
 fn ac_t73a_scale_y_stretches_leaning_edges_along_themselves() {
     let mut e = tapered_mug(CenterMode::Local, -0.13);
@@ -198,8 +199,10 @@ fn ac_t73a_scale_y_stretches_leaning_edges_along_themselves() {
     let spun = preview(&mut e, Tool::Rotate, DVec3::new(0., 40., 0.));
     e.dispatch(Command::Cancel).unwrap();
     let now = points(&e);
-    for v in [8, 16, 12, 20] {
-        close(spun[v], now[v], &format!("spun {v}"));
+    let turn = glam::DQuat::from_rotation_y(40f64.to_radians());
+    let c = (now[8] + now[16]) / 2.;
+    for v in [8, 16] {
+        close(spun[v], c + turn * (now[v] - c), &format!("turned {v}"));
     }
 }
 
@@ -219,7 +222,7 @@ fn ac_t73b_scale_across_the_edges_does_nothing() {
 /// takes the single-edge frame, Y along itself (its largest part
 /// positive), Z its edge normal, X = Y × Z. Scale Y 200% doubles it along
 /// itself about its middle, and Scale X (across it) does nothing to it.
-/// (Several edges, or a wire edge, keep AC-73's tool axes turned onto it.)
+/// (A wire edge alone keeps AC-73's tool axes turned onto it.)
 #[test]
 fn ac_t73c_lone_level_edge_stretches_along_y() {
     let mut e = mug(CenterMode::Local);

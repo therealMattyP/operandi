@@ -349,6 +349,19 @@ impl Channel<'_> {
             Channel::Bool(_) => true,
         }
     }
+    /// Whether both hold the same value.
+    pub(crate) fn same(&self, other: &Channel<'_>) -> bool {
+        use Channel::*;
+        match (self, other) {
+            (Color(a), Color(b)) => a == b,
+            (Bool(a), Bool(b)) => a == b,
+            (
+                Percent(a) | PercentIn(a, ..) | Distance(a) | Angle(a) | Number(a, ..),
+                Percent(b) | PercentIn(b, ..) | Distance(b) | Angle(b) | Number(b, ..),
+            ) => a == b,
+            _ => false,
+        }
+    }
     /// Brings an out-of-range value into range (NaN to the low end), for
     /// importers; whether it changed.
     pub(crate) fn clamp_into_range(&mut self) -> bool {

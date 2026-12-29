@@ -32,18 +32,8 @@ impl Editor {
         // PNM-02..04, PNM-D1: find or make the mesh.
         let target = self.primitive_target()?;
         self.ellipsoid_target(target)?;
-        if self
-            .presets
-            .get::<crate::EllipsoidPreset>()
-            .radius
-            .to_array()
-            .contains(&0.)
-        {
-            // Spec: EA-Q01
-            return Err(
-                "Can't resume an Ellipsoid with zero radius; use Reset or enter the values".into(),
-            );
-        }
+        // A flat base kept by Drop leaves a zero radius behind. Like the Cone,
+        // the tool still opens: the next drag sets every size (#2668).
         self.session.ellipsoid = Some(NumericEllipsoid::armed(
             target,
             self.presets.get::<crate::EllipsoidPreset>().clone(),
@@ -63,9 +53,9 @@ impl Editor {
             target,
         )?;
         if p.symmetry_axis.is_some() {
-            return Ok(mesh);
+            return Ok(self.scene.mesh_from_workplane(mesh));
         }
-        crate::user_defaults::primitive_symmetry(self.active_symmetry()).doubled(mesh)
+        self.new_shape_in_world(&self.scene, mesh)
     }
     pub(crate) fn configure_ellipsoid(&mut self, p: EllipsoidParameters) -> Result<()> {
         let target = self
@@ -151,16 +141,21 @@ impl Editor {
             if staged.scene.next_id >= u64::MAX - 1 {
                 return Err("Scene identity budget exhausted".into());
             }
-            staged.scene.new_mesh()?;
-            staged.scene.active_mut().ok_or("Missing new mesh")?.name = "Ellipsoid".into();
+            staged.scene.new_unit_mesh("Ellipsoid")?;
+        } else {
+            // PNM-02..04, PNM-D1: the last selected mesh, else a new one,
+            // in this same step (primitive_target.rs).
+            let mut scene = staged.scene.clone();
+            staged.unit_target(&mut scene)?;
+            staged.scene = scene;
         }
         let target = staged
             .scene
             .active()
             .ok_or("Select a visible mesh for Ellipsoid unit insertion")?
             .id;
-        let result =
-            staged.ellipsoid_scene(target, ellipsoid_geometry(&EllipsoidParameters::default())?)?;
+        let shape = ellipsoid_geometry(&EllipsoidParameters::default())?;
+        let result = staged.ellipsoid_scene(target, staged.scene.mesh_from_workplane(shape))?;
         let before = self.scene.clone();
         self.scene = result;
         self.next_item_id = self.next_item_id.max(self.scene.next_id);

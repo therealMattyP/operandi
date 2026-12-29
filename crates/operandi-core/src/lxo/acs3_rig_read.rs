@@ -65,8 +65,14 @@ type Ties = Vec<(u32, u32)>;
 
 /// Read all ACS3 rigs from a file's bytes. Item IDs are the original file references.
 pub fn read(bytes: &[u8]) -> Result<Vec<AcsRig>> {
+    read_within(bytes, super::Limits::default())
+}
+
+/// [`read`] under the import's own limits.
+pub(super) fn read_within(bytes: &[u8], limits: super::Limits) -> Result<Vec<AcsRig>> {
     let mut keep_going = |_: &str| true;
     let mut control = Control::new(&mut keep_going);
+    control.limits = limits;
     if bytes.len() > control.limits.input_bytes {
         return Err(Error::new("file_size_limit", 0, super::INPUT_TOO_BIG));
     }

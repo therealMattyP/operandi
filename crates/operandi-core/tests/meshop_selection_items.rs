@@ -148,7 +148,7 @@ fn an_empty_rule_is_nothing_but_an_empty_index_is_everything() {
         }),
     );
     assert_eq!(faces(&e, id), 6, "a tag nobody has: nothing");
-    assert_eq!(status(&e, id, 1), OpStatus::Ok);
+    assert!(crate::mesh_stack_tools::picks_nothing(&status(&e, id, 1)));
     e.dispatch(Command::MeshOpSelOp {
         op: tri,
         edit: SelOpEdit::Remove(0),

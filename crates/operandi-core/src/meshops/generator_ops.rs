@@ -1182,7 +1182,7 @@ pub fn transfer_vertex_map(
                 target.vertices[v as usize] = q[0] * w.x + q[1] * w.y + q[2] * w.z;
             }
             TransferType::RelativeMorph => {
-                let m = &sa.relative_morphs[map];
+                let m = crate::morph_maps::offsets(source, map).unwrap_or_default();
                 let d = blend(&|i| Some(m.get(&i).copied().unwrap_or_default().extend(0.)))
                     .unwrap_or_default()
                     .truncate();
@@ -1465,7 +1465,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         Arc::new(Typed::<UvRectangleOp>::new(
             "uvrect.meshop.item",
             "UV Rectangle",
-            "UV / Vertex Map",
+            "UV",
             true,
             vec![
                 field("name", "Name", FieldKind::Text),
@@ -1479,7 +1479,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         Arc::new(Typed::<TransferVertexMapOp>::new(
             "vertexmaptransfer",
             "Transfer Vertex Map",
-            "UV / Vertex Map",
+            "Vertex Map",
             true,
             vec![
                 field("item", "Source Item", FieldKind::Item),
@@ -1494,7 +1494,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         Arc::new(Typed::<UvFitOp>::new(
             "uvfit.meshop.item",
             "UV Fit",
-            "UV / Vertex Map",
+            "UV",
             true,
             vec![
                 field("name", "Name", FieldKind::Text),

@@ -24,7 +24,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("value", ArgType::Choice(&["box", "lasso", "cut"]), N)])
         .example("operandi.graph.tool value:lasso")
         .ui(),
-    script("operandi.graph.display", Items, "How Schematic nodes are drawn (node graph spec NG-75, NG-76a): display:compact draws each node as its name with bare dots on the edges facing its wires, and its other ports in a fan on hover; display:expanded draws every port on its own row. With node:<key>, expands or shrinks that one node on a compact page; one node is expanded at a time.")
+    script("operandi.graph.display", Items, "How the rig page shown draws its nodes (node graph spec NG-75, NG-76a, NG-157): display:compact draws each node as its name with bare dots on the edges facing its wires, and its other ports in a fan on hover; display:expanded draws every port on its own row. Saved with the page, one undo step (runs operandi.rig.schematicDisplay); arranged again when the new sizes crowd its nodes. With node:<key>, expands or shrinks that one node on a compact page, one at a time, never arranging.")
         .operandi()
         .args(&[
             arg("display", ArgType::Choice(&["compact", "expanded", "toggle"]), N),
@@ -32,9 +32,12 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .example("operandi.graph.display display:compact")
         .ui(),
-    script("operandi.graph.orientation", Items, "Which way data flows on the rig Schematic (NG-44): horizontal, left to right, or vertical, top to bottom. Compact nodes' dots face their wires either way (NG-77). A user preference for the rigging domain.")
+    script("operandi.graph.orientation", Items, "Which way data flows (NG-44, NG-156): horizontal, left to right, or vertical, top to bottom. scope:level (the default) sets the rig page shown's own flow and arranges the whole page along it, one undo step (runs operandi.rig.schematicFlow); scope:rig sets the rig's default flow for new pages, a user preference (Preferences > Node Graph).")
         .operandi()
-        .args(&[arg("value", ArgType::Choice(&["horizontal", "vertical", "toggle"]), N)])
+        .args(&[
+            arg("value", ArgType::Choice(&["horizontal", "vertical", "toggle"]), N),
+            opt("scope", TEXT, N, Some("level")),
+        ])
         .example("operandi.graph.orientation value:vertical")
         .ui(),
     script("operandi.graph.arrangeSafeZone", Items, "Sets the smallest gap Arrange leaves between Schematic nodes, in page units (NG-212f; default 24). A user preference: never saved in the scene, never an undo step.")

@@ -262,3 +262,76 @@ fn ng69_unbind_keeps_the_giving_instances_and_bind_gives_a_new_source() {
     );
     assert_eq!(e.scene.animation.rig.graph_ports[0].instances.len(), 2);
 }
+
+/// NG-130c: a giving wire deleted takes its input off the instance; NG-135c:
+/// the other wires keep their elbows when the instances are renumbered.
+#[test]
+fn ng130c_a_giving_wire_goes_alone_and_elbows_follow_their_instance() {
+    let mut e = Editor::default();
+    let (a, ws) = scene(&mut e);
+    e.scene.new_mesh().unwrap();
+    let b = e.scene.items.last().unwrap().id;
+    for ch in ["pos.Y", "pos.Z"] {
+        ok(
+            &mut e,
+            &format!("operandi.graph.map node:item:{b} channel:{ch} as:input"),
+        );
+    }
+    ok(
+        &mut e,
+        &format!(
+            "operandi.graph.ngPortAdd workspace:{ws} node:item:{a} channel:pos.X name:H at:0/0"
+        ),
+    );
+    let id = e.scene.animation.rig.graph_ports[0].id;
+    for (x, ch) in [(300, "pos.Y"), (400, "pos.Z")] {
+        ok(
+            &mut e,
+            &format!(
+                "operandi.graph.ngPortPlace port:{id} workspace:{ws} at:{x}/0 feeds:item:{b}|{ch}"
+            ),
+        );
+    }
+    ok(
+        &mut e,
+        &format!(
+            "operandi.graph.wireElbows workspace:{ws} wire:{{ngport:{id}.2|out>item:{b}|pos.Z}} points:{{350/50}}"
+        ),
+    );
+    let err = refused(
+        &mut e,
+        &format!("operandi.graph.ngPortUnfeed port:{id} instance:1 feeds:item:{b}|pos.Z"),
+    );
+    assert!(err.contains("doesn't feed"), "{err}");
+    ok(
+        &mut e,
+        &format!("operandi.graph.ngPortUnfeed port:{id} instance:1 feeds:item:{b}|pos.Y"),
+    );
+    let p = &e.scene.animation.rig.graph_ports[0];
+    assert!(p.instances[1].feeds.is_empty(), "the instance stays, empty");
+    assert_eq!(p.instances[2].feeds.len(), 1);
+    let elbowed = |e: &Editor| {
+        let w = &e.scene.animation.rig.workspaces;
+        let w = w.iter().find(|w| w.id == ws).unwrap();
+        w.elbows.iter().map(|x| x.wire.clone()).collect::<Vec<_>>()
+    };
+    ok(
+        &mut e,
+        &format!("operandi.graph.ngPortUnplace port:{id} instance:1"),
+    );
+    let key = |n: usize| format!("ngport:{id}.{n}|out>item:{b}|pos.Z");
+    assert_eq!(elbowed(&e), [key(1)]);
+    ok(&mut e, &format!("operandi.graph.ngPortUnbind port:{id}"));
+    assert_eq!(elbowed(&e), [key(0)]);
+    ok(
+        &mut e,
+        &format!(
+            "operandi.graph.ngPortBind port:{id} workspace:{ws} node:item:{a} channel:pos.X at:0/0"
+        ),
+    );
+    assert_eq!(elbowed(&e), [key(1)]);
+    ok(&mut e, &format!("operandi.graph.ngPortRemove port:{id}"));
+    assert!(elbowed(&e).is_empty());
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(elbowed(&e), [key(1)]);
+}

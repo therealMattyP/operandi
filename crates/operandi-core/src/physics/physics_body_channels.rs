@@ -141,6 +141,12 @@ pub(crate) static BODY: &[Channel] = &[
         |v| boolean(v).map(BodyEdit::StartAsleep)
     ),
     body!(
+        "bodyReshape",
+        ChannelType::Bool,
+        |b| ChannelValue::Bool(b.reshape),
+        |v| boolean(v).map(BodyEdit::Reshape)
+    ),
+    body!(
         "bodyGoalStrength",
         ChannelType::Float,
         |b| ChannelValue::Float(b.goal_stiffness),
@@ -157,6 +163,24 @@ pub(crate) static BODY: &[Channel] = &[
         ChannelType::Bool,
         |b| ChannelValue::Bool(b.goal_turn),
         |v| boolean(v).map(BodyEdit::GoalTurn)
+    ),
+    body!(
+        "bodyLinearDamping",
+        ChannelType::Float,
+        |b| ChannelValue::Float(b.linear_damping),
+        |v| float(v).map(BodyEdit::LinearDamping)
+    ),
+    body!(
+        "bodyAngularDamping",
+        ChannelType::Float,
+        |b| ChannelValue::Float(b.angular_damping),
+        |v| float(v).map(BodyEdit::AngularDamping)
+    ),
+    body!(
+        "bodyGravityScale",
+        ChannelType::Float,
+        |b| ChannelValue::Float(b.gravity_scale),
+        |v| float(v).map(BodyEdit::GravityScale)
     ),
 ];
 

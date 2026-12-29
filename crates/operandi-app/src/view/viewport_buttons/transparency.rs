@@ -34,16 +34,15 @@ impl Operandi {
             why_active.is_none(),
         );
         // UIC-25: a pop-up button's corner triangle.
-        let corner = rect.right_bottom() + vec2(-1.5, -1.5);
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![corner, corner + vec2(-4., 0.), corner + vec2(0., -4.)],
+        paint_list_corner(
+            ui,
+            rect,
             if why_active.is_none() {
                 theme::viewport::header_text()
             } else {
                 theme::disabled_text()
             },
-            Stroke::NONE,
-        ));
+        );
         let last = self.last_transparency(view, false);
         let mut tip = format!(
             "Transparency: {}. Click: Normal \u{2194} {}. Hold or right-click: choose. Alt: inactive meshes.{}",
@@ -54,7 +53,7 @@ impl Operandi {
                 &TRANSPARENCY_ACTIONS
                     .iter()
                     .copied()
-                    .chain([TOGGLE_XRAY])
+                    .chain([TOGGLE_TRANSPARENCY, TOGGLE_XRAY])
                     .collect::<Vec<_>>()
             ),
         );
@@ -82,7 +81,7 @@ impl Operandi {
                     if open_here {
                         self.corner.transparency_list = None;
                     }
-                    self.corner.transparency_press = Some(TransparencyPress {
+                    self.corner.transparency_press = Some(ListPress {
                         view,
                         start: now,
                         handled: open_here,
@@ -201,13 +200,7 @@ impl Operandi {
         };
         let ctx = ui.ctx().clone();
         let escape = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let pressed_away = ctx.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.press_origin().is_some_and(|at| {
-                    !button.contains(at) && !list.rect.is_some_and(|r| r.contains(at))
-                })
-        });
-        if escape || pressed_away {
+        if escape || pressed_away(&ctx, button, list.rect) {
             self.corner.transparency_list = None;
             return;
         }
@@ -247,9 +240,7 @@ impl Operandi {
                             } else {
                                 theme::disabled_text()
                             };
-                            let s = Stroke::new(1.6_f32, on);
-                            painter.line_segment([mark + vec2(-3.5, 0.), mark + vec2(-1., 2.5)], s);
-                            painter.line_segment([mark + vec2(-1., 2.5), mark + vec2(3.5, -3.)], s);
+                            paint_tick(painter, mark, on);
                         } else if mode == inactive {
                             painter.circle_stroke(mark, 3., Stroke::new(1_f32, theme::weak_text()));
                         }
@@ -300,25 +291,11 @@ impl Operandi {
         let id = ui.id().with(("corner-toggle", toggle));
         let command = toggle.command();
         let on = self.line_state(command).is_some_and(|s| s.on);
-        let why = toggle.unavailable(&self.display.settings);
         let response = ui.interact(rect, id, Sense::click());
-        paint_button(ui, rect, toggle.glyph(), &response, on, why.is_none());
-        // HT-5: without a selected weight map the button still toggles.
-        let no_map = toggle == ViewToggle::Weights && self.editor.selected_weight_map.is_none();
-        let tip = match why {
-            Some(why) => format!("{}\n{why}", toggle.tip()),
-            None => format!(
-                "{}{}{}",
-                toggle.tip(),
-                if no_map {
-                    " (no weight map selected)"
-                } else {
-                    ""
-                },
-                hint(&self.bindings, &[toggle.label(), command])
-            ),
-        };
-        if response.on_hover_text(tip).clicked() && why.is_none() {
+        paint_button(ui, rect, toggle.glyph(), &response, on, true);
+        let keys = hint(&self.bindings, &[toggle.label(), command]);
+        let tip = format!("{}{keys}", toggle.tip());
+        if response.on_hover_text(tip).clicked() {
             self.execute(&format!("{command} {}", !on));
         }
     }
@@ -337,6 +314,12 @@ impl Operandi {
             if inactive { "Inactive" } else { "Active" },
             mode.label()
         );
+    }
+
+    /// `operandi.view3d.toggleTransparency`: the button's click, on the
+    /// active meshes.
+    pub(crate) fn toggle_transparency(&mut self) {
+        self.quick_transparency(self.active_view, false);
     }
 
     /// `operandi.view3d.toggleXRay` (XR-04): this view's active meshes

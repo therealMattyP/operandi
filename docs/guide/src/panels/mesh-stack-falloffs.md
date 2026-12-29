@@ -12,6 +12,8 @@ own **Falloffs** row, so a falloff shapes only the steps it's plugged into.
 2. Click **(Add Falloff)** under it.
 3. Under **New**, pick **Linear**, **Radial**, **Cylinder** or **Noise**
    (a [Noise falloff](../deform/noise-falloff.md) has a **Noise Type** menu).
+   [Falloffs from your kits](../kits/falloffs.md) are there too, on
+   operations that move points.
 
 The new falloff is fitted to the step's shape: a Linear falloff runs along
 a primitive's axis, from full at its top to nothing at its base. It is
@@ -32,6 +34,8 @@ A **Weight Map Falloff** shapes a step with the values you painted into a
    it, for example **Weight Map Falloff (Weight)**.
 3. Set **Strength** to scale every value (100% uses them as painted).
 
+A Weight Map Falloff has no handles in the 3D view.
+
 Each point takes its value from the map exactly: 0.5 moves it half as far,
 a negative value pushes the other way and a value over 1 goes further.
 Points with no value in the map don't move. With **Weight Map** set to
@@ -44,7 +48,7 @@ moves nothing. The row's **Invert** uses 1 minus the value, before
 
 On the falloff item's **Falloff** tab, choose **Shape → Curve** for a Linear,
 Radial or Cylinder falloff. The graph starts with the same fade as Linear.
-[Add, drag or remove keys](../interface/action-centers.md#draw-a-custom-falloff-curve)
+[Add, drag or remove keys](../interface/falloffs.md#draw-a-custom-falloff-curve)
 to change how the linked steps fade. A drag previews the operation and takes
 one Undo step. The keys save with the falloff item.
 

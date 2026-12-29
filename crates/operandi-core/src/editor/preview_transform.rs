@@ -54,6 +54,30 @@ impl Editor {
     /// Item mode: the values are applied once per selected item about its
     /// own frame.
     fn preview_item_transform(&self, scene: &mut Scene, live: &Live, p: &Parameters) -> Result<()> {
+        // Picked Instancer copies take the values in their overrides
+        // (copy_pick.rs); the Instancer itself stays put.
+        let pivots = self.live_pivots().ok_or("Missing action frame")??;
+        if !pivots.copy_targets.is_empty() {
+            let (translate, angles, factors) = match live.tool {
+                Tool::Transform => (p.delta, p.rotation_delta, p.scale_delta),
+                Tool::Move => (p.delta, DVec3::ZERO, DVec3::ONE),
+                Tool::Rotate => (DVec3::ZERO, p.delta, DVec3::ONE),
+                Tool::Scale => (DVec3::ZERO, DVec3::ZERO, p.delta),
+                _ => return Ok(()),
+            };
+            let edit = crate::duplication::copy_pick::world_edit(
+                pivots.handle,
+                translate,
+                angles,
+                factors,
+            );
+            return crate::duplication::copy_pick::transform_copies(
+                scene,
+                &live.base,
+                &pivots.copy_targets,
+                edit,
+            );
+        }
         if live.base.item_transform_targets().is_none() {
             let item = scene
                 .active()

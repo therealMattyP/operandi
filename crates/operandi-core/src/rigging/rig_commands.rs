@@ -660,34 +660,16 @@ fn rig_pivot(e: &mut Editor, a: &Args) -> Out {
         return Err("Give position and/or rotation (x,y,z)".into());
     }
     e.anim_step("Set Pivot", |e| {
-        let before = e.scene.world_matrix(item)?;
-        let old = e
-            .scene
-            .animation
-            .rig
-            .pivots
-            .get(&item)
-            .copied()
-            .unwrap_or_default();
-        let new = rig::Pivot {
-            position: position.unwrap_or(old.position),
-            rotation: rotation.unwrap_or(old.rotation),
-        };
-        if new == rig::Pivot::default() {
-            e.scene.animation.rig.pivots.remove(&item);
-        } else {
-            e.scene.animation.rig.pivots.insert(item, new);
+        let before = e.scene.clone();
+        let old = e.scene.pivot_of(item).unwrap_or_default();
+        let turn = rotation.map_or(old.turn(), |angles| old.order.quat(angles));
+        // RG-14, ITS-20: the geometry stays.
+        e.scene
+            .move_pivot_of(item, position.unwrap_or(old.position), turn)?;
+        let at = e.key_time();
+        if !e.scene.animation.setup {
+            e.scene.key_pivot_edits(&before, at);
         }
-        // RG-14: the geometry stays; the position compensates.
-        let after = e.scene.world_matrix(item)?;
-        let shift = before.w_axis.truncate() - after.w_axis.truncate();
-        let parent = match e.scene.item(item).and_then(|i| i.parent) {
-            Some(p) => e.scene.world_matrix(p)?,
-            None => DMat4::IDENTITY,
-        };
-        let local_shift = parent.inverse().transform_vector3(shift);
-        let it = e.scene.item_mut(item).expect("checked");
-        it.transform.translation += local_shift;
         Ok(true)
     })?;
     Ok(None)
@@ -963,11 +945,14 @@ fn rig_user_channel_edit(e: &mut Editor, a: &Args) -> Out {
             u.default = d;
         }
         if let Some(r) = rename {
-            u.name = r;
+            // The whole colour or vector port follows too.
+            let old_name = std::mem::replace(&mut u.name, r.clone());
+            crate::rigging::rig_node_maps::rename_channel(&mut e.scene, item, &old_name, &r);
             // Keys and links follow the new name.
             let new_names = e.scene.animation.rig.user[index].channel_names();
             for (old, new) in old_names.iter().zip(&new_names) {
                 e.scene.rename_haul(item, old, new);
+                e.scene.animation.actors.rename_channel(item, old, new);
                 if let Some(c) = e
                     .scene
                     .animation
@@ -979,6 +964,7 @@ fn rig_user_channel_edit(e: &mut Editor, a: &Args) -> Out {
                         .channels
                         .insert(ChannelKey::new(item, new), c);
                 }
+                crate::rigging::rig_node_maps::rename_channel(&mut e.scene, item, old, new);
                 for p in &mut e.scene.animation.rig.pieces {
                     if p.item == item && p.names.get("driven") == Some(old) {
                         p.names.insert("driven".into(), new.clone());
@@ -1032,9 +1018,15 @@ fn rig_user_channel_remove(e: &mut Editor, a: &Args) -> Out {
         for n in &names {
             e.scene.animation.channels.remove(&ChannelKey::new(item, n));
             // CHL-183: a channel made later under this name starts clean.
-            e.scene.animation.hauls.remove(&ChannelKey::new(item, n));
+            let gone = ChannelKey::new(item, n);
+            e.scene.animation.hauls.remove(&gone);
+            e.scene.animation.actors.forget(|k| *k == gone);
         }
         remove_pieces(&mut e.scene, &links);
+        // Its ports go from every node that showed it.
+        let mut gone = names.clone();
+        gone.push(name.clone());
+        crate::rigging::rig_node_maps::forget_channels(&mut e.scene, item, &gone);
         Ok(true)
     })?;
     if !links.is_empty() {
@@ -1409,10 +1401,39 @@ fn rig_unwire(e: &mut Editor, a: &Args) -> Out {
         .cloned()
         .ok_or(format!("No rig piece {piece}"))?;
     refuse_locked_wire(&p, &port)?;
+    let ports = super::rig_node_maps::wire_ports(&e.scene, piece, &port);
     e.anim_step("Delete Wire", |e| {
-        unwire(&mut e.scene, piece, &port).map(|()| true)
+        unwire(&mut e.scene, piece, &port)?;
+        super::rig_node_maps::keep(&mut e.scene, &ports);
+        Ok(true)
     })?;
     Ok(None)
+}
+
+/// The links a wire at `port` stands for: link `piece` itself, or with the
+/// whole port (`pos` for a link into `pos.X`) every part's link between the
+/// same two ports (NG-29a, composed_ports.rs).
+fn whole_links(scene: &Scene, piece: u64, port: &str) -> Vec<u64> {
+    let ends = |p: &Piece| {
+        let end = |name: &str| {
+            let (whole, _) = super::composed_ports::split(p.names.get(name)?)?;
+            Some(whole.to_owned())
+        };
+        Some((p.item, *p.targets.first()?, end("driven")?, end("driver")?))
+    };
+    let pieces = &scene.animation.rig.pieces;
+    let whole = scene.animation.rig.piece(piece).and_then(ends);
+    let Some(whole) = whole.filter(|w| w.2 == port) else {
+        return vec![piece];
+    };
+    let direct = |p: &&Piece| p.names.get("mode").is_none_or(|m| m == "direct");
+    pieces
+        .iter()
+        .filter(|p| p.kind == "link")
+        .filter(direct)
+        .filter(|p| ends(p).as_ref() == Some(&whole))
+        .map(|p| p.id)
+        .collect()
 }
 
 /// Removes the wire at a piece's port (RG-72): a link goes with its wire,
@@ -1427,7 +1448,8 @@ pub(crate) fn unwire(scene: &mut Scene, piece: u64, port: &str) -> Result<(), St
         .map(|p| p.kind.clone())
         .ok_or(format!("No rig piece {piece}"))?;
     if kind == "link" {
-        remove_pieces(scene, &[piece]);
+        let gone = whole_links(scene, piece, port);
+        remove_pieces(scene, &gone);
         return Ok(());
     }
     let q = scene.animation.rig.piece_mut(piece).expect("checked");
@@ -1767,9 +1789,13 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String, String>
                 })
                 .collect();
             out["user"] = json!(user);
-            if let Some(pv) = rig.pivots.get(&i) {
-                out["pivot"] =
-                    json!({"position": pv.position.to_array(), "rotation": pv.rotation.to_array()});
+            if let Some(pv) = e.scene.pivot_of(i) {
+                out["pivot"] = json!({
+                    "position": pv.position.to_array(),
+                    "rotation": pv.rotation.to_array(),
+                    "position_compensation": pv.position_compensation.to_array(),
+                    "rotation_compensation": pv.rotation_compensation.to_array(),
+                });
             }
         }
         Ok(out.to_string())

@@ -21,7 +21,7 @@
 #                           polygons; otherwise the user's axis stays, SF-Q6;
 #                           auto = the tool's own X/Y/Z row on World axes)
 #   slot = "falloff",       kind = linear | radial | cylinder | selection |
-#                           soft_selection | element | screen, shape =
+#                           soft_selection | element | screen | airbrush, shape =
 #                           linear | ease_in | ease_out | smooth. Linear and
 #                           Radial are fitted to the selection (FO-04, TP-17).
 #                           at_tool = true (TP-19): a Radial or Cylinder
@@ -106,6 +106,19 @@ icon = "soft-drag"
 group = "deform.move"
 layers = [{ slot = "falloff", kind = "screen" }]
 actor = { tool = "Move" }
+
+# Smooth Brush (SBR-01..08): Smooth with an Airbrush falloff. The Topology
+# tab's button also turns the background constraint on (topology_tab.rs).
+[[preset]]
+id = "SmoothBrush"
+label = "Smooth Brush"
+names = ["smooth brush"]
+tooltip = "Paint over the mesh to smooth it there; right-drag sizes the brush"
+icon = "smooth"
+group = "topology.tools"
+layers = [{ slot = "falloff", kind = "airbrush" }]
+actor = { tool = "Smooth", iterations = 80 }
+auto_activate = true  # it moves nothing until you paint (SBR-07)
 
 [[preset]]
 id = "SoftSelectionMove"
@@ -469,6 +482,10 @@ auto_activate = false
 # Deform finish: like Smooth, they show their result from the first click.
 [[tool]]
 tool = "Jitter"
+auto_activate = false
+
+[[tool]]
+tool = "VertexColor"
 auto_activate = false
 
 [[tool]]

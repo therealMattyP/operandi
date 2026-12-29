@@ -21,7 +21,7 @@ it as a floating palette from **Layout** > **Palettes**.
 | **Search** (funnel) | Opens the search row: type part of a channel name to narrow the list. |
 | **Options** (gear) | **Group by Item** or **Flat List**, **Show Merged** (one row per channel for all the listed items), **Show Group Members** and **Show Add Transform Entries**. |
 | Name heading | The first listed item's name, or "Name, etc." when there are more. |
-| Item rows | One per item, in bold. Its **Position**, **Rotation** and **Scale** sit in their own rows under it, each with a greyed **Transform** row (added transforms sit among them in stack order), then the item's type with its matrices and other channels, user channels last. |
+| Item rows | One per item, in bold. Its **Position**, **Rotation** and **Scale** sit in their own rows under it, each with a greyed **Transform** row (added transforms, and a moved [pivot](../modeling/center-pivot.md#pivot-values-and-keys)'s values, sit among them in stack order), then the item's type with its matrices and other channels, user channels last. |
 | Add rows | **(add position)**, **(add rotation)** and **(add scale)**. A click adds another transform of that kind at the top of the item's transform stack, listed as its own node (for example **Position (Cube) (2)**) above the item's own. Right-click an added node to **Reset Transform** or **Delete Transform**. Hide the add rows in **Options**. |
 | **Value** | The channel's value as plain text. Driven values are blue. |
 | **S** | A mark for the channel's state: nothing at its default, a grey dot for a changed value, green when animated, red on a key, a gear for values Operandi works out, and an arrow for a channel link. Hover it for the words. Click it to set a key here. |
@@ -58,7 +58,7 @@ and **Haul**. Drag a heading sideways to move its column.
   it onto the **Schematic**. It appears there as a port on its item. If the
   row is selected, every selected channel comes along; otherwise only that
   row. Press on the name, not on the value or the light, and drag a few
-  pixels before it picks up (a plain click still selects).
+  pixels in any direction before it picks up (a plain click still selects).
 - **Add channels to a channel set or pass group**: drag the name onto a
   pass group's rows in the **Groups** panel. The group's row is outlined
   while you hover; let go to add the channels.
@@ -83,6 +83,7 @@ clicked. An entry that can't apply is greyed, and its hover text says why.
 | **Remove All** | Deletes all keys and puts the channel back to its default. |
 | **Select Input Items**, **Select Output Items** | Select the items that drive the channels, or the items they drive. |
 | **Add Channel to Schematic** | Shows the channels as ports on the Schematic. |
+| **Add Node Port In**, **Add Node Port Out** | Give the item's node on the Schematic a port for the row you clicked, on that side, with nothing wired, as the node's **+ IN** or **+ OUT** does. They act on that row only, not on every selected channel, and are greyed (hover for why) when the channel already has a port there. |
 
 Clicking a light only adds a key. Taking one away is **Remove Key** here.
 

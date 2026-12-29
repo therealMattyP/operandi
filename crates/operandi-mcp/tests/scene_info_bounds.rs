@@ -172,3 +172,28 @@ fn simulated_points_report_where_they_are_now() {
     let top = item(&info, id)["bounds"]["max"][1].as_f64().unwrap();
     assert!(top < 2.15, "the sand fell from 2.2 m: {top}");
 }
+
+/// A Smoke Domain's bounds are the box it simulates, so framing it shows
+/// the whole box.
+#[test]
+fn a_smoke_domain_reports_its_box() {
+    let mut b = Bridge::new();
+    call(
+        &mut b,
+        "command_run",
+        json!({"command": "operandi.physics.smoke.add", "args": {"position": [1.0, 0.0, 0.0]}}),
+    );
+    let info = call(&mut b, "scene_info", json!({}));
+    let domain = info["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "Smoke Domain")
+        .unwrap_or_else(|| panic!("{info}"));
+    let bounds = &domain["bounds"];
+    let (min, max) = (&bounds["min"], &bounds["max"]);
+    assert!(min[1].as_f64().unwrap().abs() < 1e-9, "{bounds}");
+    assert!(max[1].as_f64().unwrap() > 0.5, "{bounds}");
+    let mid_x = (min[0].as_f64().unwrap() + max[0].as_f64().unwrap()) / 2.0;
+    assert!((mid_x - 1.0).abs() < 1e-9, "{bounds}");
+}

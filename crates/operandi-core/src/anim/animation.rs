@@ -24,12 +24,17 @@
 //! axis in the item's order, TK-15); every other keyable channel is an
 //! `item.channel` name (colours by component, `color.r`).
 pub use crate::anim::channel_haul_drag::{HaulRate, HaulTarget};
+use crate::anim::curve_mix::Closed;
+use crate::anim::timeline_audio::TimelineAudio;
 use crate::anim_curve::{Curve, Key};
 use crate::channels::{self, ChannelType, ChannelValue, Target};
 use crate::time_tick::{FrameRate, Tick};
 use crate::{Result, Scene};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Kit Python's read and write of one item's animation.
+pub mod script_anim;
 
 /// One animated scalar channel: an item and a channel name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -334,7 +339,25 @@ pub struct Marker {
     pub frame_limits: bool,
 }
 
+/// The colour a new marker has.
+const MARKER_COLOR: [f32; 3] = [0.95, 0.75, 0.2];
+
 impl Marker {
+    /// A new marker, as Add Marker makes it.
+    pub(crate) fn plain(id: u64, time: Tick, owner: Option<u64>) -> Self {
+        Marker {
+            id,
+            time,
+            length: Tick::ZERO,
+            owner,
+            label: String::new(),
+            show_label: false,
+            shape: Default::default(),
+            color: MARKER_COLOR,
+            frame_limits: false,
+        }
+    }
+
     pub fn end(&self) -> Tick {
         self.time + self.length
     }
@@ -356,6 +379,9 @@ pub struct Animation {
     pub channels: BTreeMap<ChannelKey, AnimChannel>,
     #[serde(default, skip_serializing_if = "is_default_settings")]
     pub settings: TimeSettings,
+    /// The sound on the timeline and its settings (timeline_audio.rs).
+    #[serde(default, skip_serializing_if = "TimelineAudio::is_default")]
+    pub audio: TimelineAudio,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
     /// CP-01..70: channel sets (the channel panel's rows) and the current
@@ -393,6 +419,13 @@ pub struct Animation {
         with = "haul_list"
     )]
     pub hauls: BTreeMap<ChannelKey, crate::haul::Slot>,
+    /// AA-01..31: actors and their actions (actors/mod.rs). `channels` is
+    /// what plays now, whichever action it comes from.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::anim::actors::Actors::is_default"
+    )]
+    pub actors: crate::anim::actors::Actors,
 }
 
 mod haul_list {
@@ -569,6 +602,11 @@ impl Animation {
     pub fn is_animated(&self, key: &ChannelKey) -> bool {
         self.channels.get(key).is_some_and(|c| !c.curve.is_empty())
     }
+    /// Whether `key` has keys of its own: in an action layer, the layer's
+    /// (AL-13).
+    pub fn has_keys(&self, key: &ChannelKey) -> bool {
+        self.channels.get(key).is_some_and(|c| c.curve.has_keys())
+    }
     pub fn item_is_animated(&self, id: u64) -> bool {
         self.item_channels(id).next().is_some()
     }
@@ -586,16 +624,12 @@ impl Animation {
     }
     pub fn validate(&self) -> Result<()> {
         for (k, c) in &self.channels {
-            if !c.rest.is_finite() || c.curve.keys.iter().any(|key| !key.value.is_finite()) {
-                return Err(format!(
-                    "Channel {} has a value that isn't a number",
-                    k.text()
-                ));
+            if !c.rest.is_finite() {
+                return Err(not_a_number(k));
             }
-            if c.curve.keys.windows(2).any(|w| w[0].time >= w[1].time) {
-                return Err(format!("Channel {}'s keys are out of order", k.text()));
-            }
+            check_curve(k, &c.curve)?;
         }
+        self.actors.validate()?;
         if let Some((a, b)) = self.settings.current_range
             && a > b
         {
@@ -603,6 +637,21 @@ impl Animation {
         }
         Ok(())
     }
+}
+
+fn not_a_number(k: &ChannelKey) -> String {
+    format!("Channel {} has a value that isn't a number", k.text())
+}
+
+/// What a damaged file could get wrong in channel `k`'s keys.
+pub(crate) fn check_curve(k: &ChannelKey, curve: &Curve) -> Result<()> {
+    if curve.keys.iter().any(|key| !key.value.is_finite()) {
+        return Err(not_a_number(k));
+    }
+    if curve.keys.windows(2).any(|w| w[0].time >= w[1].time) {
+        return Err(format!("Channel {}'s keys are out of order", k.text()));
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------ channel values
@@ -790,6 +839,32 @@ fn user_channel_names(scene: &Scene, id: u64) -> Vec<String> {
         .collect()
 }
 
+/// Why `key` can't be keyed: its item has no channel of that name (and
+/// which ones it has instead), or the channel can't hold keys.
+pub fn cannot_key(scene: &Scene, key: &ChannelKey) -> String {
+    let name = &key.channel;
+    let known = read(scene, key).is_some()
+        || channels::names(scene, Target::Item(key.item)).contains(&split_component(name).0);
+    if known {
+        return format!("{name} can't hold keys");
+    }
+    // "shear.X" and "shear.XY" mean the channels that start with "shear".
+    let stem = split_component(name).0.split('.').next().unwrap_or(name);
+    let stem = stem.to_ascii_lowercase();
+    let near: Vec<String> = keyable_channels(scene, key.item)
+        .into_iter()
+        .filter(|c| !stem.is_empty() && c.to_ascii_lowercase().starts_with(&stem))
+        .collect();
+    if near.is_empty() {
+        format!("There is no channel {name} on that item")
+    } else {
+        format!(
+            "There is no channel {name} on that item. It has {}",
+            near.join(", ")
+        )
+    }
+}
+
 pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
     if let Some(layer) = crate::layer_channels::layer_of(id) {
         // A layer's own channels, then its user channels.
@@ -799,6 +874,9 @@ pub fn keyable_channels(scene: &Scene, id: u64) -> Vec<String> {
     }
     if let Some(piece) = scene.animation.rig.piece(id) {
         return crate::rig::channel_names(piece);
+    }
+    if scene.animation.actors.is_driven(id) {
+        return user_channel_names(scene, id);
     }
     let Some(item) = scene.item(id) else {
         return Vec::new();
@@ -846,7 +924,11 @@ pub fn is_stepped(scene: &Scene, key: &ChannelKey) -> bool {
         }
         return crate::layer_channels::is_stepped(scene, layer, &key.channel);
     }
-    if transform_part(&key.channel).is_some() || stack_part(&key.channel).is_some() {
+    // `pivot.pos.X` is a number too, not a part of the marker choice `pivot`.
+    if transform_part(&key.channel).is_some()
+        || stack_part(&key.channel).is_some()
+        || crate::rig::pivot_part(&key.channel).is_some()
+    {
         return false;
     }
     let base = key.channel.split('.').next().unwrap_or("");
@@ -1015,16 +1097,29 @@ fn apply_quietly(scene: &mut Scene, command: crate::Command) -> Result<()> {
 /// Writes every animated channel's value at `time` into its field
 /// (dropping pending edits, TK-40). Rest values are never touched.
 pub fn pose(scene: &mut Scene, time: Tick) {
-    if scene.animation.channels.is_empty() {
-        return;
-    }
-    // SK-01: in Setup mode every animated channel shows its setup value.
+    pose_items(scene, time, |_| true);
+    crate::render::image_sequence::pose(scene, time);
+}
+
+/// `pose` for the channels of the items `keep` names only (an Instancer's
+/// copies read just their prototypes at their own times, instance_time.rs).
+pub fn pose_items(scene: &mut Scene, time: Tick, keep: impl Fn(u64) -> bool) {
+    let values = pose_values(scene, time, keep);
+    write_values(scene, values);
+}
+
+/// The value at `time` of each animated channel of the items `keep` names
+/// (their setup values in Setup mode, SK-01), for `write_values`.
+pub fn pose_values(
+    scene: &Scene,
+    time: Tick,
+    keep: impl Fn(u64) -> bool,
+) -> Vec<(ChannelKey, f64)> {
     let setup = scene.animation.setup;
-    let values: Vec<(ChannelKey, f64)> = scene
-        .animation
-        .channels
+    let channels = &scene.animation.channels;
+    let mut out: Vec<(ChannelKey, f64)> = channels
         .iter()
-        .filter(|(_, c)| !c.curve.is_empty())
+        .filter(|(k, c)| !c.curve.is_empty() && keep(k.item))
         .map(|(k, c)| {
             (
                 k.clone(),
@@ -1036,7 +1131,25 @@ pub fn pose(scene: &mut Scene, time: Tick) {
             )
         })
         .collect();
+    if !scene.animation.actors.list.is_empty() {
+        // AA-24: values the active actions hold without keys.
+        let plain = crate::anim::actors::plain_values(&scene.animation);
+        out.extend(plain.iter().filter(|(k, _)| keep(k.item)).map(|(k, v)| {
+            let rest = channels.get(k).map(|c| c.rest).filter(|_| setup);
+            (k.clone(), rest.unwrap_or(*v))
+        }));
+    }
+    out
+}
+
+/// Writes channel values into their fields (`pose_values`).
+pub fn write_values(scene: &mut Scene, values: Vec<(ChannelKey, f64)>) {
     for (k, v) in values {
+        // A value the scene already holds is left alone: writing it would
+        // still copy the item's shared data.
+        if read(scene, &k) == Some(v) {
+            continue;
+        }
         // A channel whose item went away (or can't be posed) is skipped.
         let _ = write(scene, &k, v);
     }
@@ -1052,7 +1165,9 @@ pub fn repose(scene: &mut Scene) {
 /// read other times without touching the document. Borrowed when nothing
 /// is animated or `time` is the current time.
 pub fn evaluate_at(scene: &Scene, time: Tick) -> std::borrow::Cow<'_, Scene> {
-    if scene.animation.channels.is_empty() || time == scene.time.current {
+    let still = scene.animation.channels.is_empty()
+        && !crate::render::image_sequence::has_image_sequences(scene);
+    if still || time == scene.time.current {
         return std::borrow::Cow::Borrowed(scene);
     }
     let mut posed = scene.clone();
@@ -1328,6 +1443,8 @@ pub struct AnimSession {
     pub requests: Vec<AnimRequest>,
     /// Pass batch renders asked for (render_passes.rs); the app runs them.
     pub pass_requests: Vec<crate::render_passes::PassRequest>,
+    /// Bakes asked for (render/bake_items); the app runs them.
+    pub bake_requests: Vec<crate::bake_items::BakeRequest>,
     /// Rec (render_passes.rs): the pass group every changed channel joins.
     /// Not saved and not undone: a recorder left on by accident would be
     /// worse than one that has to be started again.
@@ -1340,10 +1457,22 @@ pub struct AnimSession {
     /// A one-off message for the status line (the app takes it), e.g.
     /// RG-24's Compensation hint.
     pub note: Option<String>,
+    /// Why the action layer being edited didn't take the last edit.
+    pub(crate) refused: Option<Closed>,
     /// The held Channel Haul drag, if any (channel_haul_drag.rs).
     pub channel_haul_drag: Option<crate::anim::channel_haul_drag::ChannelDrag>,
     /// RG-24: the Compensation hint was shown this session.
     pub warned_compensation: bool,
+}
+
+impl AnimSession {
+    /// Tells the user why an edit was put back, when `refused` says so.
+    pub(crate) fn say_refused(&mut self, refused: Option<Closed>) {
+        self.refused = refused;
+        if let Some(why) = refused {
+            self.note = Some(why.reason().into());
+        }
+    }
 }
 
 /// A side-effect job only the app can run (TL-70/71).
@@ -1443,7 +1572,8 @@ pub(crate) fn setup_edit(before: &Scene, scene: &mut Scene) {
 fn changed_channels(before: &Scene, after: &Scene, all: bool) -> Vec<(ChannelKey, f64, f64)> {
     let mut out = Vec::new();
     for (k, c) in &after.animation.channels {
-        if c.curve.is_empty() {
+        // AL-14: a layer's own keys count, not the action's below it.
+        if !c.curve.has_keys() {
             continue;
         }
         if let (Some(old), Some(new)) = (read(before, k), read(after, k))
@@ -1469,7 +1599,7 @@ fn changed_channels(before: &Scene, after: &Scene, all: bool) -> Vec<(ChannelKey
             );
             for name in names {
                 let k = ChannelKey::new(id, &name);
-                if after.animation.is_animated(&k) {
+                if after.animation.has_keys(&k) {
                     continue;
                 }
                 if let (Some(old), Some(new)) = (read(before, &k), read(after, &k))
@@ -1528,6 +1658,10 @@ impl crate::Editor {
             return;
         }
         let at = self.anim.key_time.unwrap_or(self.scene.time.current);
+        if self.scene.selection.mode == crate::Mode::Pivot {
+            self.scene
+                .key_dragged_pivots(before, at, mode == AutoKey::All);
+        }
         let now = self.scene.time.current;
         let update = self.scene.animation.settings.auto_update_keys;
         for (k, old, new) in changed_channels(before, &self.scene, mode == AutoKey::All) {
@@ -1541,7 +1675,7 @@ impl crate::Editor {
                         && let Some(c) = anim.channels.get_mut(&k)
                         && let Some(i) = c.curve.key_at(now)
                     {
-                        c.curve.keys[i].value = new;
+                        c.curve.keys[i].value = c.curve.own_value(now, new);
                     }
                 }
                 AutoKey::Animated | AutoKey::All => {
@@ -1550,13 +1684,13 @@ impl crate::Editor {
                     if anim
                         .channels
                         .get(&k)
-                        .is_some_and(|c| !c.curve.is_empty() && !differs(new, c.curve.value_at(at)))
+                        .is_some_and(|c| c.curve.has_keys() && !differs(new, c.curve.value_at(at)))
                     {
                         continue;
                     }
                     let c = anim.channels.entry(k).or_insert_with(|| AnimChannel {
                         curve: Curve {
-                            keys: Vec::new(),
+                            keys: Default::default(),
                             stepped,
                             ..Default::default()
                         },

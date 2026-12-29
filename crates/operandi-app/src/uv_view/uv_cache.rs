@@ -4,21 +4,24 @@
 //! the seam map and the overlays from scratch.
 //!
 //! Entries are keyed on the item, its mesh's content stamp
-//! (`MeshSlot::stamp`, which changes on every edit) and the map, so a hit
+//! (`MeshSlot::stamp`, which changes on every edit), the subdivision settings
+//! and the map, so a hit
 //! always holds exactly what recomputing would. The overlays (Overlap,
 //! Distortion, Flipped) and the coverage figure are worked out the first
 //! time a frame asks for them. The memo is per thread, like core's
 //! topology memo, so tests running side by side never share it.
 use super::*;
+use operandi_core::subdivision::SubdivisionSettings;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 /// Which mesh version and map an entry describes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct UvKey {
     pub item: u64,
     pub stamp: u64,
     pub map: String,
+    subdivision: Option<SubdivisionSettings>,
 }
 
 /// One mesh version's UV map, ready to draw and pick.
@@ -35,6 +38,7 @@ pub(super) struct UvData {
     flipped: OnceCell<Vec<bool>>,
     coverage: OnceCell<f64>,
     point_copies: OnceCell<Vec<(u32, DVec2)>>,
+    smooth_wire: OnceCell<Vec<(DVec2, DVec2)>>,
     /// The GPU layers made from this version (uv_layers.rs).
     pub gpu: super::uv_layers::GpuLayers,
 }
@@ -59,6 +63,7 @@ impl UvData {
             flipped: OnceCell::new(),
             coverage: OnceCell::new(),
             point_copies: OnceCell::new(),
+            smooth_wire: OnceCell::new(),
             gpu: Default::default(),
         }
     }
@@ -84,7 +89,11 @@ impl UvData {
     }
 
     fn patch(&mut self, key: &UvKey, mesh: &operandi_core::MeshSlot) -> bool {
-        if self.key.item != key.item || self.key.map != key.map || !self.faces.is(&mesh.faces) {
+        if self.key.item != key.item
+            || self.key.map != key.map
+            || self.key.subdivision != key.subdivision
+            || !self.faces.is(&mesh.faces)
+        {
             return false;
         }
         let faces = self.changed_faces(mesh);
@@ -103,7 +112,35 @@ impl UvData {
         self.flipped.take();
         self.coverage.take();
         self.point_copies.take();
+        self.smooth_wire.take();
         true
+    }
+
+    /// The smooth surface's traced edges are a display overlay. The cage
+    /// still supplies the editable points, edges and polygon selection.
+    pub fn prepare_smooth_wire(
+        &self,
+        item: &operandi_core::Item,
+        cache: &crate::subdivision_view::SubdivisionCache,
+    ) {
+        self.smooth_wire.get_or_init(|| {
+            let settings = self.key.subdivision.clone().unwrap_or_default();
+            if settings.linear_uvs
+                || !operandi_core::subdivision::slot_has_smooth(&item.mesh)
+                || (settings.subdivision_level == 0 && settings.catmull_clark_level == 0)
+            {
+                return Vec::new();
+            }
+            // Share the evaluated surface with the 3D view, including
+            // its UV boundary rules, seams and display levels.
+            cache
+                .get(item)
+                .map_or_else(Vec::new, |surface| traced_uv_wire(&surface, &self.key.map))
+        });
+    }
+
+    pub fn smooth_wire(&self) -> &[(DVec2, DVec2)] {
+        self.smooth_wire.get().map_or(&[], Vec::as_slice)
     }
 
     pub fn point_copies(&self) -> &[(u32, DVec2)] {
@@ -164,6 +201,38 @@ impl UvData {
     }
 }
 
+/// Only the refined sides of cage edges, with both UV copies of a seam.
+fn traced_uv_wire(surface: &crate::subdivision_view::Evaluated, map: &str) -> Vec<(DVec2, DVec2)> {
+    let Some(rows) = surface.mesh.uv_maps.get(map) else {
+        return Vec::new();
+    };
+    let mut wire = Vec::new();
+    let mut seen = operandi_core::fxhash::FxHashSet::default();
+    for (f, row) in rows.iter().enumerate() {
+        if surface.blocks[surface.sources[f]].len() <= 1 {
+            continue;
+        }
+        let vertices = &surface.mesh.faces[f].vertices;
+        for (c, side) in surface.cage_edges[f].iter().enumerate() {
+            if side.is_none() {
+                continue;
+            }
+            let next = (c + 1) % row.len();
+            let (Some(mut a), Some(mut b)) = (row[c], row[next]) else {
+                continue;
+            };
+            if vertices[c] > vertices[next] {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let key = [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()];
+            if seen.insert(key) {
+                wire.push((a, b));
+            }
+        }
+    }
+    wire
+}
+
 thread_local! {
     /// The last entry asked for. One is enough: the UV views all show the
     /// active mesh's map, and a new mesh version replaces the old one.
@@ -177,6 +246,7 @@ pub(super) fn uv_data(item: &operandi_core::Item, map: &str) -> Rc<UvData> {
         item: item.id,
         stamp: item.mesh.stamp(),
         map: map.to_owned(),
+        subdivision: item.subdivision.clone(),
     };
     LAST.with(|last| {
         let mut last = last.borrow_mut();

@@ -68,13 +68,8 @@ impl Writer<'_> {
         if !direct || pivot_moves || anim.rig.on(out.id).next().is_some() {
             tracks = base.map(|_| Track::Sampled(Vec::new()));
         } else {
-            let pivot = anim
-                .rig
-                .pivots
-                .get(&out.id)
-                .copied()
-                .unwrap_or_default()
-                .position;
+            let pivot = self.scene.pivot_of(out.id).unwrap_or_default();
+            let pivot = pivot.position + pivot.position_compensation;
             for (src, track) in tracks.iter_mut().enumerate() {
                 let (dest, sign) = self.axes.channel(src);
                 let key = ChannelKey::new(out.id, TRANSFORM_CHANNELS[dest]);

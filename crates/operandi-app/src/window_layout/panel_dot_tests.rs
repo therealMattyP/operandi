@@ -356,9 +356,11 @@ fn panel_header_menu_floats_and_docks_at_existing_work_area_edges() {
 fn mode_bar_menu_only_offers_top_and_bottom() {
     let (mut a, ctx) = one_view();
     let row = a.layouts.mode_bar_rect.unwrap();
-    // On the bar's plain stretch, between its last part (or its "»"
-    // button) and the zone toggles: a button's own right-click pop-up
-    // would cover the bar's dock menu.
+    // On the bar's plain stretch, between its last centred part (or its
+    // "»" button) and the timeline clock pinned right with the zone
+    // toggles: a button's own right-click pop-up would cover the bar's
+    // dock menu.
+    use crate::window_layout::mode_bar_overflow::ModeBarPart;
     let last = a
         .layouts
         .mode_bar_overflow_rect
@@ -367,6 +369,7 @@ fn mode_bar_menu_only_offers_top_and_bottom() {
             crate::window_layout::mode_bar_overflow::ModeBarPart::ALL
                 .iter()
                 .filter(|part| !a.layouts.mode_bar_hidden.contains(part))
+                .filter(|part| **part != ModeBarPart::Timeline)
                 .filter_map(|part| {
                     let key = format!("part:{}", part.name());
                     a.layouts.mode_bar_rects.get(&key).copied()
@@ -378,6 +381,11 @@ fn mode_bar_menu_only_offers_top_and_bottom() {
         .iter()
         .map(|z| a.window_pie.toggles[z].left())
         .fold(row.right(), f32::min);
+    let zones = a
+        .layouts
+        .mode_bar_rects
+        .get(&format!("part:{}", ModeBarPart::Timeline.name()))
+        .map_or(zones, |clock| clock.left().min(zones));
     assert!(zones - last > 8., "no plain stretch: {last} .. {zones}");
     let at = pos2((last + zones) / 2., row.center().y);
     let out = right_click_panel(&mut a, &ctx, at);

@@ -9,14 +9,19 @@
 //! change). Loop wraps that time into the scene's range (Hold leaves it,
 //! so curves hold their first and last keys). Times are rounded to whole
 //! frames and the scene is posed once per distinct frame (at most
-//! [`MAX_POSES`]; past that, frames are grouped more coarsely), so a
-//! thousand copies cost a handful of poses.
+//! [`MAX_POSES`] per Instancer; past that, frames are grouped more
+//! coarsely), so a thousand copies cost a handful of poses. Instancers
+//! share the poses of one evaluation, and only the prototypes' channels
+//! are posed.
 //!
 //! What follows the copy's time: the prototype's (and with Hierarchy its
 //! children's) animated channels: transforms of children, light and
 //! camera channels, and every other keyable item channel. The copy's own
-//! placement comes from its point. Mesh deformation (deformers, rigs,
-//! caches) still shows the current time for every copy.
+//! placement comes from its point; with Use Source Transforms, the
+//! prototype's own turn and size are read at the copy's time too (#1957).
+//! Mesh deformation (a Mesh Stack's deformers, skin, caches) follows the
+//! copy's time too (instance_time_mesh.rs); simulated cloth and smoke
+//! still show the current time for every copy.
 use crate::time_tick::Tick;
 use crate::{Result, Scene};
 use serde::{Deserialize, Serialize};
@@ -104,12 +109,26 @@ impl InstanceTime {
     /// whole frame. `random(c)` is the copy's repeatable random value in
     /// [0, 1) for channel `c`.
     pub fn copy_time(&self, scene: &Scene, random: impl Fn(u64) -> f64) -> Tick {
+        self.copy_time_with(scene, random, 0., 1.)
+    }
+
+    /// [`Self::copy_time`] with the point's own `time_offset` (seconds,
+    /// added to the offset) and `time_scale` (a factor on the speed) from
+    /// the point stream (point_set.rs).
+    pub fn copy_time_with(
+        &self,
+        scene: &Scene,
+        random: impl Fn(u64) -> f64,
+        own_offset: f64,
+        own_scale: f64,
+    ) -> Tick {
         let time = &scene.time;
         let start = time.start.seconds();
         let end = time.end.seconds();
         let now = time.current.seconds();
-        let speed = (self.speed + (random(12) * 2. - 1.) * self.random_speed).max(0.) / 100.;
-        let offset = self.offset + random(11) * self.random_offset;
+        let speed = (self.speed + (random(12) * 2. - 1.) * self.random_speed).max(0.) / 100.
+            * own_scale.max(0.);
+        let offset = self.offset + random(11) * self.random_offset + own_offset;
         let mut t = start + (now - start) * speed - offset;
         let span = end - start;
         if span > 0. {
@@ -137,15 +156,55 @@ pub(crate) struct Poses<'a> {
 impl<'a> Poses<'a> {
     /// Poses `scene` at `times` (one per copy); returns the poses and, per
     /// copy, the time it reads.
-    pub(crate) fn new(scene: &'a Scene, times: &[Tick]) -> (Self, Vec<Tick>) {
+    ///
+    /// Only the channels of `items` (the prototypes and their children,
+    /// all a copy reads from its pose) are posed: posing every channel of
+    /// a big scene once per copy time made an animated office of 91
+    /// Instancers play at under 5 frames a second (2026-12-22). With none
+    /// of them animated nothing is posed at all.
+    pub(crate) fn new(
+        scene: &'a Scene,
+        times: &[Tick],
+        items: &std::collections::HashSet<u64>,
+    ) -> (Self, Vec<Tick>) {
         let times = bucket_times(times);
+        let poses = Self::at_times(scene, times.iter().copied(), items);
+        (poses, times)
+    }
+
+    /// The scene posed at each of `times`. Only the channels of `items`
+    /// (the prototypes and their children: all a copy reads from its pose)
+    /// are posed: posing every channel of a big scene for each copy time
+    /// of each Instancer made an animated office of 91 Instancers play at
+    /// under 5 frames a second (2026-12-22). With none of them animated
+    /// nothing is posed at all.
+    pub(crate) fn at_times(
+        scene: &'a Scene,
+        times: impl Iterator<Item = Tick>,
+        items: &std::collections::HashSet<u64>,
+    ) -> Self {
         let mut posed = BTreeMap::new();
-        for t in &times {
-            posed
-                .entry(*t)
-                .or_insert_with(|| crate::animation::evaluate_at(scene, *t));
+        let animated = scene
+            .animation
+            .channels
+            .iter()
+            .any(|(k, c)| !c.curve.is_empty() && items.contains(&k.item));
+        if !animated {
+            return Self { scene, posed };
         }
-        (Self { scene, posed }, times)
+        for t in times {
+            posed.entry(t).or_insert_with(|| {
+                if t == scene.time.current {
+                    return Cow::Borrowed(scene);
+                }
+                let values = crate::animation::pose_values(scene, t, |id| items.contains(&id));
+                let mut s = items_only(scene);
+                crate::animation::write_values(&mut s, values);
+                s.time.current = t;
+                Cow::Owned(s)
+            });
+        }
+        Self { scene, posed }
     }
 
     /// The scene at `time` (the document scene for a time not posed).
@@ -154,7 +213,27 @@ impl<'a> Poses<'a> {
     }
 }
 
-fn bucket_times(times: &[Tick]) -> Vec<Tick> {
+/// A scene with `scene`'s items, time, rig, simulated placements and live
+/// drag and nothing else: what a copy reads from its pose (its prototype
+/// and children, their Mesh Instance sources, and where they are), posed without copying the animation's keys,
+/// the shader tree or the rest of a big scene for every copy time. (A
+/// whole copy of an animated office cost a third of each playback frame,
+/// 2026-12-22.)
+fn items_only(scene: &Scene) -> Scene {
+    let mut s = Scene {
+        items: scene.items.clone(),
+        next_id: scene.next_id,
+        time: scene.time,
+        physics_poses: scene.physics_poses.clone(),
+        carried: scene.carried.clone(),
+        ..Scene::default()
+    };
+    s.animation.rig = scene.animation.rig.clone();
+    s.animation.setup = scene.animation.setup;
+    s
+}
+
+pub(crate) fn bucket_times(times: &[Tick]) -> Vec<Tick> {
     let mut distinct = times.to_vec();
     distinct.sort_unstable();
     distinct.dedup();

@@ -46,6 +46,86 @@ fn spec_amount_is_f0() {
     assert!((v.get(Param::SpecularIor).float() - 1.5).abs() < 1e-9);
 }
 
+fn brdf_item(model: &str, amount: f64) -> MaterialChannels {
+    let m = with(
+        item(
+            "advancedMaterial",
+            &[
+                ("brdfType", Value::Text(model.into())),
+                ("specAmt", f(amount)),
+                ("diffAmt", f(0.5)),
+            ],
+        ),
+        rgb("specCol", [0.9, 0.5, 0.2]),
+    );
+    material_channels(&m, &mut Vec::new())
+}
+
+/// The reflectance straight on our render gives the material.
+fn rendered_f0(m: &MaterialChannels) -> f64 {
+    let index = if m.more.use_refractive_index {
+        m.refractive_index
+    } else {
+        1.5
+    };
+    let level = if m.more.use_refractive_index {
+        0.5
+    } else {
+        m.specular_amount
+    };
+    f0_of(index) * 2. * level
+}
+
+/// SPA-01 and SPA-03: Principled reflects 0.08 of its amount and ignores
+/// Specular Color; the others reflect the amount in that colour.
+#[test]
+fn principled_specular_amount_reads_as_measured() {
+    for a in [0., 0.04, 0.25, 0.5, 1.] {
+        let m = brdf_item("principled", a);
+        assert_eq!(m.shading_model, ShadingModel::Principled);
+        assert_eq!((m.specular_amount, m.diffuse_amount), (a, 0.5));
+        assert_eq!(m.specular_color, [1.; 3]);
+        assert!((rendered_f0(&m) - 0.08 * a).abs() < 1e-9, "{a}");
+    }
+    let m = brdf_item("gtr", 0.5);
+    assert_eq!(m.shading_model, ShadingModel::PhysicallyBased);
+    assert!((rendered_f0(&m) - 0.5).abs() < 1e-9);
+    assert_eq!(m.specular_color, [0.9, 0.5, 0.2]);
+}
+
+/// Principled ignores Diffuse Amount, so a low one doesn't make a metal.
+#[test]
+fn principled_without_diffuse_amount_stays_a_plastic() {
+    let m = item(
+        "advancedMaterial",
+        &[
+            ("brdfType", Value::Text("principled".into())),
+            ("diffAmt", f(0.)),
+            ("specAmt", f(1.)),
+        ],
+    );
+    let mut notes = Vec::new();
+    let mc = material_channels(&m, &mut notes);
+    assert_eq!((mc.metallic, mc.diffuse_amount), (0., 0.));
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn principled_glass_keeps_its_index() {
+    let m = item(
+        "advancedMaterial",
+        &[
+            ("brdfType", Value::Text("principled".into())),
+            ("specAmt", f(0.5)),
+            ("tranAmt", f(1.)),
+            ("refIndex", f(1.33)),
+        ],
+    );
+    let mc = material_channels(&m, &mut Vec::new());
+    assert!(!mc.more.use_refractive_index);
+    assert_eq!((mc.refractive_index, mc.specular_amount), (1.33, 0.5));
+}
+
 #[test]
 fn use_refractive_index_ignores_spec_amount() {
     let m = item(
@@ -202,14 +282,18 @@ fn effect_table_round_trips() {
 
 #[test]
 fn default_colour_space_on_a_roughness_map_is_linear() {
-    assert!(reads_linear(Some("(default)"), TextureEffect::Roughness));
-    assert!(reads_linear(Some("(default)"), TextureEffect::Metallic));
-    assert!(!reads_linear(
-        Some("(default)"),
-        TextureEffect::DiffuseColor
-    ));
-    assert!(reads_linear(Some("(none)"), TextureEffect::Normal));
-    assert!(reads_linear(Some("(none)"), TextureEffect::DiffuseColor));
+    use ImageColorspace::{Default, Linear, Raw, Srgb};
+    assert_eq!(image_colorspace(None), Some(Default));
+    // Default: linear for number effects, sRGB for colour ones.
+    assert_eq!(image_colorspace(Some("(default)")), Some(Default));
+    assert_eq!(image_colorspace(Some("(none)")), Some(Raw));
+    // LTL-40, LTL-41: the usual names, with their set's name in front.
+    let usual = |name| image_colorspace(Some(name));
+    assert_eq!(usual("nuke-default:sRGB"), Some(Srgb));
+    assert_eq!(usual("nuke-default:linear"), Some(Linear));
+    // Curves of their own, which Operandi doesn't have.
+    assert_eq!(usual("nuke-default:sRGBf"), None);
+    assert_eq!(usual("nuke-default:rec709"), None);
 }
 
 #[test]
@@ -307,7 +391,7 @@ fn sample() -> PresetItems {
     envelopes.insert(
         9,
         Envelope {
-            keys: vec![(0., 1.), (std::f64::consts::FRAC_PI_2, 0.5)],
+            keys: vec![(0., 1.), (1., 0.5)],
         },
     );
     PresetItems {
@@ -340,8 +424,8 @@ fn converts_layers_drops_plugins_and_badges_partial() {
         panic!("{names:?}")
     };
     assert_eq!(g.input, GradientInput::Incidence);
-    // Radians onto degrees.
-    assert!((g.value.keys[1].at - 90.).abs() < 1e-9);
+    // Stored as 1 - cos(angle) (LTL-51): 1 is edge-on.
+    assert!((g.value.keys.last().unwrap().at - 90.).abs() < 1e-9);
     assert_eq!(tree.nodes[1].layer.blend, BlendMode::Multiply);
     assert!(matches!(&tree.nodes[2].kind, NodeKind::Texture(t) if t.effect == TextureEffect::Bump));
     assert!(matches!(tree.nodes[3].kind, NodeKind::Material(_)));
@@ -357,7 +441,7 @@ fn converts_layers_drops_plugins_and_badges_partial() {
         c.notes
     );
     // Every layer has its own locator.
-    for n in &tree.nodes[1..3] {
+    for n in tree.nodes.iter().skip(1).take(2) {
         assert!(matches!(&n.kind, NodeKind::Texture(t) if t.locator.is_some()));
     }
 }
@@ -376,7 +460,7 @@ fn percent_gradient_keys_are_fractions_and_not_clamped() {
         panic!()
     };
     assert_eq!(g.value.keys[0].out, 1.);
-    assert_eq!(g.value.keys[1].out, 1.5);
+    assert_eq!(g.value.keys.last().unwrap().out, 1.5);
 }
 
 #[test]

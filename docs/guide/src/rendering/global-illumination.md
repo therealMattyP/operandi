@@ -21,6 +21,17 @@ Click **Render** at the top of the Shader Tree, then click **Global Illumination
 | **Enable** | Light bounces off matte surfaces onto others: a red wall tints the floor next to it. Off leaves direct light, reflections and refractions only, which is faster and darker. | On |
 | **Bounces** | The most times light bounces off matte surfaces. This is the same setting as **Diffuse Depth** on the Settings tab: change one and the other follows. Greyed while **Enable** is off. | 8 |
 
+### Fast GI
+
+Folded at first.
+
+| Name | What it does | Default |
+|---|---|---|
+| **Enable** | After a few full bounces, a quick ambient occlusion guess tinted by the environment stands in for the rest of the bounced light. Faster, less accurate. | Off |
+| **Bounces** | Full bounces before the guess takes over. 0 turns the guess off. Greyed while **Enable** is off. | 1 |
+| **AO Factor** | How strong the guessed light is. Greyed while **Enable** is off. | 1 |
+| **AO Distance** | How far away surfaces still shade each other in the guess. While Fast GI is on, an **Ambient Occlusion** output uses this distance too. Greyed while **Enable** is off. | 10 m |
+
 ### Caustics
 
 | Name | What it does | Default |
@@ -35,6 +46,7 @@ Click **Render** at the top of the Shader Tree, then click **Global Illumination
 |---|---|---|
 | **Light Tree** | Samples each light by how much it matters where it lands. Much cleaner with many lights. | On |
 | **Light Threshold** | Lights dimmer than this where they land are skipped, which is faster with many weak lights. 0 is off. | 0 |
+| **Direct Light Sampling** | How light reaching a point straight from a light is found. **Multiple Importance** combines aiming at lights and following bounces, and suits most scenes; **Forward Path Tracing** only follows bounces, **Next Event Estimation** only aims at lights. | Multiple Importance |
 
 ### Path Guiding
 
@@ -48,6 +60,11 @@ Folded at first. Path guiding works on processor (CPU) renders only; graphics ca
 | **Training Samples** | Samples spent learning where light comes from before guiding. Greyed while **Enable** is off. | 128 |
 
 Imported scene files can hold settings for an older kind of renderer (an irradiance cache, photon counts). Cycles traces every bounce itself, so those settings are skipped and listed in the import report.
+
+
+### Light Paths
+
+Folded at first. Switches for seeing what each kind of light adds; turn one off and renders leave it out. All are on by default: **Direct Light**, **Indirect Light**, **Diffuse**, **Glossy**, **Transmission** and **Emission**.
 
 ## Common tasks
 

@@ -250,7 +250,8 @@ fn menu(a: &mut Operandi, ctx: &Context, action: app_menu::Action) {
     frame(a, ctx, vec![]);
 }
 
-/// Complete the open file dialog through its path field and button.
+/// Complete the open file dialog, whose OK reads `button`, by typing its path
+/// and one Return (UIC-85).
 fn complete_dialog(a: &mut Operandi, ctx: &Context, path: &std::path::Path, button: &str) {
     let shown = a.file_dialog.as_ref().expect("file dialog").path.clone();
     let nodes = frame(a, ctx, vec![]);
@@ -260,16 +261,8 @@ fn complete_dialog(a: &mut Operandi, ctx: &Context, path: &std::path::Path, butt
         .cloned()
         .collect();
     assert_eq!(inputs.len(), 1, "one dialog path field");
+    node(&nodes, Role::Button, button, None);
     type_into(a, ctx, &inputs[0], &path.display().to_string());
-    let nodes = frame(a, ctx, vec![]);
-    let field = nodes
-        .iter()
-        .find(|n| n.role() == Role::TextInput && n.value() == Some(&*path.display().to_string()))
-        .expect("typed path shown");
-    // UIC-83: OK sits in the button column right of the field.
-    let _ = field;
-    let at = rect(&node(&nodes, Role::Button, button, None)).center();
-    click_at(a, ctx, at);
     frame(a, ctx, vec![]);
     assert!(
         a.file_dialog.is_none(),

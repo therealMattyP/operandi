@@ -12,7 +12,7 @@ fn sheet(y: f64) -> operandi_core::Mesh {
     mesh.faces.push(Face {
         vertices: vec![0, 3, 2, 1],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

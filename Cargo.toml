@@ -2,6 +2,7 @@
 members = ["crates/operandi-core", "crates/operandi-uv", "crates/operandi-remesh", "crates/operandi-alembic", "crates/operandi-app", "crates/operandi-mcp",
     "crates/operandi-kit-api",
     "crates/operandi-kit-worker",
+    "crates/operandi-kit-host",
     "crates/operandi-layout", "crates/operandi-cycles", "crates/operandi-preset-convert", "crates/operandi-usd", "crates/operandi-paint", "crates/operandi-physics","crates/operandi-files", "crates/operandi-python", "crates/operandi-icon-studio"]
 resolver = "2"
 # Vendored third-party crates used as path dependencies, not ours to lint
@@ -57,6 +58,14 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.faer]
+opt-level = 3
+
+# Every outside crate too (egui, the file and picture readers, serde): the
+# app's tests draw thousands of frames, and more than half of their time was
+# in these crates (2026-12-27). They're compiled once per build folder, so a
+# change to our own code builds as fast as before, and our own crates stay
+# unoptimised. Overflow checks and debug assertions stay on.
+[profile.dev.package."*"]
 opt-level = 3
 
 # Same for physics: the sand, liquid and rigid-body tests step whole

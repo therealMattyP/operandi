@@ -272,10 +272,9 @@ fn escape_with_no_tool_drops_the_selection_in_every_mode() {
     }
 }
 
-/// Esc acts on the view under the pointer (UIC-70): over a panel the
-/// selection stays.
+/// Over a panel that isn't one of ESC-07's, Esc keeps the selection.
 #[test]
-fn escape_over_a_panel_keeps_the_selection() {
+fn escape_over_another_panel_keeps_the_selection() {
     let ctx = context();
     let mut a = selected_box(Mode::Polygon);
     frame(&mut a, &ctx, vec![]);
@@ -346,4 +345,139 @@ fn the_exit_hint_names_q_and_escape() {
     frame(&mut a, &ctx, vec![]);
     let hint = a.tool_exit_hint().unwrap();
     assert!(hint.starts_with("Q / Escape: drop tool"), "{hint}");
+}
+
+/// Two meshes and two Shader Tree materials selected, in `mode`, with the
+/// pointer over the view; `components` also selects all of that mode's.
+fn items_and_materials(mode: Mode, components: bool) -> (Operandi, Context) {
+    let ctx = context();
+    let mut a = crate::tests::box_app();
+    let first = a.editor.scene.active().unwrap().id;
+    a.run(Command::NewMesh);
+    let second = a.editor.scene.active().unwrap().id;
+    a.run(Command::SelectItems(vec![first, second]));
+    a.run(Command::Mode(mode));
+    if components {
+        a.run(Command::Selection(SelectionOperation::All));
+        assert!(a.editor.scene.selection.component_count() > 0);
+    }
+    let tree = &mut a.editor.scene.shader_tree;
+    let material = operandi_core::Material::default();
+    tree.ensure_material("Glass", &material).unwrap();
+    tree.ensure_material("Steel", &material).unwrap();
+    a.shading.selected = ["Glass", "Steel"]
+        .map(|name| tree.material_for_tag(name).unwrap())
+        .to_vec();
+    frame(&mut a, &ctx, vec![]);
+    let at = over_view(&a);
+    move_to(&mut a, &ctx, at);
+    (a, ctx)
+}
+
+/// ESC-01: the first Esc drops the mode's components on every mesh and
+/// keeps the items; the second drops every item and material row at once.
+#[test]
+fn the_second_escape_drops_every_item_and_material() {
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon] {
+        let (mut a, ctx) = items_and_materials(mode, true);
+        tap(&mut a, &ctx, Key::Escape);
+        assert_eq!(a.editor.scene.selection.component_count(), 0, "{mode:?}");
+        assert_eq!(a.editor.scene.selected_items().len(), 2, "{mode:?}");
+        assert_eq!(a.shading.selected.len(), 2, "{mode:?}");
+        tap(&mut a, &ctx, Key::Escape);
+        assert!(a.editor.scene.selected_items().is_empty(), "{mode:?}");
+        assert!(a.shading.selected.is_empty(), "{mode:?}");
+        assert_eq!(a.editor.scene.selection.mode, mode, "the mode stays");
+        assert!(
+            a.editor.scene.remembered_mesh().is_some(),
+            "{mode:?}: a mesh stays active (VP-04)"
+        );
+    }
+}
+
+/// ESC-07, ESC-09: Esc works the same over the Items list, the Shader Tree
+/// and Properties, also right after a click there, with no dead press.
+#[test]
+fn escape_works_over_the_lists_and_properties() {
+    for panel in 0..3 {
+        let (mut a, ctx) = items_and_materials(Mode::Polygon, true);
+        if panel == 1 {
+            a.upper_frame.show_page(1);
+            frame(&mut a, &ctx, vec![]);
+        }
+        let rects = crate::input_devices::key_dispatch::escape_panel_rects(&ctx);
+        let rect = *rects[panel]
+            .first()
+            .unwrap_or_else(|| panic!("panel {panel} is drawn: {rects:?}"));
+        // Low in the panel: empty space, which gives a list the keyboard.
+        click_at(&mut a, &ctx, rect.center_bottom() - vec2(0., 12.));
+        let items = a.editor.scene.selected_items();
+        a.execute("action center local");
+        assert_ne!(a.editor.action_context, ActionContext::default());
+        tap(&mut a, &ctx, Key::Escape);
+        assert_eq!(a.editor.action_context, ActionContext::default(), "{panel}");
+        assert!(a.editor.scene.selection.component_count() > 0, "{panel}");
+        tap(&mut a, &ctx, Key::Escape);
+        assert_eq!(a.editor.scene.selection.component_count(), 0, "{panel}");
+        assert_eq!(a.editor.scene.selected_items(), items, "{panel}");
+        tap(&mut a, &ctx, Key::Escape);
+        assert!(a.editor.scene.selected_items().is_empty(), "{panel}");
+        assert!(a.shading.selected_rows().is_empty(), "{panel}");
+    }
+}
+
+/// ESC-10: one undo step per press: the first undo brings back every item
+/// and row, the second the polygons; redo drops them again. The mode stays.
+#[test]
+fn undo_brings_items_and_rows_back_together() {
+    let (mut a, ctx) = items_and_materials(Mode::Polygon, true);
+    let start = a.editor.scene.selection.clone();
+    let rows = a.shading.selected_rows();
+    tap(&mut a, &ctx, Key::Escape);
+    let items_only = a.editor.scene.selection.clone();
+    tap(&mut a, &ctx, Key::Escape);
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.selection, items_only);
+    assert_eq!(a.shading.selected_rows(), rows);
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.selection, start);
+    a.run(Command::Redo);
+    assert_eq!(a.shading.selected_rows(), rows, "only the polygons went");
+    a.run(Command::Redo);
+    assert!(a.editor.scene.selected_items().is_empty());
+    assert!(a.shading.selected_rows().is_empty());
+    assert_eq!(a.editor.scene.selection.mode, Mode::Polygon);
+}
+
+/// ESC-01: the Render row goes too, and Undo brings it back though no item
+/// was selected. Rows picked later aren't touched by undoing other steps.
+#[test]
+fn escape_drops_the_render_row_as_an_undo_step() {
+    let (mut a, ctx) = items_and_materials(Mode::Item, false);
+    let layers = a.shading.selected.clone();
+    a.run(Command::SelectItem(None));
+    a.select_render_item();
+    tap(&mut a, &ctx, Key::Escape);
+    assert!(!a.render_item_selected());
+    a.shading.selected = layers.clone();
+    a.run(Command::Mode(Mode::Polygon));
+    a.run(Command::Undo);
+    assert_eq!(a.shading.selected, layers, "undoing the mode keeps them");
+    a.run(Command::Undo);
+    assert!(a.render_item_selected());
+}
+
+/// ESC-02: an empty layer costs no press, and with everything clear Esc
+/// does nothing.
+#[test]
+fn escape_skips_an_empty_component_selection() {
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+        let (mut a, ctx) = items_and_materials(mode, false);
+        tap(&mut a, &ctx, Key::Escape);
+        assert!(a.editor.scene.selected_items().is_empty(), "{mode:?}");
+        assert!(a.shading.selected.is_empty(), "{mode:?}");
+        let scene = a.editor.scene.clone();
+        tap(&mut a, &ctx, Key::Escape);
+        assert!(a.editor.scene == scene, "{mode:?}: nothing left to drop");
+    }
 }

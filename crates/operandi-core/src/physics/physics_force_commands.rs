@@ -21,6 +21,7 @@ type Args = Map<String, Value>;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForceCommand {
     /// Adds a force of `kind` at `at` (world), axis up, and selects it.
+    /// A Smoke Flow force reads the picked Smoke Domain, else the first.
     Add {
         kind: ForceType,
         at: DVec3,
@@ -45,7 +46,17 @@ impl Editor {
                     translation: at,
                     ..Transform::default()
                 };
+                let domain = (kind == ForceType::Flow)
+                    .then(|| self.flow_domain())
+                    .flatten();
+                let water = (kind == ForceType::Water)
+                    .then(|| self.picked_ocean())
+                    .flatten();
                 let id = self.scene.add_physics_force(kind, transform, FORCE_NAME)?;
+                if let Some(f) = self.force_mut(id) {
+                    f.domain = domain;
+                    f.water = water;
+                }
                 self.scene.select_item(Some(id));
                 self.record(format!("Add {} Force", kind.label()), before);
                 Ok(())
@@ -54,12 +65,14 @@ impl Editor {
                 edit.check()?;
                 if let ForceEdit::Bodies(bodies) = &edit
                     && let Some(id) = bodies.iter().find(|&&id| {
-                        self.scene
-                            .item(id)
-                            .is_none_or(|i| i.physics_body().is_none() && !i.is_particles())
+                        self.scene.item(id).is_none_or(|i| {
+                            i.physics_body().is_none() && !i.is_particles() && !i.is_whitewater()
+                        })
                     })
                 {
-                    return Err(format!("Item {id} isn't a physics body or Particles item"));
+                    return Err(format!(
+                        "Item {id} isn't a physics body, Particles or Whitewater item"
+                    ));
                 }
                 let items: Vec<u64> = items
                     .into_iter()
@@ -78,6 +91,37 @@ impl Editor {
                 Ok(())
             }
         }
+    }
+
+    /// The Smoke Domain a new Smoke Flow force reads: a picked one, else
+    /// the scene's first.
+    fn flow_domain(&self) -> Option<u64> {
+        let picked = self.scene.picked_items();
+        let mut domains = self.scene.smoke_domains().map(|i| i.id);
+        let first = domains.next();
+        (picked.iter().copied())
+            .find(|id| {
+                self.scene
+                    .item(*id)
+                    .is_some_and(|i| i.smoke_domain().is_some())
+            })
+            .or(first)
+    }
+
+    /// The sea a new Water force floats bodies on: a picked item with an
+    /// Ocean op, else none (flat water at the force).
+    #[cfg(feature = "physics")]
+    fn picked_ocean(&self) -> Option<u64> {
+        (self.scene.picked_items().into_iter()).find(|id| {
+            (self.scene.item(*id)).is_some_and(|i| {
+                crate::physics::physics_ocean::ocean_of(&self.scene, i, *id).is_some()
+            })
+        })
+    }
+
+    #[cfg(not(feature = "physics"))]
+    fn picked_ocean(&self) -> Option<u64> {
+        None
     }
 
     fn force_mut(&mut self, id: u64) -> Option<&mut PhysicsForce> {
@@ -133,10 +177,9 @@ fn force_edit(a: &Args) -> Result<ForceEdit> {
         .and_then(Value::as_str)
         .ok_or("attr names the setting")?;
     Ok(match attr {
-        "type" => ForceEdit::Kind(
-            ForceType::from_word(&text(a)?)
-                .ok_or("type is directional, wind, radial, newton, drag, vortex or turbulence")?,
-        ),
+        "type" => ForceEdit::Kind(ForceType::from_word(&text(a)?).ok_or(
+            "type is directional, wind, radial, newton, drag, vortex, turbulence, surface or flow",
+        )?),
         "strength" => ForceEdit::Strength(number(a)?),
         "ignoreMass" => ForceEdit::PerMass(boolean(a)?),
         "speed" => ForceEdit::Speed(number(a)?),
@@ -158,6 +201,33 @@ fn force_edit(a: &Args) -> Result<ForceEdit> {
         "invert" => ForceEdit::Invert(boolean(a)?),
         "bodies" => ForceEdit::Bodies(id_list(a)?),
         "enable" => ForceEdit::Enabled(boolean(a)?),
+        "surface" => ForceEdit::Surface(match a.get("value") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("none") => None,
+            _ => id_arg(a, "value")?,
+        }),
+        "domain" => ForceEdit::Domain(match a.get("value") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("none") => None,
+            _ => id_arg(a, "value")?,
+        }),
+        "water" => ForceEdit::Water(match a.get("value") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("none") => None,
+            _ => id_arg(a, "value")?,
+        }),
+        "waterDensity" => ForceEdit::WaterDensity(number(a)?),
+        "waterDrag" => ForceEdit::WaterDrag(number(a)?),
+        "wake" => ForceEdit::Wake(boolean(a)?),
+        "wakeSize" => ForceEdit::WakeSize(number(a)?),
+        "wakeCell" => ForceEdit::WakeCell(number(a)?),
+        "wakeDamping" => ForceEdit::WakeDamping(number(a)?),
+        "byValue" => ForceEdit::ByValue(match a.get("value") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.trim().is_empty() || s.eq_ignore_ascii_case("none") => None,
+            Some(Value::String(s)) => Some(s.trim().to_string()),
+            _ => return Err("byValue is a value's name, or none".into()),
+        }),
         other => return Err(format!("Unknown force setting {other}")),
     })
 }
@@ -189,7 +259,7 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
             kind: match a.get("type") {
                 None | Some(Value::Null) => ForceType::Directional,
                 Some(v) => ForceType::from_word(v.as_str().unwrap_or_default()).ok_or(
-                    "type is directional, wind, radial, newton, drag, vortex or turbulence",
+                    "type is directional, wind, radial, newton, drag, vortex, turbulence, surface or flow",
                 )?,
             },
             at: place(e, a)?,
@@ -230,6 +300,12 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "curve": f.curve.word(),
                 "invert": f.invert,
                 "bodies": f.bodies,
+                "surface": f.surface,
+                "byValue": f.by_value,
+                "water": f.water,
+                "waterDensity": f.water_density,
+                "waterDrag": f.water_drag,
+                "wake": f.wake,
             })
         })
         .collect()

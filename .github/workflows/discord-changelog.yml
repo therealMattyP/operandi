@@ -1,9 +1,9 @@
 # Posts the new version's CHANGELOG.md section to the Operandi Discord when
 # a release is published (scripts/release.sh makes the release; this needs
 # nothing from it). The text is the `## X.Y.Z` section of CHANGELOG.md on
-# main (release.sh releases main, so it is the tagged one), so rename
-# "Unreleased" to the version before releasing. A missing or empty section
-# fails the run and posts nothing.
+# main (release.sh releases main, so it is the tagged one), so run
+# `scripts/notes.py release X.Y.Z` before releasing. A missing or empty
+# section fails the run and posts nothing.
 #
 # The rolling "Test build" pre-release (scripts/test-build.sh) is left out:
 # only tags starting with v count. Pre-releases (v0.2.0-beta.1) are posted.

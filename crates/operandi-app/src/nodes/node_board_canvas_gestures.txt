@@ -27,14 +27,14 @@
   frame 5: -
   frame 6: -
   selected Some("Multiply"), pan (40.000, 40.000), zoom 1.0000
-## middle-drag a box (D1)
+## middle-drag across a box cuts no wire (NG-184a)
   frame 0: -
   frame 1: -
-  frame 2: Move { places: [("Multiply", [260.0, 200.0])], continuing: false }
-  frame 3: Move { places: [("Multiply", [294.3999938964844, 174.1999969482422])], continuing: true }
+  frame 2: -
+  frame 3: -
   frame 4: -
   frame 5: -
-  selected Some("Multiply"), pan (40.000, 40.000), zoom 1.0000
+  selected None, pan (40.000, 40.000), zoom 1.0000
 ## right-drag a box (D1)
   frame 0: -
   frame 1: -
@@ -43,13 +43,45 @@
   frame 4: -
   frame 5: -
   selected Some("Multiply"), pan (40.000, 40.000), zoom 1.0000
-## middle-drag a free output (D1)
+## middle-drag across wires cuts them (NG-184a)
   frame 0: -
   frame 1: -
   frame 2: -
   frame 3: -
-  frame 4: Connect { from: "Noise", output: "out", to: Free { node: "Multiply", input: "in2" } }
+  frame 4: Disconnect(Layer { layer: 4, channel: "diffuse_color" })
   frame 5: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## X then a left-drag cuts, once (NG-184a)
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: Disconnect(Layer { layer: 4, channel: "diffuse_color" })
+  frame 5: -
+  armed false
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## middle-drag across a locked wire refuses (NE-05)
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: Refused("Mixing nodes are locked: reorder layers in the Shader Tree")
+  frame 5: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## click a wire, then Delete cuts it (NG-184)
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  wire true
+  frame 5: Disconnect(Layer { layer: 4, channel: "diffuse_color" })
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## click a wire, then Backspace cuts it (NG-184)
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: Disconnect(Layer { layer: 4, channel: "diffuse_color" })
   selected None, pan (40.000, 40.000), zoom 1.0000
 ## drag empty space pans
   frame 0: -
@@ -140,38 +172,68 @@
   frame 4: Disconnect(Layer { layer: 4, channel: "diffuse_color" })
   frame 5: -
   selected None, pan (40.000, 40.000), zoom 1.0000
-## drag a layer's output refuses and pans
+## drag a layer's output refuses and moves nothing
   frame 0: -
   frame 1: -
   frame 2: Refused("Only free nodes' and kit nodes' outputs take new wires; the layers stack in the Shader Tree")
   frame 3: -
   frame 4: -
   frame 5: -
-  selected None, pan (40.000, 100.000), zoom 1.0000
-## drag a locked input refuses and pans (NE-05)
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## drag a locked input refuses and moves nothing (NE-05)
   frame 0: -
   frame 1: -
   frame 2: Refused("Mixing nodes are locked: reorder layers in the Shader Tree")
   frame 3: -
   frame 4: -
   frame 5: -
-  selected None, pan (-20.000, 240.000), zoom 1.0000
-## drag an input with no target refuses and pans
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## drag an input with no target refuses and moves nothing
   frame 0: -
   frame 1: -
   frame 2: Refused("Mixing nodes are locked: reorder layers in the Shader Tree")
   frame 3: -
   frame 4: -
   frame 5: -
-  selected None, pan (-20.000, 240.000), zoom 1.0000
-## drag an unwired input pans (D3)
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## drag an unwired input onto empty space draws nothing (NG-180)
   frame 0: -
   frame 1: -
   frame 2: -
   frame 3: -
   frame 4: -
   frame 5: -
-  selected None, pan (100.000, 240.000), zoom 1.0000
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## new wire from an unwired input onto an output (NG-180)
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: Connect { from: "Noise", output: "out", to: Free { node: "Multiply", input: "in2" } }
+  frame 5: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## new wire from an input onto a layer's output does nothing
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: -
+  frame 5: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## new wire from an input onto another input does nothing
+  frame 0: -
+  frame 1: -
+  frame 2: -
+  frame 3: -
+  frame 4: -
+  frame 5: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
+## click a port's arrow splits it (NG-120)
+  frame 0: -
+  frame 1: -
+  frame 2: SetSplit { port: "Noise.amplitude", split: true }
+  frame 3: -
+  selected None, pan (40.000, 40.000), zoom 1.0000
 ## double-click a stub shows its box (NE-07)
   frame 0: -
   frame 1: -

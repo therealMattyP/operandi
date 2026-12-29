@@ -16,6 +16,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -23,8 +24,10 @@
 #include "device/device.h"
 #include "scene/attribute.h"
 #include "scene/background.h"
+#include "scene/bake.h"
 #include "scene/camera.h"
 #include "scene/film.h"
+#include "scene/hair.h"
 #include "scene/light.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
@@ -34,14 +37,23 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "session/buffers.h"
+#include "session/display_driver.h"
+#include "util/time.h"
 #include "session/output_driver.h"
 #include "session/session.h"
 #include "scene/integrator.h"
+#include "scene/volume.h"
+#if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
+#  include "scene/image_vdb.h"
+#  include <openvdb/io/File.h>
+#  include <openvdb/tools/Dense.h>
+#endif
 #include "util/colorspace.h"
 #include "util/path.h"
 
 #include <filesystem>
 #include "util/set.h"
+#include "util/string.h"
 #include "util/transform.h"
 #include "util/version.h"
 
@@ -134,6 +146,37 @@ class BufferOutputDriver : public OutputDriver {
     area_.assign(size_t(width) * height * 4, 0.0f);
     written = false;
     groups.clear();
+    bake = OcBake{};
+  }
+
+  /* Tells Cycles which point of the baked mesh each pixel of the tile
+   * shows (OcSettings.bake). */
+  bool read_render_tile(const Tile &tile) override
+  {
+    if (bake.triangles == nullptr || bake.weights == nullptr || bake.spread == nullptr ||
+        tile.offset.x < 0 || tile.offset.y < 0 || tile.offset.x + tile.size.x > width_ ||
+        tile.offset.y + tile.size.y > height_)
+    {
+      return false;
+    }
+    const size_t pixels = size_t(tile.size.x) * tile.size.y;
+    vector<float> primitive(pixels * 3);
+    vector<float> differential(pixels * 4);
+    size_t to = 0;
+    for (int y = 0; y < tile.size.y; y++) {
+      /* Cycles' rows run bottom first, the caller's top first. */
+      const int top_row = height_ - 1 - (tile.offset.y + y);
+      size_t from = size_t(top_row) * width_ + tile.offset.x;
+      for (int x = 0; x < tile.size.x; x++, from++, to++) {
+        primitive[to * 3] = bake.weights[from * 2];
+        primitive[to * 3 + 1] = bake.weights[from * 2 + 1];
+        /* The kernel reads the index's bits; -1 marks an empty pixel. */
+        primitive[to * 3 + 2] = __int_as_float(bake.triangles[from]);
+        std::memcpy(&differential[to * 4], bake.spread + from * 4, 4 * sizeof(float));
+      }
+    }
+    return tile.set_pass_pixels("BakePrimitive", 3, primitive.data()) &&
+           tile.set_pass_pixels("BakeDifferential", 4, differential.data());
   }
 
   bool update_render_tile(const Tile &tile) override
@@ -181,6 +224,8 @@ class BufferOutputDriver : public OutputDriver {
   bool written = false;
   /* Light-group pass names and where each picture goes. */
   vector<std::pair<std::string, float *>> groups;
+  /* The bake this render is; triangles NULL for an ordinary render. */
+  OcBake bake = {};
 
  private:
   /* Tells the caller which tile is rendering, in the whole picture's
@@ -638,6 +683,30 @@ struct PatternBuilder {
     graph->connect(vector, v->input("Vector"));
     return v;
   }
+  /* procedural.rs yarn_height, for one direction of yarn */
+  Val yarn(Val across, Val along, float over, float width, float roundness)
+  {
+    Val cell = floor_(across);
+    Val t = mul(abs_(sub(sub(across, cell), c(0.5f))),
+                c(1.0f / std::max(width * 0.5f, 1e-6f)));
+    Val on = op(NODE_MATH_LESS_THAN, t, c(1.0f));
+    Val odd = sub(cell, mul(c(2.0f), floor_(mul(cell, c(0.5f)))));
+    Val wave = mul(madd(odd, -2.0f * over, over),
+                   op(NODE_MATH_SINE, mul(along, c(float(M_PI)))));
+    const float inv_round = 1.0f / std::max(roundness, 1e-6f);
+    Val s = max_(madd(t, inv_round, (roundness - 1.0f) * inv_round), c(0.0f));
+    Val edge = sub(c(1.0f), op(NODE_MATH_SQRT, max_(sub(c(1.0f), mul(s, s)), c(0.0f))));
+    Val height = add(madd(wave, 0.25f, 0.75f), mul(edge, c(-roundness * width)));
+    return mul(on, height);
+  }
+  /* procedural.rs yarn_height */
+  Val yarn_height(Val u, Val v, float width, float roundness)
+  {
+    Val pu = mul(u, c(2.0f)), pv = mul(v, c(2.0f));
+    Val upright = yarn(pu, pv, 1.0f, width, roundness);
+    Val flat = yarn(pv, pu, -1.0f, width, roundness);
+    return max_(max_(upright, flat), c(0.0f));
+  }
   /* procedural.rs weave_shade */
   Val weave_shade(Val u, Val v, float width, float roundness)
   {
@@ -912,7 +981,8 @@ struct PatternBuilder {
         break;
       }
       case 7: /* Weave */
-        t = sub(c(1.0f), weave_shade(u, v, p[2], p[3]));
+        t = sub(c(1.0f),
+                p[4] > 0.5f ? yarn_height(u, v, p[2], p[3]) : weave_shade(u, v, p[2], p[3]));
         break;
       case 8: { /* Gabor Noise: Cycles' Gabor Texture, 2D in the plane */
         GaborTextureNode *g = graph->create_node<GaborTextureNode>();
@@ -1134,6 +1204,10 @@ const char *const OC_VALUE_NAMES[OC_VALUE_COUNT] = {
     "operandi_value_transparent_color",
     "operandi_value_dpdu",
     "operandi_value_dpdv",
+    "operandi_value_driver_a",
+    "operandi_value_driver_b",
+    "operandi_value_driver_c",
+    "operandi_value_driver_d",
 };
 
 /* Whether the render asks for material value `which` (OC_VALUE_*). */
@@ -1260,11 +1334,15 @@ std::string cryptomatte_pass_name(uint32_t which)
  * to the socket's own type. Values of the wrong kind are skipped. */
 /* A node type's input socket by its UI name ("Base Color"), which is what
  * graphs and ShaderNode::input use; NodeType::find_input takes the
- * internal name ("base_color"), tried second. */
+ * internal name ("base_color"), tried second.
+ *
+ * Every texture node starts with Cycles' own texture mapping sockets
+ * (`tex_mapping.scale` and so on). They share UI names with the node's
+ * real inputs ("Scale", "Type", "Projection") and a graph never means them. */
 const SocketType *find_socket(const NodeType *type, const ustring name)
 {
   for (const SocketType &socket : type->inputs) {
-    if (socket.ui_name == name) {
+    if (socket.ui_name == name && !string_startswith(socket.name, "tex_mapping.")) {
       return &socket;
     }
   }
@@ -2059,6 +2137,22 @@ Shader *build_surface(Scene *scene, const OcSurface &src, const OcSettings &s)
     graph->connect(disp->output("Displacement"), graph->output()->input("Displacement"));
   }
   ShaderOutput *surface = bsdf->output("BSDF");
+  if (src.hair != 0) {
+    /* Strands (ABI 53): Cycles' hair BSDF shades along the curve and
+     * round it, which a principled surface on a curve can't. Unset
+     * inputs keep the principled defaults (grey, roughness 0.5). */
+    PrincipledHairBsdfNode *hair = graph->create_node<PrincipledHairBsdfNode>();
+    hair->set_model(NODE_PRINCIPLED_HAIR_CHIANG);
+    hair->set_parametrization(NODE_PRINCIPLED_HAIR_REFLECTANCE);
+    hair->set_color(make_float3(0.8f, 0.8f, 0.8f));
+    hair->set_roughness(0.5f);
+    hair->set_radial_roughness(0.5f);
+    feed(hair->input("Color"), src.inputs[OC_INPUT_BASE_COLOR]);
+    feed(hair->input("Roughness"), src.inputs[OC_INPUT_ROUGHNESS]);
+    feed(hair->input("Radial Roughness"), src.inputs[OC_INPUT_ROUGHNESS]);
+    feed(hair->input("IOR"), src.inputs[OC_INPUT_IOR]);
+    surface = hair->output("BSDF");
+  }
   if (see_through) {
     /* Transparency (translation map v0.1, fix 3): a Mix Shader between
      * the principled surface and a Transparent or Glass BSDF coloured by
@@ -2378,8 +2472,9 @@ void build_displaced(Mesh *mesh, const OcMesh &src, const OcSettings &s, const T
   mesh->tag_subd_ptex_offset_modified();
   mesh->set_subd_adaptive_space(Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
   mesh->set_subd_dicing_rate(s.dicing_rate > 0.0f ? s.dicing_rate : 1.0f);
-  /* Each level halves a piece; 12 is Blender's default limit. */
-  mesh->set_subd_max_level(12);
+  /* CP-07: each level halves a piece; 12 (the Cycles add-on's default)
+   * when unset. */
+  mesh->set_subd_max_level(s.dicing.max_level <= 16 ? int(s.dicing.max_level) : 12);
   mesh->set_subd_objecttoworld(tfm);
 }
 
@@ -2611,10 +2706,21 @@ ShaderOutput *environment_stack(ShaderGraph *graph, const OcEnvironment &env)
  * look each piece up by a key, build it only when missing, and delete
  * whatever the new scene no longer uses. Objects are kept by position, so
  * when nothing moved their setters change nothing and Cycles does no work. */
+/* Scene::delete_nodes tags its manager even for an empty set (objects:
+ * OBJECT_REMOVED, which makes Cycles rebuild every mesh's BVH and
+ * attributes). Delete only when there is something to delete, so a kept
+ * session whose scene didn't change does no geometry work. */
+template<typename T> void delete_any(Scene *scene, const set<T *> &nodes)
+{
+  if (!nodes.empty()) {
+    scene->delete_nodes(nodes);
+  }
+}
+
 struct Kept {
   /* Surfaces by full key (shader_key), meshes by geometry key and surface. */
   std::map<uint64_t, Shader *> shaders;
-  std::map<std::pair<uint64_t, Shader *>, Mesh *> meshes;
+  std::map<std::pair<uint64_t, Shader *>, Geometry *> meshes;
   /* One object per drawn mesh, in OcMesh order. */
   vector<Object *> objects;
   /* Built without a key: replaced on every render. */
@@ -2626,12 +2732,20 @@ struct Kept {
   uint64_t world_key = 0;
   bool lights_built = false;
   uint64_t lights_key = 0;
+  uint64_t lights_rig_key = 0;
+  /* The studio sun (no scene lights), turned in place while only its
+   * direction changes (lights_rig_key). */
+  Object *view_sun = nullptr;
   bool default_light_built = false;
   set<Object *> light_objects;
   set<Geometry *> light_geometry;
   set<Shader *> light_shaders;
   std::string pass_signature;
   set<Pass *> passes;
+  /* Smoke and fire (OcVolume), rebuilt on every render. */
+  set<Object *> volume_objects;
+  set<Geometry *> volume_geometry;
+  set<Shader *> volume_shaders;
 };
 
 /* The Render Output passes asked for (with somewhere to go), as text. */
@@ -2705,94 +2819,178 @@ Transform mesh_transform(const OcMesh &src)
       m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
 }
 
-void sync_camera(Scene *scene, const OcSettings &s)
+/* A camera's matrix from its right, up and forward axes and eye position.
+ * Cycles' camera looks down its local +Z with +Y up, so the columns are
+ * simply right, up, forward and the eye. Its panoramas look down camera
+ * +X with +Z up, and the picture runs toward camera -Y left to right:
+ * columns forward, -right, up. */
+Transform camera_frame(
+    const float right[3], const float up[3], const float forward[3], const float eye[3], bool panorama)
 {
-  /* Camera. Cycles' camera looks down its local +Z with +Y up, so the
-   * matrix columns are simply right, up, forward and the eye position.
-   * Displaced meshes are diced as seen through the same camera. */
-  for (Camera *cam : {scene->camera, scene->dicing_camera}) {
-    cam->set_full_width(int(s.width));
-    cam->set_full_height(int(s.height));
-    const bool panorama = s.panorama == 1 || s.panorama == 2;
-    cam->set_camera_type(panorama                 ? CAMERA_PANORAMA :
-                         s.camera_orthographic ? CAMERA_ORTHOGRAPHIC :
-                                                 CAMERA_PERSPECTIVE);
-    cam->set_fov(s.fov);
-    cam->set_nearclip(s.clip_near > 0.0f ? s.clip_near : 0.01f);
-    cam->set_farclip(s.clip_far > s.clip_near ? s.clip_far : 1.0e5f);
-    if (panorama) {
-      /* Cycles' panoramas look down camera +X with +Z up, and the picture
-       * runs toward camera -Y left to right: columns forward, -right, up. */
-      cam->set_matrix(make_transform(s.camera_forward[0],
-                                     -s.camera_right[0],
-                                     s.camera_up[0],
-                                     s.camera_position[0],
-                                     s.camera_forward[1],
-                                     -s.camera_right[1],
-                                     s.camera_up[1],
-                                     s.camera_position[1],
-                                     s.camera_forward[2],
-                                     -s.camera_right[2],
-                                     s.camera_up[2],
-                                     s.camera_position[2]));
-      if (s.panorama == 1) {
-        cam->set_panorama_type(PANORAMA_EQUIRECTANGULAR);
-        cam->set_longitude_min(s.panorama_range[0]);
-        cam->set_longitude_max(s.panorama_range[1]);
-        cam->set_latitude_min(s.panorama_range[2]);
-        cam->set_latitude_max(s.panorama_range[3]);
-      }
-      else {
-        cam->set_panorama_type(PANORAMA_CENTRAL_CYLINDRICAL);
-        cam->set_central_cylindrical_range_u_min(s.panorama_range[0]);
-        cam->set_central_cylindrical_range_u_max(s.panorama_range[1]);
-        cam->set_central_cylindrical_range_v_min(s.panorama_range[2]);
-        cam->set_central_cylindrical_range_v_max(s.panorama_range[3]);
-      }
+  if (panorama) {
+    return make_transform(forward[0], -right[0], up[0], eye[0],
+                          forward[1], -right[1], up[1], eye[1],
+                          forward[2], -right[2], up[2], eye[2]);
+  }
+  return make_transform(right[0], up[0], forward[0], eye[0],
+                        right[1], up[1], forward[1], eye[1],
+                        right[2], up[2], forward[2], eye[2]);
+}
+
+/* Motion blur's shutter (CP-21..CP-25): set every render so a kept session
+ * forgets an earlier render's. The camera's own motion places it at each
+ * sample, its matrix at the shutter's middle. */
+void sync_camera_motion(Camera *cam, const OcSettings &s, bool panorama)
+{
+  const bool blur = s.motion_blur != 0;
+  cam->set_shuttertime(blur && s.shutter_time > 0.0f ? s.shutter_time : 1.0f);
+  cam->set_motion_position(blur && s.motion_position <= MOTION_POSITION_END ?
+                               MotionPosition(s.motion_position) :
+                               MOTION_POSITION_CENTER);
+  cam->set_rolling_shutter_type(blur && s.rolling_shutter != 0 ? Camera::ROLLING_SHUTTER_TOP :
+                                                                 Camera::ROLLING_SHUTTER_NONE);
+  cam->set_rolling_shutter_duration(blur ? s.rolling_shutter_duration : 0.1f);
+  array<Transform> motion;
+  if (blur && s.camera_motion != nullptr && s.camera_motion_steps > 1) {
+    motion.resize(s.camera_motion_steps);
+    for (uint32_t k = 0; k < s.camera_motion_steps; k++) {
+      const float *c = s.camera_motion + size_t(k) * 12;
+      motion[k] = camera_frame(c, c + 3, c + 6, c + 9, panorama);
+    }
+    cam->set_matrix(motion[s.camera_motion_steps / 2]);
+  }
+  cam->set_motion(motion);
+}
+
+/* The render camera's fields of OcSettings as an OcView. */
+OcView render_view(const OcSettings &s)
+{
+  OcView v;
+  std::copy(s.camera_right, s.camera_right + 3, v.right);
+  std::copy(s.camera_up, s.camera_up + 3, v.up);
+  std::copy(s.camera_forward, s.camera_forward + 3, v.forward);
+  std::copy(s.camera_position, s.camera_position + 3, v.position);
+  v.fov = s.fov;
+  v.orthographic = s.camera_orthographic;
+  v.ortho_half_short = s.ortho_half_short;
+  std::copy(s.shift, s.shift + 2, v.shift);
+  v.clip_near = s.clip_near;
+  v.clip_far = s.clip_far;
+  v.panorama = s.panorama;
+  std::copy(s.panorama_range, s.panorama_range + 4, v.panorama_range);
+  return v;
+}
+
+/* Places `cam` as `v` sees, for a picture of the render's size. */
+void set_camera_view(Camera *cam, const OcView &v, const OcSettings &s)
+{
+  cam->set_full_width(int(s.width));
+  cam->set_full_height(int(s.height));
+  const bool panorama = v.panorama == 1 || v.panorama == 2;
+  cam->set_camera_type(panorama       ? CAMERA_PANORAMA :
+                       v.orthographic ? CAMERA_ORTHOGRAPHIC :
+                                        CAMERA_PERSPECTIVE);
+  cam->set_fov(v.fov);
+  cam->set_nearclip(v.clip_near > 0.0f ? v.clip_near : 0.01f);
+  cam->set_farclip(v.clip_far > v.clip_near ? v.clip_far : 1.0e5f);
+  cam->set_matrix(camera_frame(v.right, v.up, v.forward, v.position, panorama));
+  if (panorama) {
+    if (v.panorama == 1) {
+      cam->set_panorama_type(PANORAMA_EQUIRECTANGULAR);
+      cam->set_longitude_min(v.panorama_range[0]);
+      cam->set_longitude_max(v.panorama_range[1]);
+      cam->set_latitude_min(v.panorama_range[2]);
+      cam->set_latitude_max(v.panorama_range[3]);
     }
     else {
-      cam->set_matrix(make_transform(s.camera_right[0],
-                                     s.camera_up[0],
-                                     s.camera_forward[0],
-                                     s.camera_position[0],
-                                     s.camera_right[1],
-                                     s.camera_up[1],
-                                     s.camera_forward[1],
-                                     s.camera_position[1],
-                                     s.camera_right[2],
-                                     s.camera_up[2],
-                                     s.camera_forward[2],
-                                     s.camera_position[2]));
+      cam->set_panorama_type(PANORAMA_CENTRAL_CYLINDRICAL);
+      cam->set_central_cylindrical_range_u_min(v.panorama_range[0]);
+      cam->set_central_cylindrical_range_u_max(v.panorama_range[1]);
+      cam->set_central_cylindrical_range_v_min(v.panorama_range[2]);
+      cam->set_central_cylindrical_range_v_max(v.panorama_range[3]);
     }
-    /* Depth of field (renders only, CP-Q6). */
-    cam->set_aperturesize(s.aperture_size > 0.0f ? s.aperture_size : 0.0f);
-    cam->set_focaldistance(s.focal_distance > 0.0f ? s.focal_distance : 10.0f);
-    cam->set_blades(s.blades >= 3 ? s.blades : 0);
-    cam->set_bladesrotation(s.blades_rotation);
-    cam->compute_auto_viewplane();
-    if (!panorama) {
-      /* The auto view plane spans -1..1 across the shorter side. An
-       * orthographic camera measures it in metres; a film offset moves it. */
-      float left = cam->get_viewplane_left(), right = cam->get_viewplane_right();
-      float bottom = cam->get_viewplane_bottom(), top = cam->get_viewplane_top();
-      if (s.camera_orthographic) {
-        left *= s.ortho_half_short;
-        right *= s.ortho_half_short;
-        bottom *= s.ortho_half_short;
-        top *= s.ortho_half_short;
-      }
-      const float dx = s.shift[0] * 0.5f * (right - left);
-      const float dy = s.shift[1] * 0.5f * (top - bottom);
-      cam->set_viewplane_left(left + dx);
-      cam->set_viewplane_right(right + dx);
-      cam->set_viewplane_bottom(bottom + dy);
-      cam->set_viewplane_top(top + dy);
+  }
+}
+
+/* The auto view plane spans -1..1 across the shorter side. An
+ * orthographic camera measures it in metres; a film offset moves it. */
+void set_view_plane(Camera *cam, const OcView &v)
+{
+  cam->compute_auto_viewplane();
+  if (v.panorama == 1 || v.panorama == 2) {
+    return;
+  }
+  float left = cam->get_viewplane_left(), right = cam->get_viewplane_right();
+  float bottom = cam->get_viewplane_bottom(), top = cam->get_viewplane_top();
+  if (v.orthographic) {
+    left *= v.ortho_half_short;
+    right *= v.ortho_half_short;
+    bottom *= v.ortho_half_short;
+    top *= v.ortho_half_short;
+  }
+  const float dx = v.shift[0] * 0.5f * (right - left);
+  const float dy = v.shift[1] * 0.5f * (top - bottom);
+  cam->set_viewplane_left(left + dx);
+  cam->set_viewplane_right(right + dx);
+  cam->set_viewplane_bottom(bottom + dy);
+  cam->set_viewplane_top(top + dy);
+}
+
+void sync_camera(Scene *scene, const OcSettings &s)
+{
+  /* Camera (camera_frame). Displaced meshes are diced as seen through the
+   * render camera, or the Dicing Camera row's (CP-08). Motion blur and
+   * depth of field are the render camera's (CP-21, CP-Q6). */
+  scene->integrator->set_motion_blur(s.motion_blur != 0);
+  const OcView view = render_view(s);
+  const bool own_dicing = s.dicing.use_view != 0;
+  for (Camera *cam : {scene->camera, scene->dicing_camera}) {
+    const bool dicing_only = own_dicing && cam == scene->dicing_camera;
+    const OcView &v = dicing_only ? s.dicing.view : view;
+    set_camera_view(cam, v, s);
+    if (dicing_only) {
+      array<Transform> still;
+      cam->set_motion(still);
+      cam->set_aperturesize(0.0f);
     }
+    else {
+      sync_camera_motion(cam, s, v.panorama == 1 || v.panorama == 2);
+      cam->set_aperturesize(s.aperture_size > 0.0f ? s.aperture_size : 0.0f);
+      cam->set_focaldistance(s.focal_distance > 0.0f ? s.focal_distance : 10.0f);
+      cam->set_blades(s.blades >= 3 ? s.blades : 0);
+      cam->set_bladesrotation(s.blades_rotation);
+    }
+    /* CP-06: Cycles reads it off the dicing camera (Camera socket default
+     * 1, no coarsening); set on both so they agree. */
+    cam->set_offscreen_dicing_scale(s.dicing.offscreen_scale >= 1.0f ? s.dicing.offscreen_scale :
+                                                                       1.0f);
+    set_view_plane(cam, v);
     if (cam->is_modified()) {
       cam->need_flags_update = true;
     }
   }
+}
 
+/* Global Illumination ▸ Fast GI and ▸ Light Paths (CP-11..CP-15), set
+ * every render so a kept session forgets an earlier one's. Fast GI
+ * replaces later bounces with ambient occlusion (the Cycles add-on's
+ * Replace method); Cycles has one AO distance, so with Fast GI on the
+ * Ambient Occlusion output measures Fast GI's. */
+void sync_gi_rows(Integrator *integrator, const OcGi &g)
+{
+  const bool fast = g.fast_gi != 0;
+  integrator->set_ao_bounces(fast ? int(g.ao_bounces) : 0);
+  integrator->set_ao_factor(fast ? g.ao_factor : 0.0f);
+  integrator->set_ao_additive_factor(0.0f);
+  if (fast) {
+    integrator->set_ao_distance(g.ao_distance > 0.0f ? g.ao_distance : 1e10f);
+  }
+  integrator->set_use_direct_light(g.light_paths[0] != 0);
+  integrator->set_use_indirect_light(g.light_paths[1] != 0);
+  integrator->set_use_diffuse(g.light_paths[2] != 0);
+  integrator->set_use_glossy(g.light_paths[3] != 0);
+  integrator->set_use_transmission(g.light_paths[4] != 0);
+  integrator->set_use_emission(g.light_paths[5] != 0);
 }
 
 /* Default material: a plain principled surface. */
@@ -2828,6 +3026,10 @@ void sync_default_surface(Kept &kept, Scene *scene, const OcSettings &s)
 void sync_world(Kept &kept, Scene *scene, const OcSettings &s)
 {
   scene->background->set_transparent(s.transparent_film != 0);
+  /* CP-16, CP-17: Transparent Glass and its Roughness Threshold. */
+  scene->background->set_transparent_glass(s.transparent_glass != 0);
+  scene->background->set_transparent_roughness_threshold(
+      s.transparent_roughness > 0.0f ? s.transparent_roughness : 0.0f);
   scene->background->set_visibility(s.world_hidden_from_diffuse != 0 ?
                                         PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_DIFFUSE :
                                         PATH_RAY_VISIBILITY_ALL);
@@ -2938,12 +3140,26 @@ void sync_lights(Kept &kept, Scene *scene, const OcSettings &s)
   if (kept.lights_built && s.lights_key != 0 && s.lights_key == kept.lights_key) {
     return;
   }
+  if (kept.lights_built && kept.view_sun != nullptr && s.lights_rig_key != 0 &&
+      s.lights_rig_key == kept.lights_rig_key)
+  {
+    /* Only the studio sun turned (it follows the camera): turn it rather
+     * than replace it, which would add and remove objects. */
+    kept.lights_key = s.lights_key;
+    kept.view_sun->set_tfm(aim_along(f3(s.sun_direction)));
+    if (kept.view_sun->is_modified()) {
+      kept.view_sun->tag_update(scene);
+    }
+    return;
+  }
   kept.lights_built = true;
   kept.lights_key = s.lights_key;
+  kept.lights_rig_key = s.lights_rig_key;
+  kept.view_sun = nullptr;
   /* Out with the old lights, then note every node the new ones add. */
-  scene->delete_nodes(kept.light_objects);
-  scene->delete_nodes(kept.light_geometry);
-  scene->delete_nodes(kept.light_shaders);
+  delete_any(scene, kept.light_objects);
+  delete_any(scene, kept.light_geometry);
+  delete_any(scene, kept.light_shaders);
   kept.light_objects.clear();
   kept.light_geometry.clear();
   kept.light_shaders.clear();
@@ -3134,6 +3350,7 @@ void sync_lights(Kept &kept, Scene *scene, const OcSettings &s)
     sun_object->set_geometry(sun);
     sun_object->set_tfm(aim_along(f3(s.sun_direction)));
     sun_object->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
+    kept.view_sun = sun_object;
   }
 
   if (any_portal || world_image) {
@@ -3212,13 +3429,79 @@ void fill_mesh(Mesh *mesh, const OcMesh &src)
   mesh->tag_shader_modified();
 }
 
+/* Motion blur (CP-27, CP-28), of meshes and strands: the object's place at each shutter sample
+ * (its matrix at the shutter's middle), and, for points of this render's
+ * own (key 0, not displaced), the points at each sample. Set every render
+ * so a kept object forgets an earlier render's motion. Cycles drops
+ * corner normals that don't move with the points and shades the moving
+ * mesh with its own averaged normals (Mesh::add_vertex_normals). */
+void sync_mesh_motion(Object *object, Geometry *mesh, const OcMesh &src, bool own_points)
+{
+  const uint32_t n = src.motion_steps;
+  array<Transform> motion;
+  if (n > 1 && n <= Object::MAX_MOTION_STEPS && src.motion_transforms != nullptr) {
+    motion.resize(n);
+    for (uint32_t k = 0; k < n; k++) {
+      const float *m = src.motion_transforms + size_t(k) * 12;
+      motion[k] = make_transform(
+          m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    }
+    object->set_tfm(motion[n / 2]);
+  }
+  object->set_motion(motion);
+  if (!own_points || n < 2 || n > Geometry::MAX_MOTION_STEPS ||
+      src.motion_positions == nullptr)
+  {
+    return;
+  }
+  mesh->set_motion_steps(n);
+  mesh->set_use_motion_blur(true);
+  Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
+  attr_P->add_motion(mesh);
+  const uint32_t points = src.curve_count != 0 ? src.curve_key_count : src.vertex_count;
+  for (uint32_t k = 0; k < n; k++) {
+    packed_float3 *p = attr_P->data_for_write<packed_float3>(
+        attr_P->time_step_to_attr_step(int(k), int(n)));
+    const float *q = src.motion_positions + size_t(k) * points * 3;
+    for (uint32_t i = 0; i < points; i++) {
+      p[i] = make_float3(q[i * 3], q[i * 3 + 1], q[i * 3 + 2]);
+    }
+  }
+}
+
+/* Strands as Cycles hair (ABI 53): round curves through the keys, each
+ * as wide as its radius, all with `surface`. */
+void fill_hair(Hair *hair, const OcMesh &src, Shader *surface)
+{
+  array<Node *> used_shaders;
+  used_shaders.push_back_slow(surface);
+  hair->set_used_shaders(used_shaders);
+  hair->curve_shape = CURVE_THICK;
+  const uint32_t keys = src.curve_key_count;
+  hair->resize_curves(int(src.curve_count), int(keys));
+  packed_float3 *position = hair->get_position_for_write();
+  float *radius = hair->get_radius_for_write();
+  for (uint32_t k = 0; k < keys; k++) {
+    const float *key = src.curve_keys + size_t(k) * 4;
+    position[k] = make_float3(key[0], key[1], key[2]);
+    radius[k] = std::max(key[3], 0.0f);
+  }
+  int *first_key = hair->get_curve_first_key().data();
+  for (uint32_t c = 0; c < src.curve_count; c++) {
+    first_key[c] = int(std::min(src.curve_firsts[c], keys));
+  }
+  std::fill_n(hair->get_curve_shader().data(), src.curve_count, 0);
+  hair->tag_curve_first_key_modified();
+  hair->tag_curve_shader_modified();
+}
+
 /* The meshes: each surface built once (by key) and shared by every mesh
  * that uses it, each mesh's points sent once (by key) and placed by its
  * object's transform, so equal meshes are instances of one. */
 void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_count, const OcSettings &s)
 {
   std::map<uint64_t, Shader *> shaders;
-  std::map<std::pair<uint64_t, Shader *>, Mesh *> kept_meshes;
+  std::map<std::pair<uint64_t, Shader *>, Geometry *> kept_meshes;
   set<Shader *> loose_shaders;
   set<Geometry *> loose_geometry;
   auto build_material = [&](const OcMesh &src) {
@@ -3236,17 +3519,54 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
     surface->tag_update(scene);
     return surface;
   };
+  /* Strands in clay or a plain material colour: a hair BSDF of that
+   * colour with the clay's roughness, one per colour and material name
+   * (Cryptomatte Material names surfaces), kept like any other keyed
+   * surface. */
+  auto hair_plain = [&](const float3 color, const char *material) {
+    char buffer[96];
+    std::snprintf(
+        buffer, sizeof(buffer), "hair %a %a %a %a|", color.x, color.y, color.z, s.roughness);
+    const uint64_t key = std::hash<std::string>()(
+                             buffer + pass_signature(s) + (material ? material : "")) |
+                         1u;
+    if (auto found = shaders.find(key); found != shaders.end()) {
+      return found->second;
+    }
+    Shader *surface = nullptr;
+    if (auto old = kept.shaders.find(key); old != kept.shaders.end()) {
+      surface = old->second;
+    }
+    else {
+      unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+      PrincipledHairBsdfNode *hair = graph->create_node<PrincipledHairBsdfNode>();
+      hair->set_model(NODE_PRINCIPLED_HAIR_CHIANG);
+      hair->set_parametrization(NODE_PRINCIPLED_HAIR_REFLECTANCE);
+      hair->set_color(color);
+      hair->set_roughness(s.roughness);
+      hair->set_radial_roughness(s.roughness);
+      graph->connect(hair->output("BSDF"), graph->output()->input("Surface"));
+      add_output_aovs(graph.get(), s);
+      surface = scene->create_node<Shader>();
+      surface->set_graph(std::move(graph));
+      surface->tag_update(scene);
+    }
+    shaders[key] = surface;
+    return surface;
+  };
   size_t slot = 0;
   for (uint32_t m = 0; m < mesh_count; m++) {
     const OcMesh &src = meshes[m];
-    if (src.vertex_count == 0 || src.triangle_count == 0) {
+    const bool strands = src.curve_count != 0 && src.curve_keys != nullptr &&
+                         src.curve_firsts != nullptr;
+    if (!strands && (src.vertex_count == 0 || src.triangle_count == 0)) {
       continue;
     }
     Shader *surface = scene->default_surface;
     /* Cryptomatte Material names surfaces, but clay meshes share the
      * default surface: with a Material cryptomatte asked for, a clay mesh
      * of another material gets a clay surface of its own by that name. */
-    const bool named_clay = src.surface == nullptr && src.has_material == 0 &&
+    const bool named_clay = !strands && src.surface == nullptr && src.has_material == 0 &&
                             (cryptomatte_wanted(s).first & CRYPT_MATERIAL) != 0 &&
                             src.material_name != nullptr && src.material_name[0] != '\0' &&
                             std::strcmp(src.material_name, "Default") != 0;
@@ -3296,21 +3616,28 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
         shaders[key] = surface;
       }
     }
+    else if (strands) {
+      /* Clay or a plain material on strands: the hair BSDF in its colour. */
+      surface = hair_plain(src.has_material != 0 ? f3(src.base_color) : f3(s.base_color),
+                           src.material_name);
+    }
     else if (src.has_material != 0) {
       surface = build_material(src);
       loose_shaders.insert(surface);
     }
     const Transform tfm = mesh_transform(src);
-    const bool displaced = src.surface != nullptr && src.surface->displacement >= 0;
-    Mesh *mesh = nullptr;
+    /* Cycles displaces meshes only. */
+    const bool displaced = !strands && src.surface != nullptr && src.surface->displacement >= 0;
+    const bool baked = s.bake.triangles != nullptr && m == s.bake.mesh;
+    Geometry *geometry = nullptr;
     const std::pair<uint64_t, Shader *> mesh_key(src.geometry_key, surface);
     if (!displaced && src.geometry_key != 0) {
       if (auto found = kept_meshes.find(mesh_key); found != kept_meshes.end()) {
-        mesh = found->second;
+        geometry = found->second;
       }
       else if (auto old = kept.meshes.find(mesh_key); old != kept.meshes.end()) {
-        mesh = old->second;
-        kept_meshes[mesh_key] = mesh;
+        geometry = old->second;
+        kept_meshes[mesh_key] = geometry;
       }
       else {
         /* The same points with another surface (a material change): keep
@@ -3319,7 +3646,7 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
              it != kept.meshes.end() && it->first.first == src.geometry_key;
              ++it)
         {
-          Mesh *candidate = it->second;
+          Geometry *candidate = it->second;
           const bool claimed = std::any_of(kept_meshes.begin(),
                                            kept_meshes.end(),
                                            [&](const auto &e) { return e.second == candidate; });
@@ -3329,29 +3656,37 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
           array<Node *> used_shaders;
           used_shaders.push_back_slow(surface);
           candidate->set_used_shaders(used_shaders);
-          mesh = candidate;
-          kept_meshes[mesh_key] = mesh;
+          geometry = candidate;
+          kept_meshes[mesh_key] = geometry;
           break;
         }
       }
     }
-    if (mesh == nullptr) {
-      mesh = scene->create_node<Mesh>();
-      array<Node *> used_shaders;
-      used_shaders.push_back_slow(surface);
-      mesh->set_used_shaders(used_shaders);
-      if (displaced) {
-        /* Diced as the camera sees it, so never reused. */
-        build_displaced(mesh, src, s, tfm);
+    if (geometry == nullptr) {
+      if (strands) {
+        Hair *hair = scene->create_node<Hair>();
+        fill_hair(hair, src, surface);
+        geometry = hair;
       }
       else {
-        fill_mesh(mesh, src);
+        Mesh *mesh = scene->create_node<Mesh>();
+        array<Node *> used_shaders;
+        used_shaders.push_back_slow(surface);
+        mesh->set_used_shaders(used_shaders);
+        if (displaced && !baked) {
+          /* Diced as the camera sees it, so never reused. */
+          build_displaced(mesh, src, s, tfm);
+        }
+        else {
+          fill_mesh(mesh, src);
+        }
+        geometry = mesh;
       }
       if (!displaced && src.geometry_key != 0) {
-        kept_meshes[mesh_key] = mesh;
+        kept_meshes[mesh_key] = geometry;
       }
       else {
-        loose_geometry.insert(mesh);
+        loose_geometry.insert(geometry);
       }
     }
     Object *object = nullptr;
@@ -3363,8 +3698,9 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
       kept.objects.push_back(object);
     }
     slot++;
-    object->set_geometry(mesh);
+    object->set_geometry(geometry);
     object->set_tfm(tfm);
+    sync_mesh_motion(object, geometry, src, !displaced && src.geometry_key == 0);
     set_visibility(object, src, s.direct_caustics != 0, s.lamps_only != 0);
     /* Cryptomatte names and the Segment ID colour. Cycles rehashes the
      * object name only when the asset name changes, so a kept object
@@ -3378,19 +3714,29 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
     object->set_color(f3(src.segment_color));
     /* Always set: a kept object may have had another mesh's id. */
     object->set_random_id(src.random_id);
+    object->set_is_bake_target(baked);
     if (surface != scene->default_surface && src.material_name != nullptr) {
       surface->name = ustring(src.material_name);
+    }
+    /* Tell Cycles what changed, as its Hydra delegate does: setters only
+     * mark sockets, and an untagged change (a moved item) would keep the
+     * old BVH. Nothing changed, nothing tagged, no geometry work. */
+    if (geometry->is_modified()) {
+      geometry->tag_update(scene, true);
+    }
+    if (object->is_modified()) {
+      object->tag_update(scene);
     }
   }
   /* Drop what the new scene doesn't use: spare objects first, then the
    * geometry and surfaces nothing points at any more. */
   if (slot < kept.objects.size()) {
     set<Object *> spare(kept.objects.begin() + slot, kept.objects.end());
-    scene->delete_nodes(spare);
+    delete_any(scene, spare);
     kept.objects.resize(slot);
   }
   set<Geometry *> unused_geometry = kept.loose_geometry;
-  set<Mesh *> still_used;
+  set<Geometry *> still_used;
   for (const auto &[key, mesh] : kept_meshes) {
     still_used.insert(mesh);
   }
@@ -3399,18 +3745,262 @@ void sync_meshes(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_c
       unused_geometry.insert(mesh);
     }
   }
-  scene->delete_nodes(unused_geometry);
+  delete_any(scene, unused_geometry);
   set<Shader *> unused_shaders = kept.loose_shaders;
   for (const auto &[key, shader] : kept.shaders) {
     if (shaders.find(key) == shaders.end()) {
       unused_shaders.insert(shader);
     }
   }
-  scene->delete_nodes(unused_shaders);
+  delete_any(scene, unused_shaders);
   kept.shaders = std::move(shaders);
   kept.meshes = std::move(kept_meshes);
   kept.loose_shaders = std::move(loose_shaders);
   kept.loose_geometry = std::move(loose_geometry);
+}
+
+#if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
+/* A float grid from an OcVolume's dense voxels (x fastest), voxel centres
+ * placed in the volume's own space. */
+openvdb::FloatGrid::Ptr dense_grid(const OcVolume &src, const float *values, const char *name)
+{
+  openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(0.0f);
+  const int nx = int(src.dims[0]), ny = int(src.dims[1]), nz = int(src.dims[2]);
+  if (nx > 0 && ny > 0 && nz > 0) {
+    /* OcVolume keeps x fastest: OpenVDB's LayoutXYZ (its LayoutZYX, the
+     * default, keeps z fastest). */
+    const openvdb::CoordBBox box(0, 0, 0, nx - 1, ny - 1, nz - 1);
+    const openvdb::tools::Dense<const float, openvdb::tools::LayoutXYZ> dense(box, values);
+    openvdb::tools::copyFromDense(dense, *grid, std::max(src.cutoff, 0.0f));
+  }
+  const double dx = src.voxel_size > 0.0f ? double(src.voxel_size) : 1.0;
+  openvdb::math::Transform::Ptr xform = openvdb::math::Transform::createLinearTransform(dx);
+  xform->postTranslate(openvdb::Vec3d(double(src.origin[0]) + 0.5 * dx,
+                                      double(src.origin[1]) + 0.5 * dx,
+                                      double(src.origin[2]) + 0.5 * dx));
+  grid->setTransform(xform);
+  grid->setName(name);
+  return grid;
+}
+
+/* `name` from `file` as a float grid, or nullptr (no such grid, not a
+ * float grid, or the file can't be read). */
+openvdb::GridBase::ConstPtr file_grid(const char *file, const char *name)
+{
+  if (file == nullptr || name == nullptr || name[0] == '\0') {
+    return nullptr;
+  }
+  try {
+    /* Registers the grid types reading needs; safe to call again. */
+    openvdb::initialize();
+    openvdb::io::File vdb(file);
+    vdb.open(false);
+    if (!vdb.hasGrid(name)) {
+      return nullptr;
+    }
+    openvdb::GridBase::Ptr grid = vdb.readGrid(name);
+    vdb.close();
+    return grid->isType<openvdb::FloatGrid>() ? grid : nullptr;
+  }
+  catch (const std::exception &) {
+    return nullptr;
+  }
+}
+
+/* One grid of `src` as the volume attribute `std`, or nothing when it has
+ * no such grid. */
+bool add_volume_grid(Scene *scene,
+                     Volume *volume,
+                     const OcVolume &src,
+                     const float *values,
+                     const char *file_name,
+                     AttributeStandard std,
+                     const char *name)
+{
+  openvdb::GridBase::ConstPtr grid;
+  if (src.file != nullptr && src.file[0] != '\0') {
+    grid = file_grid(src.file, file_name);
+  }
+  else if (values != nullptr) {
+    grid = dense_grid(src, values, name);
+  }
+  if (grid == nullptr) {
+    return false;
+  }
+  unique_ptr<ImageLoader> loader = make_unique<VDBImageLoader>(
+      grid, name, std::max(src.cutoff, 0.0f));
+  ImageParams params;
+  params.frame = 0.0f;
+  Attribute *attr = volume->attributes.add(std);
+  attr->data_voxel_for_write() = scene->image_manager->add_image(std::move(loader), params, false);
+  return true;
+}
+
+/* The viewport's fire on `pv`: emission from the temperature grid mapped
+ * through fire_low .. fire_high (OcVolume.fire_*). */
+void volume_fire(ShaderGraph *graph, PrincipledVolumeNode *pv, const OcVolume &src)
+{
+  AttributeNode *temperature = graph->create_node<AttributeNode>();
+  temperature->set_attribute(ustring("temperature"));
+  MapRangeNode *heat = graph->create_node<MapRangeNode>();
+  heat->set_range_type(NODE_MAP_RANGE_LINEAR);
+  heat->set_clamp(true);
+  heat->set_from_min(src.fire_low);
+  heat->set_from_max(src.fire_high > src.fire_low ? src.fire_high : src.fire_low + 1e-5f);
+  heat->set_to_min(0.0f);
+  heat->set_to_max(1.0f);
+  graph->connect(temperature->output("Fac"), heat->input("Value"));
+  MathNode *square = graph->create_node<MathNode>();
+  square->set_math_type(NODE_MATH_POWER);
+  square->set_value2(2.0f);
+  graph->connect(heat->output("Result"), square->input("Value1"));
+  MathNode *strength = graph->create_node<MathNode>();
+  strength->set_math_type(NODE_MATH_MULTIPLY);
+  strength->set_value2(src.fire_strength);
+  graph->connect(square->output("Value"), strength->input("Value1"));
+  graph->connect(strength->output("Value"), pv->input("Emission Strength"));
+  MapRangeNode *kelvin = graph->create_node<MapRangeNode>();
+  kelvin->set_range_type(NODE_MAP_RANGE_LINEAR);
+  kelvin->set_from_min(0.0f);
+  kelvin->set_from_max(1.0f);
+  kelvin->set_to_min(800.0f);
+  kelvin->set_to_max(6500.0f);
+  graph->connect(heat->output("Result"), kelvin->input("Value"));
+  BlackbodyNode *blackbody = graph->create_node<BlackbodyNode>();
+  graph->connect(kelvin->output("Result"), blackbody->input("Temperature"));
+  /* MixColorNode, not the legacy MixNode: Cycles' volume optimiser asks
+   * the legacy node for a "Factor" input it doesn't have and crashes
+   * whenever the blend isn't folded away (0 < fire_blackbody < 1). */
+  MixColorNode *mix = graph->create_node<MixColorNode>();
+  mix->set_blend_type(NODE_MIX_BLEND);
+  mix->set_fac(std::clamp(src.fire_blackbody, 0.0f, 1.0f));
+  mix->set_a(f3(src.fire_color));
+  graph->connect(blackbody->output("Color"), mix->input("B"));
+  if (src.fire_core <= 0.0f) {
+    graph->connect(mix->output("Result"), pv->input("Emission Color"));
+    return;
+  }
+  /* Flame Core: the hottest fire turns fire_core_color, as the viewport's
+   * smoothstep(fire_core_low, fire_core_high, temperature). */
+  MapRangeNode *core = graph->create_node<MapRangeNode>();
+  core->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
+  core->set_clamp(true);
+  core->set_from_min(src.fire_core_low);
+  core->set_from_max(src.fire_core_high > src.fire_core_low ? src.fire_core_high :
+                                                              src.fire_core_low + 1e-5f);
+  core->set_to_min(0.0f);
+  core->set_to_max(1.0f);
+  graph->connect(temperature->output("Fac"), core->input("Value"));
+  MixColorNode *tint = graph->create_node<MixColorNode>();
+  tint->set_blend_type(NODE_MIX_BLEND);
+  tint->set_b(f3(src.fire_core_color));
+  graph->connect(core->output("Result"), tint->input("Factor"));
+  graph->connect(mix->output("Result"), tint->input("A"));
+  graph->connect(tint->output("Result"), pv->input("Emission Color"));
+}
+
+/* The Principled Volume an OcVolume renders with. */
+Shader *volume_shader(Scene *scene, const OcVolume &src, bool has_temperature, bool has_flame)
+{
+  unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+  PrincipledVolumeNode *pv = graph->create_node<PrincipledVolumeNode>();
+  pv->set_color(f3(src.color));
+  pv->set_density(src.density_scale);
+  pv->set_density_attribute(ustring("density"));
+  pv->set_color_attribute(ustring());
+  pv->set_absorption_color(f3(src.absorption_color));
+  pv->set_anisotropy(src.anisotropy);
+  /* Temperature: the grid plus the offset, linked, so the attribute isn't
+   * multiplied in as Principled Volume's own Temperature Attribute is. */
+  pv->set_temperature_attribute(ustring());
+  pv->set_blackbody_intensity(has_temperature ? src.blackbody_intensity : 0.0f);
+  pv->set_blackbody_tint(f3(src.blackbody_tint));
+  if (has_temperature && src.blackbody_intensity > 0.0f) {
+    AttributeNode *temperature = graph->create_node<AttributeNode>();
+    temperature->set_attribute(ustring("temperature"));
+    MathNode *add = graph->create_node<MathNode>();
+    add->set_math_type(NODE_MATH_ADD);
+    add->set_value2(src.temperature_offset);
+    graph->connect(temperature->output("Fac"), add->input("Value1"));
+    graph->connect(add->output("Value"), pv->input("Temperature"));
+  }
+  pv->set_emission_color(f3(src.flame_color));
+  pv->set_emission_strength(0.0f);
+  if (has_flame && src.flame_strength > 0.0f) {
+    AttributeNode *flame = graph->create_node<AttributeNode>();
+    flame->set_attribute(ustring("flame"));
+    MathNode *scale = graph->create_node<MathNode>();
+    scale->set_math_type(NODE_MATH_MULTIPLY);
+    scale->set_value2(src.flame_strength);
+    graph->connect(flame->output("Fac"), scale->input("Value1"));
+    graph->connect(scale->output("Value"), pv->input("Emission Strength"));
+  }
+  if (has_temperature && src.fire_strength > 0.0f && (!has_flame || src.flame_strength <= 0.0f)) {
+    volume_fire(graph.get(), pv, src);
+  }
+  graph->connect(pv->output("Volume"), graph->output()->input("Volume"));
+  Shader *shader = scene->create_node<Shader>();
+  shader->set_volume_interpolation_method(src.smooth ? VOLUME_INTERPOLATION_CUBIC :
+                                                       VOLUME_INTERPOLATION_LINEAR);
+  shader->set_graph(std::move(graph));
+  shader->tag_update(scene);
+  return shader;
+}
+#endif
+
+/* Smoke and fire: one Cycles Volume per OcVolume, built anew each render. */
+void sync_volumes(Kept &kept, Scene *scene, const OcSettings &s)
+{
+  delete_any(scene, kept.volume_objects);
+  delete_any(scene, kept.volume_geometry);
+  delete_any(scene, kept.volume_shaders);
+  kept.volume_objects.clear();
+  kept.volume_geometry.clear();
+  kept.volume_shaders.clear();
+#if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
+  for (uint32_t k = 0; s.volumes != nullptr && k < s.volume_count; k++) {
+    const OcVolume &src = s.volumes[k];
+    Volume *volume = scene->create_node<Volume>();
+    const bool has_density = add_volume_grid(
+        scene, volume, src, src.density, src.density_grid, ATTR_STD_VOLUME_DENSITY, "density");
+    const bool has_temperature = add_volume_grid(scene,
+                                                 volume,
+                                                 src,
+                                                 src.temperature,
+                                                 src.temperature_grid,
+                                                 ATTR_STD_VOLUME_TEMPERATURE,
+                                                 "temperature");
+    const bool has_flame = add_volume_grid(
+        scene, volume, src, src.flame, src.flame_grid, ATTR_STD_VOLUME_FLAME, "flame");
+    if (!has_density && !has_temperature && !has_flame) {
+      scene->delete_node(volume);
+      continue;
+    }
+    volume->merge_grids(scene);
+    volume->set_object_space(true);
+    if (src.step_scale > 0.0f && src.voxel_size > 0.0f) {
+      volume->set_step_size(src.step_scale * src.voxel_size);
+    }
+    Shader *shader = volume_shader(scene, src, has_temperature, has_flame);
+    array<Node *> used_shaders;
+    used_shaders.push_back_slow(shader);
+    volume->set_used_shaders(used_shaders);
+    Object *object = scene->create_node<Object>();
+    object->set_geometry(volume);
+    const float *m = src.transform;
+    object->set_tfm(
+        make_transform(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]));
+    object->name = ustring(src.name != nullptr ? src.name : "");
+    volume->tag_update(scene, true);
+    object->tag_update(scene);
+    kept.volume_objects.insert(object);
+    kept.volume_geometry.insert(volume);
+    kept.volume_shaders.insert(shader);
+  }
+#else
+  (void)scene;
+  (void)s;
+#endif
 }
 
 void sync_scene(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_count, const OcSettings &s)
@@ -3420,6 +4010,7 @@ void sync_scene(Kept &kept, Scene *scene, const OcMesh *meshes, uint32_t mesh_co
   sync_world(kept, scene, s);
   sync_lights(kept, scene, s);
   sync_meshes(kept, scene, meshes, mesh_count, s);
+  sync_volumes(kept, scene, s);
 }
 
 /* Set once a GPU render fails (no kernel for this card, a driver or HIP
@@ -3565,6 +4156,22 @@ std::string cards_description(const vector<DeviceInfo> &cards)
   return joined;
 }
 
+/* Tells Cycles where its files are. Cycles keeps the folder in one plain
+ * string for the whole program, and path_init() writes it without a lock.
+ * Renders that started together all wrote it at once, which damaged memory
+ * another thread then crashed on. One writer at a time, and only when the
+ * folder changes, so later renders can read it safely. */
+void set_resource_path(const char *path)
+{
+  static std::mutex mutex;
+  static std::string current;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (current != path) {
+    path_init(path);
+    current = path;
+  }
+}
+
 /* The device s.use_gpu asks for (OC_DEVICE_*): the best graphics card that
  * is present, allowed and hasn't failed this run, otherwise the CPU. Unless
  * s.single_gpu, every other allowed card of the best card's kind (OptiX,
@@ -3582,7 +4189,7 @@ DeviceInfo pick_device(const OcSettings &s)
    * program found none and every render stayed on the CPU (Windows test
    * build, 2026-12-06). */
   if (s.resource_path != nullptr && s.resource_path[0] != '\0') {
-    path_init(s.resource_path);
+    set_resource_path(s.resource_path);
   }
   const vector<DeviceInfo> gpus = allowed_gpus(s);
   const DeviceInfo *best = nullptr;
@@ -3632,16 +4239,39 @@ std::string reported_device_ids(const DeviceInfo &device)
   return ids;
 }
 
-/* The render device when it can denoise itself, otherwise the CPU: a GPU
- * without OpenImageDenoise's back end for it (OIDN loads those at run time)
- * still gets a denoised picture. */
-DeviceInfo pick_denoise_device(const DeviceInfo &device)
+/* Where and with which denoiser a picture is cleaned up (CP-42, CP-43).
+ * Denoise on Graphics Card off, or a CPU render: Open Image Denoise on the
+ * CPU. Otherwise OptiX when the render's card has it (Automatic or OptiX),
+ * or another OptiX card when OptiX was asked for by name; else Open Image
+ * Denoise on the render's card when its back end is there (OIDN loads those
+ * at run time), and on the CPU when not, so a GPU without one still gets a
+ * denoised picture. */
+struct DenoisePick {
+  DeviceInfo device;
+  DenoiserType type;
+};
+
+DenoisePick pick_denoiser(const DeviceInfo &device, const OcSettings &s)
 {
-  if (device.denoisers & DENOISER_OPENIMAGEDENOISE) {
-    return device;
-  }
   const vector<DeviceInfo> cpus = Device::available_devices(DEVICE_MASK_CPU);
-  return cpus.empty() ? device : cpus.front();
+  const DeviceInfo cpu = cpus.empty() ? device : cpus.front();
+  if (s.denoise_on_gpu == 0 || device.type == DEVICE_CPU) {
+    return {cpu, DENOISER_OPENIMAGEDENOISE};
+  }
+  if (s.denoiser != OC_DENOISER_OIDN && (device.denoisers & DENOISER_OPTIX)) {
+    return {device, DENOISER_OPTIX};
+  }
+  if (s.denoiser == OC_DENOISER_OPTIX) {
+    for (const DeviceInfo &optix : Device::available_devices(DEVICE_MASK_OPTIX)) {
+      if (optix.denoisers & DENOISER_OPTIX) {
+        return {optix, DENOISER_OPTIX};
+      }
+    }
+  }
+  if (device.denoisers & DENOISER_OPENIMAGEDENOISE) {
+    return {device, DENOISER_OPENIMAGEDENOISE};
+  }
+  return {cpu, DENOISER_OPENIMAGEDENOISE};
 }
 
 }  // namespace
@@ -3680,6 +4310,7 @@ uint64_t estimated_card_peak(const OcMesh *meshes, uint32_t count, const OcSetti
     bytes += uint64_t(mesh.vertex_count) * rgba + mesh.triangle_count * bvh_and_scratch;
     bytes += corners * (sizeof(uint32_t) + (mesh.uvs ? 2 * sizeof(float) : 0) +
                         (mesh.normals ? 3 * sizeof(float) : 0));
+    bytes += uint64_t(mesh.curve_key_count) * (rgba + bvh_and_scratch);
     if (mesh.attribute_values && mesh.surface) {
       bytes += corners * rgba * mesh.surface->attribute_count;
     }
@@ -3687,41 +4318,40 @@ uint64_t estimated_card_peak(const OcMesh *meshes, uint32_t count, const OcSetti
   return bytes;
 }
 
-int render(OcSession &state,
-           const OcMesh *meshes,
-           uint32_t mesh_count,
-           const OcSettings &s,
-           float *rgba_out,
-           OcControl *control,
-           OcReport *report,
-           char *error,
-           size_t error_len)
+/* The rendered area, in pixels from the picture's top-left corner: the
+ * region, or the whole picture. */
+struct Area {
+  uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+
+/* Checks the picture size and region; false (with `error` set) when either
+ * is out of range. */
+bool rendered_area(const OcSettings &s, Area &area, char *error, size_t error_len)
 {
   if (s.width == 0 || s.height == 0 || s.width > 16384 || s.height > 16384) {
     set_error(error, error_len, "Image size must be between 1 and 16384 pixels");
-    return 1;
+    return false;
   }
-  /* The rendered area, in pixels from the picture's top-left corner. */
   const bool has_region = s.region[2] != 0 && s.region[3] != 0;
-  const uint32_t rx = has_region ? s.region[0] : 0, ry = has_region ? s.region[1] : 0;
-  const uint32_t rw = has_region ? s.region[2] : s.width, rh = has_region ? s.region[3] : s.height;
-  if (rx >= s.width || ry >= s.height || rw > s.width - rx || rh > s.height - ry) {
+  area.x = has_region ? s.region[0] : 0;
+  area.y = has_region ? s.region[1] : 0;
+  area.width = has_region ? s.region[2] : s.width;
+  area.height = has_region ? s.region[3] : s.height;
+  if (area.x >= s.width || area.y >= s.height || area.width > s.width - area.x ||
+      area.height > s.height - area.y)
+  {
     set_error(error, error_len, "The render region must lie inside the picture");
-    return 1;
+    return false;
   }
+  return true;
+}
 
-  const DeviceInfo device = pick_device(s);
-  if (device.type == DEVICE_NONE) {
-    set_error(error, error_len, "Cycles found no render device");
-    return 1;
-  }
-  const bool on_gpu = device.type != DEVICE_CPU;
-  if (!on_gpu && control && control->on_device) {
-    control->on_device(control->user, nullptr, device.id.c_str(), 0, 0);
-  }
-  const DeviceInfo denoiser = pick_denoise_device(device);
-  const bool denoise = s.denoise && denoiser.denoisers != 0;
-
+/* How Cycles renders `s` on `device`, denoising on `denoiser`: an offline
+ * (background) render; the live viewport changes what it needs. */
+SessionParams session_params_for(const OcSettings &s,
+                                 const DeviceInfo &device,
+                                 const DeviceInfo &denoiser)
+{
   SessionParams session_params;
   session_params.device = device;
   session_params.denoise_device = denoiser;
@@ -3746,17 +4376,330 @@ int render(OcSession &state,
   if (s.tile_size > 0) {
     session_params.tile_size = int(s.tile_size);
   }
+  return session_params;
+}
 
+SceneParams scene_params_for(const OcSettings &s)
+{
   SceneParams scene_params;
   scene_params.shadingsystem = SHADINGSYSTEM_SVM;
   scene_params.texture_limit = int(std::min(s.texture_size_limit, uint32_t(INT32_MAX)));
+  scene_params.use_bvh_spatial_split = s.bvh_spatial_splits != 0;
+  scene_params.use_bvh_compact_structure = s.bvh_compact != 0;
+  return scene_params;
+}
 
-  /* Keep the session (device, kernels, scene) unless what it was made
-   * with changed. A texture cap change must also drop the uploaded images. */
-  if (state.session == nullptr || state.params.modified(session_params) ||
-      !(state.params.denoise_device == session_params.denoise_device) ||
-      state.session->scene->params.texture_limit != scene_params.texture_limit)
+/* True when a kept session can't serve `session_params` and `scene_params`:
+ * a new device or denoise device, a texture cap change (which must also
+ * drop the uploaded images) or a BVH switch change (the scene's parameters
+ * are fixed when it is made). */
+bool session_outdated(const Session *session,
+                      const SessionParams &kept,
+                      const SessionParams &session_params,
+                      const SceneParams &scene_params)
+{
+  return session == nullptr || kept.modified(session_params) ||
+         !(kept.denoise_device == session_params.denoise_device) ||
+         session->scene->params.modified(scene_params);
+}
+
+/* The bounce limits. -1 keeps Cycles' default (the integrator socket's
+ * default value), set again so a kept session forgets an earlier render's
+ * limit. */
+void set_bounce_limits(Integrator *integrator, const OcSettings &s)
+{
+  auto limit = [&](int32_t wanted, const char *socket) {
+    if (wanted >= 0) {
+      return int(wanted);
+    }
+    const SocketType *type = integrator->type->find_input(ustring(socket));
+    return type != nullptr ? *static_cast<const int *>(type->default_value) : 7;
+  };
+  integrator->set_max_diffuse_bounce(limit(s.max_diffuse_bounces, "max_diffuse_bounce"));
+  integrator->set_max_glossy_bounce(limit(s.max_glossy_bounces, "max_glossy_bounce"));
+  integrator->set_max_transmission_bounce(
+      limit(s.max_transmission_bounces, "max_transmission_bounce"));
+  integrator->set_max_bounce(limit(s.max_bounces, "max_bounce"));
+  integrator->set_transparent_max_bounce(
+      limit(s.max_transparent_bounces, "transparent_max_bounce"));
+  integrator->set_max_volume_bounce(limit(s.max_volume_bounces, "max_volume_bounce"));
+}
+
+/* The Render item's Cycles-only rows (RS-C list, CP-01..CP-10), the pixel
+ * filter and adaptive sampling. Set every render so a kept session forgets
+ * an earlier render's values. */
+void set_sampling_rows(Scene *scene, const OcSettings &s)
+{
+  Integrator *integrator = scene->integrator;
+  integrator->set_adaptive_min_samples(int(s.min_samples));
+  integrator->set_seed(int(s.seed));
+  integrator->set_sample_clamp_direct(s.sample_clamp_direct > 0.0f ? s.sample_clamp_direct :
+                                                                     0.0f);
+  integrator->set_use_light_tree(s.light_tree != 0);
+  integrator->set_light_sampling_threshold(s.light_threshold > 0.0f ? s.light_threshold : 0.0f);
+  integrator->set_filter_glossy(s.filter_glossy > 0.0f ? s.filter_glossy : 0.0f);
+  integrator->set_use_guiding(s.path_guiding != 0);
+  integrator->set_use_surface_guiding(s.surface_guiding != 0);
+  integrator->set_use_volume_guiding(s.volume_guiding != 0);
+  integrator->set_guiding_training_samples(
+      s.guiding_training_samples > 0 ? int(s.guiding_training_samples) : 128);
+  integrator->set_volume_step_rate(s.volume_step_rate > 0.0f ? s.volume_step_rate : 1.0f);
+  integrator->set_volume_max_steps(s.volume_max_steps > 0 ? int(s.volume_max_steps) : 1024);
+  integrator->set_sample_clamp_indirect(s.sample_clamp_indirect > 0.0f ? s.sample_clamp_indirect :
+                                                                         0.0f);
+  integrator->set_sampling_pattern(
+      s.sampling_pattern >= 1 && s.sampling_pattern <= 3 ? SamplingPattern(s.sampling_pattern) :
+                                                           SAMPLING_PATTERN_BLUE_NOISE_PURE);
+  integrator->set_scrambling_distance(
+      s.scrambling_distance > 0.0f && s.scrambling_distance < 1.0f ? s.scrambling_distance : 1.0f);
+  integrator->set_min_bounce(int(s.min_bounces));
+  integrator->set_transparent_min_bounce(int(s.min_transparent_bounces));
+  integrator->set_volume_ray_marching(s.volume_biased != 0);
+  integrator->set_direct_light_sampling_type(
+      s.direct_light_sampling < DIRECT_LIGHT_SAMPLING_NUM ?
+          DirectLightSamplingType(s.direct_light_sampling) :
+          DIRECT_LIGHT_SAMPLING_MIS);
+  integrator->set_caustics_reflective(s.caustics_reflective != 0);
+  integrator->set_caustics_refractive(s.caustics_refractive != 0);
   {
+    /* RS-S05: the Render item's Antialiasing Filter (OC_FILTER_*). */
+    static const FilterType filters[] = {FILTER_BOX, FILTER_GAUSSIAN, FILTER_BLACKMAN_HARRIS};
+    const uint32_t kind = s.pixel_filter < 3 ? s.pixel_filter : uint32_t(OC_FILTER_GAUSSIAN);
+    scene->film->set_filter_type(filters[kind]);
+    scene->film->set_filter_width(s.filter_width > 0.0f ? s.filter_width : 1.5f);
+    /* CP-37a..c: the Environment's Mist rows (Cycles' film defaults
+     * when unset: start 0, depth 100, falloff 1). */
+    scene->film->set_mist_start(s.mist_start >= 0.0f ? s.mist_start : 0.0f);
+    scene->film->set_mist_depth(s.mist_depth > 0.0f ? s.mist_depth : 100.0f);
+    scene->film->set_mist_falloff(s.mist_falloff > 0.0f ? s.mist_falloff : 1.0f);
+  }
+  integrator->set_use_adaptive_sampling(s.adaptive_threshold > 0.0f);
+  if (s.adaptive_threshold > 0.0f) {
+    integrator->set_adaptive_threshold(s.adaptive_threshold);
+  }
+}
+
+/* Denoising on or off, and how (CP-32..CP-34: Final Color's rows; the
+ * Preview sends Cycles' defaults). Out-of-range codes fall back to those
+ * defaults. */
+void set_denoise_rows(Integrator *integrator,
+                      const OcSettings &s,
+                      bool denoise,
+                      const DenoisePick &pick)
+{
+  integrator->set_use_denoise(denoise);
+  if (!denoise) {
+    return;
+  }
+  integrator->set_denoiser_type(pick.type);
+  integrator->set_denoise_use_gpu(pick.device.type != DEVICE_CPU);
+  integrator->set_denoiser_quality(
+      s.denoise_quality >= DENOISER_QUALITY_HIGH && s.denoise_quality < DENOISER_QUALITY_NUM ?
+          DenoiserQuality(s.denoise_quality) :
+          DENOISER_QUALITY_HIGH);
+  integrator->set_denoiser_passes(
+      int(s.denoise_passes & (DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL)));
+  integrator->set_denoiser_prefilter(s.denoise_prefilter >= DENOISER_PREFILTER_NONE &&
+                                             s.denoise_prefilter < DENOISER_PREFILTER_NUM ?
+                                         DenoiserPrefilter(s.denoise_prefilter) :
+                                         DENOISER_PREFILTER_ACCURATE);
+}
+
+/* Cycles' pass type for each Render Output pass (OC_PASS_*). */
+PassType output_pass_type(uint32_t which)
+{
+  static const PassType types[OC_PASS_COUNT] = {
+      PASS_DEPTH,
+      PASS_NORMAL,
+      PASS_DIFFUSE_DIRECT,
+      PASS_DIFFUSE_INDIRECT,
+      PASS_DIFFUSE_COLOR,
+      PASS_GLOSSY_DIRECT,
+      PASS_GLOSSY_INDIRECT,
+      PASS_GLOSSY_COLOR,
+      PASS_TRANSMISSION_DIRECT,
+      PASS_TRANSMISSION_INDIRECT,
+      PASS_TRANSMISSION_COLOR,
+      PASS_EMISSION,
+      PASS_AO,
+      PASS_AOV_VALUE,
+      PASS_AOV_COLOR,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_VALUE,
+      PASS_AOV_COLOR, /* UV */
+      PASS_AOV_COLOR, /* Segment */
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
+      PASS_SAMPLE_COUNT,
+      PASS_VOLUME_DIRECT,
+      PASS_VOLUME_INDIRECT,
+      PASS_BACKGROUND,
+      PASS_MIST,
+      PASS_POSITION,
+      PASS_DENOISING_ALBEDO,
+      PASS_DENOISING_NORMAL,
+  };
+  return types[which];
+}
+
+/* The name Cycles' pass for a Render Output pass (OC_PASS_*) gets. */
+std::string output_pass_name(uint32_t which)
+{
+  return which == OC_PASS_INCIDENCE ? "operandi_incidence" :
+         which == OC_PASS_OBJECT_COORDINATES ? "operandi_object" :
+         which == OC_PASS_UV ? "operandi_uv" :
+         which == OC_PASS_SEGMENT ? "operandi_segment" :
+         which >= OC_PASS_SAMPLE_COUNT ? "operandi_pass_" + std::to_string(which) :
+         which >= OC_PASS_CRYPTO_OBJECT_0 ? cryptomatte_pass_name(which) :
+         which >= OC_PASS_GROUP_0 ? "operandi_group_" + std::to_string(which - OC_PASS_GROUP_0) :
+                                    "operandi_pass_" + std::to_string(which);
+}
+
+/* The passes `s` asks for, made in the scene, and where each one's picture
+ * goes (added to `outputs`, the output driver's list). Passes stay while
+ * the same ones are asked for; only where their pictures go changes. */
+void sync_passes(Kept &kept,
+                 Scene *scene,
+                 const OcSettings &s,
+                 vector<std::pair<std::string, float *>> &outputs)
+{
+  const std::string passes_wanted = pass_signature(s);
+  const bool new_passes = kept.passes.empty() || passes_wanted != kept.pass_signature;
+  if (new_passes) {
+    delete_any(scene, kept.passes);
+    kept.passes.clear();
+    kept.pass_signature = passes_wanted;
+    Pass *pass = scene->create_node<Pass>();
+    pass->set_name(ustring("combined"));
+    pass->set_type(PASS_COMBINED);
+    kept.passes.insert(pass);
+  }
+  auto add_pass = [&](const std::string &name, PassType type, const char *lightgroup, float *out) {
+    if (new_passes) {
+      Pass *p = scene->create_node<Pass>();
+      p->set_name(ustring(name));
+      p->set_type(type);
+      /* The denoiser's guides are only kept noisy (Cycles' Blender
+       * add-on reads them so too). */
+      if (type == PASS_DENOISING_ALBEDO || type == PASS_DENOISING_NORMAL) {
+        p->set_mode(PassMode::NOISY);
+      }
+      if (lightgroup != nullptr) {
+        p->set_lightgroup(ustring(lightgroup));
+      }
+      kept.passes.insert(p);
+    }
+    outputs.emplace_back(name, out);
+  };
+  for (uint32_t g = 0; s.light_groups != nullptr && g < s.light_group_count; g++) {
+    if (s.light_groups[g] == nullptr || s.light_group_out == nullptr ||
+        s.light_group_out[g] == nullptr)
+    {
+      continue;
+    }
+    add_pass(s.light_groups[g], PASS_COMBINED, s.light_groups[g], s.light_group_out[g]);
+  }
+  /* Cycles writes every enabled cryptomatte type at one depth, object
+   * first, then material, then asset, into consecutive passes; the
+   * passes come in that order (OC_PASS_* order, sorted by the caller). */
+  const auto [crypto_types, crypto_depth] = cryptomatte_wanted(s);
+  scene->film->set_cryptomatte_passes(CryptomatteType(crypto_types));
+  scene->film->set_cryptomatte_depth(crypto_depth);
+  for (uint32_t k = 0; s.passes != nullptr && k < s.pass_count; k++) {
+    const uint32_t which = s.passes[k];
+    if (which >= OC_PASS_COUNT || s.pass_out == nullptr || s.pass_out[k] == nullptr) {
+      continue;
+    }
+    add_pass(output_pass_name(which), output_pass_type(which), nullptr, s.pass_out[k]);
+  }
+  /* Material values: one colour AOV each, read back like the passes. */
+  for (uint32_t k = 0; s.value_passes != nullptr && k < s.value_count; k++) {
+    const uint32_t which = s.value_passes[k];
+    if (which >= OC_VALUE_COUNT || s.value_out == nullptr || s.value_out[k] == nullptr) {
+      continue;
+    }
+    add_pass(OC_VALUE_NAMES[which], PASS_AOV_COLOR, nullptr, s.value_out[k]);
+  }
+  scene->integrator->set_ao_distance(
+      wants_pass(s, OC_PASS_AO) && s.ao_distance > 0.0f ? s.ao_distance : 1e10f);
+}
+
+/* The buffer for `area` of the picture. A region is a smaller buffer placed
+ * inside the full picture; Cycles counts full_y from the bottom. */
+BufferParams buffer_params_for(const OcSettings &s, const Area &area)
+{
+  BufferParams buffer_params;
+  buffer_params.width = int(area.width);
+  buffer_params.height = int(area.height);
+  buffer_params.window_width = int(area.width);
+  buffer_params.window_height = int(area.height);
+  buffer_params.full_x = int(area.x);
+  buffer_params.full_y = int(s.height - area.y - area.height);
+  buffer_params.full_width = int(s.width);
+  buffer_params.full_height = int(s.height);
+  return buffer_params;
+}
+
+/* Baking on or off (OcSettings.bake), set every render so a kept session
+ * forgets an earlier one's. False when the mesh to bake isn't there. */
+bool sync_bake(Kept &kept, Scene *scene, const OcSettings &s, BufferOutputDriver &driver)
+{
+  const bool baking = s.bake.triangles != nullptr;
+  scene->bake_manager->set_baking(scene, baking);
+  driver.bake = s.bake;
+  if (!baking) {
+    return true;
+  }
+  /* Another mesh, or the same one at another place in Cycles' lists. */
+  scene->bake_manager->tag_update();
+  return std::any_of(kept.objects.begin(), kept.objects.end(), [](const Object *object) {
+    return object->get_is_bake_target();
+  });
+}
+
+/* Cycles' manifests of the names it hashed (RO-Q16). */
+void send_cryptomatte_manifests(Scene *scene, const OcSettings &s)
+{
+  if (s.on_cryptomatte_manifest == nullptr) {
+    return;
+  }
+  const int crypto_types = cryptomatte_wanted(s).first;
+  const thread_scoped_lock scene_lock(scene->mutex);
+  if (crypto_types & CRYPT_OBJECT) {
+    s.on_cryptomatte_manifest(
+        s.manifest_user, 0, scene->object_manager->get_cryptomatte_objects(scene).c_str());
+  }
+  if (crypto_types & CRYPT_MATERIAL) {
+    s.on_cryptomatte_manifest(
+        s.manifest_user, 1, scene->shader_manager->get_cryptomatte_materials(scene).c_str());
+  }
+  if (crypto_types & CRYPT_ASSET) {
+    s.on_cryptomatte_manifest(
+        s.manifest_user, 2, scene->object_manager->get_cryptomatte_assets(scene).c_str());
+  }
+}
+
+/* The kept session, made afresh when it can't serve these parameters, with
+ * its output driver pointed at this render's picture. */
+Session &kept_session(OcSession &state,
+                      const SessionParams &session_params,
+                      const SceneParams &scene_params,
+                      const OcSettings &s,
+                      const Area &area,
+                      float *rgba_out,
+                      OcControl *control)
+{
+  if (session_outdated(state.session.get(), state.params, session_params, scene_params)) {
     state.session.reset();
     state.kept = Kept();
     state.session = make_unique<Session>(session_params, scene_params);
@@ -3769,15 +4712,56 @@ int render(OcSession &state,
       tiled->process_full_buffer_from_disk(filename);
       path_remove(string(filename));
     };
-    auto driver = make_unique<BufferOutputDriver>(
-        rgba_out, int(s.width), int(rx), int(ry), int(rw), int(rh), control);
+    auto driver = make_unique<BufferOutputDriver>(rgba_out,
+                                                  int(s.width),
+                                                  int(area.x),
+                                                  int(area.y),
+                                                  int(area.width),
+                                                  int(area.height),
+                                                  control);
     state.driver = driver.get();
     state.session->set_output_driver(std::move(driver));
   }
   state.params = session_params;
-  Session &session = *state.session;
+  state.driver->retarget(rgba_out,
+                         int(s.width),
+                         int(area.x),
+                         int(area.y),
+                         int(area.width),
+                         int(area.height),
+                         control);
+  return *state.session;
+}
+
+int render(OcSession &state,
+           const OcMesh *meshes,
+           uint32_t mesh_count,
+           const OcSettings &s,
+           float *rgba_out,
+           OcControl *control,
+           OcReport *report,
+           char *error,
+           size_t error_len)
+{
+  Area area;
+  if (!rendered_area(s, area, error, error_len)) {
+    return 1;
+  }
+  const DeviceInfo device = pick_device(s);
+  if (device.type == DEVICE_NONE) {
+    set_error(error, error_len, "Cycles found no render device");
+    return 1;
+  }
+  const bool on_gpu = device.type != DEVICE_CPU;
+  if (!on_gpu && control && control->on_device) {
+    control->on_device(control->user, nullptr, device.id.c_str(), 0, 0);
+  }
+  const DenoisePick denoise_pick = pick_denoiser(device, s);
+  const bool denoise = s.denoise && denoise_pick.device.denoisers != 0;
+  const SessionParams session_params = session_params_for(s, device, denoise_pick.device);
+  Session &session = kept_session(
+      state, session_params, scene_params_for(s), s, area, rgba_out, control);
   BufferOutputDriver *driver_ptr = state.driver;
-  driver_ptr->retarget(rgba_out, int(s.width), int(rx), int(ry), int(rw), int(rh), control);
   /* A failed or cancelled render leaves Cycles in an unknown state: start
    * afresh next time. */
   struct DropOnFailure {
@@ -3804,187 +4788,18 @@ int render(OcSession &state,
   {
     const thread_scoped_lock scene_lock(scene->mutex);
     sync_scene(state.kept, scene, meshes, mesh_count, s);
-    Integrator *integrator = scene->integrator;
-    integrator->set_use_denoise(denoise);
-    /* -1 keeps Cycles' default (the integrator socket's default value),
-     * set again so a kept session forgets an earlier render's limit. */
-    {
-      auto limit = [&](int32_t wanted, const char *socket) {
-        if (wanted >= 0) {
-          return int(wanted);
-        }
-        const SocketType *type = integrator->type->find_input(ustring(socket));
-        return type != nullptr ? *static_cast<const int *>(type->default_value) : 7;
-      };
-      integrator->set_max_diffuse_bounce(limit(s.max_diffuse_bounces, "max_diffuse_bounce"));
-      integrator->set_max_glossy_bounce(limit(s.max_glossy_bounces, "max_glossy_bounce"));
-      integrator->set_max_transmission_bounce(
-          limit(s.max_transmission_bounces, "max_transmission_bounce"));
-      integrator->set_max_bounce(limit(s.max_bounces, "max_bounce"));
-      integrator->set_transparent_max_bounce(
-          limit(s.max_transparent_bounces, "transparent_max_bounce"));
-      integrator->set_max_volume_bounce(limit(s.max_volume_bounces, "max_volume_bounce"));
+    set_bounce_limits(scene->integrator, s);
+    set_sampling_rows(scene, s);
+    set_denoise_rows(scene->integrator, s, denoise, denoise_pick);
+    sync_passes(state.kept, scene, s, driver_ptr->groups);
+    /* After sync_passes: Fast GI's distance overrides the AO pass's. */
+    sync_gi_rows(scene->integrator, s.gi);
+    if (!sync_bake(state.kept, scene, s, *driver_ptr)) {
+      set_error(error, error_len, "The mesh to bake has no polygons");
+      return 1;
     }
-    /* RS-C list: the Render item's Cycles-only rows. Set every render so a
-     * kept session forgets an earlier render's values. */
-    integrator->set_adaptive_min_samples(int(s.min_samples));
-    integrator->set_seed(int(s.seed));
-    integrator->set_sample_clamp_direct(s.sample_clamp_direct > 0.0f ? s.sample_clamp_direct :
-                                                                       0.0f);
-    integrator->set_use_light_tree(s.light_tree != 0);
-    integrator->set_light_sampling_threshold(s.light_threshold > 0.0f ? s.light_threshold : 0.0f);
-    integrator->set_filter_glossy(s.filter_glossy > 0.0f ? s.filter_glossy : 0.0f);
-    integrator->set_use_guiding(s.path_guiding != 0);
-    integrator->set_use_surface_guiding(s.surface_guiding != 0);
-    integrator->set_use_volume_guiding(s.volume_guiding != 0);
-    integrator->set_guiding_training_samples(
-        s.guiding_training_samples > 0 ? int(s.guiding_training_samples) : 128);
-    integrator->set_volume_step_rate(s.volume_step_rate > 0.0f ? s.volume_step_rate : 1.0f);
-    integrator->set_volume_max_steps(s.volume_max_steps > 0 ? int(s.volume_max_steps) : 1024);
-    integrator->set_sample_clamp_indirect(s.sample_clamp_indirect > 0.0f ? s.sample_clamp_indirect
-                                                                         : 0.0f);
-    integrator->set_caustics_reflective(s.caustics_reflective != 0);
-    integrator->set_caustics_refractive(s.caustics_refractive != 0);
-    {
-      /* RS-S05: the Render item's Antialiasing Filter (OC_FILTER_*). */
-      static const FilterType filters[] = {FILTER_BOX, FILTER_GAUSSIAN, FILTER_BLACKMAN_HARRIS};
-      const uint32_t kind = s.pixel_filter < 3 ? s.pixel_filter : uint32_t(OC_FILTER_GAUSSIAN);
-      scene->film->set_filter_type(filters[kind]);
-      scene->film->set_filter_width(s.filter_width > 0.0f ? s.filter_width : 1.5f);
-    }
-    integrator->set_use_adaptive_sampling(s.adaptive_threshold > 0.0f);
-    if (s.adaptive_threshold > 0.0f) {
-      integrator->set_adaptive_threshold(s.adaptive_threshold);
-    }
-    if (denoise) {
-      integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
-      integrator->set_denoise_use_gpu(denoiser.type != DEVICE_CPU);
-      integrator->set_denoiser_quality(DENOISER_QUALITY_HIGH);
-    }
-    /* Passes stay while the same ones are asked for; only where their
-     * pictures go changes. */
-    const std::string passes_wanted = pass_signature(s);
-    const bool new_passes = state.kept.passes.empty() || passes_wanted != state.kept.pass_signature;
-    if (new_passes) {
-      scene->delete_nodes(state.kept.passes);
-      state.kept.passes.clear();
-      state.kept.pass_signature = passes_wanted;
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_name(ustring("combined"));
-      pass->set_type(PASS_COMBINED);
-      state.kept.passes.insert(pass);
-    }
-    for (uint32_t g = 0; s.light_groups != nullptr && g < s.light_group_count; g++) {
-      if (s.light_groups[g] == nullptr || s.light_group_out == nullptr ||
-          s.light_group_out[g] == nullptr)
-      {
-        continue;
-      }
-      if (new_passes) {
-        Pass *group = scene->create_node<Pass>();
-        group->set_name(ustring(s.light_groups[g]));
-        group->set_type(PASS_COMBINED);
-        group->set_lightgroup(ustring(s.light_groups[g]));
-        state.kept.passes.insert(group);
-      }
-      driver_ptr->groups.emplace_back(s.light_groups[g], s.light_group_out[g]);
-    }
-    /* Render Output passes, gathered like the light groups. */
-    static const PassType types[OC_PASS_COUNT] = {
-        PASS_DEPTH,
-        PASS_NORMAL,
-        PASS_DIFFUSE_DIRECT,
-        PASS_DIFFUSE_INDIRECT,
-        PASS_DIFFUSE_COLOR,
-        PASS_GLOSSY_DIRECT,
-        PASS_GLOSSY_INDIRECT,
-        PASS_GLOSSY_COLOR,
-        PASS_TRANSMISSION_DIRECT,
-        PASS_TRANSMISSION_INDIRECT,
-        PASS_TRANSMISSION_COLOR,
-        PASS_EMISSION,
-        PASS_AO,
-        PASS_AOV_VALUE,
-        PASS_AOV_COLOR,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_VALUE,
-        PASS_AOV_COLOR, /* UV */
-        PASS_AOV_COLOR, /* Segment */
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE, PASS_CRYPTOMATTE,
-        PASS_SAMPLE_COUNT,
-        PASS_VOLUME_DIRECT,
-        PASS_VOLUME_INDIRECT,
-        PASS_BACKGROUND,
-    };
-    /* Cycles writes every enabled cryptomatte type at one depth, object
-     * first, then material, then asset, into consecutive passes; the
-     * passes come in that order (OC_PASS_* order, sorted by the caller). */
-    const auto [crypto_types, crypto_depth] = cryptomatte_wanted(s);
-    scene->film->set_cryptomatte_passes(CryptomatteType(crypto_types));
-    scene->film->set_cryptomatte_depth(crypto_depth);
-    for (uint32_t k = 0; s.passes != nullptr && k < s.pass_count; k++) {
-      const uint32_t which = s.passes[k];
-      if (which >= OC_PASS_COUNT || s.pass_out == nullptr || s.pass_out[k] == nullptr) {
-        continue;
-      }
-      const std::string name = which == OC_PASS_INCIDENCE ? "operandi_incidence" :
-                               which == OC_PASS_OBJECT_COORDINATES ? "operandi_object" :
-                               which == OC_PASS_UV ? "operandi_uv" :
-                               which == OC_PASS_SEGMENT ? "operandi_segment" :
-                               which >= OC_PASS_SAMPLE_COUNT ?
-                                   "operandi_pass_" + std::to_string(which) :
-                               which >= OC_PASS_CRYPTO_OBJECT_0 ? cryptomatte_pass_name(which) :
-                               which >= OC_PASS_GROUP_0 ?
-                                   "operandi_group_" + std::to_string(which - OC_PASS_GROUP_0) :
-                                   "operandi_pass_" + std::to_string(which);
-      if (new_passes) {
-        Pass *p = scene->create_node<Pass>();
-        p->set_name(ustring(name));
-        p->set_type(types[which]);
-        state.kept.passes.insert(p);
-      }
-      driver_ptr->groups.emplace_back(name, s.pass_out[k]);
-    }
-    /* Material values: one colour AOV each, read back like the passes. */
-    for (uint32_t k = 0; s.value_passes != nullptr && k < s.value_count; k++) {
-      const uint32_t which = s.value_passes[k];
-      if (which >= OC_VALUE_COUNT || s.value_out == nullptr || s.value_out[k] == nullptr) {
-        continue;
-      }
-      if (new_passes) {
-        Pass *p = scene->create_node<Pass>();
-        p->set_name(ustring(OC_VALUE_NAMES[which]));
-        p->set_type(PASS_AOV_COLOR);
-        state.kept.passes.insert(p);
-      }
-      driver_ptr->groups.emplace_back(OC_VALUE_NAMES[which], s.value_out[k]);
-    }
-    integrator->set_ao_distance(wants_pass(s, OC_PASS_AO) && s.ao_distance > 0.0f ? s.ao_distance :
-                                                                                   1e10f);
   }
-
-  /* A region is a smaller buffer placed inside the full picture; Cycles
-   * counts full_y from the bottom. */
-  BufferParams buffer_params;
-  buffer_params.width = int(rw);
-  buffer_params.height = int(rh);
-  buffer_params.window_width = int(rw);
-  buffer_params.window_height = int(rh);
-  buffer_params.full_x = int(rx);
-  buffer_params.full_y = int(s.height - ry - rh);
-  buffer_params.full_width = int(s.width);
-  buffer_params.full_height = int(s.height);
+  const BufferParams buffer_params = buffer_params_for(s, area);
 
   /* Steering. Cycles' offline renders have no pause of their own, so a
    * pause holds the render thread in the progress callback, which Cycles
@@ -4022,7 +4837,7 @@ int render(OcSession &state,
 #endif
       control->on_device(control->user, device.description.c_str(),
                          reported_device_ids(device).c_str(), registry_id,
-                         estimated_card_peak(meshes, mesh_count, s, rw, rh));
+                         estimated_card_peak(meshes, mesh_count, s, area.width, area.height));
     };
   }
   if (control != nullptr) {
@@ -4079,23 +4894,7 @@ int render(OcSession &state,
     return 1;
   }
   drop_on_failure.ok = true;
-  /* Cycles' manifests of the names it hashed (RO-Q16). */
-  if (s.on_cryptomatte_manifest != nullptr) {
-    const int crypto_types = cryptomatte_wanted(s).first;
-    const thread_scoped_lock scene_lock(scene->mutex);
-    if (crypto_types & CRYPT_OBJECT) {
-      s.on_cryptomatte_manifest(
-          s.manifest_user, 0, scene->object_manager->get_cryptomatte_objects(scene).c_str());
-    }
-    if (crypto_types & CRYPT_MATERIAL) {
-      s.on_cryptomatte_manifest(
-          s.manifest_user, 1, scene->shader_manager->get_cryptomatte_materials(scene).c_str());
-    }
-    if (crypto_types & CRYPT_ASSET) {
-      s.on_cryptomatte_manifest(
-          s.manifest_user, 2, scene->object_manager->get_cryptomatte_assets(scene).c_str());
-    }
-  }
+  send_cryptomatte_manifests(scene, s);
   if (report != nullptr) {
     std::snprintf(report->device, sizeof(report->device), "%s", device.description.c_str());
     report->used_gpu = on_gpu;
@@ -4205,6 +5004,25 @@ extern "C" const char *oc_cycles_version(void)
   return CYCLES_VERSION_STRING;
 }
 
+extern "C" uint32_t oc_volumes_supported(void)
+{
+#if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+extern "C" uint32_t oc_has_optix(void)
+{
+  for (const DeviceInfo &info : Device::available_devices(DEVICE_MASK_OPTIX)) {
+    if (info.denoisers & DENOISER_OPTIX) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Structs without pointers have the same size everywhere; pin them so an
  * edit that changes one fails here first, as a reminder to bump
  * OC_ABI_VERSION. (Rust compares every struct's size at run time.) */
@@ -4218,7 +5036,7 @@ static_assert(sizeof(void *) != 8 || sizeof(OcEnvironment) == 176,
               "OcEnvironment changed: bump OC_ABI_VERSION");
 static_assert(sizeof(void *) != 8 || sizeof(OcEnvLayer) == 80,
               "OcEnvLayer changed: bump OC_ABI_VERSION");
-static_assert(sizeof(void *) != 8 || sizeof(OcMesh) == 208, "OcMesh changed: bump OC_ABI_VERSION");
+static_assert(sizeof(void *) != 8 || sizeof(OcMesh) == 256, "OcMesh changed: bump OC_ABI_VERSION");
 static_assert(sizeof(OcReport) == 140, "OcReport changed: bump OC_ABI_VERSION");
 static_assert(OC_INPUT_COUNT == 27, "Principled inputs changed: bump OC_ABI_VERSION");
 
@@ -4254,7 +5072,364 @@ extern "C" size_t oc_struct_size(uint32_t which)
       return sizeof(OcNodeValue);
     case OC_STRUCT_NODE_LINK:
       return sizeof(OcNodeLink);
+    case OC_STRUCT_VOLUME:
+      return sizeof(OcVolume);
     default:
       return 0;
+  }
+}
+
+/* ---- The live viewport (oc_live_*) ----
+ *
+ * One Cycles session that keeps running, as in Blender's viewport: an
+ * interactive (not background) session whose render thread waits for work
+ * once its picture converges. Each oc_live_update syncs the scene and calls
+ * Session::reset, which restarts sampling without a new thread, a new
+ * device or a rebuild of the kept geometry. Pictures come through the
+ * display driver below, the hook Blender draws through: Cycles picks the
+ * resolution while the camera moves (its own start resolution) and sends
+ * the denoised picture once there is one. */
+
+namespace {
+
+/* Which oc_live_update the live session's work belongs to. Session::reset
+ * only asks for a reset; the render thread applies it at its next step,
+ * and until then it may still report the old work (a last picture, or
+ * "Rendering Done" as it wakes). Applying a reset restarts the session's
+ * progress clock (Progress::set_start_time, interactive sessions only),
+ * so work reported while the clock started before the update's own time
+ * still belongs to the previous generation. */
+class LiveGenerations {
+ public:
+  /* Called with the scene locked, right before Session::reset. */
+  void begin(const uint64_t generation)
+  {
+    const thread_scoped_lock lock(mutex_);
+    previous_ = current_locked();
+    pending_ = generation;
+    requested_at_ = time_dt();
+    applied_ = false;
+  }
+
+  /* The generation `progress` reports work for now. */
+  uint64_t current(Progress &progress)
+  {
+    double total = 0.0, render = 0.0;
+    progress.get_time(total, render);
+    const double started = time_dt() - total;
+    const thread_scoped_lock lock(mutex_);
+    if (started >= requested_at_) {
+      applied_ = true;
+    }
+    return current_locked();
+  }
+
+ private:
+  uint64_t current_locked() const
+  {
+    return applied_ ? pending_ : previous_;
+  }
+
+  thread_mutex mutex_;
+  uint64_t previous_ = 0;
+  uint64_t pending_ = 0;
+  double requested_at_ = 0.0;
+  bool applied_ = true;
+};
+
+/* Cycles' display picture, kept in memory and handed to OcControl.on_live
+ * with the generation it belongs to. */
+class LiveDisplayDriver : public DisplayDriver {
+ public:
+  std::atomic<const OcControl *> control{nullptr};
+  LiveGenerations generations;
+  /* The session's progress (set once the session exists). */
+  Progress *progress = nullptr;
+
+  void next_tile_begin() override {}
+
+  bool update_begin(const Params & /*params*/, const int width, const int height) override
+  {
+    width_ = width;
+    height_ = height;
+    texture_.resize(size_t(width) * height);
+    return true;
+  }
+
+  half4 *map_texture_buffer() override
+  {
+    return texture_.data();
+  }
+
+  void unmap_texture_buffer() override {}
+
+  /* Cycles clears the display texture before the first picture of a
+   * render; the caller keeps showing what it has until one arrives. */
+  void zero() override
+  {
+    std::fill(texture_.begin(), texture_.end(), half4{});
+  }
+
+  /* The caller draws: pictures leave through on_live in update_end. */
+  void draw(const Params & /*params*/) override {}
+
+  void update_end() override
+  {
+    const OcControl *c = control.load();
+    if (c == nullptr || c->on_live == nullptr || progress == nullptr || width_ <= 0 ||
+        height_ <= 0)
+    {
+      return;
+    }
+    /* The texture's rows run bottom-first; on_live's run top-first. */
+    rgba_.resize(texture_.size() * 4);
+    for (int y = 0; y < height_; y++) {
+      const half4 *row = texture_.data() + size_t(height_ - 1 - y) * width_;
+      float *out = rgba_.data() + size_t(y) * width_ * 4;
+      for (int x = 0; x < width_; x++) {
+        out[x * 4 + 0] = half_to_float(row[x].x);
+        out[x * 4 + 1] = half_to_float(row[x].y);
+        out[x * 4 + 2] = half_to_float(row[x].z);
+        out[x * 4 + 3] = half_to_float(row[x].w);
+      }
+    }
+    c->on_live(c->user,
+               generations.current(*progress),
+               rgba_.data(),
+               uint32_t(width_),
+               uint32_t(height_),
+               0,
+               0,
+               OC_LIVE_PICTURE,
+               nullptr);
+  }
+
+ private:
+  int width_ = 0;
+  int height_ = 0;
+  vector<half4> texture_;
+  vector<float> rgba_;
+};
+
+}  // namespace
+
+/* A live viewport renderer (operandi_cycles.h). */
+struct OcLive {
+  unique_ptr<Session> session;
+  SessionParams params;
+  /* Owned by `session`. */
+  LiveDisplayDriver *display = nullptr;
+  Kept kept;
+  std::atomic<uint32_t> samples{1};
+};
+
+namespace {
+
+/* Drops the live session (its thread stops first) and everything it
+ * built; the next update starts afresh. */
+void drop_live_session(OcLive &live)
+{
+  if (live.session != nullptr) {
+    live.display->control.store(nullptr);
+    live.session->progress.set_update_callback(nullptr);
+  }
+  live.session.reset();
+  live.display = nullptr;
+  live.kept = Kept();
+}
+
+/* Tells on_live how far the live render is: samples so far, and whether it
+ * has stopped (converged, or failed). Runs on Cycles' threads. */
+void report_live_progress(OcLive &live)
+{
+  const OcControl *c = live.display->control.load();
+  if (c == nullptr || c->on_live == nullptr) {
+    return;
+  }
+  Session &session = *live.session;
+  string status, substatus;
+  session.progress.get_status(status, substatus);
+  uint32_t state = OC_LIVE_RENDERING;
+  std::string message;
+  if (session.progress.get_error()) {
+    state = OC_LIVE_FAILED;
+    message = "Cycles: " + session.progress.get_error_message();
+  }
+  else if (status == "Rendering Done") {
+    state = OC_LIVE_DONE;
+  }
+  const int done = session.progress.get_current_sample();
+  c->on_live(c->user,
+             live.display->generations.current(session.progress),
+             nullptr,
+             0,
+             0,
+             uint32_t(done > 0 ? done : 0),
+             live.samples.load(),
+             state,
+             message.empty() ? nullptr : message.c_str());
+}
+
+/* CP-46: the sample the live view starts denoising at. 0 keeps the
+ * integrator socket's default (set again so a kept session forgets an
+ * earlier value). */
+void set_denoise_start(Integrator *integrator, const OcSettings &s)
+{
+  int start = int(s.denoise_start_sample);
+  if (start == 0) {
+    const SocketType *type = integrator->type->find_input(ustring("denoise_start_sample"));
+    start = type != nullptr ? *static_cast<const int *>(type->default_value) : 1;
+  }
+  integrator->set_denoise_start_sample(start);
+}
+
+/* How the live session renders `s`: interactive, Cycles' own start
+ * resolution while the camera moves (unless the caller asked for a fixed
+ * navigation size, OcSettings.live_fixed_resolution), whole picture. */
+SessionParams live_session_params(const OcSettings &s,
+                                  const DeviceInfo &device,
+                                  const DeviceInfo &denoiser)
+{
+  SessionParams params = session_params_for(s, device, denoiser);
+  params.background = false;
+  params.headless = false;
+  params.use_auto_tile = false;
+  params.pixel_size = 1;
+  params.use_resolution_divider = s.live_fixed_resolution == 0;
+  return params;
+}
+
+/* The live session, made (and started) afresh when it can't serve these
+ * parameters. */
+Session &live_session(OcLive &live,
+                      const SessionParams &params,
+                      const SceneParams &scene_params,
+                      const OcControl *control)
+{
+  if (session_outdated(live.session.get(), live.params, params, scene_params)) {
+    drop_live_session(live);
+    live.session = make_unique<Session>(params, scene_params);
+    auto display = make_unique<LiveDisplayDriver>();
+    live.display = display.get();
+    live.display->progress = &live.session->progress;
+    live.session->set_display_driver(std::move(display));
+    OcLive *owner = &live;
+    live.session->progress.set_update_callback([owner]() { report_live_progress(*owner); });
+  }
+  live.params = params;
+  live.display->control.store(control);
+  return *live.session;
+}
+
+int live_update(OcLive &live,
+                uint64_t generation,
+                const OcMesh *meshes,
+                uint32_t mesh_count,
+                const OcSettings &s,
+                OcControl *control,
+                OcReport *report,
+                char *error,
+                size_t error_len)
+{
+  Area area;
+  if (!rendered_area(s, area, error, error_len)) {
+    return 1;
+  }
+  const DeviceInfo device = pick_device(s);
+  if (device.type == DEVICE_NONE) {
+    set_error(error, error_len, "Cycles found no render device");
+    return 1;
+  }
+  const DenoisePick denoise_pick = pick_denoiser(device, s);
+  const bool denoise = s.denoise && denoise_pick.device.denoisers != 0;
+  const SessionParams params = live_session_params(s, device, denoise_pick.device);
+  const bool fresh = live.session == nullptr ||
+                     session_outdated(live.session.get(), live.params, params, scene_params_for(s));
+  Session &session = live_session(live, params, scene_params_for(s), control);
+  if (session.progress.get_error()) {
+    const std::string message = "Cycles: " + session.progress.get_error_message();
+    drop_live_session(live);
+    set_error(error, error_len, message);
+    return 1;
+  }
+  live.samples.store(uint32_t(params.samples));
+  Scene *scene = session.scene.get();
+  {
+    /* Session::reset under the scene lock, as Blender does: the render
+     * thread takes the reset in only after this sync is complete. */
+    const thread_scoped_lock scene_lock(scene->mutex);
+    sync_scene(live.kept, scene, meshes, mesh_count, s);
+    set_bounce_limits(scene->integrator, s);
+    set_sampling_rows(scene, s);
+    set_denoise_rows(scene->integrator, s, denoise, denoise_pick);
+    set_denoise_start(scene->integrator, s);
+    vector<std::pair<std::string, float *>> no_outputs;
+    sync_passes(live.kept, scene, s, no_outputs);
+    sync_gi_rows(scene->integrator, s.gi);
+    live.display->generations.begin(generation);
+    session.reset(params, buffer_params_for(s, area));
+  }
+  if (fresh) {
+    session.start();
+  }
+  if (report != nullptr) {
+    std::snprintf(report->device, sizeof(report->device), "%s", device.description.c_str());
+    report->used_gpu = device.type != DEVICE_CPU;
+    report->denoised = denoise;
+    report->samples = 0;
+  }
+  return 0;
+}
+
+}  // namespace
+
+extern "C" OcLive *oc_live_new(void)
+{
+  try {
+    return new OcLive();
+  }
+  catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" int oc_live_update(OcLive *live,
+                              uint64_t generation,
+                              const OcMesh *meshes,
+                              uint32_t mesh_count,
+                              const OcSettings *settings,
+                              OcControl *control,
+                              OcReport *report,
+                              char *error,
+                              size_t error_len)
+{
+  if (live == nullptr || settings == nullptr || (mesh_count > 0 && meshes == nullptr)) {
+    set_error(error, error_len, "Invalid live render arguments");
+    return 1;
+  }
+  try {
+    return live_update(
+        *live, generation, meshes, mesh_count, *settings, control, report, error, error_len);
+  }
+  catch (const std::exception &e) {
+    set_error(error, error_len, std::string("Cycles: ") + e.what());
+  }
+  catch (...) {
+    set_error(error, error_len, "Cycles: unknown error");
+  }
+  /* Its state is unknown after a throw: start afresh next time. */
+  drop_live_session(*live);
+  return 1;
+}
+
+extern "C" void oc_live_free(OcLive *live)
+{
+  try {
+    if (live != nullptr) {
+      drop_live_session(*live);
+    }
+    delete live;
+  }
+  catch (...) {
   }
 }

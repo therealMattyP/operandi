@@ -254,6 +254,56 @@ pub struct EnvironmentMaterialLayer {
     pub settings: Box<EnvironmentMaterial>,
 }
 
+/// Cycles placement spec CP-37a..c (Jason J4: mist is atmosphere, so it
+/// lives on the Environment): what the Mist output measures. Defaults
+/// are Cycles' film sockets (`scene/film.cpp`: start 0, depth 100,
+/// falloff 1), what the Mist output used before these rows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EnvironmentMist {
+    /// Metres from the camera where the mist begins (Mist 0).
+    pub start: f64,
+    /// Metres past Start where it is full (Mist 1).
+    pub depth: f64,
+    /// How it rises in between: Cycles raises the 0..1 amount to this
+    /// power (1 even, 2 slow then fast, 0.5 fast then slow).
+    pub falloff: f64,
+}
+
+/// The most Mist Start and Mist Depth take, metres.
+pub const MAX_MIST_DISTANCE: f64 = 1e6;
+/// Mist Falloff's range: any positive power Cycles takes (`powf`); the
+/// floor keeps it above 0, where every pixel would be full mist.
+pub const MIST_FALLOFF_RANGE: std::ops::RangeInclusive<f64> = 0.01..=100.0;
+
+impl Default for EnvironmentMist {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            depth: 100.0,
+            falloff: 1.0,
+        }
+    }
+}
+
+impl EnvironmentMist {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn validate(&self) -> Result<()> {
+        let ok = (0.0..=MAX_MIST_DISTANCE).contains(&self.start)
+            && self.depth > 0.0
+            && self.depth <= MAX_MIST_DISTANCE
+            && MIST_FALLOFF_RANGE.contains(&self.falloff);
+        if ok {
+            Ok(())
+        } else {
+            Err("Mist Start must be 0 to 1,000,000 m, Mist Depth above 0 m, Mist Falloff 0.01 to 100".into())
+        }
+    }
+}
+
 /// An environment item's settings and layers (ENV §2, §5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -272,6 +322,9 @@ pub struct Environment {
     /// Shader Tree's own list (ENV §5). Ids as the material's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<Node>,
+    /// CP-37a..c: the Mist output's Start, Depth and Falloff.
+    #[serde(default, skip_serializing_if = "EnvironmentMist::is_default")]
+    pub mist: EnvironmentMist,
 }
 
 impl Environment {
@@ -286,6 +339,7 @@ impl Environment {
             lpe_label: String::new(),
             material,
             layers: Vec::new(),
+            mist: EnvironmentMist::default(),
         }
     }
 
@@ -320,6 +374,7 @@ impl Environment {
             return Err("Environment Material Opacity must be between 0% and 100%".into());
         }
         m.settings.validate()?;
+        self.mist.validate()?;
         self.validate_layers()
     }
 }
@@ -400,6 +455,16 @@ impl Scene {
         self.environment_for(kind)
             .and_then(|item| item.environment.as_ref())
             .map_or([0.0; 3], |e| e.radiance(direction))
+    }
+
+    /// The Mist rows every Mist output uses (CP-37a..c; Cycles has one
+    /// mist per scene): the environment the camera sees, else the newest
+    /// environment, else Cycles' defaults.
+    pub fn scene_mist(&self) -> EnvironmentMist {
+        (self.environment_for(RayKind::Camera))
+            .or_else(|| self.environments().next())
+            .and_then(|i| i.environment.as_ref())
+            .map_or_else(EnvironmentMist::default, |e| e.mist)
     }
 
     /// ENVIRONMENT-PLACEMENT §2 for a scene read from a file: an
@@ -492,33 +557,9 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
-            transform_stack: None,
             mesh: crate::Mesh::default().into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
             environment: Some(Box::new(Environment::new(material))),
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            falloff: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         Ok(id)
     }
@@ -642,6 +683,9 @@ pub enum EnvironmentEdit {
     FogDensity(f64),
     FogBaseAltitude(f64),
     FogAltitudeFalloff(f64),
+    MistStart(f64),
+    MistDepth(f64),
+    MistFalloff(f64),
 }
 
 impl EnvironmentEdit {
@@ -681,6 +725,9 @@ impl EnvironmentEdit {
             FogDensity(_) => "Fog Density",
             FogBaseAltitude(_) => "Base Altitude",
             FogAltitudeFalloff(_) => "Altitude Falloff",
+            MistStart(_) => "Mist Start",
+            MistDepth(_) => "Mist Depth",
+            MistFalloff(_) => "Mist Falloff",
         }
     }
 
@@ -724,6 +771,9 @@ impl EnvironmentEdit {
                 FogDensity(v) => m.fog.density = v,
                 FogBaseAltitude(v) => m.fog.base_altitude = v,
                 FogAltitudeFalloff(v) => m.fog.altitude_falloff = v,
+                MistStart(v) => next.mist.start = v,
+                MistDepth(v) => next.mist.depth = v,
+                MistFalloff(v) => next.mist.falloff = v,
             }
         }
         next.validate()?;
@@ -1114,7 +1164,9 @@ impl Scene {
             else {
                 return None;
             };
-            let image = self.image(*id).filter(|i| !i.path.is_empty())?;
+            let image = self
+                .image(*id)
+                .filter(|i| !i.path.is_empty() && !i.is_blank())?;
             let light_probe = t
                 .locator
                 .and_then(|l| self.texture_locator(l))
@@ -1199,13 +1251,15 @@ pub fn environment_starting_locator(
     source: &crate::shader_tree::TextureSource,
 ) -> crate::texture_locator::TextureLocator {
     use crate::shader_tree::{Projection, TextureSource};
-    match source {
+    // How the reference places a picture around a scene isn't measured.
+    let locator = match source {
         TextureSource::ImageMap { .. } => crate::texture_locator::TextureLocator {
             axis: 1,
             ..crate::texture_locator::TextureLocator::new(Projection::Spherical)
         },
         _ => crate::texture_locator::TextureLocator::new(Projection::Solid),
-    }
+    };
+    locator.placed_as_before()
 }
 
 /// Locator-frame directions into the picture's frame (+Y the pole) for

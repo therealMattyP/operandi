@@ -7,12 +7,16 @@
 //! tracing back with a midpoint (second-order Runge-Kutta) step, and are
 //! sharpened with the MacCormack correction of Selle, Fedkiw, Kim, Liu and
 //! Osher 2008 ("An Unconditionally Stable MacCormack Method"): advect
-//! forward, advect the result back, add half the round trip's error, and
-//! clamp to the values the forward step read so nothing overshoots.
+//! forward, advect the result back and add half the round trip's error.
+//! Where that leaves the range of the values the forward step read, the
+//! node keeps the plain semi-Lagrangian value instead, as Selle et al.
+//! do: clamping there instead lifted every undershoot at a puff's edge to
+//! the edge's value, and a puff of smoke grew by a fifth in two seconds.
 //!
 //! Each node's new value depends only on the old fields, so the nodes are
-//! shared out over threads in fixed blocks ([`par_map`]) and the result is
-//! the same bit for bit whatever the thread count.
+//! shared out over threads ([`par_map`]) and the result is the same bit
+//! for bit whatever the thread count.
+use rayon::prelude::*;
 
 /// The grid of one domain: voxels along x, y and z, their size and the
 /// world position of the near corner.
@@ -205,34 +209,25 @@ impl Velocity<'_> {
 /// Below this many nodes a field is moved on one thread.
 const PARALLEL_FROM: usize = 8192;
 
-/// `(0..count).map(f)`, worked out in blocks on the machine's threads and
-/// joined in order. Every element depends only on its index, so the
+/// The fewest elements one thread takes at a time in [`par_map`]: enough
+/// to pay for the hand-over, small enough to share a thin band out.
+const PAR_MAP_BLOCK: usize = 1024;
+
+/// `(0..count).map(f)`, worked out on rayon's threads and joined in
+/// order. Every element depends only on its index, so the
 /// result doesn't depend on how many threads there are.
 pub(crate) fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    if count < PARALLEL_FROM || threads < 2 {
+    if count < PARALLEL_FROM {
         return (0..count).map(f).collect();
     }
-    let block = count.div_ceil(threads);
-    let f = &f;
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..count)
-            .step_by(block)
-            .map(|start| {
-                let end = (start + block).min(count);
-                scope.spawn(move || (start..end).map(f).collect::<Vec<T>>())
-            })
-            .collect();
-        let mut out = Vec::with_capacity(count);
-        for handle in handles {
-            // A panicking block is a bug; pass it on.
-            match handle.join() {
-                Ok(part) => out.extend(part),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        out
-    })
+    // Rayon's shared pool steals work, so a field whose busy voxels sit
+    // in a few layers (a liquid's surface band) still keeps every thread
+    // busy; `collect` keeps the order.
+    (0..count)
+        .into_par_iter()
+        .with_min_len(PAR_MAP_BLOCK)
+        .map(&f)
+        .collect()
 }
 
 /// The grid's open sides (−x, +x, −y, +y, −z, +z), past which lies clean,
@@ -269,10 +264,43 @@ impl Ambient {
     }
 }
 
+/// A node's MacCormack value: the forward step's `value` plus half the
+/// round trip's error, or `value` itself where that leaves the range the
+/// forward step read (Selle et al. 2008; reverting rather than clamping
+/// keeps the amount of smoke).
+pub(crate) fn corrected(value: f32, old: f32, round_trip: f32, (lo, hi): (f32, f32)) -> f32 {
+    let sharpened = value + 0.5 * (old - round_trip);
+    if (lo..=hi).contains(&sharpened) {
+        sharpened
+    } else {
+        value
+    }
+}
+
+/// A channel's values after a move, kept from adding to its amount.
+/// MacCormack's correction isn't conservative: in swirling air (vorticity
+/// confinement) it adds a little each step, and a smoke ring grew by a
+/// sixth in two seconds. Where the moved total is bigger than `before`'s,
+/// every value is scaled by the same factor (a fraction of a percent a
+/// step), so nothing moves and the shapes stay sharp. A total that shrinks
+/// (smoke out through an open side, or the semi-Lagrangian blur) is left
+/// alone. For amounts that can't be negative: smoke, heat and fuel.
+pub(crate) fn keep_amount(before: &[f32], after: &mut [f32]) {
+    let total = |values: &[f32]| values.iter().map(|&v| f64::from(v)).sum::<f64>();
+    let (was, now) = (total(before), total(after));
+    if was <= 0.0 || now <= was {
+        return;
+    }
+    let scale = (was / now) as f32;
+    for v in after.iter_mut() {
+        *v *= scale;
+    }
+}
+
 /// Moves fields that share their nodes (all cell-centred, or all on the
 /// faces of one axis) with the air for `dt` seconds, MacCormack-corrected
-/// and clamped. `size` and `offset` say where the nodes are; `ambient`
-/// which sides clean, still air comes in through. The velocity needs it
+/// where the correction stays in range. `size` and `offset` say where the
+/// nodes are; `ambient` which sides clean, still air comes in through. The velocity needs it
 /// too: air drawn in with the edge's own speed feeds the flow that draws
 /// it in, and a small domain blows up.
 pub(crate) fn advect(
@@ -325,7 +353,7 @@ pub(crate) fn advect(
             par_map(count, |n| {
                 let round_trip = sample(&there, traces[n].1);
                 let (value, lo, hi) = forward[n];
-                (value + 0.5 * (data[n] - round_trip)).clamp(lo, hi)
+                corrected(value, data[n], round_trip, (lo, hi))
             })
         })
         .collect()

@@ -68,7 +68,7 @@ fn run(o: &Value) -> std::result::Result<Mesh, String> {
             .map(|p| Face {
                 vertices: list(p),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -117,7 +117,11 @@ fn run(o: &Value) -> std::result::Result<Mesh, String> {
         } else {
             EdgeCommand::Join
         }),
-        "Edge Split" => Command::EdgeCommand(EdgeCommand::Split),
+        "Edge Split" => Command::SplitEdges(EdgeSplitOptions {
+            caps: flag("Caps"),
+            // Batch 3 names it with its unit.
+            gap: s["Gap"].as_f64().or(s["Gap m"].as_f64()).unwrap_or(0.),
+        }),
         "Edge Subdivide" if s.get("Count").is_some() => Command::SubdivideEdges {
             count: s["Count"].as_u64().unwrap() as u32,
             percent: s["Percent"].as_f64(),
@@ -239,14 +243,12 @@ fn as_batch_1(o: &Value) -> Value {
     } else {
         serde_json::json!({"vertex": sel["sel_vertices"]})
     };
-    if o["tool"] == "Edge Split" {
-        o["settings"]["Caps"] = o["settings"]["Caps"].clone();
-    }
     o
 }
 
 /// Batch 3 cases that match; the rest (Align on flipped strips, which
-/// Operandi can't load, and the closed-loop Edge Split) are logged.
+/// Operandi can't load, and Edge Split with a Gap round a loop, where the
+/// reference leaves loose points and Operandi doesn't: ESP-D01) are logged.
 const B3_MATCHING: &[&str] = &[
     "CMD-O-M3-01-count1",
     "CMD-O-M3-01-count2",
@@ -266,6 +268,7 @@ const B3_MATCHING: &[&str] = &[
     "CMD-O-M3-03-pair-mixed",
     "CMD-O-M3-03-pair-same",
     "CMD-O-M3-05-caps0-gap0",
+    "CMD-O-M3-05-caps1-gap0",
 ];
 
 #[test]
@@ -282,4 +285,23 @@ fn mesh_command_batch_3_cases() {
         }
     }
     assert!(report.is_empty(), "{}", report.join("\n"));
+}
+
+/// Edge Split with a Gap round a loop: the polygons are the measured ones;
+/// only the reference's loose points are missing (ESP-D01).
+#[test]
+fn edge_split_gap_round_a_loop_has_the_measured_polygons() {
+    let all = oracles();
+    let o = all
+        .iter()
+        .find(|o| o["id"] == "CMD-O-M3-05-caps0-gap0.1")
+        .unwrap();
+    let m = run(&as_batch_1(o)).unwrap();
+    let x = &o["expected"];
+    let points: Vec<DVec3> = x["points"].as_array().unwrap().iter().map(vec3).collect();
+    let polygons: Vec<Vec<u32>> = x["polygons"].as_array().unwrap().iter().map(list).collect();
+    let faces: Vec<Vec<u32>> = m.faces.iter().map(|f| f.vertices.clone()).collect();
+    assert_eq!(shapes(&m.vertices, &faces), shapes(&points, &polygons));
+    let used: std::collections::BTreeSet<u32> = polygons.into_iter().flatten().collect();
+    assert_eq!(m.vertices.len(), used.len());
 }

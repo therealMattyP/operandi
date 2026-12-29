@@ -205,6 +205,7 @@ fn link(m: Mesh) -> Linked {
             to_local: DMat4::IDENTITY,
             world: DMat4::IDENTITY,
             rest: DMat4::IDENTITY,
+            points: None,
         }),
     }
 }

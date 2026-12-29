@@ -20,18 +20,31 @@ use crate::{ExtrudeMode, ExtrudeUvs, Mesh, Result, extrude_geometry};
 use glam::{DQuat, DVec3};
 
 /// Eligibility of the selection, checked when the tool activates.
+/// A selected curve is skipped (#1868, CM-11).
 pub fn validate_sketch_target(source: &Mesh, selected: &[u32]) -> Result<()> {
-    source.validate_extrude_selection(selected)
+    source.validate_extrude_selection(&source.without_curves(selected))
 }
 
-/// Returns the swept mesh and the final cap polygons. Path points are world
-/// positions; the first one is the anchor, and section positions are moved
-/// by each point's offset from it.
+/// Returns the swept mesh and the polygons selected afterwards: the final
+/// caps, and any selected curve, which is skipped and stays as it was
+/// (#1868, CM-11). Path points are world positions; the first one is the
+/// anchor, and section positions are moved by each point's offset from it.
 pub fn sketch_extrude_geometry(
     source: &Mesh,
     selected: &[u32],
     path: &[DVec3],
 ) -> Result<(Mesh, Vec<u32>)> {
+    let curves = source.curves_in(selected);
+    let polygons = source.without_curves(selected);
+    let (mesh, mut caps) = sweep(source, &polygons, path)?;
+    // Extrude keeps every polygon it doesn't select in its slot, so the
+    // curves keep their numbers.
+    caps.extend(curves);
+    Ok((mesh, caps))
+}
+
+/// [`sketch_extrude_geometry`] on polygons only.
+fn sweep(source: &Mesh, selected: &[u32], path: &[DVec3]) -> Result<(Mesh, Vec<u32>)> {
     validate_sketch_target(source, selected)?;
     if !(2..=257).contains(&path.len()) || path.iter().any(|p| !p.is_finite()) {
         return Err("Sketch Extrude path needs 2–257 finite points".into());

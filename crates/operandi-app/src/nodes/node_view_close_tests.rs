@@ -35,12 +35,12 @@ fn with_node_view() -> (Operandi, Context, NodeId) {
     let group = add_group(&mut a);
     a.execute(&format!("operandi.nodeMaterial.showGraph layer:{group}"));
     frames(&mut a, &ctx, 3);
-    assert!(a.dock_tab_visible(PanelKind::NodeView), "{}", a.status);
+    assert!(a.dock_tab_visible(PanelKind::Schematic), "{}", a.status);
     (a, ctx, group)
 }
 
 fn pane(a: &Operandi) -> Pane {
-    a.registry_dock_pane(PanelKind::NodeView)
+    a.registry_dock_pane(PanelKind::Schematic)
         .expect("the Node View is open")
 }
 
@@ -73,13 +73,13 @@ fn the_close_button_closes_the_node_view_and_reopening_shows_the_same_material()
     a.graph_window.zoom = 1.5;
     let x = close_button(&a, &ctx);
     click(&mut a, &ctx, x.center());
-    assert!(!a.registry_panel_open(PanelKind::NodeView), "{}", a.status);
+    assert!(!a.registry_panel_open(PanelKind::Schematic), "{}", a.status);
     assert!(!ticked(&a), "not ticked once closed");
     // What it showed stays with the app.
     assert_eq!(a.graph_window.group, Some(group));
     a.execute("Node View");
     frames(&mut a, &ctx, 3);
-    assert!(a.dock_tab_visible(PanelKind::NodeView), "{}", a.status);
+    assert!(a.dock_tab_visible(PanelKind::Schematic), "{}", a.status);
     assert_eq!(a.graph_window.group, Some(group));
     assert_eq!(a.graph_window.zoom, 1.5, "same pan and zoom");
 }
@@ -95,19 +95,19 @@ fn the_node_view_command_toggles_and_the_menus_tick_it() {
     assert!(!ticked(&a));
     a.execute("operandi.window.nodeView");
     frames(&mut a, &ctx, 3);
-    assert!(a.dock_tab_visible(PanelKind::NodeView), "{}", a.status);
+    assert!(a.dock_tab_visible(PanelKind::Schematic), "{}", a.status);
     assert!(ticked(&a), "Layout > Windows/Palettes ticks it");
     // Window > Panels ticks what is open (menu_forms.rs `panels`).
-    assert!(a.registry_panel_open(PanelKind::NodeView));
+    assert!(a.registry_panel_open(PanelKind::Schematic));
     // Again: it closes.
     a.execute("operandi.window.nodeView");
     frames(&mut a, &ctx, 2);
-    assert!(!a.registry_panel_open(PanelKind::NodeView), "{}", a.status);
+    assert!(!a.registry_panel_open(PanelKind::Schematic), "{}", a.status);
     assert!(!ticked(&a));
     // And once more: back, on the same group.
     a.execute("Node View");
     frames(&mut a, &ctx, 3);
-    assert!(a.dock_tab_visible(PanelKind::NodeView));
+    assert!(a.dock_tab_visible(PanelKind::Schematic));
     assert_eq!(a.graph_window.group, Some(group));
 }
 
@@ -145,17 +145,17 @@ fn esc_over_the_maximised_node_view_puts_the_layout_back() {
     );
     frames(&mut a, &ctx, 1);
     assert_eq!(a.panel_maximized, None, "Esc restored the layout");
-    assert!(a.dock_tab_visible(PanelKind::NodeView), "still open");
+    assert!(a.dock_tab_visible(PanelKind::Schematic), "still open");
     // Maximised, the command first restores the layout, then closes.
     a.toggle_panel_maximized(p);
     frames(&mut a, &ctx, 1);
     a.execute("Node View");
     frames(&mut a, &ctx, 1);
     assert_eq!(a.panel_maximized, None);
-    assert!(a.dock_tab_visible(PanelKind::NodeView));
+    assert!(a.dock_tab_visible(PanelKind::Schematic));
     a.execute("Node View");
     frames(&mut a, &ctx, 2);
-    assert!(!a.registry_panel_open(PanelKind::NodeView));
+    assert!(!a.registry_panel_open(PanelKind::Schematic));
 }
 
 #[test]
@@ -170,22 +170,22 @@ fn closing_the_node_views_floating_window_closes_the_panel() {
     frames(&mut a, &ctx, 2);
     let window = a.views.window_of(p).expect("floating in its own window");
     assert!(a.close_panels_with_window(window), "the window is gone");
-    assert!(!a.registry_panel_open(PanelKind::NodeView));
+    assert!(!a.registry_panel_open(PanelKind::Schematic));
     assert!(a.views.windows.iter().all(|w| w.id != window));
     frames(&mut a, &ctx, 1);
     // Reopens docked, on the same material.
     a.execute("Node View");
     frames(&mut a, &ctx, 3);
-    assert!(a.dock_tab_visible(PanelKind::NodeView));
+    assert!(a.dock_tab_visible(PanelKind::Schematic));
     assert_eq!(a.graph_window.group, Some(group));
 }
 
 #[test]
 fn a_queued_close_waits_for_the_frame_and_a_groups_only_tab_stays() {
     let (mut a, ctx, _) = with_node_view();
-    a.request_close_panel(PanelKind::NodeView);
+    a.request_close_panel(PanelKind::Schematic);
     frames(&mut a, &ctx, 1);
-    assert!(!a.registry_panel_open(PanelKind::NodeView));
+    assert!(!a.registry_panel_open(PanelKind::Schematic));
     // A sidebar group's only tab stays (the group would be empty).
     let only = a.upper_frame.tabs.len() == 1;
     if let Some(&front) = a.upper_frame.tabs.first() {

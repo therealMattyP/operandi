@@ -311,6 +311,140 @@ fn instancing_stats(a: &Operandi, name: &str) {
     );
 }
 
+/// OPERANDI_PERF_WIRES: what the wire over the fills costs a turning view
+/// of this scene, and how much of it the card is sent. Three full turns:
+/// as the scene is shown, with Fade Wireframe on Small Polygons off, and
+/// with no wire; each with the wire strokes sent a frame (all, those of
+/// meshes whose wire the view cut down first, and of those the
+/// never-fading ones sent alone) and the draw calls. A
+/// user's 47M-triangle scene of over a thousand meshes turned at 13
+/// frames a second with its wire on and the fade ticked (2026-12-23).
+fn wire_cost(b: &Bench, a: &mut Operandi, name: &str) {
+    use crate::graphics::draw_calls;
+    let turn = |a: &mut Operandi, what: &str| {
+        // The switch's own frame is not the turn's.
+        b.frame(a, vec![]);
+        let (sent, calls) = (draw_calls::wire_sent(), draw_calls::total());
+        let mut frames = Vec::new();
+        for _ in 0..120 {
+            a.camera.yaw += std::f64::consts::TAU / 120.;
+            frames.push(b.frame(a, vec![]));
+        }
+        frames.sort_by(f64::total_cmp);
+        let n = frames.len() as u64;
+        let now = draw_calls::wire_sent();
+        println!(
+            "PERF {name}/wire_{what} median_ms={:.1} p95_ms={:.1} max_ms={:.1} strokes_sent={} of_cut_wires={} never_fading_alone={} draws={}",
+            frames[frames.len() / 2],
+            frames[frames.len() * 95 / 100],
+            frames[frames.len() - 1],
+            (now[0] - sent[0]) / n,
+            (now[1] - sent[1]) / n,
+            (now[2] - sent[2]) / n,
+            (draw_calls::total() - calls) / n,
+        );
+    };
+    turn(a, "as_shown");
+    let fade = a.viewport_preferences.fade_small_wire;
+    a.viewport_preferences.fade_small_wire = false;
+    turn(a, "no_fade");
+    a.viewport_preferences.fade_small_wire = fade;
+    let shown = a.display.settings;
+    a.display.settings.active.overlay = crate::view_display::Overlay::None;
+    a.display.settings.inactive.overlay = crate::view_display::Overlay::None;
+    // Item mode's wire is this switch, whatever the overlay (VS-6).
+    a.display.settings.drawing.item_mode_wireframe = false;
+    turn(a, "no_wire");
+    a.display.settings = shown;
+    // OPERANDI_PERF_ZOOM=<factor>: the scene as shown again from that many
+    // times nearer (below 1: further), where the fade leaves less or more.
+    if let Some(zoom) = std::env::var("OPERANDI_PERF_ZOOM")
+        .ok()
+        .and_then(|z| z.parse::<f64>().ok())
+    {
+        let distance = a.camera.distance;
+        a.camera.distance = distance / zoom;
+        turn(a, &format!("as_shown_zoomed_{zoom}"));
+        a.camera.distance = distance;
+    }
+    b.frame(a, vec![]);
+}
+
+/// OPERANDI_PERF_SURFACE: where a turning view's time goes with no wire over
+/// the fills. A user's 47M-triangle scene of 1,856 meshes turned at
+/// 35 ms a frame with no wire, where another program took 19 ms
+/// (2026-12-24). Full turns, each changing one thing from the first:
+/// no wire; no smoothing (one sample a pixel); half the view each way;
+/// the flat unlit style; no outline of the selection and no grid; and no
+/// meshes at all (what the rest of the window costs). Each with the time
+/// the frame took to hand to the card (`cpu_ms`) beside the whole.
+fn fill_cost(b: &Bench, a: &mut Operandi, name: &str) {
+    use crate::graphics::draw_calls;
+    let turn = |b: &Bench, a: &mut Operandi, what: &str| {
+        b.frame(a, vec![]);
+        b.frame(a, vec![]);
+        let calls = draw_calls::total();
+        let (mut whole, mut cpu) = (Vec::new(), Vec::new());
+        for _ in 0..120 {
+            a.camera.yaw += std::f64::consts::TAU / 120.;
+            let t = Instant::now();
+            std::hint::black_box(crate::tests::draw(a, &b.ctx, b.size, vec![]));
+            cpu.push(ms(t));
+            let _ = b
+                .device
+                .poll(egui_wgpu::wgpu::PollType::wait_indefinitely());
+            whole.push(ms(t));
+        }
+        whole.sort_by(f64::total_cmp);
+        cpu.sort_by(f64::total_cmp);
+        println!(
+            "PERF {name}/fill_{what} median_ms={:.1} p95_ms={:.1} cpu_ms={:.1} draws={} view={}x{}",
+            whole[60],
+            whole[114],
+            cpu[60],
+            (draw_calls::total() - calls) / 120,
+            b.size.x,
+            b.size.y,
+        );
+    };
+    let shown = a.display.settings;
+    a.display.settings.active.overlay = crate::view_display::Overlay::None;
+    a.display.settings.inactive.overlay = crate::view_display::Overlay::None;
+    a.display.settings.drawing.item_mode_wireframe = false;
+    let no_wire = a.display.settings;
+    println!(
+        "PERF {name}/fill_styles active={:?} inactive={:?}",
+        no_wire.active.style, no_wire.inactive.style
+    );
+    turn(b, a, "no_wire");
+    if let Some(gpu) = a.viewport_gpu.as_mut() {
+        let samples = gpu.set_system_samples(1);
+        turn(b, a, &format!("one_sample_was_{samples}"));
+        if let Some(gpu) = a.viewport_gpu.as_mut() {
+            gpu.set_system_samples(samples);
+        }
+    }
+    let half = Bench {
+        ctx: b.ctx.clone(),
+        device: b.device.clone(),
+        size: b.size * 0.5,
+        budget: b.budget,
+    };
+    turn(&half, a, "half_view");
+    a.display.settings.active.style = crate::view_display::Style::Solid;
+    a.display.settings.inactive.style = crate::view_display::Style::Solid;
+    turn(b, a, "flat_style");
+    a.display.settings = no_wire;
+    a.display.settings.drawing.selected_outline = false;
+    a.display.settings.drawing.grid = false;
+    turn(b, a, "no_outline_no_grid");
+    a.display.settings = no_wire;
+    a.display.settings.drawing.meshes = false;
+    turn(b, a, "no_meshes");
+    a.display.settings = shown;
+    b.frame(a, vec![]);
+}
+
 #[test]
 #[ignore = "opt-in big-scene measurement (OPERANDI_PERF_FILE)"]
 fn perf_big_scene() {
@@ -320,6 +454,14 @@ fn perf_big_scene() {
     };
     let name = std::env::var("OPERANDI_PERF_NAME").unwrap_or_else(|_| "scene".into());
     let only = std::env::var("OPERANDI_PERF_ONLY").unwrap_or_default();
+    // OPERANDI_PERF_FULL_FILL: fills hand their pixels everything, as
+    // before the lean outputs (gpu.rs `fill_entry`), for a before.
+    crate::gpu::FULL_FILL_TRIAL.set(std::env::var_os("OPERANDI_PERF_FULL_FILL").is_some());
+    // OPERANDI_PERF_FULL_CORNERS: plain meshes keep full corners, as a
+    // mesh with UVs has them, to time the full fill on any scene.
+    crate::graphics::fill_slim::set_full_only(
+        std::env::var_os("OPERANDI_PERF_FULL_CORNERS").is_some(),
+    );
     let state = crate::performance_tests::headless_gpu().expect("graphics device");
     let ctx = Context::default();
     theme::install(&ctx);
@@ -627,6 +769,12 @@ fn perf_big_scene() {
         a.camera.distance = distance / zoom;
         orbit_split(&b, &mut a, &format!("{name}/orbit_zoomed_{zoom}"), 120);
         a.camera.distance = distance;
+    }
+    if std::env::var_os("OPERANDI_PERF_WIRES").is_some() {
+        wire_cost(&b, &mut a, &name);
+    }
+    if std::env::var_os("OPERANDI_PERF_SURFACE").is_some() {
+        fill_cost(&b, &mut a, &name);
     }
     println!("PERF {name}/rss_after_orbit_mb {:.0}", rss_mb());
     println!("{}", memory_line(&name, "orbit", &card));

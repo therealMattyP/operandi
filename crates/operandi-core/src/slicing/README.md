@@ -9,17 +9,29 @@ edges.
 
 - `slice.rs`: Loop, Edge and Polygon Slice. The shared cutting engine is
   `geometry/slice_cut.rs`.
+- `point_loop.rs`: Loop Slice's loop round one point, where the ring
+  crosses one quad or none before a triangle or n-gon (a cone's tip).
 - `path_slice.rs`: one Slice cutter shared by the path slices.
+- `slice_solid.rs`: that cutter's Union, Intersect, Subtract and Add, for
+  closed and open meshes. It cuts with Drill's polygon splitter; Manifold
+  only joins outlines that overlap.
 - `axis_slice.rs`: straight cuts along planes.
 - `boolean.rs`: Union, Intersect, Subtract and Add with Manifold.
+- `boolean_smoothing.rs`: which kind the polygons get when a smoothed mesh is
+  cut, so the drawn surface stays closed.
+- `boolean_uvs.rs`: UVs on the walls when the cutter has none.
 - `drill.rs`: Solid Drill and Axis Drill.
+- `box_cut.rs`, `section_fill.rs`: a box cut out of a render's triangles and
+  its filled cut face, for section cuts. Works on open meshes and never
+  edits one; `operandi-cycles/src/section_cut.rs` uses it.
 - `dicer.rs`: cut a closed mesh into closed pieces.
 - `support_edges.rs`: Edge Slice's Add Support Edges.
 
 ## Testing
 
-`tests/slice_tools.rs`, `loop_slice_*.rs`, `path_slice_*.rs`,
-`axis_slice_cases.rs`, `booleans.rs`, `drills.rs`, `dicer.rs`.
+`tests/slice_tools.rs`, `loop_slice_*.rs`, `path_slice_*.rs`, `slice_solids.rs`,
+`axis_slice_cases.rs`, `booleans.rs`, `drills.rs`, `dicer.rs`,
+`section_cut_geometry.rs`.
 
 ## Gotchas
 

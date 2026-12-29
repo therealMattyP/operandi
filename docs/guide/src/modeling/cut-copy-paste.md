@@ -15,6 +15,13 @@ With nothing selected, **Cut** and **Copy** take the whole mesh, just like
 other tools treat "nothing selected" as "everything". This works in
 **Vertex**, **Edge** and **Polygon** mode.
 
+**Copy** takes the mesh as it is bent, morphed, posed or simulated at the
+current frame, and **Paste** adds it as plain geometry. If a
+[Mesh Stack](../panels/mesh-stack-selections.md) makes the mesh, you get the
+finished mesh, or what you picked on it. **Cut** can't take anything out of
+geometry a Mesh Stack makes, so there it only copies; turn on **Edit Base
+Mesh** to cut from the Base Mesh.
+
 In **Item** mode, **Copy** takes the selected items, each with its child
 items, the materials it uses and its animation. **Paste** adds them in the
 same place in the world and selects them, in this scene or in another open

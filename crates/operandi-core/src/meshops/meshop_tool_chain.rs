@@ -61,6 +61,10 @@ pub struct FalloffItem {
     /// `None` for other falloffs. Native version 132.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight_map: Option<crate::meshops::meshop_weight_map_falloff::WeightMapFalloff>,
+    /// A falloff from a kit (meshop_kit_falloff.rs); its `layers` are then
+    /// unused. `None` for other falloffs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<crate::kits::kit_falloffs::KitFalloff>,
 }
 
 /// The kinds of falloff an op's Tool Chain offers (Add Tool Chain).
@@ -451,6 +455,9 @@ pub struct ChainFalloff {
     /// `to_falloff` are then unused. It weighs points by their number,
     /// not their place, so only [`ToolChain::point_weights`] reads it.
     pub map: Option<crate::meshops::meshop_weight_map_falloff::WeightMapFalloff>,
+    /// A falloff from a kit; its `layers` are then unused. It weighs points
+    /// by their number too.
+    pub kit: Option<crate::meshops::meshop_kit_falloff::KitRow>,
 }
 impl ChainFalloff {
     /// This row's weight at a point of the mesh's own space, before its
@@ -499,11 +506,11 @@ pub fn blend_rows<R>(
     so_far
 }
 
-/// `rows` that weigh positions (Weight Map rows left out), each with its
+/// `rows` that weigh positions (Weight Map and kit rows left out), each with its
 /// weight function.
 fn position_rows(rows: &[ChainFalloff]) -> Vec<(&ChainFalloff, Weight<'_>)> {
     rows.iter()
-        .filter(|f| f.map.is_none())
+        .filter(|f| f.map.is_none() && f.kit.is_none())
         .map(|f| (f, f.weight()))
         .collect()
 }
@@ -643,6 +650,7 @@ fn resolve_rows(
                     to_falloff: DMat4::IDENTITY,
                     group,
                     map: None,
+                    kit: None,
                 });
             }
             continue;
@@ -657,6 +665,7 @@ fn resolve_rows(
                 to_falloff: DMat4::IDENTITY,
                 group: Vec::new(),
                 map: Some(map.clone()),
+                kit: None,
             });
             continue;
         }
@@ -673,6 +682,7 @@ fn resolve_rows(
             to_falloff: placement.inverse(),
             group: Vec::new(),
             map: None,
+            kit: f.kit.map(crate::meshops::meshop_kit_falloff::KitRow::new),
         });
     }
     out
@@ -708,37 +718,15 @@ impl Scene {
             name,
             visible: true,
             transform,
-            transform_stack: None,
             mesh: Mesh::default().into(),
             parent,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
-            splats: None,
-            volume: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            instance_of: None,
-            replicator: None,
             falloff: Some(Box::new(FalloffItem {
                 layers,
                 group: None,
                 weight_map: None,
+                kit: None,
             })),
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         Ok(id)
     }
@@ -931,6 +919,17 @@ pub enum FalloffEdit {
         map: Option<Option<String>>,
         strength: Option<f64>,
     },
+    /// A new falloff from a kit as a new row on top
+    /// (meshop_kit_falloff.rs).
+    AddKit {
+        op: OpRef,
+        kind: crate::kits::kit_falloffs::KitFalloffKind,
+    },
+    /// Some values of a kit's falloff item, by key.
+    SetKit {
+        falloff: u64,
+        values: serde_json::Map<String, serde_json::Value>,
+    },
     /// `edit` (Add, Link, Unlink, SetRow or Move; its own `op` is
     /// ignored) on group `group`'s rows instead of op `op`'s, made
     /// through `op`, which shows the group (MSS-80..82).
@@ -1005,6 +1004,10 @@ impl Editor {
                 map,
                 strength,
             } => return self.meshop_set_weight_map_falloff(falloff, map, strength),
+            FalloffEdit::AddKit { op, kind } => return self.meshop_add_kit_falloff(op, kind),
+            FalloffEdit::SetKit { falloff, values } => {
+                return self.meshop_set_kit_falloff(falloff, &values);
+            }
             FalloffEdit::InGroup { op, group, edit } => {
                 return self.meshop_falloff_in_group(op, group, *edit);
             }
@@ -1111,6 +1114,8 @@ impl Editor {
             FalloffEdit::AddGroup { .. }
             | FalloffEdit::AddWeightMap { .. }
             | FalloffEdit::SetWeightMap { .. }
+            | FalloffEdit::AddKit { .. }
+            | FalloffEdit::SetKit { .. }
             | FalloffEdit::InGroup { .. }
             | FalloffEdit::Group { .. }
             | FalloffEdit::Ungroup { .. }

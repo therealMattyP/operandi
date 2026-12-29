@@ -5,6 +5,7 @@
 use crate::form::Kind;
 use crate::haul_view::{FieldInfo, Panel};
 use crate::tool_form::{Bind, ToolFields};
+use crate::tools::value_strip::{StripNumber, numbers};
 use crate::*;
 
 /// Runs `$f::<Fields>($args)` for the panel `$panel` serves.
@@ -34,6 +35,10 @@ macro_rules! by_panel {
             Panel::Background => $f::<crate::background_ui::BackgroundFields>($($args),*),
         }
     };
+}
+
+fn strip_fields<T: ToolFields>(app: &mut Operandi, ui: &mut Ui, keys: &[String], width: f32) {
+    app.tool_strip_fields::<T>(ui, keys, width);
 }
 
 fn field_info<T: ToolFields>(app: &Operandi, key: &str) -> Option<FieldInfo> {
@@ -105,6 +110,23 @@ fn fields_set<T: ToolFields>(app: &mut Operandi, values: &[(String, f64)]) -> Re
 }
 
 impl Operandi {
+    /// The numbers on `panel`'s form (the value strip watches them).
+    pub(crate) fn panel_numbers(&self, panel: Panel) -> Vec<StripNumber> {
+        by_panel!(panel, numbers, self)
+    }
+
+    /// Draws `keys` of `panel`'s form side by side, each `width` wide
+    /// (the value strip).
+    pub(crate) fn panel_strip_fields(
+        &mut self,
+        panel: Panel,
+        ui: &mut Ui,
+        keys: &[String],
+        width: f32,
+    ) {
+        by_panel!(panel, strip_fields, self, ui, keys, width)
+    }
+
     /// Field `key` on `panel`'s form, as a haul reads it.
     pub(crate) fn panel_haul_field(&self, panel: Panel, key: &str) -> Option<FieldInfo> {
         by_panel!(panel, field_info, self, key)

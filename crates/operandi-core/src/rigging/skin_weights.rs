@@ -5,7 +5,7 @@
 //! The non-brush tools here (SK-42) and per-point reads and writes (§7
 //! MCP) are `operandi.weight.*` commands, each one undo step. Weight maps
 //! stay F7 point_weights maps (SK-45).
-use crate::{Command, Editor, Mesh, Mode, Result, Scene};
+use crate::{Command, Editor, Mesh, Result, Scene};
 use glam::DVec3;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -172,7 +172,8 @@ fn map_name(e: &Editor, a: &Args) -> Result<String> {
 }
 
 /// The points a tool works on: `points`, else the selected points of
-/// `item`, else every point.
+/// `item` (the points of its selected edges or polygons in those modes,
+/// WX-02), else every point.
 fn targets(scene: &Scene, item: u64, a: &Args, n: usize) -> Result<Vec<u32>> {
     if let Some(p) = points_arg(a)? {
         if let Some(bad) = p.iter().find(|p| **p as usize >= n) {
@@ -180,14 +181,10 @@ fn targets(scene: &Scene, item: u64, a: &Args, n: usize) -> Result<Vec<u32>> {
         }
         return Ok(p);
     }
-    let s = &scene.selection;
-    if s.item == Some(item) && s.mode == Mode::Vertex && !s.vertices.is_empty() {
-        return Ok(s
-            .vertices
-            .iter()
-            .copied()
-            .filter(|p| (*p as usize) < n)
-            .collect());
+    let mut selected = crate::weight_map_edit::selected_points(scene, item);
+    selected.retain(|p| (*p as usize) < n);
+    if !selected.is_empty() {
+        return Ok(selected.into_iter().collect());
     }
     Ok((0..n as u32).collect())
 }

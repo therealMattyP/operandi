@@ -29,6 +29,18 @@ const BOTTOM_H: f32 = 26.;
 /// The graph editor window's remembered place (palettes' places).
 const GRAPH_PLACE: &str = "graphEditor";
 const KEY_R: f32 = 3.5;
+/// How far outside the shown range, in frames, a key at its edge still
+/// counts as showing (rounding).
+const FRAME_EPS: f64 = 1e-6;
+
+/// Which of the shown channels' keys a fit goes by.
+#[derive(Clone, Copy, PartialEq)]
+enum FitKeys {
+    All,
+    Selected,
+    /// Those from the first to the second frame.
+    Between(f64, f64),
+}
 
 /// GE-51 [OP]: the broken-handles key colour, a theme token so colour
 /// schemes can change it.
@@ -118,7 +130,7 @@ enum BoxPart {
 pub(crate) struct GraphEditor {
     pub(crate) open: bool,
     /// Visible (frames, value) box; `None` fits the shown keys.
-    view: Option<[f64; 4]>,
+    pub(crate) view: Option<[f64; 4]>,
     pub(crate) normalised: bool,
     pub(crate) stacked: bool,
     /// GE-X6: only the hovered or selected curve.
@@ -138,7 +150,7 @@ pub(crate) struct GraphEditor {
     pub(crate) rows: usize,
     pub(crate) row_offset: usize,
     /// This frame's shown channels as `item:name`.
-    shown_keys: Vec<String>,
+    pub(crate) shown_keys: Vec<String>,
     /// GE-11 filters.
     animated_only: bool,
     hide_transforms: bool,
@@ -231,16 +243,29 @@ impl Map {
 }
 
 impl Operandi {
-    /// The items the channel list shows (GE-10/11).
+    /// The items the channel list shows (GE-10/11), and the driven actions
+    /// that play them (DA-07).
     fn graph_items(&self) -> Vec<u64> {
-        match &self.graph.locked {
+        let s = &self.editor.scene;
+        let mut out: Vec<u64> = match &self.graph.locked {
             Some(ids) => ids
                 .iter()
                 .copied()
-                .filter(|id| self.editor.scene.item(*id).is_some())
+                .filter(|id| s.item(*id).is_some())
                 .collect(),
-            None => self.editor.scene.selected_items(),
+            None => s.selected_items(),
+        };
+        out.extend(s.animation.driven_actions_of(&out));
+        if self.graph.locked.is_none() {
+            // Select Drivers shows them with nothing else selected.
+            for k in &self.editor.anim.selected_channels {
+                let action = s.animation.actors.find_action(k.item);
+                if action.is_some() && !out.contains(&k.item) {
+                    out.push(k.item);
+                }
+            }
         }
+        out
     }
 
     /// The channel list's rows: item, channel names (GE-10/11).
@@ -252,7 +277,7 @@ impl Operandi {
                 let names = animation::keyable_channels(s, id)
                     .into_iter()
                     .filter(|n| {
-                        let animated = s.animation.is_animated(&ChannelKey::new(id, n));
+                        let animated = s.animation.has_keys(&ChannelKey::new(id, n));
                         let transform = ChannelKey::new(id, n).transform_part().is_some();
                         (!self.graph.animated_only || animated)
                             && !(self.graph.hide_transforms && transform)
@@ -281,7 +306,7 @@ impl Operandi {
         if chosen.is_empty() {
             chosen = listed
                 .into_iter()
-                .filter(|k| s.animation.is_animated(k))
+                .filter(|k| s.animation.has_keys(k))
                 .collect();
         }
         chosen
@@ -293,16 +318,24 @@ impl Operandi {
                     .animation
                     .channels
                     .get(&k)
-                    .filter(|c| !c.curve.is_empty())
-                    .map(|c| c.curve.clone()),
-                value: animation::read(s, &k).unwrap_or(0.),
+                    .filter(|c| c.curve.has_keys())
+                    // AL-13: in an action layer, the layer's own keys.
+                    .map(|c| Curve {
+                        mix: None,
+                        ..c.curve.clone()
+                    }),
+                value: animation::read(s, &k).map_or(0., |v| {
+                    let c = s.animation.channels.get(&k);
+                    c.map_or(v, |c| c.curve.own_value(s.time.current, v))
+                }),
                 key: k,
             })
             .collect()
     }
 
-    /// The frame/value box around `keys` (or every shown key).
-    fn graph_fit(&self, shown: &[Shown], only_selected: bool) -> [f64; 4] {
+    /// The frame/value box around the shown keys that `which` picks, with
+    /// room around it; each axis is `None` when nothing gives it a size.
+    fn graph_box(&self, shown: &[Shown], which: FitKeys) -> [Option<(f64, f64)>; 2] {
         let rate = self.editor.scene.time.rate;
         let selected = self.editor.live_selected_keys();
         let mut b = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
@@ -310,10 +343,15 @@ impl Operandi {
             match &s.curve {
                 Some(c) => {
                     for k in &c.keys {
-                        if only_selected && !selected.contains(&(s.key.clone(), k.time)) {
+                        let f = animation::frames(rate, k.time);
+                        let picked = match which {
+                            FitKeys::All => true,
+                            FitKeys::Selected => selected.contains(&(s.key.clone(), k.time)),
+                            FitKeys::Between(f0, f1) => f >= f0 - FRAME_EPS && f <= f1 + FRAME_EPS,
+                        };
+                        if !picked {
                             continue;
                         }
-                        let f = animation::frames(rate, k.time);
                         b = [
                             b[0].min(f),
                             b[1].max(f),
@@ -322,25 +360,64 @@ impl Operandi {
                         ];
                     }
                 }
-                None if !only_selected => {
+                None if which != FitKeys::Selected => {
                     b[2] = b[2].min(s.value);
                     b[3] = b[3].max(s.value);
                 }
                 None => {}
             }
         }
+        let time = (b[0] <= b[1]).then(|| Self::graph_time_room(b[0], b[1]));
+        let values = (b[2] <= b[3]).then(|| {
+            let room = ((b[3] - b[2]) * 0.12).max(0.1);
+            (b[2] - room, b[3] + room)
+        });
+        [time, values]
+    }
+
+    /// Frames `f0` to `f1` with a tenth of their span free on each side
+    /// (GE-21, measured 2026-12-22); a single frame gets one on each side.
+    fn graph_time_room(f0: f64, f1: f64) -> (f64, f64) {
+        let span = f1 - f0;
+        let room = if span > 0. { span * 0.1 } else { 1. };
+        (f0 - room, f1 + room)
+    }
+
+    /// The scene's current range, for a time fit with no key to go by.
+    fn graph_scene_range(&self) -> (f64, f64) {
+        let rate = self.editor.scene.time.rate;
         let (r0, r1) = animation::current_range(&self.editor.scene);
-        if b[0] > b[1] {
-            b[0] = animation::frames(rate, r0);
-            b[1] = animation::frames(rate, r1);
+        Self::graph_time_room(animation::frames(rate, r0), animation::frames(rate, r1))
+    }
+
+    /// The view that shows every key.
+    fn graph_fit_all(&self, shown: &[Shown]) -> [f64; 4] {
+        let [time, values] = self.graph_box(shown, FitKeys::All);
+        let (f0, f1) = time.unwrap_or_else(|| self.graph_scene_range());
+        let (v0, v1) = values.unwrap_or((-1.24, 1.24));
+        [f0, f1, v0, v1]
+    }
+
+    /// The view after `fit` (GE-21, measured 2026-12-22): `values`, `time`
+    /// and `visible` (both) go by the keys in the time range showing now;
+    /// `selected` changes nothing when no key is selected.
+    fn graph_fitted(&self, shown: &[Shown], fit: &str) -> [f64; 4] {
+        let all = self.graph_fit_all(shown);
+        let now = self.graph.view.unwrap_or(all);
+        let (which, time, values) = match fit {
+            "selected" => (FitKeys::Selected, true, true),
+            "values" => (FitKeys::Between(now[0], now[1]), false, true),
+            "time" => (FitKeys::Between(now[0], now[1]), true, false),
+            "visible" => (FitKeys::Between(now[0], now[1]), true, true),
+            _ => return all,
+        };
+        let [mut f, v] = self.graph_box(shown, which);
+        if which != FitKeys::Selected {
+            f = f.or_else(|| Some(self.graph_scene_range()));
         }
-        if b[2] > b[3] {
-            b[2] = -1.;
-            b[3] = 1.;
-        }
-        let pf = ((b[1] - b[0]) * 0.08).max(1.);
-        let pv = ((b[3] - b[2]) * 0.12).max(0.1);
-        [b[0] - pf, b[1] + pf, b[2] - pv, b[3] + pv]
+        let (f0, f1) = f.filter(|_| time).unwrap_or((now[0], now[1]));
+        let (v0, v1) = v.filter(|_| values).unwrap_or((now[2], now[3]));
+        [f0, f1, v0, v1]
     }
 
     /// `operandi.graph.view`: fits and the view toggles (GE-21, GE-82,
@@ -505,20 +582,9 @@ impl Operandi {
 
     fn graph_map(&mut self, rect: Rect, shown: &[Shown]) -> Map {
         if let Some(fit) = self.graph.fit.take() {
-            let all = self.graph_fit(shown, false);
-            let sel = self.graph_fit(shown, true);
-            let now = self.graph.view.unwrap_or(all);
-            self.graph.view = Some(match fit.as_str() {
-                "selected" => sel,
-                "time" => [all[0], all[1], now[2], now[3]],
-                "values" => [now[0], now[1], all[2], all[3]],
-                _ => all,
-            });
+            self.graph.view = Some(self.graph_fitted(shown, &fit));
         }
-        let [f0, f1, v0, v1] = self
-            .graph
-            .view
-            .unwrap_or_else(|| self.graph_fit(shown, false));
+        let [f0, f1, v0, v1] = self.graph.view.unwrap_or_else(|| self.graph_fit_all(shown));
         let (v0, v1) = if self.graph.normalised {
             (-1.2, 1.2)
         } else {
@@ -545,15 +611,13 @@ impl Operandi {
                     ui.weak("Select items to see their channels");
                 }
                 for (id, names) in list {
-                    let name = self
-                        .editor
-                        .scene
-                        .item(id)
-                        .map_or_else(|| id.to_string(), |i| i.name.clone());
-                    ui.strong(name);
+                    ui.strong(crate::anim::channel_panel_ui::owner_name(
+                        &self.editor.scene,
+                        id,
+                    ));
                     for n in names {
                         let k = ChannelKey::new(id, &n);
-                        let animated = self.editor.scene.animation.is_animated(&k);
+                        let animated = self.editor.scene.animation.has_keys(&k);
                         let selected = self.editor.anim.selected_channels.contains(&k);
                         let text = if animated {
                             egui::RichText::new(format!("  ◆ {n}")).color(key_red())
@@ -1699,7 +1763,10 @@ impl Operandi {
             "Cycle: the last key matches the first (GE-62)"
         };
         if ui
-            .add(crate::icons::button(ui, Icon::CycleCurve, "").selected(cycled))
+            .add(crate::theme::lit::button(
+                crate::icons::button(ui, Icon::CycleCurve, ""),
+                cycled,
+            ))
             .on_hover_text(format!("{tip}\n{line}"))
             .clicked()
         {
@@ -1793,7 +1860,7 @@ impl Operandi {
                 (Icon::BoxScale, self.graph.box_scale, "operandi.graph.view boxScale:toggle", "Box Scale: a box around the selected keys to move and scale them (GE-44)"),
                 (Icon::Retime, self.graph.retime, "operandi.graph.view retime:toggle", "Retime: click the time strip for markers, drag one to stretch the timing (GE-X5)"),
             ] {
-                if ui.add(crate::icons::button(ui, icon, "").selected(on)).on_hover_text(format!("{tip}\n{line}")).clicked() {
+                if ui.add(crate::theme::lit::button(crate::icons::button(ui, icon, ""), on)).on_hover_text(format!("{tip}\n{line}")).clicked() {
                     lines.push(line.into());
                 }
             }
@@ -2035,7 +2102,10 @@ impl Operandi {
                 ),
             ] {
                 if ui
-                    .add(crate::icons::button(ui, icon, "").selected(on))
+                    .add(crate::theme::lit::button(
+                        crate::icons::button(ui, icon, ""),
+                        on,
+                    ))
                     .on_hover_text(format!("{tip}\n{line}"))
                     .clicked()
                 {
@@ -2043,7 +2113,10 @@ impl Operandi {
                 }
             }
             if ui
-                .add(crate::icons::button(ui, Icon::CurveSpeed, "").selected(self.graph.speed))
+                .add(crate::theme::lit::button(
+                    crate::icons::button(ui, Icon::CurveSpeed, ""),
+                    self.graph.speed,
+                ))
                 .on_hover_text(
                     "Speed: each curve's rate of change (GE-81)\noperandi.graph.view speed:toggle",
                 )
@@ -2666,7 +2739,7 @@ impl Operandi {
         let [f0, f1, v0, v1] = self
             .graph
             .view
-            .unwrap_or_else(|| self.graph_fit(&shown, false));
+            .unwrap_or_else(|| self.graph_fit_all(&shown));
         let map = Map {
             rect,
             f0,

@@ -8,8 +8,8 @@
 //! is in each row's tooltip (UIC-82).
 //!
 //! Keys (UIC-85): Return is OK and Escape is Cancel wherever focus is.
-//! While typing in a field, the first Return commits the field and the
-//! next one is OK. The Return that opened the dialog (from the command
+//! While typing in a field, one Return takes the typed value and is OK. The
+//! Return that opened the dialog (from the command
 //! line) is ignored.
 use super::layout::{self, RowSize, dialog::*};
 use super::widgets::{self, Fields};
@@ -67,11 +67,16 @@ struct Private {
     /// OK's label when the action has a clearer name ("Install and
     /// Turn On"); it is still the Return button.
     ok: Option<String>,
+    /// Cancel's label when Escape means something clearer ("Keep").
+    escape: Option<String>,
     /// Buttons shown: OK and Cancel, or OK alone for a notice.
     cancel: bool,
     /// Yes / No / Cancel instead (`Dialog::question`).
     question: bool,
     fields: Fields,
+    /// Return took the field being typed in: it is OK on this frame
+    /// (UIC-85).
+    accept: bool,
     /// Frames shown so far (the opening Return is ignored, UIC-85).
     frames: u32,
     /// OK is greyed while this holds a reason (shown as its tooltip).
@@ -148,13 +153,19 @@ impl Dialog {
         self
     }
 
+    /// Names Cancel after what it does (it stays second, on Escape).
+    pub(crate) fn cancel_label(mut self, label: &str) -> Self {
+        self.p.escape = Some(label.to_owned());
+        self
+    }
+
     /// Puts the keyboard in `key`'s field when the dialog opens.
     pub(crate) fn focus(mut self, key: &str) -> Self {
         self.p.fields.focus = Some(key.into());
         self
     }
 
-    /// Focus a name field and select its existing text when the dialog opens.
+    /// Focus a name or number field and select its text when the dialog opens.
     pub(crate) fn focus_name(mut self, key: &str) -> Self {
         self.p.fields.focus = Some(key.into());
         self.p.fields.select_on_focus = true;
@@ -177,7 +188,7 @@ impl Dialog {
         }
         let mut buttons = vec![(self.p.ok.as_deref().unwrap_or("OK"), Some("Ret"))];
         if self.p.cancel {
-            buttons.push(("Cancel", Some("Esc")));
+            buttons.push((self.p.escape.as_deref().unwrap_or("Cancel"), Some("Esc")));
         }
         buttons.extend(self.p.extras.iter().map(|e| (e.as_str(), None)));
         buttons
@@ -230,7 +241,9 @@ impl Dialog {
     /// Draws the dialog for one frame and reports what was pressed.
     pub(crate) fn show(&mut self, ctx: &Context) -> Outcome {
         // Was a field being typed in when this frame began? Then Return
-        // only commits it (UIC-85).
+        // takes it now and is OK on the next frame (UIC-85), so whoever
+        // owns the dialog sees the new value first, as it does when OK is
+        // clicked: it may refuse it (`block_ok`) or change other rows.
         // N12: only once something was typed; a field focused on opening
         // (Set Material's Name) lets the first Return be OK.
         let focused = ctx
@@ -240,6 +253,7 @@ impl Dialog {
             self.p.fields.edited = false;
         }
         let typing = focused && self.p.fields.typed();
+        let accept = std::mem::take(&mut self.p.accept);
         self.p.fields.text_ids.clear();
         let first = self.p.frames == 0;
         self.p.frames = self.p.frames.saturating_add(1);
@@ -279,12 +293,14 @@ impl Dialog {
             outcome = Outcome::Cancel;
         }
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-        if outcome == Outcome::Open && enter && !first && !typing && !modal.any_popup_open {
-            outcome = if self.p.ok_blocked.is_some() {
-                Outcome::Open
-            } else {
-                Outcome::Ok
-            };
+        if outcome == Outcome::Open && ((enter && !first) || accept) && !modal.any_popup_open {
+            if typing {
+                // Text that can't be read keeps the dialog open.
+                self.p.accept = !self.p.fields.unread();
+                ctx.request_repaint();
+            } else if self.p.ok_blocked.is_none() {
+                outcome = Outcome::Ok;
+            }
         }
         if outcome == Outcome::Ok {
             // OK while a number is still being typed commits it first.
@@ -620,8 +636,8 @@ mod tests {
     }
 
     /// N12: a text field focused on opening (Set Material's Name) but not
-    /// typed in lets the first Return be OK; once typed in, Return commits
-    /// first (UIC-85).
+    /// typed in lets the first Return be OK; once typed in, Return takes the
+    /// text first and is OK a frame later (UIC-85).
     #[test]
     fn a_focused_untouched_text_field_lets_return_be_ok() {
         let rows = || {
@@ -640,7 +656,7 @@ mod tests {
         frame(&ctx, &mut d, vec![]);
         frame(&ctx, &mut d, vec![Event::Text("x".into())]);
         assert_eq!(frame(&ctx, &mut d, vec![key(Key::Enter)]).0, Outcome::Open);
-        assert_eq!(frame(&ctx, &mut d, vec![key(Key::Enter)]).0, Outcome::Ok);
+        assert_eq!(frame(&ctx, &mut d, vec![]).0, Outcome::Ok);
     }
 
     /// UIC-53: a click on a form number field's right arrow steps it up,
@@ -746,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn while_typing_return_commits_the_field_then_is_ok() {
+    fn while_typing_one_return_takes_the_field_and_is_ok() {
         // UIC-85.
         let ctx = context();
         let mut d = Dialog::with_defaults("Test", rows()).focus("size");
@@ -760,8 +776,25 @@ mod tests {
             modifiers: Modifiers::COMMAND,
         };
         frame(&ctx, &mut d, vec![select_all, Event::Text("7".into())]);
+        // The owner sees the value first, then the same Return is OK.
         assert_eq!(frame(&ctx, &mut d, vec![key(Key::Enter)]).0, Outcome::Open);
         assert_eq!(d.values.number("size"), 7.);
+        assert_eq!(frame(&ctx, &mut d, vec![]).0, Outcome::Ok);
+    }
+
+    /// The owner may refuse the value just typed: the dialog stays open,
+    /// and lifting the block later doesn't press OK by itself.
+    #[test]
+    fn one_return_respects_a_block_on_the_typed_value() {
+        let ctx = context();
+        let mut d = Dialog::with_defaults("Test", rows()).focus("size");
+        frame(&ctx, &mut d, vec![]);
+        frame(&ctx, &mut d, vec![Event::Text("7".into())]);
+        frame(&ctx, &mut d, vec![key(Key::Enter)]);
+        d.block_ok(Some("Too big".into()));
+        assert_eq!(frame(&ctx, &mut d, vec![]).0, Outcome::Open);
+        d.block_ok(None);
+        assert_eq!(frame(&ctx, &mut d, vec![]).0, Outcome::Open);
         assert_eq!(frame(&ctx, &mut d, vec![key(Key::Enter)]).0, Outcome::Ok);
     }
 
@@ -1102,6 +1135,7 @@ mod tests {
         };
         frame(&ctx, &mut d, vec![select_all, Event::Text("abc".into())]);
         frame(&ctx, &mut d, vec![key(Key::Enter)]);
+        assert_eq!(frame(&ctx, &mut d, vec![]).0, Outcome::Open);
         assert!(d.error.is_some());
         assert_eq!(d.values.number("size"), 1.);
         // OK refuses while the text can't be read.

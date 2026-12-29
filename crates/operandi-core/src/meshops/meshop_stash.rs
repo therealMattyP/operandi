@@ -141,6 +141,7 @@ fn mesh_coming_in(
             ops: stack.ops[..i].to_vec(),
             next_id: stack.next_id,
             layout: Default::default(),
+            elbows: Vec::new(),
         }),
         ..crate::ItemData::clone(item)
     };

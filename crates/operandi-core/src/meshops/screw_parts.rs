@@ -486,26 +486,106 @@ pub struct Body {
 
 const THREAD_DEPTH: f64 = 0.61343; // 17/24 H, external thread d3
 
-/// A closed thread body from `y0` (tip) to `y1`.
-///
-/// A helical grid: row k is a profile point, column j an angle. Point (k,
-/// N) is the same as (k+R, 0), so the screw surface runs on without a seam.
-/// At the ends the points are clamped to y0/y1 and pulled to one radius by
-/// the envelope; exact duplicates then merge into a clean ring that is
-/// closed with a cap.
-pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
-    let n = s.segments;
-    let (d, p, y0, y1) = (s.d, s.p, s.y0, s.y1);
-    let r_maj = 0.5 * d;
-    let mut depth = THREAD_DEPTH * p;
-    let mut r_root = r_maj - depth;
-    if let Some(int) = s.internal {
-        r_root = int.r_lo;
-        depth = int.r_hi - int.r_lo;
-    }
-    let tan30 = 30f64.to_radians().tan();
+/// The values every step of [`build_iso_body`] shares: the thread's
+/// profile rows, its envelopes and the angles of its columns.
+struct ThreadFrame<'s, 'a> {
+    s: &'s BodySpec<'a>,
+    n: usize,
+    r_root: f64,
+    depth: f64,
+    /// Profile rows per pitch (u, rel).
+    profile: Vec<(f64, f64)>,
+    bot: Option<Vec<(f64, f64)>>,
+    top: Option<Vec<(f64, f64)>>,
+    run_a: Option<f64>,
+    r_coll: f64,
+    th: Vec<f64>,
+    cs: Vec<f64>,
+    sn: Vec<f64>,
+}
 
-    // Profile rows per pitch (u, rel): crest at u = 0, 60° flanks.
+impl<'s, 'a> ThreadFrame<'s, 'a> {
+    fn new(s: &'s BodySpec<'a>) -> Self {
+        let n = s.segments;
+        let (d, p) = (s.d, s.p);
+        let r_maj = 0.5 * d;
+        let mut depth = THREAD_DEPTH * p;
+        let mut r_root = r_maj - depth;
+        if let Some(int) = s.internal {
+            r_root = int.r_lo;
+            depth = int.r_hi - int.r_lo;
+        }
+        let profile = thread_profile(p, depth, s.subd);
+        let bot = s
+            .bottom_env
+            .filter(|e| !e.is_empty())
+            .map(|e| envelope(e, d, r_root));
+        let top = s
+            .top_env
+            .filter(|e| !e.is_empty())
+            .map(|e| envelope(e, d, r_root));
+        let run_a = s.runout_to.map(|r| r - 2.5 * p);
+        let r_coll = r_maj.max(s.collar_radius.unwrap_or(0.));
+        let th: Vec<f64> = (0..n).map(|j| 2. * PI * j as f64 / n as f64).collect();
+        let cs: Vec<f64> = th.iter().map(|t| t.cos()).collect();
+        let sn: Vec<f64> = th.iter().map(|t| t.sin()).collect();
+        ThreadFrame {
+            s,
+            n,
+            r_root,
+            depth,
+            profile,
+            bot,
+            top,
+            run_a,
+            r_coll,
+            th,
+            cs,
+            sn,
+        }
+    }
+
+    /// The thread's radius at height `cy` for profile depth `rel`, cut by
+    /// the run-out, the envelopes or (inside) the countersinks.
+    fn radius(&self, cy: f64, rel: f64) -> f64 {
+        let s = self.s;
+        let (y0, y1) = (s.y0, s.y1);
+        let mut r = self.r_root + rel * self.depth;
+        if let Some(int) = s.internal {
+            let c = int.r_c - (cy - y0).min(y1 - cy) * int.tan_c;
+            return if c > r { c } else { r };
+        }
+        if let (Some(run_a), Some(runout_to)) = (self.run_a, s.runout_to)
+            && cy > run_a
+        {
+            let lo = self.r_root
+                + (self.r_coll - self.r_root) * ((cy - run_a) / (runout_to - run_a)).min(1.);
+            if r < lo {
+                r = lo;
+            }
+        }
+        let hb = env_eval(self.bot.as_deref(), cy - y0);
+        if r > hb {
+            r = hb;
+        }
+        if self.top.is_some() {
+            let ht = env_eval(self.top.as_deref(), y1 - cy);
+            if r > ht {
+                r = ht;
+            }
+        }
+        r
+    }
+
+    fn point(&self, j: usize, y: f64, r: f64) -> [f64; 3] {
+        [r * self.cs[j], y, -r * self.sn[j]]
+    }
+}
+
+/// Profile rows per pitch (u, rel): crest at u = 0, 60° flanks, with
+/// SubD support rows at crest and root when `subd`.
+fn thread_profile(p: f64, depth: f64, subd: bool) -> Vec<(f64, f64)> {
+    let tan30 = 30f64.to_radians().tan();
     let c0 = p / 16.;
     let f0 = c0 + depth * tan30; // start of the root
     let f1 = p - f0;
@@ -527,98 +607,80 @@ pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
     us.extend([f0, 0.5 * p, f1]);
     us.extend((1..=sub).map(|i| f1 + (c1 - f1) * i as f64 / (sub as f64 + 1.)));
     us.push(c1);
-    if s.subd {
+    if subd {
         let e = 0.035 * p; // SubD support edges at crest and root
         us.extend([c0 + e, f0 - e, f0 + e, f1 - e, f1 + e, c1 - e]);
     }
     let mut us: Vec<f64> = us.into_iter().map(|u| round_to(u, 15)).collect();
     us.sort_by(f64::total_cmp);
     us.dedup();
-    let profile: Vec<(f64, f64)> = us.iter().map(|&u| (u, rel_at(u))).collect();
-    let rr = profile.len();
+    us.iter().map(|&u| (u, rel_at(u))).collect()
+}
 
+/// The thread's helical grid of points, equal points merged.
+struct ThreadGrid {
+    key_index: HashMap<[u64; 3], u32>,
+    points: Vec<[f64; 3]>,
+    grid: Vec<Vec<u32>>,
+    /// Rows that get side quads.
+    k_rows: usize,
+}
+
+fn thread_grid(f: &ThreadFrame) -> ThreadGrid {
+    let s = f.s;
+    let (n, p, y0, y1) = (f.n, s.p, s.y0, s.y1);
+    let rr = f.profile.len();
     let ya = y0 - 2. * p;
     let pitches = ((y1 - y0) / p).ceil() as usize + 4;
     let k_rows = pitches * rr;
     let rows = k_rows + rr + 2;
-
-    let bot = s
-        .bottom_env
-        .filter(|e| !e.is_empty())
-        .map(|e| envelope(e, d, r_root));
-    let top = s
-        .top_env
-        .filter(|e| !e.is_empty())
-        .map(|e| envelope(e, d, r_root));
-    let run_a = s.runout_to.map(|r| r - 2.5 * p);
-    let r_coll = r_maj.max(s.collar_radius.unwrap_or(0.));
-
-    let th: Vec<f64> = (0..n).map(|j| 2. * PI * j as f64 / n as f64).collect();
-    let cs: Vec<f64> = th.iter().map(|t| t.cos()).collect();
-    let sn: Vec<f64> = th.iter().map(|t| t.sin()).collect();
-
-    let radius = |cy: f64, rel: f64| -> f64 {
-        let mut r = r_root + rel * depth;
-        if let Some(int) = s.internal {
-            let c = int.r_c - (cy - y0).min(y1 - cy) * int.tan_c;
-            return if c > r { c } else { r };
-        }
-        if let (Some(run_a), Some(runout_to)) = (run_a, s.runout_to)
-            && cy > run_a
-        {
-            let lo = r_root + (r_coll - r_root) * ((cy - run_a) / (runout_to - run_a)).min(1.);
-            if r < lo {
-                r = lo;
-            }
-        }
-        let hb = env_eval(bot.as_deref(), cy - y0);
-        if r > hb {
-            r = hb;
-        }
-        if top.is_some() {
-            let ht = env_eval(top.as_deref(), y1 - cy);
-            if r > ht {
-                r = ht;
-            }
-        }
-        r
-    };
-
     let mut key_index: HashMap<[u64; 3], u32> = HashMap::new();
-    let mut pts: Vec<[f64; 3]> = Vec::new();
+    let mut points: Vec<[f64; 3]> = Vec::new();
     let mut grid: Vec<Vec<u32>> = Vec::with_capacity(rows);
     for k in 0..rows {
         let (q, si) = (k / rr, k % rr);
-        let (u, rel) = profile[si];
+        let (u, rel) = f.profile[si];
         let base_y = ya + q as f64 * p + u;
         let mut row = Vec::with_capacity(n);
         for j in 0..n {
             let yy = base_y + p * j as f64 / n as f64;
             let cy = yy.clamp(y0, y1);
-            let r = radius(cy, rel);
-            let pt = [r * cs[j], cy, -r * sn[j]];
+            let pt = f.point(j, cy, f.radius(cy, rel));
             let idx = *key_index.entry(point_key(pt)).or_insert_with(|| {
-                pts.push(pt);
-                pts.len() as u32 - 1
+                points.push(pt);
+                points.len() as u32 - 1
             });
             row.push(idx);
         }
         grid.push(row);
     }
+    ThreadGrid {
+        key_index,
+        points,
+        grid,
+        k_rows,
+    }
+}
+
+/// The thread's side: quads between neighbouring rows, with cylindrical
+/// UVs and their pieces.
+fn thread_side(f: &ThreadFrame, g: &ThreadGrid) -> Part {
+    let s = f.s;
+    let (n, d, y0, y1) = (f.n, s.d, s.y0, s.y1);
+    let rr = f.profile.len();
     let vid = |k: usize, j: usize| {
         if j >= n {
-            grid[k + rr][j - n]
+            g.grid[k + rr][j - n]
         } else {
-            grid[k][j]
+            g.grid[k][j]
         }
     };
-
     let mut body = Part {
-        points: pts,
+        points: g.points.clone(),
         ..Default::default()
     };
     let mut uv_index: HashMap<(u32, u64), u32> = HashMap::new();
-    for k in 0..k_rows {
+    for k in 0..g.k_rows {
         for j in 0..n {
             let u0 = j as f64 / n as f64;
             let u1 = (j + 1) as f64 / n as f64;
@@ -657,128 +719,140 @@ pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
             body.piece.push(piece);
         }
     }
+    body
+}
 
-    // The side's directed edges, so caps run against them.
-    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
-    for poly in &body.polys {
-        for i in 0..poly.len() {
-            directed.insert((poly[i], poly[(i + 1) % poly.len()]));
-        }
-    }
-    let ring = |y: f64, r: f64| -> Vec<Option<u32>> {
-        (0..n)
-            .map(|j| {
-                key_index
-                    .get(&point_key([r * cs[j], y, -r * sn[j]]))
-                    .copied()
-            })
-            .collect()
-    };
+/// The ring of existing points at height `y` and radius `r`, if every
+/// column has one.
+fn thread_ring(f: &ThreadFrame, g: &ThreadGrid, y: f64, r: f64) -> Option<Vec<u32>> {
+    (0..f.n)
+        .map(|j| g.key_index.get(&point_key(f.point(j, y, r))).copied())
+        .collect()
+}
 
-    let add_cap = |body: &mut Part,
-                   y: f64,
-                   r: f64,
-                   spec: &Option<Cap>,
-                   sign: f64,
-                   piece: Piece|
-     -> Result<(), ScrewError> {
-        let Some(spec) = spec else {
-            return Ok(());
-        };
-        if r <= 1e-12 {
-            return Ok(());
-        }
-        let rg: Option<Vec<u32>> = ring(y, r).into_iter().collect();
-        let Some(rg) = rg else {
-            return Err(format!("Thread end not closed (y={y:.4})"));
-        };
-        let mut cap: Vec<Vec<u32>> = Vec::new();
-        let newpt = |body: &mut Part, p: [f64; 3]| {
-            body.points.push(p);
-            body.points.len() as u32 - 1
-        };
-        match spec {
-            Cap::Flat if s.subd => {
-                // SubD: concentric quad rings with a support edge, no n-gon.
-                let mut prev = rg.clone();
-                for f in [1. - 0.06, 0.62, 0.3] {
-                    let rr = r * f;
-                    let cur: Vec<u32> = (0..n)
-                        .map(|j| newpt(body, [rr * cs[j], y, -rr * sn[j]]))
-                        .collect();
-                    for j in 0..n {
-                        let j1 = (j + 1) % n;
-                        cap.push(vec![prev[j], prev[j1], cur[j1], cur[j]]);
-                    }
-                    prev = cur;
-                }
-                let ctr = newpt(body, [0., y, 0.]);
-                for j in 0..n {
-                    cap.push(vec![prev[j], prev[(j + 1) % n], ctr]);
-                }
-            }
-            Cap::Flat => cap.push(rg.clone()),
-            Cap::Cup { r: ri, depth } => {
-                let inner: Vec<u32> = (0..n)
-                    .map(|j| newpt(body, [ri * cs[j], y, -ri * sn[j]]))
-                    .collect();
-                let ctr = newpt(body, [0., y - sign * depth, 0.]);
+fn new_point(body: &mut Part, p: [f64; 3]) -> u32 {
+    body.points.push(p);
+    body.points.len() as u32 - 1
+}
+
+/// The polygons that close the ring `rg` (at `y`, radius `r`) as `spec`
+/// says; `sign` points away from the body.
+fn cap_polys(
+    f: &ThreadFrame,
+    body: &mut Part,
+    rg: &[u32],
+    y: f64,
+    r: f64,
+    spec: &Cap,
+    sign: f64,
+) -> Vec<Vec<u32>> {
+    let n = f.n;
+    let mut cap: Vec<Vec<u32>> = Vec::new();
+    match spec {
+        Cap::Flat if f.s.subd => {
+            // SubD: concentric quad rings with a support edge, no n-gon.
+            let mut prev = rg.to_vec();
+            for k in [1. - 0.06, 0.62, 0.3] {
+                let rr = r * k;
+                let cur: Vec<u32> = (0..n).map(|j| new_point(body, f.point(j, y, rr))).collect();
                 for j in 0..n {
                     let j1 = (j + 1) % n;
-                    cap.push(vec![rg[j], rg[j1], inner[j1], inner[j]]);
-                    cap.push(vec![inner[j], inner[j1], ctr]);
+                    cap.push(vec![prev[j], prev[j1], cur[j1], cur[j]]);
                 }
+                prev = cur;
             }
-            Cap::HexSocket { sw, depth: t } => {
-                let hexr: Vec<f64> = th
-                    .iter()
+            let ctr = new_point(body, [0., y, 0.]);
+            for j in 0..n {
+                cap.push(vec![prev[j], prev[(j + 1) % n], ctr]);
+            }
+        }
+        Cap::Flat => cap.push(rg.to_vec()),
+        Cap::Cup { r: ri, depth } => {
+            let inner: Vec<u32> = (0..n)
+                .map(|j| new_point(body, f.point(j, y, *ri)))
+                .collect();
+            let ctr = new_point(body, [0., y - sign * depth, 0.]);
+            for j in 0..n {
+                let j1 = (j + 1) % n;
+                cap.push(vec![rg[j], rg[j1], inner[j1], inner[j]]);
+                cap.push(vec![inner[j], inner[j1], ctr]);
+            }
+        }
+        Cap::HexSocket { sw, depth: t } => {
+            let hexr: Vec<f64> =
+                f.th.iter()
                     .map(|t| 0.5 * sw / ((t % (PI / 3.)) - PI / 6.).cos())
                     .collect();
-                let top_ring: Vec<u32> = (0..n)
-                    .map(|j| newpt(body, [hexr[j] * cs[j], y, -hexr[j] * sn[j]]))
-                    .collect();
-                let bot_ring: Vec<u32> = (0..n)
-                    .map(|j| newpt(body, [hexr[j] * cs[j], y - sign * t, -hexr[j] * sn[j]]))
-                    .collect();
-                let cone = 0.5 * sw / (PI / 6.).cos() * 31f64.to_radians().tan();
-                let ctr = newpt(body, [0., y - sign * (t + cone), 0.]);
-                for j in 0..n {
-                    let j1 = (j + 1) % n;
-                    cap.push(vec![rg[j], rg[j1], top_ring[j1], top_ring[j]]);
-                    cap.push(vec![top_ring[j], top_ring[j1], bot_ring[j1], bot_ring[j]]);
-                    cap.push(vec![bot_ring[j], bot_ring[j1], ctr]);
-                }
+            let top_ring: Vec<u32> = (0..n)
+                .map(|j| new_point(body, f.point(j, y, hexr[j])))
+                .collect();
+            let bot_ring: Vec<u32> = (0..n)
+                .map(|j| new_point(body, f.point(j, y - sign * t, hexr[j])))
+                .collect();
+            let cone = 0.5 * sw / (PI / 6.).cos() * 31f64.to_radians().tan();
+            let ctr = new_point(body, [0., y - sign * (t + cone), 0.]);
+            for j in 0..n {
+                let j1 = (j + 1) % n;
+                cap.push(vec![rg[j], rg[j1], top_ring[j1], top_ring[j]]);
+                cap.push(vec![top_ring[j], top_ring[j1], bot_ring[j1], bot_ring[j]]);
+                cap.push(vec![bot_ring[j], bot_ring[j1], ctr]);
             }
         }
-        // The cap runs its ring edges against the side.
-        if directed.contains(&(rg[0], rg[1])) {
-            cap.iter_mut().for_each(|c| c.reverse());
-        }
-        for c in cap {
-            let ids = c
-                .iter()
-                .map(|&v| {
-                    s.uvs.then(|| {
-                        let q = body.points[v as usize];
-                        body.uvs
-                            .push([0.5 + q[0] / (2. * d), 0.5 + q[2] / (2. * d)]);
-                        body.uvs.len() as u32 - 1
-                    })
-                })
-                .collect();
-            body.polys.push(c);
-            body.poly_uvs.push(ids);
-            body.piece.push(piece);
-        }
-        Ok(())
+    }
+    cap
+}
+
+/// Closes the body at `y` (radius `r`) as `spec` says, running against
+/// the side's `directed` edges.
+#[allow(clippy::too_many_arguments)]
+fn add_cap(
+    f: &ThreadFrame,
+    g: &ThreadGrid,
+    directed: &std::collections::HashSet<(u32, u32)>,
+    body: &mut Part,
+    y: f64,
+    r: f64,
+    spec: &Option<Cap>,
+    sign: f64,
+    piece: Piece,
+) -> Result<(), ScrewError> {
+    let Some(spec) = spec else {
+        return Ok(());
     };
+    if r <= 1e-12 {
+        return Ok(());
+    }
+    let Some(rg) = thread_ring(f, g, y, r) else {
+        return Err(format!("Thread end not closed (y={y:.4})"));
+    };
+    let mut cap = cap_polys(f, body, &rg, y, r, spec, sign);
+    // The cap runs its ring edges against the side.
+    if directed.contains(&(rg[0], rg[1])) {
+        cap.iter_mut().for_each(|c| c.reverse());
+    }
+    let d = f.s.d;
+    for c in cap {
+        let ids = c
+            .iter()
+            .map(|&v| {
+                f.s.uvs.then(|| {
+                    let q = body.points[v as usize];
+                    body.uvs
+                        .push([0.5 + q[0] / (2. * d), 0.5 + q[2] / (2. * d)]);
+                    body.uvs.len() as u32 - 1
+                })
+            })
+            .collect();
+        body.polys.push(c);
+        body.poly_uvs.push(ids);
+        body.piece.push(piece);
+    }
+    Ok(())
+}
 
-    let r_bot = radius(y0, 0.);
-    let r_top = radius(y1, 1.);
-    add_cap(&mut body, y0, r_bot, &s.bottom_cap, -1., Piece::End)?;
-    add_cap(&mut body, y1, r_top, &s.top_cap, 1., s.top_piece)?;
-
-    // Facing out (works for open bodies too).
+/// Turns the body so it faces out (in, for an internal thread); works for
+/// open bodies too.
+fn face_body_out(body: &mut Part, internal: bool) {
     let mut score = 0.;
     for poly in &body.polys {
         let [a, b, c] = [0, 1, 2].map(|i| body.points[poly[i] as usize]);
@@ -786,12 +860,56 @@ pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
         let nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         score += nx * a[0] + nz * a[2];
     }
-    if (score < 0.) != s.internal.is_some() {
+    if (score < 0.) != internal {
         body.flip();
     }
+}
+
+/// A closed thread body from `y0` (tip) to `y1`.
+///
+/// A helical grid: row k is a profile point, column j an angle. Point (k,
+/// N) is the same as (k+R, 0), so the screw surface runs on without a seam.
+/// At the ends the points are clamped to y0/y1 and pulled to one radius by
+/// the envelope; exact duplicates then merge into a clean ring that is
+/// closed with a cap.
+pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
+    let f = ThreadFrame::new(s);
+    let g = thread_grid(&f);
+    let mut body = thread_side(&f, &g);
+    // The side's directed edges, so caps run against them.
+    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
+    for poly in &body.polys {
+        for i in 0..poly.len() {
+            directed.insert((poly[i], poly[(i + 1) % poly.len()]));
+        }
+    }
+    let r_bot = f.radius(s.y0, 0.);
+    let r_top = f.radius(s.y1, 1.);
+    add_cap(
+        &f,
+        &g,
+        &directed,
+        &mut body,
+        s.y0,
+        r_bot,
+        &s.bottom_cap,
+        -1.,
+        Piece::End,
+    )?;
+    add_cap(
+        &f,
+        &g,
+        &directed,
+        &mut body,
+        s.y1,
+        r_top,
+        &s.top_cap,
+        1.,
+        s.top_piece,
+    )?;
+    face_body_out(&mut body, s.internal.is_some());
     let top_ring = if s.top_cap.is_none() {
-        let rg: Option<Vec<u32>> = ring(y1, r_top).into_iter().collect();
-        rg.map(|rg| (rg, th.clone()))
+        thread_ring(&f, &g, s.y1, r_top).map(|rg| (rg, f.th.clone()))
     } else {
         None
     };

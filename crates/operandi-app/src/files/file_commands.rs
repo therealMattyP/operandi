@@ -1,9 +1,11 @@
 //! scene.* File menu commands (UIC-164/165): New, Save, Save As, Export,
 //! Close, Close All and Import run these lines, so a script does what the
-//! menu does. scene.open with a path stays in `execute` (its older phrase "open <path>").
+//! menu does. scene.open with a bare path stays in `execute` (its older
+//! phrase "open <path>"); one in braces or quotes opens here.
 use crate::*;
 use operandi_core::command_args;
-use operandi_core::interchange::ExportFormat;
+use operandi_core::interchange::export_items;
+use operandi_core::interchange::{self, ExportFormat};
 
 /// scene.saveAs `format:` values, in `command_registry::EXPORT_FORMATS`
 /// order (core's table, shared with the headless runner).
@@ -31,6 +33,28 @@ pub(crate) fn export_line(format: ExportFormat) -> String {
     format!("scene.saveAs format:{} export:true", names[index])
 }
 
+/// scene.open's path when braces or quotes go round all of it (#2780).
+/// Anything else is a bare path, which `execute` takes as typed: its
+/// spaces, and any braces inside it, belong to the file's name.
+fn grouped_path(line: &str, args: &[String]) -> Option<PathBuf> {
+    let [value] = args else {
+        return None;
+    };
+    let (_, typed) = line.trim().split_once(char::is_whitespace)?;
+    let typed = typed.trim_start();
+    let grouped = |s: &str| {
+        s.len() > 1
+            && ((s.starts_with('{') && s.ends_with('}'))
+                || (s.starts_with('"') && s.ends_with('"')))
+    };
+    // The name in front of the value, in the typed text and in the token.
+    let bare = |s: &str| match s.split_once(':') {
+        Some((key, path)) if key.eq_ignore_ascii_case("filename") => path.to_owned(),
+        _ => s.to_owned(),
+    };
+    grouped(&bare(typed)).then(|| PathBuf::from(bare(value)))
+}
+
 impl Operandi {
     pub(crate) fn file_canonical(&mut self, text: &str) -> bool {
         let Ok(args) = command::tokens(text) else {
@@ -43,7 +67,16 @@ impl Operandi {
             self.request_file(FileAction::Open);
             return true;
         }
+        if (first == "scene.open" || first == "open")
+            && let Some(path) = grouped_path(text, &args[1..])
+        {
+            self.request_open_path(path);
+            return true;
+        }
         if self.mdd_canonical(&first, &args[1..]) {
+            return true;
+        }
+        if self.timeline_audio_canonical(&first, &args[1..]) {
             return true;
         }
         let name = match first.as_str() {
@@ -138,53 +171,131 @@ impl Operandi {
                     None => self.request_file(FileAction::Import),
                 }
             }
-            "scene.saveAs" => {
-                let bound = command_args::bind(name, args, &["filename", "format", "export"])?;
-                let export = match bound[2] {
-                    Some(v) => command_args::boolean("export", v)?,
-                    None => false,
+            "scene.saveAs" => self.save_as_command(name, args)?,
+            _ => unreachable!("file_canonical names only scene.* commands"),
+        }
+        Ok(())
+    }
+
+    /// `scene.saveAs`: save, or export when a format is named or implied.
+    /// `items:` and `local:` export only the chosen items
+    /// (interchange/export_items.rs); `selected:true` the selected items with
+    /// what is under and above them (interchange/export_selected.rs).
+    fn save_as_command(&mut self, name: &str, args: &[String]) -> std::result::Result<(), String> {
+        let bound = command_args::bind(
+            name,
+            args,
+            &[
+                "filename", "format", "export", "items", "local", "selected", "smooth",
+            ],
+        )?;
+        let smooth = match bound[6] {
+            Some(v) => Some(command_args::boolean("smooth", v)?),
+            None => None,
+        };
+        let selected = match bound[5] {
+            Some(v) => command_args::boolean("selected", v)?,
+            None => false,
+        };
+        let export = match bound[2] {
+            Some(v) => command_args::boolean("export", v)?,
+            None => false,
+        };
+        let format = match bound[1] {
+            Some(v) => {
+                let operandi_core::command_registry::ArgType::Choice(names) =
+                    operandi_core::command_registry::EXPORT_FORMATS
+                else {
+                    unreachable!("EXPORT_FORMATS is a choice")
                 };
-                let format = match bound[1] {
-                    Some(v) => {
-                        let operandi_core::command_registry::ArgType::Choice(names) =
-                            operandi_core::command_registry::EXPORT_FORMATS
-                        else {
-                            unreachable!("EXPORT_FORMATS is a choice")
-                        };
-                        Some(EXPORT_FORMATS[command_args::choice("format", v, names)?])
-                    }
+                Some(EXPORT_FORMATS[command_args::choice("format", v, names)?])
+            }
+            None => None,
+        };
+        // A foreign format (named, or said by the file name's
+        // extension) exports: the scene keeps its own name and
+        // dirty state. Both given and disagreeing is an error.
+        let from_path = bound[0].and_then(format_of_path);
+        let format = match (format, from_path) {
+            (Some(named), Some(said)) if named.extension() != said.extension() => {
+                return Err(format!(
+                    "scene.saveAs: format:{} doesn't match the file name's .{}",
+                    bound[1].unwrap_or_default(),
+                    said.extension()
+                ));
+            }
+            (Some(named), _) => Some(named),
+            (None, said) => said,
+        };
+        let chosen_items = bound[3].is_some() || bound[4].is_some();
+        if chosen_items && selected {
+            return Err("scene.saveAs: give items: or selected:true, not both".into());
+        }
+        if selected && (format.is_none() || bound[0].is_none()) {
+            return Err(
+                "scene.saveAs: selected:true exports, and needs a filename with a format".into(),
+            );
+        }
+        if chosen_items && (format.is_none() || bound[0].is_none()) {
+            return Err(
+                "scene.saveAs: items: and local: need a filename and an export format".into(),
+            );
+        }
+        if smooth.is_some() && (format.is_none() || bound[0].is_none()) {
+            return Err("scene.saveAs: smooth: needs a filename and an export format".into());
+        }
+        // For this export only; the preference stays.
+        let before = interchange::io_options();
+        if smooth.is_some() {
+            interchange::set_io_options(interchange::IoOptions {
+                smooth_shape: smooth,
+                ..before.clone()
+            });
+        }
+        let done = self.save_or_export(export, format, &bound, selected);
+        interchange::set_io_options(before);
+        done
+    }
+
+    /// `scene.saveAs` with its arguments checked: the export or save, or
+    /// the panel that asks for the file.
+    fn save_or_export(
+        &mut self,
+        export: bool,
+        format: Option<ExportFormat>,
+        bound: &[Option<&str>],
+        selected: bool,
+    ) -> std::result::Result<(), String> {
+        match (export, format, bound[0]) {
+            (true, None, _) => {
+                return Err("scene.saveAs: export:true needs a format:".into());
+            }
+            (_, Some(format), Some(path)) if selected => {
+                self.export_selected_to(PathBuf::from(path), format);
+            }
+            (_, Some(format), Some(path)) => {
+                let chosen = match bound[3] {
+                    Some(text) => Some(export_items::parse_ids(text)?),
                     None => None,
                 };
-                // A foreign format (named, or said by the file name's
-                // extension) exports: the scene keeps its own name and
-                // dirty state. Both given and disagreeing is an error.
-                let from_path = bound[0].and_then(format_of_path);
-                let format = match (format, from_path) {
-                    (Some(named), Some(said)) if named.extension() != said.extension() => {
-                        return Err(format!(
-                            "scene.saveAs: format:{} doesn't match the file name's .{}",
-                            bound[1].unwrap_or_default(),
-                            said.extension()
-                        ));
-                    }
-                    (Some(named), _) => Some(named),
-                    (None, said) => said,
+                let local = match bound[4] {
+                    Some(v) => command_args::boolean("local", v)?,
+                    None => false,
                 };
-                match (export, format, bound[0]) {
-                    (true, None, _) => {
-                        return Err("scene.saveAs: export:true needs a format:".into());
-                    }
-                    (_, Some(format), Some(path)) => {
-                        self.export_to(PathBuf::from(path), format);
-                    }
-                    (_, Some(format), None) => self.request_file(FileAction::Export(format)),
-                    (false, None, Some(path)) => {
-                        self.save(PathBuf::from(path));
-                    }
-                    (false, None, None) => self.request_file(FileAction::SaveAs),
+                if local && chosen.is_none() {
+                    return Err("scene.saveAs: local:true needs items:".into());
                 }
+                let pick = match chosen {
+                    Some(ids) => crate::files::interchange_ui::ExportPick::Items { ids, local },
+                    None => crate::files::interchange_ui::ExportPick::All,
+                };
+                self.export_chosen_to(PathBuf::from(path), format, pick);
             }
-            _ => unreachable!("file_canonical names only scene.* commands"),
+            (_, Some(format), None) => self.request_file(FileAction::Export(format)),
+            (false, None, Some(path)) => {
+                self.save(PathBuf::from(path));
+            }
+            (false, None, None) => self.request_file(FileAction::SaveAs),
         }
         Ok(())
     }
@@ -317,5 +428,34 @@ mod tests {
             assert_eq!(entry.name, "scene.saveAs");
             assert!(EXPORT_FORMATS.contains(&format));
         }
+    }
+
+    /// #2780: braces and quotes around the path aren't part of it, as in
+    /// scene.saveAs, and an unquoted path keeps its spaces.
+    #[test]
+    fn scene_open_takes_a_path_in_braces_or_quotes() {
+        let dir = temp("open quoted 2780");
+        std::fs::create_dir_all(&dir).unwrap();
+        // The last name has its own braces, which belong to the file.
+        for name in ["plain.opscene", "two  words.opscene", "a {b}.opscene"] {
+            let path = dir.join(name);
+            assert!(crate::tests::box_app().save(path.clone()), "{name}");
+            let shown = path.display();
+            for line in [
+                format!("scene.open {shown}"),
+                format!("scene.open filename:{shown}"),
+                format!("scene.open {{{shown}}}"),
+                format!("scene.open filename:{{{shown}}}"),
+                format!("scene.open \"{shown}\""),
+                format!("scene.open filename:\"{shown}\""),
+                format!("Open FILENAME:{{{shown}}}"),
+            ] {
+                let mut a = Operandi::empty();
+                a.execute(&line);
+                assert!(a.file_error.is_none(), "{line}: {:?}", a.file_error);
+                assert_eq!(a.path.as_deref(), Some(path.as_path()), "{line}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -9,7 +9,8 @@ here comes from another application.
 - Each item has one `Transform` (`scene_items/scene.rs`): **Position**,
   **Rotation** (three angles plus one of six rotation orders) and
   **Scale**. Its matrix is move · turn · scale.
-- A rig **pivot** (`animation.rig.pivots`, RG-14) can make the turn and
+- A rig **pivot** (`animation.rig.pivots`, RG-14; rows of the item's
+  transform stack since native version 180, `scene_items/item_pivot.rs`) can make the turn and
   scale happen about another point. A **target** or a Physical Sun can
   override the turn. A child's matrix is its parent's times its own.
 - There is no transform stack. Freeze stage 2 (Zero, Add, Shear, layer

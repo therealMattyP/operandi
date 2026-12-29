@@ -112,7 +112,7 @@ fn polygons_by_area_and_random() {
             .map(|i| Face {
                 vertices: vec![4 * i, 4 * i + 1, 4 * i + 2, 4 * i + 3],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -158,7 +158,7 @@ fn edges_by_polygon_angle_tells_ridges_from_valleys() {
             Face {
                 vertices: vec![0, 3, 2, 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -166,7 +166,7 @@ fn edges_by_polygon_angle_tells_ridges_from_valleys() {
             Face {
                 vertices: vec![1, 2, 5, 4],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -174,7 +174,7 @@ fn edges_by_polygon_angle_tells_ridges_from_valleys() {
             Face {
                 vertices: vec![4, 5, 7, 6],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -219,7 +219,7 @@ fn colinear_by_angle_finds_points_on_straight_runs() {
         faces: vec![Face {
             vertices: vec![0, 1, 2, 3, 4],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -246,7 +246,7 @@ fn strip() -> Mesh {
         .map(|i| Face {
             vertices: vec![2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -316,7 +316,7 @@ fn islands() -> Mesh {
         faces.push(Face {
             vertices: vec![b, b + 3, b + 2, b + 1],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -329,7 +329,7 @@ fn islands() -> Mesh {
 fn parts(m: &Mesh) -> Vec<String> {
     m.faces
         .iter()
-        .map(|f| f.part.clone().unwrap_or_default())
+        .map(|f| f.part.map(String::from).unwrap_or_default())
         .collect()
 }
 

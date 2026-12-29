@@ -17,6 +17,9 @@
 //! - `rotations`, `scales`: {point: [x, y, z]}, the replica maps a
 //!   Replicator reads from a point cloud (rotation as XYZ angles in
 //!   radians, as item rotations); {} when the mesh has none
+//! - `members`: {point: index}, which of a Replicator's variants (or its
+//!   prototype group's members) the copy on that point shows; {} when the
+//!   mesh has none
 //! - in only: `selected` (polygon indices, or null for the whole mesh),
 //!   `falloff` (a weight per point, or null), `inputs` ([{item, name,
 //!   points, polygons, materials} plus the maps above] in this item's
@@ -25,7 +28,7 @@
 //! On the way back a map the script left as it was keeps the input's own
 //! data untouched (identities, records); one it changed replaces the
 //! input's map of that kind and name; one it dropped is removed.
-use crate::duplication::replicator::{ROTATION_MAP, SCALE_MAP};
+use crate::duplication::replicator::{MEMBER_MAP, ROTATION_MAP, SCALE_MAP};
 use crate::meshop_types::OpContext;
 use crate::{CurveKind, Mesh, MeshCrease, PolygonRepresentation, Result, TypedMap};
 use glam::{DVec2, DVec3, DVec4};
@@ -55,19 +58,27 @@ pub fn kind_name(r: &PolygonRepresentation) -> String {
     }
 }
 
-/// The kind a script name means.
+/// The kinds, for errors and help.
+pub const KIND_NAMES: &str = "face, subdiv, catmull_clark, patch, line, curve, bspline or bezier; the line kinds also as closed_...";
+
+/// The kind a script name means, `mesh_get`'s own spellings
+/// (`subdivision`, `catmullClark`, `polyline`) included.
 pub fn kind_from_name(name: &str) -> Option<PolygonRepresentation> {
     let (closed, base) = match name.strip_prefix("closed_") {
         Some(b) => (true, b),
         None => (false, name),
     };
     let curve = match base {
-        "face" | "subdiv" | "catmull_clark" | "patch" if closed => return None,
+        "face" | "subdiv" | "subdivision" | "catmull_clark" | "catmullClark" | "patch"
+            if closed =>
+        {
+            return None;
+        }
         "face" => return Some(PolygonRepresentation::Face),
-        "subdiv" => return Some(PolygonRepresentation::Subdivs),
-        "catmull_clark" => return Some(PolygonRepresentation::CatmullClark),
+        "subdiv" | "subdivision" => return Some(PolygonRepresentation::Subdivs),
+        "catmull_clark" | "catmullClark" => return Some(PolygonRepresentation::CatmullClark),
         "patch" => return Some(PolygonRepresentation::Patch),
-        "line" => CurveKind::Line,
+        "line" | "polyline" => CurveKind::Line,
         "curve" => CurveKind::Curve {
             start_control: false,
             end_control: false,
@@ -101,7 +112,7 @@ fn sparse<T>(maps: &BTreeMap<String, BTreeMap<u32, T>>, value: impl Fn(&T) -> Va
 }
 
 /// The maps of `m` as the script sees them.
-fn maps_json(m: &Mesh) -> Map<String, Value> {
+pub(crate) fn maps_json(m: &Mesh) -> Map<String, Value> {
     let a = &m.attributes;
     let mut out = Map::new();
     out.insert("weights".into(), sparse(&a.point_weights, |w| json!(w)));
@@ -146,12 +157,30 @@ fn maps_json(m: &Mesh) -> Map<String, Value> {
     );
     out.insert(
         "parts".into(),
-        json!(m.faces.iter().map(|f| f.part.clone()).collect::<Vec<_>>()),
+        json!(m.faces.iter().map(|f| f.part).collect::<Vec<_>>()),
     );
     out.insert("kinds".into(), kinds_json(m));
     out.insert("rotations".into(), replica_json(m, ROTATION_MAP));
     out.insert("scales".into(), replica_json(m, SCALE_MAP));
+    out.insert("members".into(), members_json(m));
     out
+}
+
+/// The member map (one whole number per point) as {point: index}; {}
+/// when the mesh has none.
+fn members_json(m: &Mesh) -> Value {
+    let Some(t) = m.attributes.typed_maps.get(MEMBER_MAP) else {
+        return json!({});
+    };
+    Value::Object(
+        t.points
+            .iter()
+            .filter_map(|(p, v)| {
+                let i = *v.first()?;
+                (i.is_finite() && i >= 0.).then(|| (p.to_string(), json!(i as u64)))
+            })
+            .collect(),
+    )
 }
 
 /// A replica map (three numbers per point) as {point: [x, y, z]}; {} when
@@ -196,12 +225,7 @@ fn input_json(item: u64, name: &str, m: &Mesh) -> Value {
     );
     out.insert(
         "materials".into(),
-        json!(
-            m.faces
-                .iter()
-                .map(|f| f.material.clone())
-                .collect::<Vec<_>>()
-        ),
+        json!(m.faces.iter().map(|f| f.material).collect::<Vec<_>>()),
     );
     Value::Object(out)
 }
@@ -221,7 +245,11 @@ pub fn input_extra(ctx: &OpContext) -> Value {
     let mut inputs = Vec::new();
     for l in ctx.links {
         match &l.source {
-            Ok(s) => inputs.push(input_json(s.item, &s.name, &s.local_mesh())),
+            Ok(s) => {
+                let mut one = input_json(s.item, &s.name, &s.local_mesh());
+                one["particles"] = crate::meshops::meshop_python_particles::particles_json(s);
+                inputs.push(one);
+            }
             Err(why) => ctx.note(crate::meshop_types::OpNote {
                 item: l.item,
                 text: format!("Input {} left out: {why}", l.item),
@@ -346,8 +374,9 @@ pub fn apply_extra(input: &Mesh, out: &mut Mesh, extra: &Value, same: bool) -> R
             let r = match old.get(f) {
                 // Same polygon, same kind: keep its details (curve controls).
                 Some(r) if same && kind_name(r) == name => *r,
-                _ => kind_from_name(name)
-                    .ok_or_else(|| format!("polygon {f}: “{name}” isn't a polygon kind"))?,
+                _ => kind_from_name(name).ok_or_else(|| {
+                    format!("polygon {f}: “{name}” isn't a polygon kind (use {KIND_NAMES})")
+                })?,
             };
             reps.push(r);
         }
@@ -409,6 +438,9 @@ pub fn apply_extra(input: &Mesh, out: &mut Mesh, extra: &Value, same: bool) -> R
             replica_back(&mut a.typed_maps, v, points, map)?;
         }
     }
+    if let Some(v) = changed("members") {
+        members_back(&mut a.typed_maps, v, points)?;
+    }
     if let Some(v) = changed("parts") {
         let list = v.as_array().ok_or("parts is a list, one per polygon")?;
         for (f, face) in out.faces.iter_mut().enumerate() {
@@ -416,10 +448,38 @@ pub fn apply_extra(input: &Mesh, out: &mut Mesh, extra: &Value, same: bool) -> R
                 .get(f)
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(str::to_owned);
+                .map(Into::into);
         }
     }
     out.attributes = crate::Shared::new(a);
+    Ok(())
+}
+
+/// Writes a script's {point: index} member map back as the typed map
+/// the Replicator's Point Map pick reads; an empty dict removes it.
+fn members_back(maps: &mut BTreeMap<String, TypedMap>, v: &Value, count: usize) -> Result<()> {
+    let points = v.as_object().ok_or("members are a dict of point: index")?;
+    if points.is_empty() {
+        maps.remove(MEMBER_MAP);
+        return Ok(());
+    }
+    let mut values = BTreeMap::new();
+    for (p, x) in points {
+        let i = x
+            .as_u64()
+            .ok_or_else(|| format!("member of point {p}: {x} isn't a whole number from 0 up"))?;
+        values.insert(index(p, count, "member", MEMBER_MAP)?, vec![i as f64]);
+    }
+    maps.insert(
+        MEMBER_MAP.into(),
+        TypedMap {
+            kind: "weight1".into(),
+            dimension: 1,
+            zero_default: false,
+            points: values,
+            corners: Vec::new(),
+        },
+    );
     Ok(())
 }
 

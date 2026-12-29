@@ -8,7 +8,6 @@
 //! form, and the next Delete took the lot. An import now leaves the
 //! selection exactly as it was; loading an Assembly preset still selects
 //! what it adds.
-use super::{Preset, PresetHeader, PresetKind};
 use crate::{Editor, Result, Scene};
 
 impl Editor {
@@ -22,15 +21,7 @@ impl Editor {
             return Err("Finish or Cancel the Extrude stage before importing".into());
         }
         self.require_idle()?;
-        let preset = Preset {
-            header: PresetHeader {
-                kind: PresetKind::Assembly,
-                thumbnail: None,
-                source: None,
-            },
-            scene,
-        };
-        let mut candidate = self.preset_candidate(self.scene.clone(), preset, None)?;
+        let mut candidate = self.scene_joined(self.scene.clone(), scene)?;
         candidate.selection = self.scene.selection.clone();
         if candidate == self.scene {
             return Ok(());

@@ -13,7 +13,7 @@ use crate::*;
 fn draw_panel(app: &mut Operandi, ui: &mut Ui, panel: Panel) {
     let area = ui.available_rect_before_wrap();
     match panel {
-        Panel::Toolbox => app.toolbox(ui),
+        Panel::Toolbox => app.toolbox_full(ui),
         Panel::Items => app.items_section(ui, area),
         Panel::Properties => app.properties_section(ui, area),
     }

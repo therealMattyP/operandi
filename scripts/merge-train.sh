@@ -13,7 +13,9 @@
 #    order given, on top of origin/main. The merges are made without
 #    touching any checkout (git merge-tree), so it's safe to run from the
 #    main checkout or any worktree. A conflict stops the train and names the
-#    branch: leave it out, or merge main into that branch first.
+#    branch: leave it out, or merge main into that branch first. New kinds
+#    of saved data then get their scene file versions
+#    (scripts/scene-features.py record).
 # 2. Saves the result as the local branch merge-train/<date-time>. With
 #    --push, it also pushes that branch so cloud CI runs on it (ci.yml
 #    runs on merge-train/** pushes); the Mac check's last line then shows
@@ -95,6 +97,11 @@ if [ -z "$LANDED" ]; then
     echo "merge-train: nothing to merge; every branch is already in main."
     exit 0
 fi
+
+# New kinds of saved data get their scene file versions here, in landing
+# order (crates/operandi-core/scene-features/README.md): one more commit on
+# the train when a branch brought any.
+TIP=$(python3 scripts/scene-features.py record --commit "$TIP")
 
 TRAIN="merge-train/$(date +%Y-%m-%d-%H%M%S)"
 git branch "$TRAIN" "$TIP"

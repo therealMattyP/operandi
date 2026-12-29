@@ -28,6 +28,8 @@ struct PyName {
     /// Used as `with ...:` (a context manager).
     with: bool,
     class: bool,
+    /// A class to raise or catch, not one that groups functions.
+    error: bool,
 }
 
 /// The module's public functions and classes, in file order. Only
@@ -90,6 +92,7 @@ fn public_names(source: &str) -> Vec<PyName> {
             doc,
             with,
             class,
+            error: head.ends_with("(Exception)"),
         });
     }
     out
@@ -164,7 +167,9 @@ fn page() -> String {
          already imported.\n\n",
     );
     for name in public_names(MODULE) {
-        let heading = if name.class {
+        let heading = if name.class && !name.error {
+            format!("### `operandi.{}`\n\n", name.signature)
+        } else if name.class {
             format!("### `{}` (exception)\n\n", name.signature)
         } else if name.with {
             format!("### `with operandi.{}:`\n\n", name.signature)

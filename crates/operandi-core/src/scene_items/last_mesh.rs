@@ -141,7 +141,9 @@ impl crate::Editor {
                 | Command::SelectItem(_)
                 | Command::SelectItems(_)
                 | Command::Select { .. }
+                | Command::SelectBetweenClick { .. }
                 | Command::ClearSelection
+                | Command::DropItems { .. }
                 | Command::EndSelection { .. }
         ) || item_level(cmd)
             || self.scene.selection.item.is_some()
@@ -204,6 +206,14 @@ fn item_level(cmd: &Command) -> bool {
             | Command::NewMesh
             | Command::NewMeshBeside
             | Command::NewNamedMesh(_)
+            // A Shift-clicked shape is a new item too: the mesh that was
+            // selected earlier has no say in its place (PCL-22).
+            | Command::InsertUnit {
+                destination: crate::UnitDestination::NewMesh,
+                ..
+            }
+            | Command::InsertShapeUnit(_, crate::UnitDestination::NewMesh)
+            | Command::InsertEllipsoidUnit(crate::UnitDestination::NewMesh)
             | Command::NewBackdrop
             | Command::BackdropLoadImage { .. }
             | Command::EditBackdrop { .. }
@@ -213,7 +223,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::LoadImage { .. }
             | Command::AddItem(..)
             | Command::AddItemUnder { .. }
-            | Command::AddKitItem(_)
+            | Command::CreateItem(_)
             | Command::SetKitItemValue { .. }
             | Command::ItemPattern { .. }
             | Command::NewCamera
@@ -225,6 +235,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::ResetTransform { .. }
             | Command::MatchWorkplane(_)
             | Command::FreezeTransform { .. }
+            | Command::ZeroTransform { .. }
             | Command::EditLight { .. }
             | Command::EditItemCommon { .. }
             | Command::NewGroup { .. }
@@ -243,6 +254,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::DuplicateForDrag(_)
             | Command::DuplicateItem
             | Command::InstanceItems
+            | Command::InstanceItemsAlone
             | Command::InsertItems { .. }
             | Command::RemoveBranch { .. }
             | Command::ItemTransform { .. }
@@ -258,6 +270,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::MergeItems
             | Command::UnmergeItem
             | Command::ToggleItemSelection { .. }
+            | Command::AddItemSelection(_)
             | Command::ShaderTree { .. }
             | Command::LoadPreset { .. }
             | Command::ImportScene { .. }
@@ -284,6 +297,7 @@ fn item_level(cmd: &Command) -> bool {
             | Command::FalloffStamps { .. }
             | Command::FalloffPath { .. }
             | Command::SelectWeightMap { .. }
+            | Command::PickColorMaps { .. }
             | Command::EnterTagMode { .. }
             | Command::SetPolygonTagKind { .. }
     )

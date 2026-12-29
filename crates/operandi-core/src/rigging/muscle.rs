@@ -19,6 +19,7 @@
 //! out afresh for every time from the half second before it
 //! ([`WINDOW`]), so a frame looks the same however you got there
 //! (MU-31).
+use crate::anim::pose_window;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote};
 use crate::time_tick::Tick;
 use crate::{Face, Mesh, Result, Scene};
@@ -338,38 +339,6 @@ pub fn shape(scene: &Scene, v: &MuscleValues) -> std::result::Result<Shape, NoSh
 
 // ------------------------------------------------------------ jiggle
 
-/// The document scene posed at other times, kept while what moves it
-/// stays the same: playing forward reads one new time a frame instead of
-/// the whole window again.
-#[derive(Default)]
-struct Posed {
-    stamp: Option<Stamp>,
-    /// The last document found to match `stamp`. One evaluation asks for
-    /// every muscle's shape many times (its Muscle step, then each skin's
-    /// Muscle Push), and every evaluated copy carries the same document
-    /// (`Rig::source`), so the check runs once an evaluation, not once a
-    /// shape. Weak, so the document's memory can't be reused for another
-    /// one while this is kept.
-    checked: Option<std::sync::Weak<Scene>>,
-    at: std::collections::HashMap<Tick, Arc<Scene>>,
-    /// Finished jiggled fatnesses, by [`FatKey`]: asking again costs a
-    /// lookup.
-    fat: std::collections::HashMap<FatKey, f64>,
-    /// Counts the times `at` and `fat` were emptied, so poses worked out
-    /// without the lock are kept only if nothing changed meanwhile.
-    generation: u64,
-}
-
-/// Everything a pose at another time depends on: the curves, the rig,
-/// Setup mode, and every value no curve drives.
-struct Stamp {
-    channels:
-        std::collections::BTreeMap<crate::animation::ChannelKey, crate::animation::AnimChannel>,
-    rig: crate::rig::Rig,
-    setup: bool,
-    still: Vec<(u64, Option<u64>, [f64; 9])>,
-}
-
 /// What a jiggled fatness depends on besides the kept poses: the time,
 /// the frame length, the fatness the length gives now (a dragged keyed
 /// value moves it without changing the stamp) and, exactly, every value
@@ -403,83 +372,18 @@ impl FatKey {
     }
 }
 
-static POSED: std::sync::LazyLock<std::sync::Mutex<Posed>> =
-    std::sync::LazyLock::new(Default::default);
-
-/// The values of `doc` no curve drives (a keyed value's current number
-/// is only this frame's pose).
-fn still(doc: &Scene) -> Vec<(u64, Option<u64>, [f64; 9])> {
-    let keyed: std::collections::HashSet<(u64, usize)> = doc
-        .animation
-        .channels
-        .iter()
-        .filter(|(_, c)| !c.curve.is_empty())
-        .filter_map(|(k, _)| {
-            crate::animation::TRANSFORM_CHANNELS
-                .iter()
-                .position(|n| *n == k.channel)
-                .map(|i| (k.item, i))
-        })
-        .collect();
-    doc.items
-        .iter()
-        .map(|i| {
-            let t = &i.transform;
-            let mut values = [0.; 9];
-            for (k, value) in values.iter_mut().enumerate() {
-                if !keyed.contains(&(i.id, k)) {
-                    *value = match k / 3 {
-                        0 => t.translation[k % 3],
-                        1 => t.rotation[k % 3],
-                        _ => t.scale[k % 3],
-                    };
-                }
-            }
-            (i.id, i.parent, values)
-        })
-        .collect()
+/// Finished jiggled fatnesses, by [`FatKey`], for one generation of the
+/// shared poses (pose_window.rs): asking again costs a lookup.
+#[derive(Default)]
+struct Fat {
+    generation: u64,
+    known: std::collections::HashMap<FatKey, f64>,
 }
 
-impl Posed {
-    /// Forgets every pose unless `doc` (shared as `shared`, when it is an
-    /// evaluated copy's document) moves things as the kept poses' did.
-    fn check(&mut self, doc: &Scene, shared: Option<&Arc<Scene>>) {
-        if let (Some(shared), Some(checked)) = (shared, &self.checked)
-            && std::ptr::eq(checked.as_ptr(), Arc::as_ptr(shared))
-        {
-            return;
-        }
-        let still = still(doc);
-        let same = self.stamp.as_ref().is_some_and(|s| {
-            s.setup == doc.animation.setup
-                && s.still == still
-                && s.channels == doc.animation.channels
-                && s.rig == doc.animation.rig
-        });
-        if !same || self.at.len() > 256 || self.fat.len() > 4096 {
-            self.at.clear();
-            self.fat.clear();
-            self.generation += 1;
-            self.stamp = Some(Stamp {
-                channels: doc.animation.channels.clone(),
-                rig: doc.animation.rig.clone(),
-                setup: doc.animation.setup,
-                still,
-            });
-        }
-        self.checked = shared.map(Arc::downgrade);
-    }
-}
+/// Most fatnesses kept before the memo starts over.
+const MAX_FAT: usize = 4096;
 
-/// `doc` as it stands at `time`, rig applied.
-fn pose(doc: &Scene, time: Tick) -> Arc<Scene> {
-    let posed = crate::animation::evaluate_at(doc, time);
-    Arc::new(if posed.animation.rig.pieces.is_empty() {
-        posed.into_owned()
-    } else {
-        crate::rig_eval::baked_scene(&posed)
-    })
-}
+static FAT: std::sync::LazyLock<std::sync::Mutex<Fat>> = std::sync::LazyLock::new(Default::default);
 
 /// MU-30, MU-31: the fatness at the scene's time with the spring run
 /// over the window before it. `now` is the fatness the muscle's length
@@ -487,10 +391,9 @@ fn pose(doc: &Scene, time: Tick) -> Arc<Scene> {
 fn jiggled(scene: &Scene, v: &MuscleValues, now: f64) -> f64 {
     // The evaluated scene remembers the document it came from when a rig
     // moved things (evaluate.rs); other times are posed from that.
-    let shared = scene.animation.rig.source.as_ref();
-    let doc = shared.map_or(scene, |d| &**d);
+    let (doc, shared) = pose_window::document(scene);
     // MU-32: nothing animated, nothing to lag behind.
-    if doc.animation.channels.values().all(|c| c.curve.is_empty()) || doc.animation.setup {
+    if !pose_window::animated(doc) {
         return now;
     }
     let rate = doc.time.rate;
@@ -501,53 +404,29 @@ fn jiggled(scene: &Scene, v: &MuscleValues, now: f64) -> f64 {
     let frame = rate.frame_duration();
     let steps = (WINDOW * fps).ceil().clamp(1., 240.) as i64;
     let current = doc.time.current;
-    let mut memo = POSED.lock().unwrap_or_else(|e| e.into_inner());
-    memo.check(doc, shared);
+    let generation = pose_window::generation(doc, shared);
     // The same muscle at the same time with the same length now gives
     // the same answer: the window before it is fixed by the stamp.
     let key = FatKey::new(current, frame, now, v);
-    if let Some(&fat) = memo.fat.get(&key) {
-        return fat;
-    }
-    // The window's times, oldest first.
-    let times: Vec<Tick> = (1..=steps)
-        .rev()
-        .map(|back| Tick(current.0.saturating_sub(frame.0.saturating_mul(back))))
-        .collect();
-    // The document at each time, from the memo where it has one. Times
-    // not posed yet (the whole window after a hand move, one a frame
-    // while playing) are posed side by side, without the lock: a pose
-    // evaluates the rig, and whatever runs it must not find the lock held
-    // by its own thread.
-    let mut window: Vec<Option<Arc<Scene>>> =
-        times.iter().map(|t| memo.at.get(t).cloned()).collect();
-    let generation = memo.generation;
-    if window.iter().any(Option::is_none) {
-        drop(memo);
-        {
-            use rayon::prelude::*;
-            window
-                .par_iter_mut()
-                .zip(&times)
-                .filter(|(w, _)| w.is_none())
-                .for_each(|(w, &t)| *w = Some(pose(doc, t)));
+    {
+        let mut fat = FAT.lock().unwrap_or_else(|e| e.into_inner());
+        if fat.generation != generation || fat.known.len() > MAX_FAT {
+            fat.known.clear();
+            fat.generation = generation;
         }
-        memo = POSED.lock().unwrap_or_else(|e| e.into_inner());
-        // Kept only if no other document was checked meanwhile.
-        if memo.generation == generation {
-            for (t, w) in times.iter().zip(&window) {
-                if let Some(w) = w {
-                    memo.at.entry(*t).or_insert_with(|| w.clone());
-                }
-            }
+        if let Some(&known) = fat.known.get(&key) {
+            return known;
         }
     }
+    // The window's times, oldest first, and the document at each.
+    let times = pose_window::times_before(current, frame, steps);
+    let window = pose_window::poses(doc, &times, generation);
     // The fatness the length alone gives at each frame of the window,
     // oldest first, ending with now.
     let mut targets: Vec<f64> = window
         .iter()
-        .map(|at| match at.as_deref().map(|at| ends(at, v)) {
-            Some(Ok((a, b))) => fatness(v, (b - a).length()),
+        .map(|at| match ends(at, v) {
+            Ok((a, b)) => fatness(v, (b - a).length()),
             _ => now,
         })
         .collect();
@@ -572,8 +451,9 @@ fn jiggled(scene: &Scene, v: &MuscleValues, now: f64) -> f64 {
     } else {
         now
     };
-    if memo.generation == generation {
-        memo.fat.insert(key, out);
+    let mut fat = FAT.lock().unwrap_or_else(|e| e.into_inner());
+    if fat.generation == generation {
+        fat.known.insert(key, out);
     }
     out
 }
@@ -795,7 +675,7 @@ pub fn capsule(shape: &Shape, sides: u32, segments: u32, into: DMat4) -> Mesh {
     let face = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: true,
         part: None,
         material_label: None,

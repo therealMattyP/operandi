@@ -1,0 +1,9 @@
+# The published kits scripts/kit-compat.sh runs, each at one commit.
+# <repository under github.com/operandi3d> <commit>
+operandi-kit-3delight cd13c2eea54d6b9839b9f4f297d02120cad1e07c
+operandi-kit-aftereffects c2ca567ba31c4d5cd380933f36ee6c079168efbc
+operandi-kit-arnold dd399f1f3e5a2e3fed3af46adb3ee85b3bb44000
+operandi-kit-octane 94780df71cc60f07d9a6ab2d5f1ad4314655e21c
+operandi-kit-plasticity d643abeb0eb079f559bb5af5d63c2edc568bbe3a
+operandi-kit-step 6dc7600ae00788053ba8526cf810e3c2b705c5c4
+operandi-lightwave-bridge d80a2d56719a42adafa6bc5f9666e20f547ad085

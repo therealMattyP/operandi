@@ -60,7 +60,7 @@ impl Mesh {
         for_bevel: bool,
     ) -> Result<Vec<Region>> {
         self.validate()?;
-        self.require_surface_elements()?;
+        self.require_no_curves_in(selected)?;
         if selected.is_empty() {
             return Err("Select one or more polygons explicitly in Polygon mode".into());
         }
@@ -182,19 +182,19 @@ impl Mesh {
     }
 
     pub fn validate_polygon_selection(&self, selected: &[u32], grouped: bool) -> Result<()> {
-        self.require_surface_elements()?;
+        self.require_no_curves_in(selected)?;
         self.polygon_regions(selected, grouped).map(|_| ())
     }
     /// Polygon Bevel's check: as `validate_polygon_selection`, and a whole
     /// closed surface grouped as one region is fine (GitHub #85).
     pub fn validate_bevel_selection(&self, selected: &[u32], grouped: bool) -> Result<()> {
-        self.require_surface_elements()?;
+        self.require_no_curves_in(selected)?;
         self.polygon_regions_allowing_closed(selected, grouped)
             .map(|_| ())
     }
 
     pub fn edit_polygons(&self, selected: &[u32], edit: PolygonEdit) -> Result<Self> {
-        self.require_surface_elements()?;
+        self.require_no_curves_in(selected)?;
         if let PolygonEdit::Bevel {
             shift,
             inset,
@@ -223,24 +223,51 @@ impl Mesh {
         {
             return Err("Bevel on extended Extrude attributes is outside its current remapping domain; source retained".into());
         }
-        if !self.attributes.relative_morphs.is_empty()
-            || !self.attributes.smoothing_labels.is_empty()
-        {
-            return Err("Bevel/Extrude remapping of relative morphs/smoothing groups is not implemented; source retained".into());
+        if !self.attributes.smoothing_labels.is_empty() {
+            return Err(
+                "Bevel/Extrude remapping of smoothing groups is not implemented; source retained"
+                    .into(),
+            );
         }
 
         let PolygonEdit::Extrude { extent, sides } = edit else {
             return Err("Invalid legacy polygon operation".into());
         };
+        self.extrude_polygon_regions(selected, extent, sides)
+    }
+
+    /// Legacy Extrude: each selected region moves by `extent`, joined to
+    /// where it was by `sides` rings of walls.
+    fn extrude_polygon_regions(&self, selected: &[u32], extent: DVec3, sides: u32) -> Result<Self> {
         if !extent.is_finite() || sides == 0 {
             return Err("Extent must be finite; Sides must be a positive integer".into());
         }
         let neutral = extent == DVec3::ZERO;
         let sides = sides as usize;
         let regions = self.polygon_regions(selected, true)?;
+        self.check_extrude_budget(&regions, sides)?;
+        if neutral {
+            return Ok(self.clone());
+        }
+        let mut out = self.clone();
+        for region in regions {
+            self.extrude_region(&mut out, &region, extent, sides)?;
+        }
+        // Walls must have area; degenerate tangential extrusion is refused.
+        for fi in self.faces.len()..out.faces.len() {
+            out.surface_triangles(fi)
+                .map_err(|e| format!("Invalid wall: {e}; change displacement"))?;
+        }
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// Refuses an Extrude whose new points, walls or wall corners would
+    /// pass the allocation guards, before anything is allocated.
+    fn check_extrude_budget(&self, regions: &[Region], sides: usize) -> Result<()> {
         let mut generated_vertices = 0usize;
         let mut generated_faces = 0usize;
-        for region in &regions {
+        for region in regions {
             generated_faces = generated_faces
                 .checked_add(
                     region
@@ -269,97 +296,112 @@ impl Mesh {
         {
             return Err("Polygon operation exceeds 1,000,000 generated vertices/faces or mesh budget; reduce Sides/selection".into());
         }
-        if neutral {
-            return Ok(self.clone());
+        Ok(())
+    }
+
+    /// Extrudes one region into `out`: rings of walls along its boundary,
+    /// then the region's own polygons become the moved cap.
+    fn extrude_region(
+        &self,
+        out: &mut Self,
+        region: &Region,
+        extent: DVec3,
+        sides: usize,
+    ) -> Result<()> {
+        let boundary_vertices: BTreeSet<_> = region.boundary.iter().map(|e| e.a).collect();
+        let interior_vertices: BTreeSet<_> = region
+            .vertices
+            .difference(&boundary_vertices)
+            .copied()
+            .collect();
+        if !interior_vertices.is_empty() {
+            let members: BTreeSet<_> = region.faces.iter().copied().collect();
+            if self.faces.iter().enumerate().any(|(fi, f)| {
+                !members.contains(&fi) && f.vertices.iter().any(|v| interior_vertices.contains(v))
+            }) {
+                return Err(
+                    "Nonmanifold selected interior vertex touches an unselected face".into(),
+                );
+            }
         }
-        let mut out = self.clone();
-        for region in regions {
-            let boundary_vertices: BTreeSet<_> = region.boundary.iter().map(|e| e.a).collect();
-            let interior_vertices: BTreeSet<_> = region
-                .vertices
-                .difference(&boundary_vertices)
-                .copied()
-                .collect();
-            if !interior_vertices.is_empty() {
-                let members: BTreeSet<_> = region.faces.iter().copied().collect();
-                if self.faces.iter().enumerate().any(|(fi, f)| {
-                    !members.contains(&fi)
-                        && f.vertices.iter().any(|v| interior_vertices.contains(v))
-                }) {
-                    return Err(
-                        "Nonmanifold selected interior vertex touches an unselected face".into(),
-                    );
-                }
-            }
-            let mut cap_positions = BTreeMap::new();
-            for &v in &region.vertices {
-                cap_positions.insert(v, self.vertices[v as usize] + extent);
-            }
-            let mut previous: BTreeMap<u32, u32> =
-                region.vertices.iter().map(|&v| (v, v)).collect();
-            for level in 1..=sides {
-                let final_level = level == sides;
-                let vertices: BTreeSet<_> = if final_level {
-                    region.vertices.clone()
+        let mut cap_positions = BTreeMap::new();
+        for &v in &region.vertices {
+            cap_positions.insert(v, self.vertices[v as usize] + extent);
+        }
+        let mut previous: BTreeMap<u32, u32> = region.vertices.iter().map(|&v| (v, v)).collect();
+        for level in 1..=sides {
+            let final_level = level == sides;
+            let vertices: BTreeSet<_> = if final_level {
+                region.vertices.clone()
+            } else {
+                region.boundary.iter().map(|e| e.a).collect()
+            };
+            let mut current = BTreeMap::new();
+            for v in vertices {
+                let source = self.vertices[v as usize];
+                let position = if final_level {
+                    cap_positions[&v]
                 } else {
-                    region.boundary.iter().map(|e| e.a).collect()
+                    source + (cap_positions[&v] - source) * (level as f64 / sides as f64)
                 };
-                let mut current = BTreeMap::new();
-                for v in vertices {
-                    let source = self.vertices[v as usize];
-                    let position = if final_level {
-                        cap_positions[&v]
-                    } else {
-                        source + (cap_positions[&v] - source) * (level as f64 / sides as f64)
-                    };
-                    let interior = final_level && interior_vertices.contains(&v);
-                    let id = if interior {
-                        // All faces incident to an interior vertex must belong to
-                        // this region. Reuse its identity rather than leaving a
-                        // persistent orphan/ghost pick at the old position.
-                        out.vertices[v as usize] = position;
-                        v
-                    } else {
-                        let id = u32::try_from(out.vertices.len())
-                            .map_err(|_| "Vertex identity budget")?;
-                        out.vertices.push(position);
-                        id
-                    };
-                    current.insert(v, id);
-                }
-                for e in &region.boundary {
-                    let source = &self.faces[e.face];
-                    let i = e.corner;
-                    let j = (i + 1) % source.vertices.len();
-                    let mut wall = source.clone();
-                    wall.vertices =
-                        vec![previous[&e.a], previous[&e.b], current[&e.b], current[&e.a]];
-                    wall.uv = source.uv.as_ref().map(|u| vec![u[i], u[j], u[j], u[i]]);
-                    out.faces.push(wall);
-                    for values in out.uv_maps.values_mut() {
-                        let u = &values[e.face];
-                        let wall = vec![u[i], u[j], u[j], u[i]];
-                        values.push(wall);
+                let interior = final_level && interior_vertices.contains(&v);
+                let id = if interior {
+                    // All faces incident to an interior vertex must belong to
+                    // this region. Reuse its identity rather than leaving a
+                    // persistent orphan/ghost pick at the old position.
+                    out.vertices[v as usize] = position;
+                    v
+                } else {
+                    let id =
+                        u32::try_from(out.vertices.len()).map_err(|_| "Vertex identity budget")?;
+                    out.vertices.push(position);
+                    // MRF-40: a copied point keeps its source's morph values.
+                    for map in out.attributes.relative_morphs.values_mut() {
+                        if let Some(&value) = map.get(&v) {
+                            map.insert(id, value);
+                        }
                     }
+                    id
+                };
+                current.insert(v, id);
+            }
+            self.push_extrude_walls(out, region, &previous, &current);
+            if final_level {
+                for &fi in &region.faces {
+                    out.faces[fi].vertices =
+                        self.faces[fi].vertices.iter().map(|v| current[v]).collect();
+                    out.surface_triangles(fi)
+                        .map_err(|e| format!("Invalid cap: {e}; reduce displacement"))?;
                 }
-                if final_level {
-                    for &fi in &region.faces {
-                        out.faces[fi].vertices =
-                            self.faces[fi].vertices.iter().map(|v| current[v]).collect();
-                        out.surface_triangles(fi)
-                            .map_err(|e| format!("Invalid cap: {e}; reduce displacement"))?;
-                    }
-                }
-                previous = current;
+            }
+            previous = current;
+        }
+        Ok(())
+    }
+
+    /// One ring of walls between the `previous` and `current` copies of a
+    /// region's boundary, with the source polygon's UVs on each wall.
+    fn push_extrude_walls(
+        &self,
+        out: &mut Self,
+        region: &Region,
+        previous: &BTreeMap<u32, u32>,
+        current: &BTreeMap<u32, u32>,
+    ) {
+        for e in &region.boundary {
+            let source = &self.faces[e.face];
+            let i = e.corner;
+            let j = (i + 1) % source.vertices.len();
+            let mut wall = source.clone();
+            wall.vertices = vec![previous[&e.a], previous[&e.b], current[&e.b], current[&e.a]];
+            wall.uv = source.uv.as_ref().map(|u| vec![u[i], u[j], u[j], u[i]]);
+            out.faces.push(wall);
+            for values in out.uv_maps.values_mut() {
+                let u = &values[e.face];
+                let wall = vec![u[i], u[j], u[j], u[i]];
+                values.push(wall);
             }
         }
-        // Walls must have area; degenerate tangential extrusion is refused.
-        for fi in self.faces.len()..out.faces.len() {
-            out.surface_triangles(fi)
-                .map_err(|e| format!("Invalid wall: {e}; change displacement"))?;
-        }
-        out.validate()?;
-        Ok(out)
     }
 }
 
@@ -657,7 +699,7 @@ mod region_order_tests {
                 mesh.faces.push(Face {
                     vertices: vec![a, a + n + 1, a + n + 2, a + 1],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

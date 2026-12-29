@@ -49,3 +49,74 @@ fn channel_names_are_unique_and_prefixed() {
     names.dedup();
     assert_eq!(names.len(), count);
 }
+
+#[test]
+fn simulation_choice_words_follow_each_choice_list() {
+    use crate::physics::physics_cloth::ClothMethod;
+    use crate::physics::physics_constraints::ConstraintType;
+    use crate::physics::physics_continua::{ContinuumKind, ContinuumMethod};
+    use crate::physics::{
+        physics_cloth_channels as cloth, physics_constraint_channels as constraint,
+        physics_continuum_channels as continuum,
+    };
+    let words = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let joint: Vec<String> = ConstraintType::ALL
+        .iter()
+        .map(|m| m.word().into())
+        .collect();
+    assert_eq!(words(constraint::TYPE_WORDS), joint);
+    let method: Vec<String> = ClothMethod::ALL.iter().map(|m| m.name().into()).collect();
+    assert_eq!(words(cloth::METHOD_WORDS), method);
+    let kind: Vec<String> = ContinuumKind::ALL.iter().map(|m| m.word().into()).collect();
+    assert_eq!(words(continuum::KIND_WORDS), kind);
+    let solve: Vec<String> = ContinuumMethod::ALL
+        .iter()
+        .map(|m| m.word().into())
+        .collect();
+    assert_eq!(words(continuum::METHOD_WORDS), solve);
+    let burn: Vec<String> = (crate::physics_smoke::BurnMode::ALL.iter())
+        .map(|m| m.word().into())
+        .collect();
+    assert_eq!(
+        words(crate::physics::physics_smoke_channels::BURN_WORDS),
+        burn
+    );
+}
+
+#[test]
+fn simulation_channel_names_are_unique_and_prefixed() {
+    use crate::physics::physics_body_channels::BODY;
+    use crate::physics::physics_cloth_channels::CLOTH;
+    use crate::physics::physics_constraint_channels::CONSTRAINT;
+    use crate::physics::physics_continuum_channels::CONTINUUM;
+    use crate::physics::physics_emitter_channels::EMITTER;
+    use crate::physics::physics_particles_channels::PARTICLES;
+    use crate::physics::physics_smoke_channels::{DOMAIN, SOURCE};
+    use crate::physics::physics_surface_channels::SURFACE;
+    let prefixed: [(&[Channel], &str); 7] = [
+        (PARTICLES, "particles"),
+        (CONSTRAINT, "constraint"),
+        (CLOTH, "cloth"),
+        (CONTINUUM, "continuum"),
+        (DOMAIN, "smoke"),
+        (SOURCE, "smokeSource"),
+        (SURFACE, "surface"),
+    ];
+    for (table, prefix) in prefixed {
+        assert!(table.iter().all(|c| c.name.starts_with(prefix)), "{prefix}");
+    }
+    // A domain channel never takes the source's prefix.
+    assert!(DOMAIN.iter().all(|c| !c.name.starts_with("smokeSource")));
+    let tables = [
+        SOLVER, FORCE, BODY, EMITTER, PARTICLES, CONSTRAINT, CLOTH, CONTINUUM, DOMAIN, SOURCE,
+        SURFACE,
+    ];
+    let mut names: Vec<&str> = tables
+        .iter()
+        .flat_map(|t| t.iter().map(|c| c.name))
+        .collect();
+    let count = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), count);
+}

@@ -786,12 +786,9 @@ pub fn spin_polygon_indices(mesh: &Mesh, faces: &[u32], offset: i32) -> Result<M
 /// `morph`'s offset at its point (corners whose point doesn't move keep
 /// their normal).
 pub fn morph_to_normals(mesh: &Mesh, morph: &str, o: &NormalOptions) -> Result<Mesh> {
-    let offsets = mesh
-        .attributes
-        .relative_morphs
-        .get(morph)
+    let offsets = crate::morph_maps::offsets(mesh, morph)
         .ok_or_else(|| format!("The mesh has no morph map called {morph}"))?
-        .clone();
+        .into_owned();
     let base = if shown_map_name(mesh).is_some() {
         mesh.clone()
     } else {

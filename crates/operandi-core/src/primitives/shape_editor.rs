@@ -82,7 +82,7 @@ impl Editor {
             )?,
             _ => p.geometry()?,
         };
-        crate::user_defaults::primitive_symmetry(self.active_symmetry()).doubled(mesh)
+        self.new_shape_in_world(&self.scene, mesh)
     }
     fn normalized_shape(p: ShapeParameters) -> ShapeParameters {
         match p {

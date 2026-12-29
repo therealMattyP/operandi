@@ -143,7 +143,7 @@ impl Editor {
         Some(Delivery { batch, scene })
     }
 
-    fn kit_gesture_open(&self) -> bool {
+    pub(crate) fn kit_gesture_open(&self) -> bool {
         self.selection_start.is_some() || self.session.has_active_task()
     }
 

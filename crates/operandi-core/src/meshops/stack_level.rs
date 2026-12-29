@@ -117,7 +117,7 @@ pub struct StackPort {
 }
 
 impl StackPort {
-    fn one(name: &str, ty: PortType) -> Self {
+    pub(crate) fn one(name: &str, ty: PortType) -> Self {
         Self {
             name: name.into(),
             ty,
@@ -135,6 +135,7 @@ impl StackPort {
 
 use super::stack_chains;
 pub use super::stack_chains::{StackChain, chain_key};
+use super::stack_values;
 
 /// One node of a stack level.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +207,18 @@ pub struct StackWire {
 
 /// A stack level: nodes in chain order (Base Mesh, steps, Result), then
 /// the linked items, selection items and falloff items.
+impl StackWire {
+    /// The name its elbows are saved under: its two ends.
+    pub fn elbow_key(&self) -> String {
+        crate::rigging::schematic_elbows::wire_key(
+            &self.from,
+            &self.from_port,
+            &self.to,
+            &self.to_port,
+        )
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StackGraph {
     pub item: u64,
@@ -216,6 +229,8 @@ pub struct StackGraph {
     /// Where nodes were put, as drawn (NG-459); a node without a place
     /// is laid out by the canvas.
     pub layout: BTreeMap<String, [f32; 2]>,
+    /// The wires' elbows (NG-135c), by [`StackWire::elbow_key`].
+    pub elbows: Vec<crate::rigging::schematic_elbows::WireElbows>,
     /// The id the stack's next step gets.
     pub next_id: u64,
 }
@@ -314,6 +329,7 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
     let mut g = StackGraph {
         item,
         layout: stack.layout.clone(),
+        elbows: stack.elbows.clone(),
         next_id: stack.next_id,
         ..Default::default()
     };
@@ -324,7 +340,11 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
     let mut previous = BASE.to_owned();
     for (i, op) in stack.ops.iter().enumerate() {
         let key = op_key(op.id);
-        let inputs = step_inputs(&mut g, &mut refs, op, &key);
+        let mut inputs = step_inputs(&mut g, &mut refs, op, &key);
+        let (value_ins, value_outs) = stack_values::step_ports(&e.scene, item, op.id);
+        inputs.extend(value_ins);
+        let mut outputs = vec![StackPort::one(MESH, PortType::Mesh)];
+        outputs.extend(value_outs);
         let node = StackNode {
             key: key.clone(),
             label: labels[i].clone(),
@@ -339,7 +359,7 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
             },
             notes: Vec::new(),
             inputs,
-            outputs: vec![StackPort::one(MESH, PortType::Mesh)],
+            outputs,
         };
         // Unplugged steps sit at the end of the op list (stack_layout.rs),
         // so drawing them after Result keeps the steps in op order.
@@ -355,6 +375,11 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
         .push(chain_node(RESULT, "Result", "result", true, false));
     g.wires.push(chain_wire(&previous, RESULT));
     g.nodes.extend(unplugged);
+    // NG-288b: rig links into the steps' values, and the items driving them.
+    let ops: Vec<u64> = stack.ops.iter().map(|o| o.id).collect();
+    let (value_wires, drivers) = stack_values::wires(&e.scene, item, &ops);
+    g.wires.extend(value_wires);
+    drivers.into_iter().for_each(|id| note(&mut refs.items, id));
     refs.add_loose(e, &g.layout);
     refs.add_nodes(e, &mut g);
     for (node, notes) in g
@@ -435,7 +460,8 @@ impl Refs {
 
     fn add_nodes(self, e: &Editor, g: &mut StackGraph) {
         for id in self.items {
-            g.nodes.push(item_node(e, id));
+            let node = item_node(e, g, id);
+            g.nodes.push(node);
         }
         for id in self.selections {
             g.nodes.push(selection_node(e, id));
@@ -446,8 +472,9 @@ impl Refs {
     }
 }
 
-/// A linked mesh item: its result as a `mesh`, its curves as a `curve`.
-fn item_node(e: &Editor, id: u64) -> StackNode {
+/// An item on the level: its result as a `mesh`, its curves as a
+/// `curve`, then the channels it gives the level's steps (NG-288d).
+fn item_node(e: &Editor, g: &StackGraph, id: u64) -> StackNode {
     let label = e
         .scene
         .item(id)
@@ -457,11 +484,19 @@ fn item_node(e: &Editor, id: u64) -> StackNode {
         label,
         "item",
         Vec::new(),
-        vec![
+        [
             StackPort::one(MESH, PortType::Mesh),
             StackPort::one(CURVE, PortType::Curve),
-        ],
+        ]
+        .into_iter()
+        .chain(stack_values::item_ports(&e.scene, g.item, &step_ids(g), id))
+        .collect(),
     )
+}
+
+/// The level's steps' ids.
+fn step_ids(g: &StackGraph) -> Vec<u64> {
+    g.nodes.iter().filter_map(|n| op_id(&n.key)).collect()
 }
 
 fn selection_node(e: &Editor, id: u64) -> StackNode {
@@ -554,7 +589,7 @@ impl StackGraph {
     /// it in (NG-281, NG-283, NG-284).
     pub fn with_item_ends(mut self, e: &Editor, ends: &[&str]) -> Self {
         for end in ends {
-            let node = end.rsplit_once('.').map_or(*end, |(n, _)| n);
+            let node = end.split_once('.').map_or(*end, |(n, _)| n);
             if self.node(node).is_some() {
                 continue;
             }
@@ -565,7 +600,7 @@ impl StackGraph {
                 continue;
             };
             let added = match kind {
-                "item" if e.scene.item(id).is_some() => item_node(e, id),
+                "item" if e.scene.item(id).is_some() => item_node(e, &self, id),
                 "sel" if e.scene.selection_items.get(id).is_some() => selection_node(e, id),
                 "falloff" if e.scene.item(id).is_some_and(|i| i.is_falloff()) => {
                     falloff_node(e, id)
@@ -629,10 +664,11 @@ impl StackGraph {
     }
 }
 
-/// `node.port` split at the last dot.
+/// `node.port` split at the first dot: node keys have none, and a value
+/// port's name may (`op:3.size.X`, NG-288c).
 fn port(text: &str) -> Result<(String, String), String> {
     text.trim()
-        .rsplit_once('.')
+        .split_once('.')
         .map(|(n, p)| (n.to_owned(), p.to_owned()))
         .ok_or(format!("Write a port as node.port, not {text}"))
 }
@@ -674,8 +710,10 @@ pub fn connect(g: &StackGraph, from: &str, to: &str) -> Edit {
     if from_node == to_node {
         return Err("A node can't feed itself".into());
     }
-    // Data types connect only to the same type (NG-21a).
-    if out.ty != input.ty {
+    // Data types connect only to the same type (NG-21a); values as rig
+    // links do (NG-288c).
+    let values = stack_values::is_value(out) && stack_values::is_value(input);
+    if values && !stack_values::fits(&out.ty, &input.ty) || !values && out.ty != input.ty {
         return Err(format!(
             "{} gives a {} and {}'s {} takes a {}: they don't connect",
             source.label,
@@ -694,6 +732,9 @@ pub fn connect(g: &StackGraph, from: &str, to: &str) -> Edit {
             "{} is already wired into {}'s {}",
             source.label, target.label, input.name
         ));
+    }
+    if values {
+        return stack_values::connect(g, source, &from_port, target, &to_port);
     }
     match to_port.as_str() {
         MESH => reorder(g, source, target),
@@ -896,6 +937,14 @@ pub fn disconnect(g: &StackGraph, from: Option<&str>, to: &str) -> Edit {
             None => Err(CHAIN_STAYS.into()),
         };
     }
+    if target.input(&to_port).is_some_and(stack_values::is_value) {
+        if g.into(&to_node, &to_port).is_empty() {
+            return Err(format!("Nothing is wired into {to}"));
+        }
+        let line = stack_values::disconnect(g, target, &to_port)
+            .ok_or(format!("{to} isn't a step value"))?;
+        return Ok(("Remove Link".into(), vec![line]));
+    }
     let into = g.into(&to_node, &to_port);
     let from_node = match from {
         Some(f) => port(f)?.0,
@@ -947,16 +996,20 @@ pub fn delete(g: &StackGraph, keys: &[String]) -> Edit {
         }
     }
     let mut lines = Vec::new();
+    // A reference node's value wires first (NG-288d). A step's own go with
+    // it: deleting it forgets its links and mapped values (NG-288c,
+    // stack_leftovers.rs), also when two deleted steps share a wire.
+    for key in &refs {
+        lines.extend(stack_values::unlink_from(g, key, keys));
+    }
     // Unlinked first, from the steps that stay.
     for target in g.nodes.iter().filter(|n| n.role == "step") {
         if steps.contains(&op_id(&target.key).expect("a step")) {
             continue;
         }
-        for input in target
-            .inputs
-            .iter()
-            .filter(|p| p.name != MESH && !stack_chains::is_chain(&p.name))
-        {
+        for input in target.inputs.iter().filter(|p| {
+            p.name != MESH && !stack_chains::is_chain(&p.name) && !stack_values::is_value(p)
+        }) {
             lines.extend(unlink_refs(g, target, &input.name, &refs));
         }
     }

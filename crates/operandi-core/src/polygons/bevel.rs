@@ -1,6 +1,7 @@
 //! Polygon Bevel's intrinsic contour construction. Widget frames never enter
 //! this module. Every candidate is built from an immutable stage source.
 use crate::polygon::{Boundary, Region};
+use crate::polygons::bevel_back::BackCopies;
 use crate::topology::edge_key;
 use crate::{Mesh, Result};
 use glam::{DVec2, DVec3};
@@ -132,7 +133,11 @@ impl Default for BevelOptions {
 #[derive(Clone, Debug)]
 pub struct BevelResult {
     pub mesh: Mesh,
+    /// The raised polygons and, with Group Polygons on, Thicken's back
+    /// copies (PBT-08).
     pub selected: Vec<u32>,
+    /// Thicken's back copies.
+    pub back: Vec<u32>,
 }
 
 fn unit(v: DVec3) -> Result<DVec3> {
@@ -307,6 +312,7 @@ pub(crate) fn bevel_placed(
 struct BevelDraft {
     mesh: Mesh,
     selected: Vec<u32>,
+    back: Vec<u32>,
     validation_error: Option<String>,
 }
 impl BevelDraft {
@@ -334,10 +340,14 @@ impl BevelDraft {
         Ok(BevelResult {
             mesh,
             selected: self.selected,
+            back: self.back,
         })
     }
 }
 
+/// Bevel and Thicken skip curves in the selection (#1868, CM-02): the
+/// polygons are bevelled and a selected curve stays as it was, still
+/// selected.
 #[allow(clippy::too_many_arguments)]
 fn bevel_draft(
     source: &Mesh,
@@ -351,7 +361,36 @@ fn bevel_draft(
     build_zero: bool,
     placer: Option<&dyn RingPlacer>,
 ) -> Result<BevelDraft> {
-    source.require_surface_elements()?;
+    let curves = source.curves_in(selected);
+    let polygons = source.without_curves(selected);
+    if polygons.is_empty() && !curves.is_empty() {
+        return Ok(BevelDraft {
+            mesh: source.clone(),
+            selected: curves,
+            back: Vec::new(),
+            validation_error: None,
+        });
+    }
+    let mut draft = bevel_polygons(
+        source, &polygons, shift, inset, grouped, p, weights, profile, build_zero, placer,
+    )?;
+    draft.selected.extend(curves);
+    Ok(draft)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bevel_polygons(
+    source: &Mesh,
+    selected: &[u32],
+    shift: f64,
+    inset: f64,
+    grouped: bool,
+    p: &BevelOptions,
+    weights: Option<&[f64]>,
+    profile: Option<&crate::Profile>,
+    build_zero: bool,
+    placer: Option<&dyn RingPlacer>,
+) -> Result<BevelDraft> {
     check_amounts(shift, inset, p)?;
     let samples = ring_samples(p, profile, placer)?;
     let divisions = samples.len() as u32;
@@ -372,12 +411,13 @@ fn bevel_draft(
         return Ok(BevelDraft {
             mesh: source.clone(),
             selected: selected.to_vec(),
+            back: Vec::new(),
             validation_error: None,
         });
     }
     let incidence = source.edge_counts();
     let point_faces = source.point_faces();
-    let (is_selected, outside_points) = selection_flags(source, selected, p.thicken);
+    let is_selected = selection_flags(source, selected);
     let mut build = BevelBuild::start(source, selected);
     let ask = BevelAsk {
         source,
@@ -393,18 +433,11 @@ fn bevel_draft(
         incidence: &incidence,
         point_faces: &point_faces,
         is_selected: &is_selected,
-        outside_points: &outside_points,
     };
-    let skin_vertices = if p.thicken {
-        add_skin_points(
-            ask,
-            &incidence,
-            &mut build.out,
-            &mut build.origins,
-            &mut build.levels,
-        )
+    let back_copies = if p.thicken {
+        add_back_points(ask, &regions, &mut build)
     } else {
-        BTreeMap::new()
+        BackCopies::default()
     };
     let total_boundary: usize = regions.iter().map(|r| r.boundary.len()).sum();
     for (region_index, region) in regions.iter().enumerate() {
@@ -421,13 +454,14 @@ fn bevel_draft(
             region,
             region_index,
             total_boundary,
-            &skin_vertices,
+            &back_copies,
             &mut build,
         )?;
     }
     let BevelBuild {
         mut out,
         mut descendants,
+        mut back,
         levels,
         uv_offsets,
         origins,
@@ -470,20 +504,26 @@ fn bevel_draft(
     if !collapsed_caps.is_empty() {
         out.remove_faces(&collapsed_caps)?;
         let removed_before = |f: u32| collapsed_caps.range(..f as usize).count() as u32;
-        descendants = descendants
-            .into_iter()
-            .filter(|&f| !collapsed_caps.contains(&(f as usize)))
-            .map(|f| f - removed_before(f))
-            .collect();
+        for faces in [&mut descendants, &mut back] {
+            faces.retain(|&f| !collapsed_caps.contains(&(f as usize)));
+            for f in faces {
+                *f -= removed_before(*f);
+            }
+        }
     }
     record_edge_uses(&mut out);
     // PB-G-01/03: the reference puts multi-face caps into the selected slots
     // in reverse order. Operandi keeps each cap in its own polygon's slot:
     // live identity and attribute correspondence rely on it (deliberate
     // departure, see SPECIFICATION_QUESTIONS.md, Polygon Bevel).
+    // PBT-08: only a grouped Bevel leaves the back copies selected.
+    if grouped {
+        descendants.extend(&back);
+    }
     Ok(BevelDraft {
         mesh: out,
         selected: descendants,
+        back,
         validation_error,
     })
 }
@@ -498,27 +538,15 @@ fn check_weights(source: &Mesh, weights: Option<&[f64]>) -> Result<()> {
     Ok(())
 }
 
-/// `BevelAsk::is_selected` and, when `outside` is asked for,
-/// `BevelAsk::outside_points`.
-fn selection_flags(source: &Mesh, selected: &[u32], outside: bool) -> (Vec<bool>, Vec<bool>) {
+/// `BevelAsk::is_selected`.
+fn selection_flags(source: &Mesh, selected: &[u32]) -> Vec<bool> {
     let mut is_selected = vec![false; source.faces.len()];
     for &f in selected {
         if let Some(flag) = is_selected.get_mut(f as usize) {
             *flag = true;
         }
     }
-    let mut outside_points = Vec::new();
-    if outside {
-        outside_points = vec![false; source.vertices.len()];
-        for (f, face) in source.faces.iter().enumerate() {
-            if !is_selected[f] {
-                for &v in &face.vertices {
-                    outside_points[v as usize] = true;
-                }
-            }
-        }
-    }
-    (is_selected, outside_points)
+    is_selected
 }
 
 /// What a Bevel was asked to do: `bevel_draft`'s arguments, handed on to
@@ -542,17 +570,16 @@ struct BevelAsk<'a> {
     /// The source's polygons at each point.
     point_faces: &'a crate::topology_cache::PointFaces,
     is_selected: &'a [bool],
-    /// Per source point: whether an unselected polygon uses it. Only
-    /// filled for Thicken, which alone reads it.
-    outside_points: &'a [bool],
 }
 
 /// What a Bevel has built so far: the output mesh and the bookkeeping that
 /// ties every new point, corner and polygon back to the source.
 struct BevelBuild {
     out: Mesh,
-    /// The selected polygons' descendants (the caps, and Thicken's skins).
+    /// The selected polygons' caps.
     descendants: Vec<u32>,
+    /// Thicken's back copies.
+    back: Vec<u32>,
     /// Per output point: how far along the inset it sits (Connected UVs).
     levels: Vec<f64>,
     /// Per map and source corner: the UV move a full inset gives it.
@@ -588,6 +615,7 @@ impl BevelBuild {
         Self {
             out: source.clone(),
             descendants: selected.to_vec(),
+            back: Vec::new(),
             // Each output vertex/corner has an explicit source donor, even for bands.
             levels: vec![0.; source.vertices.len()],
             uv_offsets: BTreeMap::new(),
@@ -654,14 +682,11 @@ fn check_regions(
     // Named selection sets ride along (N29, Jason 2026-11-17): Bevel keeps
     // every source point and polygon at its index (new ones are added), so
     // set members still name the same elements; the new side polygons and
-    // points join no set. Typed maps and morphs still refuse for Bevel; for
-    // Twist Bevel (a placer) they ride along (TwistBevel notes, 2026-11-25):
-    // each new point copies its source point's values, each new corner its
-    // donor corner's.
-    if !placed
-        && (!source.attributes.typed_maps.is_empty()
-            || !source.attributes.relative_morphs.is_empty())
-    {
+    // points join no set. Morphs ride along: each new point copies its
+    // source point's values unchanged (MRF-40, CASE-21). Typed maps still
+    // refuse for Bevel; for Twist Bevel (a placer) they ride along
+    // (TwistBevel notes, 2026-11-25), each new corner taking its donor's.
+    if !placed && !source.attributes.typed_maps.is_empty() {
         // Spec: BV-Q04
         return Err("Bevel can't keep some of this mesh's map data; nothing changed".into());
     }
@@ -741,49 +766,23 @@ fn check_bevel_budget(
     Ok(())
 }
 
-/// Thicken: every point whose polygons are all selected, and that is not on
-/// an open border, gets a twin for the inner skin. Returns source point to twin.
-fn add_skin_points(
-    ask: BevelAsk,
-    incidence: &crate::topology_cache::EdgeCounts,
-    out: &mut Mesh,
-    origins: &mut Vec<u32>,
-    levels: &mut Vec<f64>,
-) -> BTreeMap<u32, u32> {
-    let BevelAsk {
-        source,
-        is_selected,
-        p,
-        ..
-    } = ask;
-    let mut skin_vertices = BTreeMap::new();
-    if p.thicken {
-        // Per point: its polygons, and whether it is on an open border.
-        let mut point_faces = vec![Vec::new(); source.vertices.len()];
-        for (f, face) in source.faces.iter().enumerate() {
-            for &v in &face.vertices {
-                point_faces[v as usize].push(f);
-            }
-        }
-        let mut on_border = vec![false; source.vertices.len()];
-        for (&(a, b), &count) in incidence.iter() {
-            if count == 1 {
-                on_border[a as usize] = true;
-                on_border[b as usize] = true;
-            }
-        }
-        for v in 0..source.vertices.len() as u32 {
-            let fs = &point_faces[v as usize];
-            if !fs.is_empty() && fs.iter().all(|&f| is_selected[f]) && !on_border[v as usize] {
-                let id = out.vertices.len() as u32;
-                out.vertices.push(source.vertices[v as usize]);
-                origins.push(v);
-                levels.push(0.);
-                skin_vertices.insert(v, id);
-            }
-        }
-    }
-    skin_vertices
+/// Thicken: find the back copies and add the points of their own.
+fn add_back_points(ask: BevelAsk, regions: &[Region], build: &mut BevelBuild) -> BackCopies {
+    let built: Vec<usize> = regions
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !ask.placer.is_some_and(|p| p.skip(*index)))
+        .flat_map(|(_, region)| region.faces.iter().copied())
+        .collect();
+    let mut copies = BackCopies::new(ask.source, ask.is_selected, &built);
+    copies.add_twins(|v| {
+        let id = build.out.vertices.len() as u32;
+        build.out.vertices.push(ask.source.vertices[v as usize]);
+        build.origins.push(v);
+        build.levels.push(0.);
+        id
+    });
+    copies
 }
 
 /// One region's share of a Bevel: its amounts and its outline.
@@ -1719,8 +1718,8 @@ fn add_walls(
         };
         wall.uv = None;
         if p.use_material {
-            wall.material = p.material.clone();
-            wall.material_label = Some(p.material.clone());
+            wall.material = p.material.as_str().into();
+            wall.material_label = Some(p.material.as_str().into());
         }
         bands.push((
             out.faces.len(),
@@ -1786,8 +1785,8 @@ fn add_square_faces(
         f.vertices = vec![v, b, current[&v], a];
         f.uv = None;
         if p.use_material {
-            f.material = p.material.clone();
-            f.material_label = Some(p.material.clone());
+            f.material = p.material.as_str().into();
+            f.material_label = Some(p.material.as_str().into());
         }
         out.faces.push(f);
         donors.push(vec![(e.face, e.corner); 4]);
@@ -1875,48 +1874,47 @@ fn build_rings(
     Ok(())
 }
 
-/// Thicken: add the back skin of a region none of whose points an
-/// unselected polygon uses.
-fn add_skin_faces(
+/// Thicken: add the back copies of a region's polygons.
+fn add_back_faces(ask: BevelAsk, region: &Region, copies: &BackCopies, build: &mut BevelBuild) {
+    let source = ask.source;
+    for &f in &region.faces {
+        let Some(vertices) = copies.corners(source, f) else {
+            continue;
+        };
+        let corners = vertices.len();
+        let mut copy = source.faces[f].clone();
+        copy.vertices = vertices;
+        copy.uv = None;
+        build.back.push(build.out.faces.len() as u32);
+        build.out.faces.push(copy);
+        build
+            .donors
+            .push((0..corners).rev().map(|c| (f, c)).collect());
+        build.owners.push(f);
+    }
+}
+
+/// Check that no ring of a region that isn't flat has points to weld.
+fn check_unwelded_rings(
     ask: BevelAsk,
     region: &Region,
-    skin_vertices: &BTreeMap<u32, u32>,
-    build: &mut BevelBuild,
-) {
-    let BevelAsk {
-        source,
-        outside_points,
-        p,
-        ..
-    } = ask;
-    let BevelBuild {
-        out,
-        descendants,
-        donors,
-        owners,
-        ..
-    } = build;
-    if p.thicken && region.vertices.iter().all(|v| !outside_points[*v as usize]) {
-        for &f in &region.faces {
-            let mut skin = source.faces[f].clone();
-            skin.vertices = skin
-                .vertices
-                .iter()
-                .rev()
-                .map(|v| skin_vertices.get(v).copied().unwrap_or(*v))
-                .collect();
-            skin.uv = None;
-            descendants.push(out.faces.len() as u32);
-            out.faces.push(skin);
-            donors.push(
-                (0..source.faces[f].vertices.len())
-                    .rev()
-                    .map(|c| (f, c))
-                    .collect(),
-            );
-            owners.push(f);
-        }
+    moves: &BTreeMap<u32, (DVec3, DVec3)>,
+) -> Result<()> {
+    for sample in ask.samples {
+        let ring = region
+            .vertices
+            .iter()
+            .map(|&v| {
+                let (s, i) = moves[&v];
+                (
+                    v,
+                    ask.source.vertices[v as usize] + s * sample.y + i * sample.x,
+                )
+            })
+            .collect();
+        crate::bevel_weld::check_nothing_to_weld(ask.source, region, &ring, ask.p.weld_range)?;
     }
+    Ok(())
 }
 
 /// Bevel one region into `build`.
@@ -1925,11 +1923,30 @@ fn bevel_region(
     region: &Region,
     region_index: usize,
     total_boundary: usize,
-    skin_vertices: &BTreeMap<u32, u32>,
+    back_copies: &BackCopies,
     build: &mut BevelBuild,
 ) -> Result<()> {
     let mut job = region_job(ask, region, region_index);
-    let moved = region_moves(ask, &job)?;
+    let mut moved = region_moves(ask, &job)?;
+    // #2679: Auto Weld only works on a flat region. A loop round a shape
+    // bevels as if it were off, as long as there is nothing to weld.
+    let unwelded;
+    let ask = if ask.p.auto_weld && !crate::bevel_weld::stays_flat(ask.source, region, &moved.moves)
+    {
+        unwelded = BevelOptions {
+            auto_weld: false,
+            ..ask.p.clone()
+        };
+        let ask = BevelAsk {
+            p: &unwelded,
+            ..ask
+        };
+        moved = region_moves(ask, &job)?;
+        check_unwelded_rings(ask, region, &moved.moves)?;
+        ask
+    } else {
+        ask
+    };
     job.amount_inset *= moved.fold_share;
     check_cap_contour(ask, &job, &moved.moves, &mut build.validation_error)?;
     region_uv_offsets(ask, &job, &mut build.uv_offsets)?;
@@ -1949,7 +1966,9 @@ fn bevel_region(
         square_points,
     };
     build_rings(ask, &job, &rings, build)?;
-    add_skin_faces(ask, region, skin_vertices, build);
+    if ask.p.thicken {
+        add_back_faces(ask, region, back_copies, build);
+    }
     Ok(())
 }
 
@@ -2709,7 +2728,7 @@ mod tests {
                 mesh.faces.push(crate::Face {
                     vertices: vec![a, a + n + 1, a + n + 2, a + 1],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

@@ -13,8 +13,10 @@
    without drawing and that empty mesh goes away again.
 2. Click **Arc** in the **Draw** section of the **Create** tool tab.
 3. Drag in the **3D view** to draw the arc on the **Work Plane**.
-4. Drag one of the arrows at its centre to move it along just X, Y or Z,
-   or one of the squares on its circle to change its **Radius**.
+4. Drag one of the arrows at its centre to move it along just X, Y or Z.
+   Drag the square at its start to turn the whole arc and set its
+   **Radius**, or the square at its end to change only its **Angle**. The
+   angle and the radius are written beside the arc.
 5. Type exact values in **Tool Properties** if you need them.
 6. Click **Drop** to keep it, or **Apply** to keep it and draw another.
 
@@ -39,6 +41,10 @@
 ## Tips
 
 - Right-drag in the **3D view**, away from the handles: left and right change **Segments**.
+- Dragging the end square further out than the arc gives you finer control
+  of the angle.
+- Drag the end square past half a circle and the arc moves to the other
+  side: it always runs the short way round.
 - **Angle** stops at 180°. For more, turn on **Reverse**.
 
 ## Related

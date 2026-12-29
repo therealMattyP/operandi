@@ -18,7 +18,7 @@ pub use crate::polygon_kind::CurveKind;
 use glam::DVec3;
 
 /// Segments for each span, by span index.
-type Steps<'a> = &'a dyn Fn(usize) -> usize;
+pub(crate) type Steps<'a> = &'a dyn Fn(usize) -> usize;
 
 /// Segments per span when a curve is drawn or frozen (seen: 36).
 pub const FREEZE_STEPS: usize = 36;
@@ -93,10 +93,19 @@ pub fn sample_adaptive(points: &[DVec3], kind: CurveKind, closed: bool, angle: f
 
 /// Segments per span for [`sample_adaptive`] (empty: too few points).
 pub fn adaptive_counts(points: &[DVec3], kind: CurveKind, closed: bool, angle: f64) -> Vec<usize> {
+    let draw = |steps: Steps| sample_spans(points, kind, closed, steps);
+    adaptive_counts_of(&draw, span_count(points, kind, closed), angle)
+}
+
+/// Draws a curve with the given segments for each span, in [`sample`]'s
+/// point order.
+pub(crate) type Drawer<'a> = &'a dyn Fn(Steps) -> Vec<DVec3>;
+
+/// [`adaptive_counts`] for any curve of `spans` spans that `draw` draws
+/// (the path tools' weighted B-Spline is not a plain point list).
+pub(crate) fn adaptive_counts_of(draw: Drawer, spans: usize, angle: f64) -> Vec<usize> {
     let angle = angle.max(1e-4);
-    (0..span_count(points, kind, closed))
-        .map(|i| adaptive_steps(points, kind, closed, i, angle))
-        .collect()
+    (0..spans).map(|i| adaptive_steps(draw, i, angle)).collect()
 }
 
 /// Which stored point the curve passes through at the start of each span
@@ -124,14 +133,14 @@ pub fn on_curve_points(
 }
 
 /// Points of span `i` cut in `n` steps (n + 1 points, both ends included).
-fn span_run(points: &[DVec3], kind: CurveKind, closed: bool, i: usize, n: usize) -> Vec<DVec3> {
-    let s = sample_spans(points, kind, closed, &|j| if j == i { n } else { 1 });
+pub(crate) fn span_run(draw: Drawer, i: usize, n: usize) -> Vec<DVec3> {
+    let s = draw(&|j| if j == i { n } else { 1 });
     // Every span before `i` gave one point, so span `i` starts at `i`.
     (0..=n).map(|k| s[(i + k) % s.len()]).collect()
 }
 
 /// Angles between neighbouring chords of a run (zero-length chords skipped).
-fn turns(run: &[DVec3]) -> Vec<f64> {
+pub(crate) fn turns(run: &[DVec3]) -> Vec<f64> {
     let dirs: Vec<DVec3> = run
         .windows(2)
         .filter_map(|w| (w[1] - w[0]).try_normalize())
@@ -141,11 +150,11 @@ fn turns(run: &[DVec3]) -> Vec<f64> {
         .collect()
 }
 
-fn adaptive_steps(points: &[DVec3], kind: CurveKind, closed: bool, i: usize, angle: f64) -> usize {
-    let total: f64 = turns(&span_run(points, kind, closed, i, 256)).iter().sum();
+fn adaptive_steps(draw: Drawer, i: usize, angle: f64) -> usize {
+    let total: f64 = turns(&span_run(draw, i, 256)).iter().sum();
     let mut n = ((total / angle).ceil() as usize).clamp(1, ADAPTIVE_MAX_STEPS);
     loop {
-        if n >= ADAPTIVE_MAX_STEPS || fits(points, kind, closed, i, n, angle) {
+        if n >= ADAPTIVE_MAX_STEPS || fits(draw, i, n, angle) {
             return n.min(ADAPTIVE_MAX_STEPS);
         }
         n += (n / 8).max(1);
@@ -154,9 +163,9 @@ fn adaptive_steps(points: &[DVec3], kind: CurveKind, closed: bool, i: usize, ang
 
 /// `n` segments keep every turn within `angle` (with a little slack for
 /// rounding on straight spans).
-fn fits(points: &[DVec3], kind: CurveKind, closed: bool, i: usize, n: usize, angle: f64) -> bool {
+fn fits(draw: Drawer, i: usize, n: usize, angle: f64) -> bool {
     let limit = angle + 1e-9;
-    let fine = span_run(points, kind, closed, i, n * TURN_PROBE);
+    let fine = span_run(draw, i, n * TURN_PROBE);
     for k in 0..n {
         let inside: f64 = turns(&fine[k * TURN_PROBE..=(k + 1) * TURN_PROBE])
             .iter()
@@ -270,7 +279,7 @@ fn span_pieces(run: &[DVec3]) -> usize {
 /// Drops the points marked `may_go` that sit on the straight line through
 /// their neighbours, so a straight run is one piece (RS-02). Ends of an
 /// open chain always stay.
-fn merge_straight(points: Vec<DVec3>, may_go: &[bool], closed: bool) -> Vec<DVec3> {
+pub(crate) fn merge_straight(points: Vec<DVec3>, may_go: &[bool], closed: bool) -> Vec<DVec3> {
     let n = points.len();
     let min = if closed { 3 } else { 2 };
     let mut keep = vec![true; n];

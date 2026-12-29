@@ -399,11 +399,9 @@ pub(crate) fn commands() -> Vec<(table::Entry, HostHandler<Operandi>, State)> {
                 .operandi()
                 .tool();
             let run: HostHandler<Operandi> = |a, c| {
-                if let Some(mut t) = tool_of(c.entry.name) {
-                    // PNT-111: Alt+click on Linear Gradient gives Radial.
-                    if t == PaintTool::LinearGradient && a.alt_held() {
-                        t = PaintTool::RadialGradient;
-                    }
+                // PNT-111's Alt+click (Linear gives Radial Gradient) is the
+                // button's own `alt` variant (toolbox.paint.json).
+                if let Some(t) = tool_of(c.entry.name) {
                     a.activate_paint(t);
                 }
             };
@@ -1040,13 +1038,6 @@ fn run_set(a: &mut Operandi, c: &Call<'_>) {
 // ------------------------------------------------------------- app side
 
 impl Operandi {
-    /// Alt is held this frame (a button's Alt+click).
-    pub(crate) fn alt_held(&self) -> bool {
-        self.frame_ctx
-            .as_ref()
-            .is_some_and(|c| c.input(|i| i.modifiers.alt))
-    }
-
     /// Turns a paint tool on (or off when it is on). Turning one on turns
     /// the sculpt brush and draw tools off.
     pub(crate) fn activate_paint(&mut self, tool: PaintTool) {
@@ -1093,7 +1084,7 @@ impl Operandi {
         };
         let size = self.painting.brush.tip().size;
         let image = self
-            .current_image()
+            .paint_target_image()
             .and_then(|id| self.editor.scene.images.iter().find(|i| i.id == id))
             .map_or_else(
                 || "no image".to_owned(),

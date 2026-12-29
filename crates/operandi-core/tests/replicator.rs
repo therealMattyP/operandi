@@ -264,9 +264,10 @@ fn density_shares_and_settings_validate() {
 }
 
 /// RP-7 Mesh Paint Replica: one stroke makes one Replicator with a point
-/// per dab, its prototype the background mesh; a second stroke a second.
+/// per dab, its prototype the background mesh (later strokes:
+/// mesh_paint_instancer.rs).
 #[test]
-fn mesh_paint_replica_makes_one_replicator_per_stroke() {
+fn mesh_paint_replica_makes_one_replicator() {
     use operandi_core::mesh_paint::*;
     let mut e = Editor::default();
     e.dispatch(Command::InsertUnit {
@@ -279,7 +280,7 @@ fn mesh_paint_replica_makes_one_replicator_per_stroke() {
         UnitDestination::NewMesh,
     ))
     .unwrap();
-    let cube = e.scene.items[0].id;
+    let cube = e.scene.items[1].id;
     let steps = e.history.undo.len();
     let stroke = |points: Vec<PaintPoint>| {
         Command::MeshPaint(Box::new(MeshPaintStroke {
@@ -318,19 +319,6 @@ fn mesh_paint_replica_makes_one_replicator_per_stroke() {
         copies
             .iter()
             .any(|w| (w.transform_point3(DVec3::ZERO).y).abs() < 1e-9)
-    );
-    e.dispatch(stroke(vec![at(-0.2)])).unwrap();
-    let count = e
-        .scene
-        .items
-        .iter()
-        .filter(|i| i.replicator.is_some())
-        .count();
-    assert_eq!(count, 2, "a second stroke, a second Instancer");
-    let names: Vec<&str> = e.scene.items.iter().map(|i| i.name.as_str()).collect();
-    assert!(
-        names.iter().any(|n| n.ends_with("Instancer (2)")),
-        "{names:?}"
     );
 }
 
@@ -1002,13 +990,11 @@ fn instancer_display_follows_pivots_and_simulation_at_the_same_time() {
     for purpose in [Purpose::Display { base_edit: None }, Purpose::Final] {
         assert_eq!(position(&e, purpose), DVec3::ZERO);
     }
-    e.scene.animation.rig.pivots.insert(
-        cloud,
-        Pivot {
-            position: DVec3::X,
-            ..Default::default()
-        },
-    );
+    let pivot = Pivot {
+        position: DVec3::X,
+        ..Default::default()
+    };
+    e.scene.set_pivot_of(cloud, pivot).unwrap();
 
     for purpose in [Purpose::Display { base_edit: None }, Purpose::Final] {
         assert_eq!(position(&e, purpose), DVec3::NEG_X);
@@ -1021,4 +1007,69 @@ fn instancer_display_follows_pivots_and_simulation_at_the_same_time() {
         e.scene.physics_poses = PhysicsPoses::default();
         assert_eq!(position(&e, purpose), DVec3::NEG_X);
     }
+}
+
+/// Only Where (point_filter.rs): copies only on the cloud's points whose
+/// weight map of that name is in the range; a point without the map
+/// counts as 0. Works for any mesh cloud, not only simulated points.
+#[test]
+fn only_where_copies_on_the_points_a_weight_map_picks() {
+    let mut e = editor();
+    run(&mut e, Tool::Array, |d| {
+        d.array.count = [3, 1, 2];
+        d.array.offset = DVec3::new(2., 1., 1.);
+    })
+    .unwrap();
+    let cloud_id = cloud(&e).id;
+    // `pick` is 1 on points 0 and 2, 0.25 on point 1, absent elsewhere.
+    let cloud = e.scene.item_mut(cloud_id).unwrap();
+    let mut mesh = Mesh::clone(&cloud.mesh);
+    mesh.attributes.typed_maps.insert(
+        "pick".into(),
+        TypedMap {
+            kind: "weight1".into(),
+            dimension: 1,
+            zero_default: false,
+            points: [(0, vec![1.0]), (1, vec![0.25]), (2, vec![1.0])]
+                .into_iter()
+                .collect(),
+            corners: Vec::new(),
+        },
+    );
+    cloud.mesh = mesh.into();
+    let id = rep_id(&e);
+    let filter = |from: f64, to: f64| operandi_core::point_filter::PointFilter {
+        value: "pick".into(),
+        from,
+        to,
+    };
+    let set = |e: &mut Editor, only| {
+        let rep = e
+            .scene
+            .item_mut(id)
+            .unwrap()
+            .replicator
+            .as_deref_mut()
+            .unwrap();
+        rep.only = only;
+    };
+    set(&mut e, Some(filter(0.5, 1.0)));
+    assert_eq!(shown_copies(&e, Purpose::Final).len(), 2);
+    set(&mut e, Some(filter(0.0, 0.5)));
+    assert_eq!(
+        shown_copies(&e, Purpose::Final).len(),
+        3,
+        "point 1 and the two without"
+    );
+    set(&mut e, None);
+    assert_eq!(shown_copies(&e, Purpose::Final).len(), 5);
+    // An empty name is refused.
+    let bad = Replicator {
+        only: Some(operandi_core::point_filter::PointFilter {
+            value: String::new(),
+            ..filter(0.0, 1.0)
+        }),
+        ..Default::default()
+    };
+    assert!(bad.validate().is_err());
 }

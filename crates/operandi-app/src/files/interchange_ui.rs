@@ -5,6 +5,18 @@
 use crate::*;
 use operandi_core::interchange::{self, ExportFormat};
 
+/// Which items an export writes.
+pub(crate) enum ExportPick {
+    All,
+    /// The selection, with what is under and above it.
+    Selected,
+    /// Exactly these, in order (`scene.saveAs items:`).
+    Items {
+        ids: Vec<u64>,
+        local: bool,
+    },
+}
+
 impl Operandi {
     /// Replace the document with an imported file as a new unsaved scene.
     /// Callers have already passed unsaved-work protection (Open/Import).
@@ -56,6 +68,8 @@ impl Operandi {
                         [camera.resolution.width, camera.resolution.height];
                 }
                 crate::import::item_mode_after_import(&mut imported.scene);
+                // Its textures are copied into the active project.
+                self.adopt_scene_files(&mut imported.scene);
                 self.make_room_for_document();
                 self.import_structure.pending = None;
                 self.editor = Editor {
@@ -86,7 +100,7 @@ impl Operandi {
                     self.import_message =
                         Some(format!("{}\n\n{}", self.status, imported.notes.join("\n")));
                 }
-                self.frame(false);
+                self.frame_opened_document();
             }
             Err(e) => {
                 self.status = format!("Import {}: {e}", path.display());
@@ -145,14 +159,39 @@ impl Operandi {
 
     /// Write the committed scene (live tool previews are not exported).
     pub(crate) fn export_to(&mut self, path: PathBuf, format: ExportFormat) -> bool {
+        self.export_chosen_to(path, format, ExportPick::All)
+    }
+
+    /// `scene.saveAs selected:true`: write only the selected items, what is
+    /// under them and the items above them (`Scene::only_items`).
+    pub(crate) fn export_selected_to(&mut self, path: PathBuf, format: ExportFormat) -> bool {
+        self.export_chosen_to(path, format, ExportPick::Selected)
+    }
+
+    /// Export the whole scene, the selection, or exactly the listed items
+    /// (`local`: each in its own coordinates; interchange/export_items.rs).
+    pub(crate) fn export_chosen_to(
+        &mut self,
+        path: PathBuf,
+        format: ExportFormat,
+        pick: ExportPick,
+    ) -> bool {
         interchange::set_file_info(self.defaults_preferences.file_info());
-        match interchange::export(
-            &path,
-            &self
-                .editor
-                .evaluated(operandi_core::evaluate::Purpose::Final),
-            format,
-        ) {
+        let scene = self
+            .editor
+            .evaluated(operandi_core::evaluate::Purpose::Final);
+        let result = match pick {
+            ExportPick::All => interchange::export(&path, &scene, format),
+            ExportPick::Selected => {
+                let items = self.editor.scene.selected_items();
+                interchange::export_selected::export_only(&path, &scene, &items, format)
+            }
+            ExportPick::Items { ids, local } => {
+                interchange::export_items::only_items(&scene, &ids, local)
+                    .and_then(|only| interchange::export(&path, &only, format))
+            }
+        };
+        match result {
             Ok(report) => {
                 let file = path
                     .file_name()
@@ -228,6 +267,81 @@ mod tests {
         let selection = &app.editor.scene.selection;
         assert_eq!(selection.mode, Mode::Item);
         assert_eq!(selection.item, Some(app.editor.scene.items[0].id));
+    }
+
+    /// `scene.saveAs selected:true` writes only the selected items, what
+    /// is under them and the items above them; without it, the whole scene.
+    #[test]
+    fn save_as_selected_exports_only_the_selected_items() {
+        let dir = scratch("selected");
+        let mut app = app();
+        let first = app.editor.scene.items[0].id;
+        let boxed = |app: &mut Operandi| {
+            app.run(Command::NewMesh);
+            let id = app.editor.scene.active().unwrap().id;
+            let item = app
+                .editor
+                .scene
+                .items
+                .iter_mut()
+                .find(|i| i.id == id)
+                .unwrap();
+            item.mesh = operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1)
+                .unwrap()
+                .into();
+            id
+        };
+        let parent = boxed(&mut app);
+        let child = boxed(&mut app);
+        app.run(Command::SetParent {
+            item: child,
+            parent: Some(parent),
+            keep_position: true,
+        });
+        let items = app.editor.scene.items.len();
+        let path = dir.join("part.obj");
+        let export = |app: &mut Operandi, selected: Option<u64>| {
+            app.editor.scene.select_item(selected);
+            app.execute(&format!(
+                "scene.saveAs filename:{{{}}} selected:{}",
+                path.display(),
+                selected.is_some()
+            ));
+            app.status.clone()
+        };
+        assert!(
+            export(&mut app, None).starts_with("Exported 3 item(s)"),
+            "{}",
+            app.status
+        );
+        // The child brings the parent above it, the parent the child under it.
+        assert!(
+            export(&mut app, Some(child)).starts_with("Exported 2 item(s)"),
+            "{}",
+            app.status
+        );
+        assert!(
+            export(&mut app, Some(parent)).starts_with("Exported 2 item(s)"),
+            "{}",
+            app.status
+        );
+        assert!(
+            export(&mut app, Some(first)).starts_with("Exported 1 item(s)"),
+            "{}",
+            app.status
+        );
+        // The document keeps every item.
+        assert_eq!(app.editor.scene.items.len(), items);
+        app.editor.scene.select_item(None);
+        app.execute(&format!(
+            "scene.saveAs filename:{{{}}} selected:true",
+            path.display()
+        ));
+        assert!(
+            app.status.contains("Select the items to export"),
+            "{}",
+            app.status
+        );
     }
 
     #[test]

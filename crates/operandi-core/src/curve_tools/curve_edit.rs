@@ -8,7 +8,7 @@
 //!
 //! Filled and Make UVs (spec pen-curves-2026-12-02, PC-04, PC-05): a
 //! closed curve can carry a fill polygon, rebuilt just before the curve on
-//! every edit; Make UVs writes the "Texture" map. The fill follows the
+//! every edit; Make UVs writes the Default Texture Map. The fill follows the
 //! curve's shape (CC-10), so a Bezier or B-Spline, which doesn't pass
 //! through its stored points, fills on new points along its outline, the
 //! same as Make Curve Fill (#1789).
@@ -40,7 +40,7 @@ pub struct CurveFill {
     /// Add a polygon filling the curve (over its points, or along the
     /// outline of a Bezier or B-Spline). Needs Closed.
     pub filled: bool,
-    /// Write the "Texture" UV map: along the curve (u 0, v from 0 to 1)
+    /// Write the Default Texture Map: along the curve (u 0, v from 0 to 1)
     /// and planar X and Y on the fill polygon (provisional).
     pub make_uvs: bool,
     /// The fill polygon an earlier edit made, removed with the curve.
@@ -76,7 +76,7 @@ pub fn curve_mesh(points: Vec<DVec3>, closed: bool, kind: CurveKind) -> Mesh {
     m.faces.push(Face {
         vertices: (0..n).collect(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -133,7 +133,7 @@ pub fn filled_curve_mesh(
             );
         }
         rows.push(along);
-        m.uv_maps.insert("Texture".into(), rows);
+        m.uv_maps.insert(crate::user_defaults::texture_map(), rows);
     }
     Ok(m)
 }

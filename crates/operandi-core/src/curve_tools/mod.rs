@@ -4,14 +4,18 @@
 
 pub mod contour;
 pub mod curve_boolean;
+pub mod curve_boolean_open;
 pub mod curve_commands;
 pub mod curve_convert;
 pub mod curve_edge_pieces;
 pub mod curve_edit;
 pub mod curve_fit;
 pub mod curve_ops;
+pub mod curve_pieces;
 pub(crate) mod curve_point_delete;
+pub mod curve_tool_samples;
 pub mod curves;
+pub mod edges_to_curves;
 pub mod patch;
 pub mod patch_live;
 pub mod path_tools;
@@ -19,6 +23,7 @@ pub mod pen;
 pub mod pen_interactive;
 pub(crate) mod pen_merge;
 pub(crate) mod pen_uvs;
+pub mod ring_shape;
 pub mod sketch;
 pub mod sketch_extrude;
 pub mod solid_sketch_editor;

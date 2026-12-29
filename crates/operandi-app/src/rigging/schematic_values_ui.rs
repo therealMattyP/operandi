@@ -102,7 +102,10 @@ impl Operandi {
             ),
         ];
         let mut picked: Vec<Option<&str>> = vec![];
-        ui.menu_button("Show ▾", |ui| {
+        let tip = "Show: values, port links and the minimap";
+        let show = crate::nodes::schematic_bar_widgets::BarGlyph::Show;
+        let button = crate::nodes::schematic_bar_widgets::bar_icon(ui, show, false, None, tip);
+        egui::Popup::menu(&button).show(|ui| {
             for (mut on, name, tip, line) in toggles {
                 if ui.checkbox(&mut on, name).on_hover_text(tip).changed() {
                     picked.push(Some(line));

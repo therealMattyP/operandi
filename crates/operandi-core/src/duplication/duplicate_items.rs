@@ -18,7 +18,7 @@
 use crate::duplicate::{faces_bounds, item_placement, scene_transforms};
 use crate::{Item, Result, Scene};
 use glam::{DMat3, DMat4, DVec3};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where new items go in the item list (DX-31 Parent).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -147,6 +147,7 @@ fn fresh(item: &Item, id: u64, instance_of: Option<u64>) -> crate::Item {
     copy.source_display_name = None;
     if instance_of.is_some() {
         copy.instance_of = instance_of;
+        crate::instance_stacks::leave_stack_to_source(&mut copy, item);
     }
     copy
 }
@@ -330,7 +331,14 @@ pub(crate) fn place_items(
             },
         };
         copy.parent = parent;
-        copy.transform = local_transform(under, copy.primaries_world(under, copy_world)?)?;
+        // An instance in the same place keeps the exact source channels.
+        let in_place = instance_of.is_some()
+            && *t == DMat4::IDENTITY
+            && parent == source_parent
+            && copy_world == parent_world * scene.local_matrix(source);
+        if !in_place {
+            copy.transform = local_transform(under, copy.primaries_world(under, copy_world)?)?;
+        }
         copy.name = copy_name(&base, &mut taken);
         previous = Some((new_id, copy_world));
         made.push(copy);
@@ -389,10 +397,32 @@ pub(crate) fn path_items(
     Ok(())
 }
 
-/// DX-38, the Item menu's Instance: one instance of each selected mesh
-/// item, in the same place and at the same level, named like Duplicate's
-/// copies. The new instances are selected. Returns how many were made.
-pub fn instance_selected(scene: &mut Scene, next_item_id: u64) -> Result<usize> {
+/// `root`'s descendants, in the order [`copy_descendants`] copies them.
+fn descendants(scene: &Scene, root: u64) -> Vec<u64> {
+    let mut found = vec![root];
+    let mut i = 0;
+    while i < found.len() {
+        let parent = found[i];
+        i += 1;
+        found.extend(
+            scene
+                .items
+                .iter()
+                .filter(|c| c.parent == Some(parent))
+                .map(|c| c.id),
+        );
+    }
+    found.remove(0);
+    found
+}
+
+/// The Item menu's Instance (DX-38; children measured 2026-12-22): an
+/// instance of each selected mesh item, in the same place and named like
+/// Duplicate's copies. With `children`, everything under it comes along,
+/// nested the same way and never twice; without, a selected child still
+/// goes under its selected parent's instance. The instances of what was
+/// selected end up selected. Returns how many those are.
+pub fn instance_selected(scene: &mut Scene, next_item_id: u64, children: bool) -> Result<usize> {
     let sources: Vec<u64> = scene
         .selected_items()
         .into_iter()
@@ -401,32 +431,55 @@ pub fn instance_selected(scene: &mut Scene, next_item_id: u64) -> Result<usize> 
     if sources.is_empty() {
         return Err("Select a mesh item to instance".into());
     }
+    let below: BTreeSet<u64> = if children {
+        sources
+            .iter()
+            .flat_map(|&id| descendants(scene, id))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let options = ItemCopies {
+        hierarchy: children,
+        ..ItemCopies::default()
+    };
     let mut ids = Ids(scene.next_id.max(next_item_id));
-    let first = ids.0;
-    for &id in &sources {
-        let start = ids.0;
+    // Each original and its new item.
+    let mut made: BTreeMap<u64, u64> = BTreeMap::new();
+    for &id in sources.iter().filter(|id| !below.contains(id)) {
+        let new_id = ids.0;
+        made.insert(id, new_id);
+        if children {
+            made.extend(descendants(scene, id).into_iter().zip(new_id + 1..));
+        }
         place_items(
             scene,
             id,
             &[DMat4::IDENTITY],
             &crate::Copies::default(),
-            ItemCopies::default(),
+            options,
             true,
             &mut ids,
         )?;
         // Right under the original in the list (the tester, 2026-11-27).
-        for made in (start..ids.0).rev() {
-            if scene
-                .item(made)
-                .is_some_and(|i| i.parent == scene.item(id).and_then(|s| s.parent))
+        scene.place_after(id, new_id);
+    }
+    scene.next_id = ids.0;
+    if !children {
+        for id in &sources {
+            let parent = scene.item(*id).and_then(|i| i.parent);
+            if let Some(&under) = parent.and_then(|p| made.get(&p))
+                && let Some(copy) = scene.item_mut(made[id])
             {
-                scene.place_after(id, made);
+                copy.parent = Some(under);
             }
         }
     }
-    scene.next_id = ids.0;
-    let made: Vec<u64> = (first..ids.0).collect();
-    scene.select_item(made.first().copied());
-    scene.selection.also = made.iter().skip(1).copied().collect();
-    Ok(made.len())
+    for (&id, &copy) in &made {
+        scene.join_groups_of(id, copy);
+    }
+    let picked: Vec<u64> = sources.iter().map(|id| made[id]).collect();
+    scene.select_item(picked.first().copied());
+    scene.selection.also = picked[1..].to_vec().into();
+    Ok(picked.len())
 }

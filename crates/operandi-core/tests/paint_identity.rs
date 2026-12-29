@@ -6,6 +6,7 @@ use glam::{DVec2, DVec3};
 use operandi_core::paint::*;
 use operandi_core::paint_stroke::*;
 use operandi_core::*;
+use operandi_paint::Format;
 
 const VIEW: DVec2 = DVec2::new(400., 400.);
 
@@ -134,60 +135,51 @@ fn run(c: &Case) -> u64 {
     hash(s.pixels())
 }
 
-#[test]
-fn strokes_paint_the_same_pixels_as_before_the_speed_pass() {
-    use operandi_paint::Format;
-    let cases = [
-        case("paintbrush", PaintTool::Paintbrush),
-        Case {
-            opacity: 0.6,
-            density: 0.3,
-            ..case("airbrush soft", PaintTool::Airbrush)
-        },
-        Case {
-            format: Format::Rgba,
-            ..case("eraser rgba", PaintTool::Eraser)
-        },
-        case("smudge", PaintTool::Smudge),
-        case("blur", PaintTool::Blur),
-        case("sharpen", PaintTool::Sharpen),
-        case("clone", PaintTool::Clone),
-        case("eraser rgb", PaintTool::Eraser),
-        Case {
-            subd: true,
-            eye: DVec3::new(1.5, 1., 3.),
-            ..case("airbrush subd angled", PaintTool::Airbrush)
-        },
-        Case {
-            float: true,
-            format: Format::Rgba,
-            size: 25.,
-            ..case("paintbrush float", PaintTool::Paintbrush)
-        },
-        Case {
-            resolution: 1024,
-            size: 40.,
-            ..case("airbrush 1024", PaintTool::Airbrush)
-        },
-    ];
-    let want: [(&str, u64); 11] = [
-        ("paintbrush", 0x76773f119cb9ca1a),
-        ("airbrush soft", 0x5f302912375e1af0),
-        ("eraser rgba", 0x4c57ef09837d2fa1),
-        ("smudge", 0x61e26c7e48bec1c9),
-        ("blur", 0x7e6f293662dc0b90),
-        ("sharpen", 0x3766798527fde541),
-        ("clone", 0x55c1e8c4300aed6f),
-        ("eraser rgb", 0x3a535428f74c9e3f),
-        // Changed on purpose 2026-12-15: the Sub-D surface now smooths its
-        // UVs (SUV-01), so the stroke lands on other pixels.
-        ("airbrush subd angled", 0x0af830c4c096cf5b),
-        ("paintbrush float", 0x5b4d423c8b00c9f4),
-        ("airbrush 1024", 0xab3e1e000de82edd),
-    ];
-    let got: Vec<(&str, u64)> = cases.iter().map(|c| (c.name, run(c))).collect();
-    for (name, h) in &got {
-        println!("        (\"{name}\", {h:#018x}),");
-    }
-    assert_eq!(got, want);
+/// One test per case, so they run side by side (together they took a minute
+/// on one core, 2026-12-27).
+macro_rules! paints_the_same_pixels_as_before_the_speed_pass {
+    ($($test:ident: $case:expr => $want:expr;)*) => {
+        $(#[test]
+        fn $test() {
+            let case = $case;
+            let got = run(&case);
+            assert_eq!(got, $want, "{}: {got:#018x}", case.name);
+        })*
+    };
+}
+
+paints_the_same_pixels_as_before_the_speed_pass! {
+    paintbrush: case("paintbrush", PaintTool::Paintbrush) => 0x76773f119cb9ca1a;
+    airbrush_soft: Case {
+        opacity: 0.6,
+        density: 0.3,
+        ..case("airbrush soft", PaintTool::Airbrush)
+    } => 0x5f302912375e1af0;
+    eraser_rgba: Case {
+        format: Format::Rgba,
+        ..case("eraser rgba", PaintTool::Eraser)
+    } => 0x4c57ef09837d2fa1;
+    smudge: case("smudge", PaintTool::Smudge) => 0x61e26c7e48bec1c9;
+    blur: case("blur", PaintTool::Blur) => 0x7e6f293662dc0b90;
+    sharpen: case("sharpen", PaintTool::Sharpen) => 0x3766798527fde541;
+    clone: case("clone", PaintTool::Clone) => 0x55c1e8c4300aed6f;
+    eraser_rgb: case("eraser rgb", PaintTool::Eraser) => 0x3a535428f74c9e3f;
+    // Changed on purpose 2026-12-15: the Sub-D surface now smooths its UVs
+    // (SUV-01), so the stroke lands on other pixels.
+    airbrush_subd_angled: Case {
+        subd: true,
+        eye: DVec3::new(1.5, 1., 3.),
+        ..case("airbrush subd angled", PaintTool::Airbrush)
+    } => 0x0af830c4c096cf5b;
+    paintbrush_float: Case {
+        float: true,
+        format: Format::Rgba,
+        size: 25.,
+        ..case("paintbrush float", PaintTool::Paintbrush)
+    } => 0x5b4d423c8b00c9f4;
+    airbrush_1024: Case {
+        resolution: 1024,
+        size: 40.,
+        ..case("airbrush 1024", PaintTool::Airbrush)
+    } => 0xab3e1e000de82edd;
 }

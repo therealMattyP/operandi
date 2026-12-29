@@ -677,6 +677,9 @@ pub struct UpdateCheck {
     pub show: Option<Show>,
     /// Install Updates' download and the update waiting for the quit.
     pub installer: crate::update_install::Installer,
+    /// Hide was pressed on the download's progress window: the status line
+    /// counts instead.
+    pub progress_hidden: bool,
     /// The last download percent put on the status line.
     pub shown_percent: Option<u64>,
     /// Restart Now was chosen: frames since, while the quit runs. Cleared
@@ -733,7 +736,13 @@ impl UpdateCheck {
         let me = ThisBuild::current();
         let verdict =
             fetched.and_then(|json| evaluate(running.channel, &json, &me, Platform::current()));
-        self.show = decide(verdict, running.manual, &self.prefs.skipped);
+        let next = decide(verdict, running.manual, &self.prefs.skipped);
+        // A dialog still waiting wins (#1908: the launch check's offer
+        // replaced the report of a failed install, so the update looked
+        // like it never happened and was offered again in a loop).
+        if self.show.is_none() {
+            self.show = next;
+        }
     }
 }
 

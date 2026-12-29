@@ -84,7 +84,7 @@ fn add(a: &mut Operandi, op: OpRef, id: &str) {
 fn the_selection_row_opens_from_the_op_row_and_offers_add() {
     let (mut a, ctx, op) = stacked();
     assert!(!keys(&a).contains(&OpKey::SelSlot(op.item, op.op)));
-    a.mesh_stack_toggled.toggled.insert((op.item, op.op));
+    a.mesh_stack_toggled.op_open.insert((op.item, op.op), true);
     draw(&mut a, &ctx, SIZE, vec![]);
     let k = keys(&a);
     let slot = k.iter().position(|x| *x == OpKey::SelSlot(op.item, op.op));
@@ -138,6 +138,76 @@ fn an_added_selection_shows_in_the_list_and_gets_its_own_tab() {
     assert_eq!(
         a.mesh_op_tabs(),
         ["Mesh Op", "Select by Normal", "Select by Normal 2"]
+    );
+}
+
+/// #1920: a selection row highlights its input in every selection mode.
+#[test]
+fn mesh_op_selection_highlights_in_item_mode() {
+    let mut a = Operandi::empty();
+    assert!(a.run_ok(Command::NewMesh));
+    assert!(a.run_ok(Command::MeshOpCreate("prim.cylinder.item".into())));
+    assert!(a.run_ok(Command::MeshOpCreate("poly.bevel.item".into())));
+    let row = a.editor.meshop_row.unwrap();
+    let op = OpRef {
+        item: row.item,
+        op: row.op.unwrap(),
+    };
+    add(&mut a, op, "new:Select N-gons");
+    assert!(a.run_ok(Command::MeshOpSet {
+        op,
+        values: serde_json::Map::from_iter([("shift".into(), 0.1.into())]),
+    }));
+    let result = a
+        .editor
+        .mesh_stack
+        .current(&a.editor.scene, a.editor.scene.item(op.item).unwrap())
+        .unwrap()
+        .mesh;
+    let input = a.editor.mesh_stack.op_result(op.item, 0).unwrap();
+    assert_ne!(result.faces.len(), input.faces.len());
+    let caps: std::collections::HashMap<_, _> = input
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.vertices.len() > 4)
+        .map(|(i, _)| (i, theme::viewport::selection_ops()))
+        .collect();
+    assert_eq!(caps.len(), 2);
+    let rect = Rect::from_min_size(Pos2::ZERO, SIZE);
+    for mode in [Mode::Polygon, Mode::Edge, Mode::Vertex, Mode::Item] {
+        assert!(a.run_ok(Command::Mode(mode)));
+        a.pick_op_selection(op, 0);
+        let shown = a.editor.evaluated_display().unwrap();
+        let marks = a.view_strip_marks(&shown, None, rect);
+        assert_eq!(marks.faces(op.item), Some(&caps), "{mode:?}");
+        let mesh = &shown.item(op.item).unwrap().mesh;
+        assert_eq!(mesh.faces.len(), input.faces.len(), "{mode:?}");
+        assert_eq!(mesh.vertices, input.vertices, "{mode:?}");
+        assert_eq!(a.editor.scene.selection.mode, mode);
+        let surface = a.pick_surface();
+        assert!(
+            surface
+                .visible_corners(op.item, input.faces.len() - 1)
+                .is_some()
+        );
+        assert!(
+            surface
+                .visible_corners(op.item, input.faces.len())
+                .is_none()
+        );
+        assert!(a.stack_ghost_mesh().is_some());
+    }
+    a.editor.meshop_select_row(None, false).unwrap();
+    let shown = a.editor.evaluated_display().unwrap();
+    assert_eq!(
+        shown.item(op.item).unwrap().mesh.faces.len(),
+        result.faces.len()
+    );
+    assert!(
+        a.view_strip_marks(&shown, None, rect)
+            .faces(op.item)
+            .is_none()
     );
 }
 
@@ -241,4 +311,56 @@ fn double_click_renames_a_selection_in_place_enter_commits_escape_cancels() {
         a.editor.scene.selection_items.get(id).unwrap().name,
         "Upward Faces"
     );
+}
+
+/// A kit's rule (`[[selection_op]]`) is in the Add browser in its kit's
+/// folder, and its Properties tab has the kit's values; without the kit the
+/// tab keeps the row's own settings.
+#[test]
+fn a_kits_rule_is_in_the_browser_and_shows_its_values() {
+    use operandi_core::kits::{kit_contract::KitContract, kit_selection_op::KitSelectionOps};
+    let contract = KitContract::parse(
+        r#"
+[kit]
+id = "ui_rules"
+name = "UI Rules"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+[[selection_op]]
+id = "far"
+label = "Select Far Ones"
+callback = "far"
+[[selection_op.field]]
+key = "reach"
+label = "Reach"
+kind = "distance"
+"#,
+    )
+    .unwrap();
+    let kit = KitSelectionOps::register(
+        &contract.kit,
+        &contract.selection_ops,
+        Box::new(|_| Err("not now".into())),
+    );
+    let (mut a, ctx, op) = stacked();
+    let catalog = crate::mesh_stack_selection_ui::selection_catalog(&a.editor.scene);
+    let mut entries = catalog.entries.iter();
+    let entry = entries.find(|e| e.label == "Select Far Ones").unwrap();
+    assert_eq!(entry.folder, ["New", "UI Rules"]);
+    add(&mut a, op, &entry.id);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let row = rect_of(&a, OpKey::Sel(op.item, op.op, 0)).center();
+    click(&mut a, &ctx, row);
+    assert_eq!(a.properties_tab, "Select Far Ones");
+    let shown = |a: &mut Operandi| {
+        crate::ui_inventory::take_rects();
+        draw(a, &ctx, SIZE, vec![]);
+        let rects = crate::ui_inventory::take_rects();
+        ["Invert", "Reach"].map(|label| rects.contains_key(label))
+    };
+    assert_eq!(shown(&mut a), [true, true]);
+    drop(kit);
+    assert_eq!(shown(&mut a), [true, false]);
+    assert_eq!(a.properties_tab, "Select Far Ones");
 }

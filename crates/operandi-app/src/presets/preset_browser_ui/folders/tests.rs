@@ -223,3 +223,31 @@ fn an_empty_subfolder_still_offers_the_way_back_up() {
     assert!(text.contains("(parent)"), "{text}");
     assert!(text.contains("holds nothing"), "{text}");
 }
+
+#[test]
+fn a_zone_swaps_in_its_own_layout_and_old_files_start_zones_on_folder_tiles() {
+    let mut a = app();
+    assert_eq!(a.preset_browser.zone_layout, BrowserLayout::Folders);
+    a.preset_browser.set_in_zone(true);
+    assert_eq!(a.preset_browser.layout, BrowserLayout::Folders);
+    a.preset_browser.set_layout(BrowserLayout::Tree);
+    a.preset_browser.set_in_zone(true);
+    assert_eq!(
+        a.preset_browser.layout,
+        BrowserLayout::Tree,
+        "no double swap"
+    );
+    a.preset_browser.set_in_zone(false);
+    assert_eq!(a.preset_browser.layout, BrowserLayout::Tree);
+    assert_eq!(a.preset_browser.zone_layout, BrowserLayout::Tree);
+    // A preset-browser.json from before the zone layout: zones get tiles.
+    let path = a.environment.paths().data_root().join("old-browser.json");
+    std::fs::write(&path, r#"{"version":1,"layout":"tree"}"#).unwrap();
+    let b = crate::preset_browser::PresetBrowser::load(
+        &path,
+        a.environment.paths().data_root().join("Presets"),
+        a.environment.paths().data_root().join("cache"),
+    );
+    assert_eq!(b.layout, BrowserLayout::Tree);
+    assert_eq!(b.zone_layout, BrowserLayout::Folders);
+}

@@ -193,7 +193,7 @@ impl Cleanup<'_> {
                 });
                 if !duplicate {
                     alike.push(seen.len());
-                    seen.push((cycle, face.material.clone()));
+                    seen.push((cycle, face.material.to_string()));
                 }
                 !duplicate
             });

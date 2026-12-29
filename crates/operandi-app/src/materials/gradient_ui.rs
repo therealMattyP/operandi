@@ -246,6 +246,31 @@ pub(crate) fn variation(
     )
 }
 
+/// Keys along a path (a Mesh Operation's Scale or Twist, CSW-70..88): the
+/// strip and key list of a Value curve, positions and values in percent,
+/// drawn with the curve the sweep reads.
+pub(crate) fn along_path(ui: &mut Ui, id: &str, keys: &mut Curve<f64>) {
+    let read = |c: &Curve<f64>| {
+        let along = operandi_core::ring_shape::AlongPath::new(c);
+        move |x: f64| along.at(x)
+    };
+    strip_of(ui, id, keys, false, Heights::INLINE.value, read);
+    key_list(ui, id, keys, Unit::Percent, percent_out);
+}
+
+/// A key's value as a percentage field; whether it is being dragged.
+fn percent_out(ui: &mut Ui, out: &mut f64) -> bool {
+    let mut v = *out * 100.;
+    let r = ui.add(
+        crate::numeric_tab::DragValue::new(&mut v)
+            .range(-1e6..=1e6)
+            .speed(0.5)
+            .suffix(" %"),
+    );
+    *out = v / 100.;
+    r.dragged() && !r.drag_started()
+}
+
 /// The Value or Color strip and key list.
 fn curves(
     ui: &mut Ui,
@@ -285,18 +310,27 @@ fn curves(
         });
     } else {
         dragging |= strip(ui, "gradient-value", g.0, false, heights.value);
-        dragging |= key_list(ui, "gradient-value-keys", g.0, unit, |ui, out| {
-            let mut v = *out * 100.;
-            let r = ui.add(
-                crate::numeric_tab::DragValue::new(&mut v)
-                    .range(-1e6..=1e6)
-                    .speed(0.5)
-                    .suffix(" %"),
-            );
-            *out = v / 100.;
-            r.dragged() && !r.drag_started()
-        });
+        dragging |= key_list(ui, "gradient-value-keys", g.0, unit, percent_out);
     }
+    dragging
+}
+
+/// A plain value curve: the strip and the key list, for another panel
+/// (a Python Mesh Op's gradient channel). `id` keeps two of them apart.
+/// Returns whether a drag continues.
+pub(crate) fn value_curve(ui: &mut Ui, id: &str, curve: &mut Curve<f64>) -> bool {
+    let strip_id = format!("{id}-strip");
+    let keys_id = format!("{id}-keys");
+    let mut dragging = strip(ui, &strip_id, curve, false, Heights::INLINE.value);
+    dragging |= key_list(ui, &keys_id, curve, Unit::Number, |ui, out| {
+        let r = ui.add(
+            crate::numeric_tab::DragValue::new(out)
+                .range(-1e6..=1e6)
+                .speed(0.01)
+                .max_decimals(3),
+        );
+        r.dragged() && !r.drag_started()
+    });
     dragging
 }
 
@@ -325,6 +359,22 @@ fn strip<V: CurveOut>(
     color: bool,
     height: f32,
 ) -> bool {
+    strip_of(ui, id, curve, color, height, |c| {
+        let c = c.clone();
+        move |x| c.sample(x)
+    })
+}
+
+/// [`strip`] drawing the values `read` gets from the keys.
+fn strip_of<V: CurveOut, F: Fn(f64) -> V>(
+    ui: &mut Ui,
+    id: &str,
+    curve: &mut Curve<V>,
+    color: bool,
+    height: f32,
+    read: impl Fn(&Curve<V>) -> F,
+) -> bool {
+    let sample = read(curve);
     let width = ui.available_width().max(120.);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let (lo, hi) = view(curve);
@@ -350,7 +400,7 @@ fn strip<V: CurveOut>(
     let mut line = Vec::with_capacity(steps + 1);
     for k in 0..=steps {
         let x = rect.left() + rect.width() * k as f32 / steps as f32;
-        let out = curve.sample(at_of(x));
+        let out = sample(at_of(x));
         if color {
             let c = to_color32(std::array::from_fn(|i| out.get(i.min(V::N - 1))));
             painter.line_segment(
@@ -421,7 +471,7 @@ fn strip<V: CurveOut>(
         let at = at_of(p.x);
         curve.keys.push(Key {
             at,
-            out: curve.sample(at),
+            out: sample(at),
             shape: KeyShape::Smooth,
         });
         curve.sort();

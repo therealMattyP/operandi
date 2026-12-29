@@ -39,6 +39,12 @@ pub(crate) struct GraphWindow {
     /// (node_graph_canvas.rs) or the board (node_board_canvas.rs),
     /// whichever the window shows. Their view is `pan` and `zoom`.
     pub(crate) canvas: crate::node_canvas::gesture::CanvasState,
+    /// The groups gone into on the graph level, outermost first, with
+    /// their names for the trail (NG-311a). Empty at the graph's top.
+    pub(crate) inside: Vec<(operandi_core::nodes::mtlx_graph::Step, String)>,
+    /// The Node Material graph on the shared Schematic level
+    /// (material_level.rs, rigging/material_canvas.rs).
+    pub(crate) level: crate::nodes::material_level::MaterialLevel,
 }
 
 impl Operandi {
@@ -230,19 +236,17 @@ impl Operandi {
         if let Some(name) = reset {
             m.overrides.remove(&name);
         }
-        ui.horizontal(|ui| {
-            if graph.materialx.is_some() {
-                ui.weak("MaterialX graph: renders in Cycles; the viewport shows its base colour");
-                return;
-            }
-            if ui
-                .button("Show Graph")
-                .on_hover_text("Open the graph read-only in the Node View panel")
-                .clicked()
-            {
-                self.open_graph_window(graph.id, Some(edited.id));
-            }
-        });
+        // The same way in as a double-click on the layer (NM-15).
+        if ui
+            .button("Show Graph")
+            .on_hover_text("Open the graph read-only in the Schematic")
+            .clicked()
+        {
+            self.open_graph_window(graph.id, Some(edited.id));
+        }
+        if graph.materialx.is_some() {
+            ui.weak("MaterialX graph: shows in the 3D view and in Cycles renders");
+        }
         continuing
     }
 
@@ -301,7 +305,7 @@ impl Operandi {
         // (node editor slice 1).
         if ui
             .button("Show Graph")
-            .on_hover_text("Open the graph read-only in its own window")
+            .on_hover_text("Open the graph read-only in the Schematic")
             .clicked()
         {
             self.open_graph_window(id, None);
@@ -328,6 +332,13 @@ impl Operandi {
         w.graph = Some(graph);
         w.group = None;
         w.layer = layer;
+        if !w.inside.is_empty() {
+            // The graph's own top level (NG-311a): out of its groups.
+            w.inside.clear();
+            w.selected = None;
+            w.pan = Vec2::ZERO;
+            w.zoom = 0.;
+        }
         w.followed = self.shading.selected.last().copied();
     }
 
@@ -406,15 +417,7 @@ impl Operandi {
             && let Some(graph) = m.graph
         {
             if self.graph_window.graph != Some(graph) || self.graph_window.layer != Some(id) {
-                let w = &mut self.graph_window;
-                if w.graph != Some(graph) || w.group.is_some() {
-                    w.selected = None;
-                    w.pan = Vec2::ZERO;
-                    w.zoom = 0.;
-                }
-                w.graph = Some(graph);
-                w.group = None;
-                w.layer = Some(id);
+                self.show_graph_level(graph, Some(id));
             }
             return;
         }
@@ -454,46 +457,31 @@ impl Operandi {
             self.group_board_body(ui, group);
             return;
         }
-        let shown = if let Some(group) = self.graph_window.group {
-            match self.group_graph(group) {
+        if let Some(id) = self.graph_window.graph
+            && self.graph_window.group.is_none()
+        {
+            if self.editor.scene.shader_tree.node_graphs.get(id).is_some() {
+                self.material_level_body(ui);
+                return;
+            }
+            self.graph_window.graph = None;
+        }
+        // A Material Group "As rendered".
+        let shown = match self.graph_window.group {
+            Some(group) => match self.group_graph(group) {
                 Some(Ok(g)) => Some((g, "Read-only · edit it in the Shader Tree".to_string())),
                 Some(Err(e)) => Some((view_graph(empty_material("Nodes")), e)),
                 None => {
                     self.graph_window.group = None;
                     None
                 }
-            }
-        } else if let Some(id) = self.graph_window.graph {
-            match self.editor.scene.shader_tree.node_graphs.get(id).cloned() {
-                Some(graph) => Some(match materialx_view(&graph) {
-                    Some(Ok(g)) => (g, "Read-only in this version".to_string()),
-                    Some(Err(e)) => (graph, e),
-                    None => (graph, "Read-only in this version".to_string()),
-                }),
-                None => {
-                    self.graph_window.graph = None;
-                    None
-                }
-            }
-        } else {
-            None
+            },
+            None => None,
         };
         let Some((graph, note)) = shown else {
             empty_node_view(ui);
             return;
         };
-        let layer = self
-            .graph_window
-            .layer
-            .and_then(|l| self.editor.scene.shader_tree.get(l))
-            .and_then(|n| match &n.kind {
-                NodeKind::NodeMaterial(m)
-                    if m.graph.is_some() && m.graph == self.graph_window.graph =>
-                {
-                    Some(m.clone())
-                }
-                _ => None,
-            });
         let values_id = self.schematic_salt("node-graph-values");
         let w = &mut self.graph_window;
         egui::SidePanel::right(values_id)
@@ -502,13 +490,11 @@ impl Operandi {
             .show_inside(ui, |ui| {
                 ui.strong(&graph.material.name);
                 ui.weak(&note);
-                if w.group.is_some() {
-                    ui.checkbox(&mut w.board.as_rendered, "As rendered")
-                        .on_hover_text("The read-only form Cycles renders; untick to edit");
-                }
+                ui.checkbox(&mut w.board.as_rendered, "As rendered")
+                    .on_hover_text("The read-only form Cycles renders; untick to edit");
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    node_values(ui, &graph, w.selected, layer.as_ref());
+                    node_values(ui, &graph, w.selected, None);
                 });
             });
         CentralPanel::default()
@@ -533,17 +519,19 @@ impl Operandi {
         let mut actions = Vec::new();
         let values_id = self.schematic_salt("node-graph-values");
         let w = &mut self.graph_window;
+        // X arms the cut line for whichever level the Schematic shows.
+        w.board.cut_armed = self.schematic.cut_armed;
         egui::SidePanel::right(values_id)
             .default_width(240.)
             .resizable(true)
             .show_inside(ui, |ui| {
                 ui.strong(&name);
-                ui.weak("Right-click to add nodes · drag outputs to inputs");
+                ui.weak("Right-click to add nodes · drag between ports to wire");
                 ui.checkbox(&mut w.board.as_rendered, "As rendered")
                     .on_hover_text("The read-only form Cycles renders");
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    crate::node_edit_ui::board_values(ui, &board, &tree, w, &mut actions);
+                    crate::node_edit_ui::board_values(ui, &board, group, &tree, w, &mut actions);
                 });
             });
         CentralPanel::default()
@@ -551,6 +539,7 @@ impl Operandi {
             .show_inside(ui, |ui| {
                 crate::node_edit_ui::board_canvas(ui, &board, &tree, group, w, &mut actions);
             });
+        self.schematic.cut_armed = self.graph_window.board.cut_armed;
         self.apply_board_actions(group, actions);
     }
 }
@@ -636,7 +625,7 @@ fn source_line(g: &StoredGraph) -> Option<String> {
 }
 
 /// The selected node's values (read-only).
-fn node_values(
+pub(crate) fn node_values(
     ui: &mut Ui,
     g: &StoredGraph,
     selected: Option<usize>,
@@ -728,25 +717,16 @@ fn node_values(
     }
 }
 
-/// A MaterialX graph layer's graph as the window draws it; `None` for a
-/// Cycles-node graph.
-fn materialx_view(g: &StoredGraph) -> Option<std::result::Result<StoredGraph, String>> {
-    let mx = g.materialx.as_ref()?;
-    Some(
-        mx.document()
-            .and_then(|d| operandi_core::materialx::view::graph(&d, Some(&mx.material)))
-            .map(|material| StoredGraph {
-                material,
-                ..g.clone()
-            }),
-    )
-}
-
+/// A MaterialX graph's view, `None` for a Blender-style graph.
 #[cfg(test)]
 pub(crate) fn materialx_view_for_tests(
     g: &StoredGraph,
 ) -> Option<std::result::Result<StoredGraph, String>> {
-    materialx_view(g)
+    let mx = g.materialx.as_ref()?;
+    Some(mx.shown().map(|material| StoredGraph {
+        material: (*material).clone(),
+        ..g.clone()
+    }))
 }
 
 /// Material Group `group`'s MaterialX graph (its surface's tree form, the

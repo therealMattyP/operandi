@@ -1,8 +1,9 @@
-//! Plan a straight cut over a connected planar run of polygons.
+//! Plan a cut over a connected run of polygons.
 
 use super::{TRIPLE_LENGTH_TOLERANCE, chart, require_simple};
 use crate::geometry::slice_cut::{self, Chord, CutResult, EdgeCut, Node};
 use crate::polygon_triple::TRIPLE_PLANARITY_TOLERANCE;
+use crate::topology_cache::PointFaces;
 use crate::{Mesh, Result};
 use glam::{DVec2, DVec3};
 use std::collections::BTreeSet;
@@ -24,6 +25,7 @@ struct Segment {
     end: DVec3,
     direction: DVec3,
     length: f64,
+    projection_side: Option<DVec3>,
 }
 
 impl Segment {
@@ -37,13 +39,22 @@ impl Segment {
             .collect();
         let plane = chart(&points).ok()?;
         let tolerance = TRIPLE_LENGTH_TOLERANCE * plane.extent;
-        if [self.start, self.end].iter().any(|&p| {
-            (p - points[0]).dot(plane.normal).abs() > TRIPLE_PLANARITY_TOLERANCE * plane.extent
-        }) {
-            return None;
-        }
         require_simple(&plane.points, tolerance).ok()?;
-        let side = plane.normal.cross(self.direction).normalize();
+        let side = if let Some(side) = self.projection_side {
+            // A projected cut must stay on the same facing surface.
+            // Edge-on or back-facing polygons cannot define a unique exit.
+            if plane.normal.dot(self.direction.cross(side)) <= TRIPLE_PLANARITY_TOLERANCE {
+                return None;
+            }
+            side
+        } else {
+            if [self.start, self.end].iter().any(|&p| {
+                (p - points[0]).dot(plane.normal).abs() > TRIPLE_PLANARITY_TOLERANCE * plane.extent
+            }) {
+                return None;
+            }
+            plane.normal.cross(self.direction).normalize()
+        };
         let ring: Vec<_> = points
             .iter()
             .map(|&point| {
@@ -115,13 +126,44 @@ pub(super) fn cut_across_faces(mesh: &Mesh, from: u32, to: u32) -> Result<Option
     let Some(unit) = direction.try_normalize() else {
         return Ok(None);
     };
-    let segment = Segment {
+    let mut segment = Segment {
         start,
         end,
         direction: unit,
         length: direction.length(),
+        projection_side: None,
     };
     let point_faces = mesh.point_faces();
+    if let Some(cut) = walk(mesh, &point_faces, &segment, from, to)? {
+        return Ok(Some(cut));
+    }
+    // On a curved surface, the chord between the endpoints runs off the
+    // mesh. Project it along the average endpoint normal so the walk can
+    // cross shared edges while keeping every new point on the original mesh.
+    let faces = point_faces.of(from).iter().chain(point_faces.of(to));
+    let count = faces.clone().count();
+    if count == 0 {
+        return Ok(None);
+    }
+    let normal = faces.map(|&f| mesh.normal(f as usize)).sum::<DVec3>() / count as f64;
+    let side = normal.cross(unit);
+    if side.length() <= TRIPLE_PLANARITY_TOLERANCE {
+        return Ok(None);
+    }
+    let Some(side) = side.try_normalize() else {
+        return Ok(None);
+    };
+    segment.projection_side = Some(side);
+    walk(mesh, &point_faces, &segment, from, to)
+}
+
+fn walk(
+    mesh: &Mesh,
+    point_faces: &PointFaces,
+    segment: &Segment,
+    from: u32,
+    to: u32,
+) -> Result<Option<CutResult>> {
     let mut at = Hit {
         along: 0.,
         boundary: Boundary::Vertex(from),
@@ -133,7 +175,7 @@ pub(super) fn cut_across_faces(mesh: &Mesh, from: u32, to: u32) -> Result<Option
     loop {
         let faces = match at.boundary {
             Boundary::Vertex(v) => point_faces.of(v).iter().map(|&f| f as usize).collect(),
-            Boundary::Edge(cut) => slice_cut::faces_of_edge(mesh, &point_faces, cut.a, cut.b),
+            Boundary::Edge(cut) => slice_cut::faces_of_edge(mesh, point_faces, cut.a, cut.b),
         };
         let mut exits = faces.into_iter().filter_map(|f| {
             if visited.contains(&f)

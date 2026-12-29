@@ -103,3 +103,40 @@ fn airbrush_paints_on_drag() {
     let most = w.iter().cloned().fold(0., f64::max);
     assert!(most > 0.25 && most <= 1., "{most} {}", a.status);
 }
+
+/// SBR-08: dragging Smooth Brush over the mesh paints its falloff and
+/// smooths there; undo puts the mesh back.
+#[test]
+fn smooth_brush_smooths_where_it_paints() {
+    let ctx = Context::default();
+    let mut a = box_app();
+    // An even box is as smooth as it gets: pull its corners out unevenly.
+    for (v, p) in (a.editor.scene.active_mut().unwrap().mesh.vertices)
+        .iter_mut()
+        .enumerate()
+    {
+        *p *= 1. + v as f64 * 0.05;
+    }
+    let before = a.editor.scene.active().unwrap().mesh.clone();
+    a.execute("operandi.topology.tool \"Smooth Brush\"");
+    let Some(Falloff::Airbrush(mut brush)) = a.editor.spatial_falloff else {
+        panic!("{:?}", a.editor.spatial_falloff);
+    };
+    brush.size = 400.;
+    a.run(Command::SpatialFalloff(Some(Falloff::Airbrush(brush))));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let mesh = |a: &Operandi| a.editor.scene.active().unwrap().mesh.clone();
+    assert_eq!(mesh(&a), before, "nothing painted, nothing moved");
+    let c = a.viewport_rect.center();
+    drag(&mut a, &ctx, c, c + vec2(5., 0.));
+    assert!(stamp(&a).iter().any(|&w| w > 0.), "{}", a.status);
+    assert_ne!(mesh(&a), before, "{}", a.status);
+    a.run(Command::Drop);
+    for _ in 0..20 {
+        if mesh(&a) == before {
+            return;
+        }
+        a.run(Command::Undo);
+    }
+    panic!("undo did not give the mesh back: {}", a.status);
+}

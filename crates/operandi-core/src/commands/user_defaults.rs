@@ -139,6 +139,26 @@ thread_local! {
 pub fn current() -> UserDefaults {
     CURRENT.with(|c| c.borrow().clone())
 }
+/// Default Texture Map: the UV map name tools use when none is chosen.
+pub fn texture_map() -> String {
+    CURRENT.with(|c| c.borrow().texture_map.clone())
+}
+/// Runs `f`, a Mesh Stack step, with the factory Default Texture Map, so a
+/// saved scene makes the same maps on every computer (PRIM-OP-Q03).
+pub fn for_saved_steps<T>(f: impl FnOnce() -> T) -> T {
+    /// Puts the user's name back, also when a step panics.
+    struct Restore(String);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            swap_texture_map(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(swap_texture_map(crate::PRIMITIVE_UV_MAP.into()));
+    f()
+}
+fn swap_texture_map(name: String) -> String {
+    CURRENT.with(|c| std::mem::replace(&mut c.borrow_mut().texture_map, name))
+}
 /// Set this thread's defaults (the app's UI thread, at launch and when a
 /// preference changes). Blank names fall back to the factory names.
 pub fn set_current(mut defaults: UserDefaults) {

@@ -11,14 +11,18 @@ active meshes, and geometry lock and quick hide.
 - `click_select.rs`: every selection click goes through here.
 - `selection.rs`: selection-only operations.
 - `selection_continuation.rs`, `selection_loop_extend.rs`,
-  `selection_neighbour_loop.rs`, `selection_polygon_loop.rs`: More/Less,
+  `selection_neighbour_loop.rs`, `selection_polygon_loop.rs`,
+  `selection_walk.rs` (More on points and edges): More/Less,
   Between, Fill, growing a loop band, Next Loop, Polygon Loop.
 - `select_tools.rs`, `select_conditional.rs`: the Select tab tools and
   conditional rules.
 - `selection_inference.rs`: what a tool started in another mode infers.
+- `borrowed_selection.rs`: one command on the converted selection, then the
+  user's own back (Find's Convert To rows).
 - `selection_sets.rs`, `tag_selection.rs`: sets and tag modes.
 - `multi_active.rs`: every selected mesh item is active.
 - `element_state.rs`: locks and hides.
+- `mesh_picks.rs`: swap active and background meshes, pick the Nth mesh.
 - `selection_symmetry.rs`, `mode_eligibility.rs`.
 
 ## Testing

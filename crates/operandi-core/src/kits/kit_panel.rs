@@ -7,7 +7,9 @@
 //! `operandi.kit.panelGet` (answered here) and set it with
 //! `operandi.kit.panelSet`. The key `status` is the panel's status line
 //! ("Connected"), the key `.hidden` the values it doesn't show now.
-//! Values live while the kit is on; they aren't saved.
+//! The app keeps the values across restarts ([`kept_values`],
+//! [`restore`]; docs/KITS.md "Kept values"); the status line, `.hidden` and
+//! a field with `remember = false` always start fresh.
 use crate::Result;
 use crate::kit_manifest::{PANEL_STATUS, PanelDecl, PanelField, is_text_kind};
 use serde_json::{Map, Value, json};
@@ -29,6 +31,10 @@ pub struct KitPanel {
     /// The values the kit doesn't show now (`.hidden`: a renderer's
     /// settings of another kernel). They keep their values.
     pub hidden: BTreeSet<String>,
+    /// Kept choices whose name isn't offered yet, by field key: a kit that
+    /// names its choices while it runs (`<key>.choices`) gets the kept one
+    /// back once it offers it.
+    pub waiting: BTreeMap<String, String>,
 }
 
 impl KitPanel {
@@ -94,6 +100,7 @@ pub fn set_kit_panels(kit: &str, kit_name: &str, decls: &[PanelDecl]) {
             .into_iter()
             .filter(|k| decl.fields.iter().any(|f| &f.key == k))
             .collect();
+        let waiting = old.get(&id).map(|p| p.waiting.clone()).unwrap_or_default();
         t.panels.insert(
             id,
             KitPanel {
@@ -103,6 +110,7 @@ pub fn set_kit_panels(kit: &str, kit_name: &str, decls: &[PanelDecl]) {
                 values,
                 status,
                 hidden,
+                waiting,
             },
         );
     }
@@ -127,6 +135,85 @@ pub fn panels() -> Vec<KitPanel> {
 /// One panel.
 pub fn panel(id: &str) -> Option<KitPanel> {
     table().panels.get(id).cloned()
+}
+
+/// A panel's label ("Octane Settings"), while its kit is on.
+pub fn label(id: &str) -> Option<String> {
+    table().panels.get(id).map(|p| p.decl.label.clone())
+}
+
+/// The layout tab kind of kit panel `id`: what layouts save and
+/// `operandi.panel.show` takes (`Kit Panel octane_bridge.settings`).
+pub const KIT_PANEL_KIND: &str = "Kit Panel ";
+
+pub fn panel_kind(id: &str) -> String {
+    format!("{KIT_PANEL_KIND}{id}")
+}
+
+/// The kit panel id a tab kind names, if it names one.
+pub fn panel_of_kind(kind: &str) -> Option<&str> {
+    let head = kind.get(..KIT_PANEL_KIND.len())?;
+    let id = kind[KIT_PANEL_KIND.len()..].trim();
+    (head.eq_ignore_ascii_case(KIT_PANEL_KIND) && !id.is_empty()).then_some(id)
+}
+
+/// The values of `panel` worth keeping across a restart, by field key:
+/// those that aren't at their default (so a new version's defaults reach
+/// the rest), without the fields that say `remember = false`. A choice is
+/// kept by its name, which survives a list in another order.
+pub fn kept_values(p: &KitPanel) -> Map<String, Value> {
+    let mut kept = Map::new();
+    for f in p.decl.fields.iter().filter(|f| f.remember) {
+        if let Some(name) = p.waiting.get(&f.key) {
+            kept.insert(f.key.clone(), json!(name));
+            continue;
+        }
+        let Some(v) = p.values.get(&f.key) else {
+            continue;
+        };
+        if default_value(f).is_ok_and(|d| d == *v) {
+            continue;
+        }
+        kept.insert(f.key.clone(), kept_choice(f, v).unwrap_or(v.clone()));
+    }
+    kept
+}
+
+/// Choice `f`'s value `v` as its name, when only one choice has that name.
+fn kept_choice(f: &PanelField, v: &Value) -> Option<Value> {
+    if f.kind != "choice" {
+        return None;
+    }
+    let name = f.choices.get(usize::try_from(v.as_u64()?).ok()?)?;
+    let same = f.choices.iter().filter(|c| *c == name).count();
+    (same == 1).then(|| json!(name))
+}
+
+/// Puts back what [`kept_values`] gave for panel `id`. Values that no
+/// longer fit their field (a new version of the kit) stay at the default.
+pub fn restore(id: &str, kept: &Map<String, Value>) {
+    let mut t = table();
+    let Some(p) = t.panels.get_mut(id) else {
+        return;
+    };
+    for f in p.decl.fields.iter().filter(|f| f.remember) {
+        let Some(v) = kept.get(&f.key) else {
+            continue;
+        };
+        if let (true, Some(name)) = (f.kind == "choice", v.as_str()) {
+            match f.choices.iter().position(|c| c == name) {
+                Some(i) => {
+                    p.values.insert(f.key.clone(), json!(i));
+                }
+                None => {
+                    p.waiting.insert(f.key.clone(), name.to_owned());
+                }
+            }
+        } else if check_value(f, v).is_ok() {
+            p.values.insert(f.key.clone(), v.clone());
+        }
+    }
+    t.revision += 1;
 }
 
 /// Changes so far (the app redraws when it moves).
@@ -213,6 +300,8 @@ pub fn set(panel: &str, key: &str, value: &Value) -> Result<()> {
         .find(|f| f.key == key)
         .ok_or_else(|| format!("Panel {id} has no value {key}"))?;
     let v = coerce(field, value)?;
+    // Picked now: the kept choice no longer waits for its name.
+    p.waiting.remove(key);
     if p.values.get(key) != Some(&v) {
         p.values.insert(key.into(), v);
         t.revision += 1;
@@ -297,6 +386,15 @@ fn set_choices(p: &mut KitPanel, key: &str, value: &Value) -> Result<bool> {
     let v = p.values.entry(key.to_owned()).or_insert(json!(0));
     if v.as_u64().is_none_or(|i| i >= count) {
         *v = json!(0);
+    }
+    // The choice kept from last time, now that the kit offers it.
+    if let Some(i) = p
+        .waiting
+        .get(key)
+        .and_then(|name| f.choices.iter().position(|c| c == name))
+    {
+        *v = json!(i);
+        p.waiting.remove(key);
     }
     Ok(true)
 }

@@ -1,0 +1,58 @@
+[kit]
+id = "panel_press"
+name = "Panel Press"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Example kit: a modeling tool with drags, handles and a Mesh Stack step."
+
+[runtime]
+python = "press.py"
+
+[[tool]]
+id = "press"
+label = "Panel Press"
+hint = "Gives each selected polygon a border, then moves and turns its middle"
+modes = ["polygon"]
+takes = "polygons"
+layers = ["falloff", "snapping"]
+evaluate = "press"
+meshop = true
+
+[[tool.field]]
+key = "width"
+kind = "distance"
+default = 0.0
+haul = "left-x"
+hint = "How wide the border is"
+
+[[tool.field]]
+key = "depth"
+kind = "distance"
+default = 0.0
+haul = "left-y"
+hint = "How far the middle moves out; below zero, in"
+
+[[tool.field]]
+key = "turn"
+kind = "angle"
+default = 0.0
+hint = "Turns the middle"
+
+[[tool.field]]
+key = "border"
+label = "Border Material"
+kind = "text"
+default = ""
+hint = "A material for the border; empty keeps the polygon's own"
+
+[[tool.handle]]
+kind = "arrow"
+field = "depth"
+anchor = "selection"
+
+[[tool.handle]]
+kind = "ring"
+field = "turn"
+anchor = "selection"

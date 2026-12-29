@@ -39,8 +39,8 @@ pub enum PropagateShape {
 
 /// Edge Relax's options besides Offset (ER-10, ER-11). Defaults are the
 /// reference's: Tension and Depth 100 %, Propagate 0 on both sides,
-/// Propagate Scale 100 %, Shape smooth. Convergence and Arc Approximation
-/// are stored only: nothing measured depends on them yet (ALQ-3).
+/// Propagate Scale 100 %, Shape smooth. What Convergence and Arc
+/// Approximation work on is in [`SelectionShape`].
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct EdgeRelaxOptions {
@@ -54,7 +54,9 @@ pub struct EdgeRelaxOptions {
     /// Strength of the last propagated row (1.0 = 100 %).
     pub propagate_scale: f64,
     pub shape: PropagateShape,
+    /// Weld the run into the point where its end edges would meet.
     pub convergence: bool,
+    /// Points on a true circle arc where the run's ends allow one.
     pub arc_approximation: bool,
 }
 
@@ -78,6 +80,62 @@ impl EdgeRelaxOptions {
     pub fn strength(&self) -> f64 {
         self.tension * self.depth
     }
+}
+
+/// What an edge selection is to Edge Relax.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionShape {
+    /// The parallel rows of a bevel: rebuilt as a strip, from Offset alone.
+    /// Arc Approximation does nothing. Convergence welds each row along its
+    /// own length (ESR-10), when `runs` says all rows are open runs.
+    BevelRows { runs: bool },
+    /// At least one open run of edges. `arc`: Arc Approximation can work on
+    /// one of them.
+    OpenRuns { arc: bool },
+    /// Closed loops only, or nothing the tool can relax.
+    Other,
+}
+
+/// Which of the tool's rebuilds `edges` gets. Looks only at the polygons
+/// beside them.
+pub fn selection_shape(mesh: &Mesh, edges: &[(u32, u32)]) -> SelectionShape {
+    let chosen: BTreeSet<(u32, u32)> = edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
+    let edge_faces = mesh.edge_faces();
+    let beside = chosen.iter().filter_map(|e| edge_faces.get(e)).flatten();
+    if beside
+        .into_iter()
+        .any(|&f| !strip_sides(&mesh.faces[f].vertices, &chosen).is_empty())
+    {
+        return SelectionShape::BevelRows {
+            runs: only_open_runs(&chosen),
+        };
+    }
+    match super::edge_relax_chain::chains_and_loops(&chosen) {
+        Ok((chains, _)) if !chains.is_empty() => SelectionShape::OpenRuns {
+            arc: chains
+                .iter()
+                .any(|c| super::edge_relax_chain::arc_applies(mesh, c)),
+        },
+        _ => SelectionShape::Other,
+    }
+}
+
+/// Whether `chosen` is nothing but open runs of three or more edges.
+fn only_open_runs(chosen: &BTreeSet<(u32, u32)>) -> bool {
+    super::edge_relax_chain::chains_and_loops(chosen)
+        .is_ok_and(|(chains, loops)| !chains.is_empty() && loops.is_empty())
+}
+
+/// For a quad with two opposite edges `chosen` and the others not (a piece
+/// of a bevel strip): the first corner of each such chosen pair.
+fn strip_sides(v: &[u32], chosen: &BTreeSet<(u32, u32)>) -> Vec<usize> {
+    if v.len() != 4 {
+        return Vec::new();
+    }
+    let on = |k: usize| chosen.contains(&edge_key(v[k % 4], v[(k + 1) % 4]));
+    (0..2)
+        .filter(|&s| on(s) && on(s + 2) && !on(s + 1) && !on(s + 3))
+        .collect()
 }
 
 /// Relax the bevel described by the selected row `edges` by `offset`,
@@ -119,33 +177,25 @@ fn relax(
     let mut cross: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let v = &f.vertices;
-        if v.len() != 4 || mesh.is_polyline(fi) {
+        if mesh.is_polyline(fi) {
             continue;
         }
-        for s in 0..2 {
+        for s in strip_sides(v, &chosen) {
             let e = |k: usize| (v[(s + k) % 4], v[(s + k + 1) % 4]);
-            let (r0, c0, r1, c1) = (e(0), e(1), e(2), e(3));
-            if chosen.contains(&edge_key(r0.0, r0.1))
-                && chosen.contains(&edge_key(r1.0, r1.1))
-                && !chosen.contains(&edge_key(c0.0, c0.1))
-                && !chosen.contains(&edge_key(c1.0, c1.1))
-            {
-                strips.insert(fi);
-                for (x, y) in [c0, c1] {
-                    let list = cross.entry(x).or_default();
-                    if !list.contains(&y) {
-                        list.push(y);
-                    }
-                    let list = cross.entry(y).or_default();
-                    if !list.contains(&x) {
-                        list.push(x);
+            strips.insert(fi);
+            for (x, y) in [e(1), e(3)] {
+                for (from, to) in [(x, y), (y, x)] {
+                    let list = cross.entry(from).or_default();
+                    if !list.contains(&to) {
+                        list.push(to);
                     }
                 }
             }
         }
     }
-    if strips.is_empty() {
-        // Not a bevel strip: relax the selected chains (AL2-04).
+    if strips.is_empty() || (options.convergence && only_open_runs(&chosen)) {
+        // Not a bevel strip: relax the selected chains (AL2-04). Convergence
+        // takes a bevel's rows as chains too (ESR-10).
         return super::edge_relax_chain::relax_chains(mesh, &chosen, offset, options);
     }
     if cross.values().any(|n| n.len() > 2) {

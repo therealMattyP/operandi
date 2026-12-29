@@ -176,6 +176,19 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.key.add channel:1:pos.Y frame:6 value:1"),
+    script("operandi.key.addMany", Items, "Adds many keys on many channels of one item as one undo step (scripts writing whole animations).")
+        .on_editor(
+            "Adds many keys on many channels of one item as one undo step; a key at a frame that has one replaces its value.",
+            &[
+            jopt("item", "item reference", "Item id (default the active item)."),
+            jreq("keys", "object", "Channel name to a list of [frame, value], e.g. {\"pos.Y\": [[0, 0], [12, 1]]}."),
+            jopt("slope", "string", "Both sides of each new key: auto, smoothFlat, autoFlat, flat, linear, stepped or manual."),
+        ],
+            crate::anim::key_bulk::command,
+        )
+        .undo()
+        .operandi()
+        .example(r#"operandi.key.addMany item:1 keys:{{"pos.Y":[[0,0],[12,1],[24,0]]}} slope:linear"#),
     script("operandi.key.keepShape", Items, "Keys channels at a time without changing their curves (GE-32 Key Keeping Shape).")
         .on_editor(
             "Keys channels at a time without changing their curves (GE-32 Key Keeping Shape).",

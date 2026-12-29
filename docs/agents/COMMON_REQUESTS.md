@@ -71,6 +71,12 @@ checks. Never without that OK. Never rebase anyone's branch.
    so cloud CI runs, and runs the Mac half (`scripts/merge-check.sh`,
    which skips the Mac half by itself for docs-only trains). One branch
    alone: `OPERANDI_MERGE_CHECK_COMMIT=origin/<branch> OPERANDI_SPECS=~/Developer/Operandi-specs-train scripts/merge-check.sh`.
+   A branch with new saved data (a new `.feature` file) always goes through
+   `merge-train.sh`, alone or not: that gives it its scene file version.
+   On a train branch you merged by hand, run
+   `git merge --ff-only "$(scripts/scene-features.py record)"` after the last
+   merge. After backing a feature out, leave its
+   line in `numbers.txt`.
 4. It must end with zero failures, and the train branch's gating cloud jobs
    (USD conformance, sign-off, split when touched) must be green. The
    cloud macOS, Linux and Windows jobs are advisory: don't wait for them;

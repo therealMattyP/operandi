@@ -14,9 +14,9 @@
 //! it, exactly as `bootstrap` would have. Checks that only need the scope, the
 //! highest ID or "does it still fit this mesh" answer from the block.
 use crate::identity::{CornerId, EdgeId, FaceId, IdentityScope, MeshIdentity, VertexId};
-use crate::{Mesh, Result, Shared};
+use crate::{Mesh, MeshSlot, Result, Shared};
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A mesh's identities: an unbuilt bootstrap block, or built lists.
 #[derive(Clone)]
@@ -34,8 +34,19 @@ struct Block {
     first: u64,
     count: u64,
     /// The mesh the block was numbered from. Its polygons, polygon kinds and
-    /// point count fix the layout; point positions play no part.
-    mesh: Shared<Mesh>,
+    /// point count fix the layout; point positions play no part. A slot, so
+    /// a mesh that rests packed is held packed and isn't opened to be
+    /// numbered (huge-scene E3b). Behind a lock so that, once the mesh's
+    /// content is packed, the block can let go of its open form through
+    /// any holder (`shed_open_copy`, E3c).
+    mesh: Mutex<MeshSlot>,
+}
+
+impl Block {
+    /// The mesh the block was numbered from (a cheap copy of the slot).
+    fn mesh(&self) -> MeshSlot {
+        self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 /// How many IDs a bootstrap of a mesh uses, remembered per mesh allocation
@@ -43,26 +54,33 @@ struct Block {
 struct IdentityCount(u64);
 
 /// The IDs `MeshIdentity::bootstrap` takes for `mesh`: one per point, polygon,
-/// corner and edge.
-pub(crate) fn id_count(mesh: &Shared<Mesh>) -> u64 {
-    mesh.derived(|m| {
-        let corners: usize = m.faces.iter().map(|f| f.vertices.len()).sum();
-        IdentityCount((m.vertices.len() + m.faces.len() + corners + m.edges().len()) as u64)
-    })
-    .0
+/// corner and edge. An open slot remembers it per mesh allocation; a slot
+/// with a packed form counts from its lists (`MeshSlot::edge_count`
+/// remembers the slow part) without opening.
+pub(crate) fn id_count(mesh: &MeshSlot) -> u64 {
+    if mesh.has_packed() {
+        let count = mesh.point_count() + mesh.polygon_count() + mesh.corner_count();
+        return (count + mesh.edge_count()) as u64;
+    }
+    mesh.shared()
+        .derived(|m| {
+            let corners: usize = m.faces.iter().map(|f| f.vertices.len()).sum();
+            IdentityCount((m.vertices.len() + m.faces.len() + corners + m.edges().len()) as u64)
+        })
+        .0
 }
 
 impl LazyIdentity {
     /// The identities `MeshIdentity::bootstrap(mesh, scope, &mut next)` would
     /// give, with `next` at `first`, without building them. The caller has
     /// validated `mesh` and reserved `first..first + id_count(mesh)`.
-    pub(crate) fn block(mesh: &Shared<Mesh>, scope: IdentityScope, first: u64) -> Self {
+    pub(crate) fn block(mesh: &MeshSlot, scope: IdentityScope, first: u64) -> Self {
         Self(Arc::new(Slot {
             block: Some(Block {
                 scope,
                 first,
                 count: id_count(mesh),
-                mesh: mesh.clone(),
+                mesh: Mutex::new(mesh.clone()),
             }),
             full: OnceLock::new(),
         }))
@@ -75,10 +93,13 @@ impl LazyIdentity {
                 .block
                 .as_ref()
                 .expect("an identity without lists is a block");
-            let ids = Shared::new(numbered(&b.mesh, b.scope, b.first));
+            // Reading the lists is a real read: a packed mesh opens here.
+            let slot = b.mesh();
+            let mesh = slot.shared();
+            let ids = Shared::new(numbered(mesh, b.scope, b.first));
             // Numbered exactly as `bootstrap` numbers a validated mesh, which
             // passes `validate_layout` by construction.
-            ids.record_checked_against(&b.mesh);
+            ids.record_checked_against(mesh);
             ids
         })
     }
@@ -127,11 +148,23 @@ impl LazyIdentity {
     /// `mesh` has the layout the block was numbered from.
     pub fn validate_shared(&self, mesh: &Shared<Mesh>) -> Result<()> {
         if let Some(b) = &self.0.block
-            && same_layout(&b.mesh, mesh)
+            && b.mesh()
+                .open_handle()
+                .is_some_and(|from| same_layout(from, mesh))
         {
             return mesh.validate();
         }
         self.full().validate_shared(mesh)
+    }
+    /// `validate_shared` for an item's mesh slot: answered from the block
+    /// without opening a packed slot when it has the block's layout.
+    pub fn validate_slot(&self, mesh: &MeshSlot) -> Result<()> {
+        if let Some(b) = &self.0.block
+            && MeshSlot::same_polygons(&b.mesh(), mesh)
+        {
+            return mesh.validate();
+        }
+        self.full().validate_shared(mesh.shared())
     }
     /// Remembers that these identities passed against `mesh`.
     pub(crate) fn record_checked_against(&self, mesh: &Shared<Mesh>) {
@@ -140,20 +173,36 @@ impl LazyIdentity {
     /// The same identities for `mesh`, which has the same layout with points
     /// moved: an unread block is renumbered from nothing, so it stays unread
     /// and lets go of the old point list.
-    pub(crate) fn moved_to(&self, mesh: &Shared<Mesh>) -> Self {
+    pub(crate) fn moved_to(&self, mesh: &MeshSlot) -> Self {
         if let Some(b) = self.unread() {
             return Self(Arc::new(Slot {
                 block: Some(Block {
                     scope: b.scope,
                     first: b.first,
                     count: b.count,
-                    mesh: mesh.clone(),
+                    mesh: Mutex::new(mesh.clone()),
                 }),
                 full: OnceLock::new(),
             }));
         }
-        self.record_checked_against(mesh);
+        self.record_checked_against(mesh.shared());
         self.clone()
+    }
+    /// Lets go of the open form of the mesh the block was numbered from,
+    /// once that content has a packed form (`MeshSlot::has_spare_open`):
+    /// every holder of these identities, undo steps included, then stops
+    /// keeping it alive. True when it let one go.
+    pub(crate) fn shed_open_copy(&self) -> bool {
+        let Some(b) = &self.0.block else {
+            return false;
+        };
+        let mut mesh = b.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if !mesh.has_spare_open() {
+            return false;
+        }
+        // A copy of a slot with a packed form is packed (`MeshSlot::clone`).
+        *mesh = mesh.clone();
+        true
     }
 }
 
@@ -274,9 +323,9 @@ mod tests {
         let mesh: Shared<Mesh> = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 2).unwrap().into();
         let mut next = 41;
         let fresh = MeshIdentity::bootstrap(&mesh, scope(3), &mut next).unwrap();
-        let block = LazyIdentity::block(&mesh, scope(3), 41);
+        let block = LazyIdentity::block(&mesh.clone().into(), scope(3), 41);
         assert_eq!(
-            41 + id_count(&mesh),
+            41 + id_count(&mesh.clone().into()),
             next,
             "the block reserves what bootstrap takes"
         );
@@ -289,18 +338,20 @@ mod tests {
     #[test]
     fn blocks_compare_without_building() {
         let mesh: Shared<Mesh> = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
-        let a = LazyIdentity::block(&mesh, scope(1), 1);
-        let b = LazyIdentity::block(&mesh, scope(1), 1);
-        let c = LazyIdentity::block(&mesh, scope(2), 1);
+        let slot: MeshSlot = mesh.clone().into();
+        let a = LazyIdentity::block(&slot, scope(1), 1);
+        let b = LazyIdentity::block(&slot, scope(1), 1);
+        let c = LazyIdentity::block(&slot, scope(2), 1);
         assert_eq!(a, b);
         assert_ne!(a, c);
         mesh.validate().unwrap();
         a.validate_shared(&mesh).unwrap();
         let mut moved = (*mesh).clone();
         moved.vertices[0] += DVec3::X;
-        let moved: Shared<Mesh> = moved.into();
+        let moved: MeshSlot = moved.into();
         let a2 = a.moved_to(&moved);
-        a2.validate_shared(&moved).unwrap();
+        a2.validate_slot(&moved).unwrap();
+        a2.validate_shared(moved.shared()).unwrap();
         assert_eq!(a2, a);
         // Checked per block: a process-wide count raced with other tests.
         for ids in [&a, &b, &c, &a2] {
@@ -317,9 +368,45 @@ mod tests {
     #[test]
     fn a_changed_layout_is_checked_in_full() {
         let mesh: Shared<Mesh> = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
-        let block = LazyIdentity::block(&mesh, scope(1), 1);
+        let block = LazyIdentity::block(&mesh.clone().into(), scope(1), 1);
         let mut fewer = (*mesh).clone();
         fewer.faces.pop();
+        assert!(block.validate_slot(&fewer.clone().into()).is_err());
         assert!(block.validate_shared(&fewer.into()).is_err());
+    }
+
+    /// A mesh that rests packed is numbered, compared and checked from
+    /// its packed lists (huge-scene E3b): nothing opens it until the
+    /// lists are read, and then they are the bootstrap's.
+    #[test]
+    fn a_packed_mesh_is_numbered_without_opening_it() {
+        // A 64 × 32 sphere, 2,048 polygons: past `PACK_MIN_POLYGONS`.
+        let sphere = crate::radial::RadialParameters {
+            radius: DVec3::ONE,
+            sides: 64,
+            segments: 32,
+        };
+        let mesh = crate::radial::globe_geometry(DVec3::ZERO, sphere).unwrap();
+        let mut next = 7;
+        let fresh = MeshIdentity::bootstrap(&mesh, scope(2), &mut next).unwrap();
+        let mut slot = MeshSlot::new(mesh.clone());
+        assert!(slot.pack());
+        let opens = crate::mesh_slot::read_opens();
+        assert_eq!(7 + id_count(&slot), next, "counted from the packed lists");
+        let block = LazyIdentity::block(&slot, scope(2), 7);
+        block.validate_slot(&slot).unwrap();
+        let copy = slot.clone();
+        block.validate_slot(&copy).unwrap();
+        assert_eq!(crate::mesh_slot::read_opens(), opens, "nothing opened");
+        assert!(!block.is_built());
+        // A different layout is checked in full, which reads the lists.
+        let mut fewer = MeshSlot::new({
+            let mut m = mesh.clone();
+            m.faces.pop();
+            m
+        });
+        assert!(fewer.pack());
+        assert!(block.validate_slot(&fewer).is_err());
+        assert_eq!(*block, fresh, "read, the lists are the bootstrap's");
     }
 }

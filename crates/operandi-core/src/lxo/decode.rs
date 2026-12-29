@@ -194,8 +194,6 @@ fn header<'a>(chunks: &[Chunk<'a>], c: &mut Control<'_>) -> Result<(Raw<'a>, boo
     }
     // LXO-LEG-Q05: then names that aren't UTF-8 are read as Windows-1252.
     c.ansi_names = legacy && encoding_note.is_some();
-    // OLD-03: an old file never fails over its metadata count.
-    c.lenient_metadata = legacy;
     let _version_text = r.string(c)?;
     r.end()?;
     let (profile, producer) = if legacy {
@@ -234,8 +232,8 @@ fn header<'a>(chunks: &[Chunk<'a>], c: &mut Control<'_>) -> Result<(Raw<'a>, boo
     if let Some(ch) = one(chunks, *b"CHNM", false)? {
         let mut r = Reader::new(ch.data, ch.offset);
         let n = r.u32()? as usize;
-        if n > 1_000_000 || n > r.data.len() / 2 {
-            return Err(r.error("resource_limit", "CHNM count exceeds payload/budget"));
+        if n > r.data.len() / 2 {
+            return Err(r.error("truncated_payload", "CHNM count exceeds its payload"));
         }
         for _ in 0..n {
             c.check("channel table")?;
@@ -247,7 +245,6 @@ fn header<'a>(chunks: &[Chunk<'a>], c: &mut Control<'_>) -> Result<(Raw<'a>, boo
     if let Some(ch) = one(chunks, *b"TAGS", false)? {
         let mut r = Reader::new(ch.data, ch.offset);
         while !r.done() {
-            c.record(true)?;
             tags.push(r.name(c)?);
         }
     }
@@ -293,7 +290,7 @@ fn decode_item(
 ) -> Result<()> {
     // The same item count as the other Modo reader (phase1).
     if raw.items.len() >= 4 * crate::MAX_SCENE_ITEMS {
-        return Err(r.error("resource_limit", "Item count limit"));
+        return Err(r.error("scene_size_limit", "Too many items"));
     }
     let kind = r.string(c)?;
     let name = r.name(c)?;
@@ -313,7 +310,7 @@ fn decode_item(
     // OLD-04: an item of a kind Operandi doesn't know (plug-in
     // data, rigs) is never imported; only its links are read,
     // since a link onto a mesh can still refuse that mesh
-    // (LEG-10). Its records aren't counted as metadata.
+    // (LEG-10).
     let foreign = legacy
         && !super::convert::MODELED.contains(&item.kind.as_str())
         && !super::convert::NONMODEL.contains(&item.kind.as_str());
@@ -352,7 +349,7 @@ fn foreign_item(
     c: &mut Control<'_>,
 ) -> Result<()> {
     let id = item.id;
-    for sub in r.chunks_uncounted(c)? {
+    for sub in r.chunks(true, c)? {
         if sub.id != *b"LINK" {
             legacy_foreign_metadata(raw, &mut item, &sub, c)?;
             continue;
@@ -1040,7 +1037,7 @@ pub(super) fn decode_form<'a>(
             )),
             b"LAYR" => {
                 if raw.layers.len() >= crate::MAX_SCENE_ITEMS {
-                    return Err(r.error("resource_limit", "Mesh layer count"));
+                    return Err(r.error("scene_size_limit", "Too many meshes"));
                 }
                 raw.layers.push(vec![*ch]);
             }

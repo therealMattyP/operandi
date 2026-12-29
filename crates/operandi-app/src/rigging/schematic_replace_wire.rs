@@ -3,6 +3,7 @@
 //! the new one in one undo step, Cancel keeps the old one (UIC-97).
 
 use operandi_core::rig_schematic::{self, Schematic, Wire};
+use operandi_core::rigging::composed_ports;
 
 use super::schematic_delete::wire_selection;
 use super::schematic_select::{folded, unwire_line};
@@ -19,11 +20,9 @@ pub(crate) struct ReplaceWire {
 /// The wire already going into input `to_port` of node `to`, if any.
 /// Locked wires (a constraint's output to its item's world, Q5) don't
 /// count: they can't be replaced and the world isn't wired by hand.
-pub(crate) fn existing<'a>(model: &'a Schematic, to: &str, to_port: &str) -> Option<&'a Wire> {
-    model
-        .wires
-        .iter()
-        .find(|w| w.to == to && w.to_port == to_port && !w.locked)
+/// Into a composed port, the wires into its parts count too (NG-29a).
+pub(crate) fn existing<'a>(model: &'a Schematic, to: &str, to_port: &str) -> Vec<&'a Wire> {
+    composed_ports::replaced(model, to, to_port)
 }
 
 /// "Torus pos.X": a node's name and port, for the question.
@@ -45,25 +44,40 @@ pub(crate) fn check(
     (to, to_port): (&str, &str),
     line: String,
 ) -> Option<std::result::Result<String, ReplaceWire>> {
-    let Some(old) = existing(model, to, to_port) else {
+    let taken = existing(model, to, to_port);
+    let Some(old) = taken.first() else {
         return Some(Ok(line));
     };
-    if old.from == from && old.from_port == from_port {
+    if old.from == from && old.from_port == from_port && old.to_port == to_port {
         return None;
     }
     // A kit driver's wire selects nothing: leave it to the command.
-    let Some(sel) = wire_selection(old) else {
+    let Some(gone) = (taken.iter().map(|w| wire_selection(w))).collect::<Option<Vec<_>>>() else {
         return Some(Ok(line));
     };
+    let parts: Vec<&str> = (taken.iter())
+        .map(|w| w.to_port.as_str())
+        .filter(|p| *p != to_port)
+        .collect();
+    let there = if parts.is_empty() {
+        format!(
+            "already has a wire from {}",
+            named(model, &old.from, &old.from_port)
+        )
+    } else {
+        format!("already has wires on its parts ({})", parts.join(", "))
+    };
+    let which = if taken.len() > 1 { "them" } else { "it" };
     let message = format!(
-        "{} already has a wire from {}. Replace it with the wire from {}?",
+        "{} {there}. Replace {which} with the wire from {}?",
         named(model, to, to_port),
-        named(model, &old.from, &old.from_port),
         named(model, from, from_port),
     );
+    let mut lines: Vec<String> = gone.iter().map(unwire_line).collect();
+    lines.push(line);
     Some(Err(ReplaceWire {
         message,
-        lines: folded("Replace Wire", vec![unwire_line(&sel), line]),
+        lines: folded("Replace Wire", lines),
     }))
 }
 
@@ -79,6 +93,13 @@ impl Operandi {
         lines: &mut Vec<String>,
     ) {
         let rig = rig_schematic::build(&self.editor.scene);
+        // A whole wire to a node on another page blocks its parts too.
+        let refused = composed_ports::blocked(&rig, from.0, from.1, true)
+            .or_else(|| composed_ports::blocked(&rig, to.0, to.1, false));
+        if let Some(why) = refused {
+            self.status = why;
+            return;
+        }
         match check(&rig, from, to, line) {
             None => self.status = "Those ports are already wired".into(),
             Some(Ok(line)) => lines.push(line),

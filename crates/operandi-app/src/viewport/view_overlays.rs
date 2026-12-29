@@ -3,6 +3,7 @@
 //! text lines, symmetry guides, gesture outlines and the view's own menu.
 //! Each was a section of `view_ui` (untangle batch 7).
 use super::*;
+use crate::input_devices::mode_pointer;
 
 /// The flat base's height handle: a square this many points across.
 const HEIGHT_HANDLE_SIZE: f32 = 9.;
@@ -32,6 +33,17 @@ impl Operandi {
         .show(|ui| {
             self.menu_owned_input = true;
             ui.set_min_width(170.);
+            // RP2-Q13: copies picked by a double-click can be made real
+            // right here.
+            if self.editor.scene.selection.picked_copies().is_some()
+                && ui
+                    .button("Detach Picked Copies")
+                    .on_hover_text("Turn the picked Instancer copies into real items")
+                    .clicked()
+            {
+                self.execute("Detach Picked Copies");
+                ui.close();
+            }
             if self.context_modeling_operations(ui) {
                 ui.close();
             }
@@ -53,7 +65,7 @@ impl Operandi {
     /// (2026-12-01). During the drag the shape holds wherever the pointer
     /// goes, other panels included (NC-25), and stays the one picked at
     /// the press (NC-26: the gesture's kind is fixed then).
-    pub(super) fn set_navigation_cursor(&self, ui: &Ui, response: &Response, _r: Rect) {
+    pub(super) fn set_navigation_cursor(&self, ui: &Ui, response: &Response, r: Rect) {
         if let Some(g) = &self.navigation
             && let input::GestureKind::Navigate(kind) = g.kind
         {
@@ -71,8 +83,68 @@ impl Operandi {
             // press or release is input, so the frames that change it
             // come by themselves. Only over a view (NC-28), and over a
             // tool's own pointer (NC-29).
-            nav_cursor::show(ui.ctx(), kind, false);
+            nav_cursor::show(ui.ctx(), self.camera.drag_kind(kind), false);
+        } else if self.tool_press_hides_pointer() {
+            // MPT-10: the pointer is hidden from a tool's press to its release.
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        } else if self.tool_pointer_shows() {
+            if response
+                .hover_pos()
+                .is_some_and(|at| !self.on_a_tool_handle(at, r))
+            {
+                self.show_view_pointer(ui, response, mode_pointer::ModePointer::Tool);
+            }
+        } else if self.navigation.as_ref().is_none_or(|g| {
+            matches!(
+                g.kind,
+                input::GestureKind::Select | input::GestureKind::Lasso(..)
+            )
+        }) {
+            self.show_mode_pointer(ui, response);
         }
+    }
+
+    /// Shows the selection mode's pointer over `view`, a 3D or UV view.
+    pub(crate) fn show_mode_pointer(&self, ui: &Ui, view: &Response) {
+        if let Some(pointer) = self.selection_mode_pointer() {
+            self.show_view_pointer(ui, view, pointer);
+        }
+    }
+
+    /// Shows `pointer` when the mouse is on the view itself. Over a control
+    /// that floats on it, such as a header button, the arrow stays (MPT-15):
+    /// egui counts the view as hovered there too, because a button takes
+    /// only clicks and leaves drags to the view.
+    pub(crate) fn show_view_pointer(
+        &self,
+        ui: &Ui,
+        view: &Response,
+        pointer: mode_pointer::ModePointer,
+    ) {
+        let on_a_control = || {
+            let hovered = ui.ctx().interaction_snapshot(|i| i.hovered.clone());
+            hovered.into_iter().any(|id| {
+                id != view.id
+                    && ui
+                        .ctx()
+                        .read_response(id)
+                        .is_some_and(|w| w.sense.interactive())
+            })
+        };
+        if view.hover_pos().is_some() && !on_a_control() {
+            mode_pointer::show(ui.ctx(), pointer);
+        }
+    }
+
+    /// The selection mode's pointer (MPT-02): a crosshair with the mode's
+    /// mark in Vertices, Edges, Polygons and Materials while a click would
+    /// select. None keeps the arrow: in the item modes (MPT-01) and while a
+    /// picker has the clicks. A tool shows its own pointer (tool_pointer.rs).
+    pub(crate) fn selection_mode_pointer(&self) -> Option<mode_pointer::ModePointer> {
+        if self.pointer_kept_plain() || self.any_tool_on() {
+            return None;
+        }
+        mode_pointer::pointer(self.editor.scene.selection.mode, self.tag_mode_active())
     }
 
     /// The lasso being drawn and the Box Zoom rectangle being dragged.
@@ -195,13 +267,19 @@ impl Operandi {
             (None, exit) => exit,
         };
         if let Some(line) = line {
-            painter.text(
-                r.left_bottom() + vec2(100., -16.),
-                Align2::LEFT_BOTTOM,
-                line,
-                FontId::proportional(11.),
-                palette::label(),
-            );
+            let font = FontId::proportional(11.);
+            let line = painter.layout_no_wrap(line, font, palette::label());
+            let at = r.left_bottom() + vec2(100., -16. - line.size().y);
+            // It gives way while the value strip stands on it (UIC-332).
+            let area = Rect::from_min_size(at, line.size());
+            let left = self.opacity_beside_value_strip(area);
+            if left > 0. {
+                painter.galley_with_override_text_color(
+                    at,
+                    line,
+                    palette::label().gamma_multiply(left),
+                );
+            }
         }
     }
 
@@ -297,9 +375,10 @@ impl Operandi {
         if self.advanced_widgets_hidden() || self.cycles_hides_overlays() {
             return;
         }
-        if self.plane_widget {
+        if self.display.settings.drawing.plane_badge {
             let origin = r.left_bottom() + vec2(43., -48.);
-            let (_, right, up, _) = self.camera.basis();
+            // The view's usual axes, also while it is turned (WP-96).
+            let (_, right, up, _) = self.camera.unturned().basis();
             let project_axis = |a: DVec3| {
                 vec2(
                     a.dot(right) as f32 * PLANE_WIDGET_AXIS,
@@ -374,6 +453,10 @@ impl Operandi {
                 .live
                 .as_ref()
                 .is_some_and(|l| l.tool == Tool::Tweak)
+            // A press on the handle takes the handle (EMV-34).
+            && response
+                .hover_pos()
+                .is_none_or(|p| self.handle_hit(p, r).is_none())
         {
             self.draw_tweak_hover(painter, response.hover_pos(), r);
         }
@@ -470,7 +553,9 @@ impl Operandi {
     fn draw_scene_hud(&self, ctx: &Context, painter: &Painter, r: Rect) {
         self.draw_backdrop_outline(painter, r);
         self.draw_locators(painter, r);
+        self.draw_onion_locators(painter, r);
         self.draw_selection_normals(painter, r);
+        self.draw_edited_normals(painter, r);
         self.draw_item_labels(painter, r);
         self.draw_item_extras(painter, r);
         // CP-A06: the hovered item's Tooltip.
@@ -521,6 +606,7 @@ impl Operandi {
         self.draw_tool_hint_line(painter, r);
         self.draw_falloff(painter, r);
         self.draw_meshop_handles(painter, r);
+        self.draw_kit_event_tool(painter, r);
         self.draw_bend(
             painter,
             r,
@@ -575,6 +661,9 @@ impl Operandi {
             );
         }
         self.draw_tool_handles(ui, painter, response, r);
+        self.draw_arc_readout(painter, r);
+        // SW-10: Edge Weight's Show Weight labels.
+        self.draw_edge_weight_labels(painter, r);
         // TP-19: the falloff's Size boxes sit on top of the tool's
         // handles, as they win the press where both are (FO-41).
         self.draw_falloff_size_boxes(painter, r);
@@ -608,6 +697,7 @@ impl Operandi {
         }
         self.draw_symmetry_guides(painter, r);
         self.draw_pen_draft(painter, r);
+        self.draw_tube_points(painter, r, response);
         self.draw_sketch_feedback(painter, r);
         self.draw_gesture_outlines(painter);
         self.set_navigation_cursor(ui, response, r);

@@ -67,6 +67,9 @@ impl Editor {
             if let Some(change) = &c.falloff {
                 change.before.restore(self);
             }
+            if let Some(change) = &c.tool_presets {
+                change.undo();
+            }
             let _undone = std::mem::replace(&mut self.scene, c.before.clone());
             // TK-05: undo never changes the current time.
             crate::animation::keep_time(&_undone, &mut self.scene);
@@ -130,6 +133,9 @@ impl Editor {
             if let Some(change) = &c.falloff {
                 change.after.restore(self);
             }
+            if let Some(change) = &c.tool_presets {
+                change.redo();
+            }
             let _redone = std::mem::replace(&mut self.scene, c.after.clone());
             crate::animation::keep_time(&_redone, &mut self.scene);
             crate::paint::carry_images(&_redone, &mut self.scene);
@@ -159,7 +165,20 @@ impl Editor {
         before: Scene,
         falloff: Option<super::falloff_history::FalloffChange>,
     ) {
-        let scene_changed = falloff.is_none() || before != self.scene;
+        self.record_step_with(label, before, falloff, None);
+    }
+
+    /// A step that may also change state kept outside the scene: the tool
+    /// falloff, or the user tool presets (NG-299).
+    pub(super) fn record_step_with(
+        &mut self,
+        label: String,
+        before: Scene,
+        falloff: Option<super::falloff_history::FalloffChange>,
+        tool_presets: Option<super::preset_history::PresetChange>,
+    ) {
+        let outside = falloff.is_some() || tool_presets.is_some();
+        let scene_changed = !outside || before != self.scene;
         if scene_changed {
             let explicit_kit_plan = self
                 .history
@@ -168,10 +187,15 @@ impl Editor {
                 .last()
                 .is_some_and(|record| record.resolved_kit_edit.is_some());
             self.settle_recorded_scene(&before, !explicit_kit_plan);
+            if self.anim.refused.is_some() && before == self.scene {
+                // An action layer put the whole edit back: nothing to undo.
+                self.history.pending_records = Default::default();
+                return;
+            }
         }
         // One gesture, one step: a later edit of the same gesture replaces
         // the previous step's result when nothing came in between.
-        if falloff.is_none()
+        if !outside
             && let Some(gesture) = self.history.undo_fold
             && self.history.redo.is_empty()
             && let Some(last) = self.history.undo.last_mut().map(std::sync::Arc::make_mut)
@@ -191,9 +215,10 @@ impl Editor {
             self.i2_branch();
         }
         self.history.history_mark += 1;
-        let fold = self.history.undo_fold.filter(|_| falloff.is_none());
+        let fold = self.history.undo_fold.filter(|_| !outside);
         self.history.undo.push(std::sync::Arc::new(Checkpoint {
             falloff,
+            tool_presets,
             identity_before: self.identities.record_before.clone(),
             identity_after: None,
             label,
@@ -209,6 +234,9 @@ impl Editor {
         self.trim_undo_memory();
         self.history.redo.clear();
         self.history.selection_run = 0;
+        // Another step ends a drag in a material graph; the drag's own first
+        // step puts it back (graph_drag.rs).
+        self.history.graph_drag = None;
         if let Some(n) = self.history.tool_steps.as_mut() {
             *n += 1;
         }
@@ -228,6 +256,13 @@ impl Editor {
         if capture_channel_changes {
             self.auto_key_from(before);
         }
+        // AA-23, AA-24: an edit made while an action is active is that
+        // action's (after Auto Key, so its keys go there too).
+        let refused = crate::anim::actors::settle(&mut self.scene, before);
+        self.anim.say_refused(refused);
+        // A key edit inside the active shot goes into its clip (after Auto
+        // Key, so keys it adds go there too).
+        crate::shots::shot_activate::sync(&mut self.scene);
         // Mesh Instances share their sources' meshes again (an edit made
         // on an instance reaches its source and the other instances).
         self.scene.sync_instances(Some(before));
@@ -276,12 +311,18 @@ impl Editor {
             }
             crate::FreeMemory(None) => budget,
         };
+        // An open group's steps are joined, not dropped (#2219).
+        let own = self.history.open_group_steps();
+        let older = self.history.undo.len() - own;
         let mut excess = 0;
         while total > budget && excess + 1 < self.history.undo.len() {
             total -= costs[excess];
             excess += 1;
         }
-        self.history.undo.drain(..excess);
+        let dropped = if own == 0 { excess } else { excess.min(older) };
+        self.history.drop_oldest(dropped);
+        self.history.join_oldest_of_group(excess - dropped);
+        self.history.memory_dropped += dropped;
     }
     /// The history's mark now; pass it to `recorded_since` or
     /// `steps_since` after running something (Astra P4-003: "did that
@@ -294,6 +335,14 @@ impl Editor {
     /// (`History::recorded_since`).
     pub fn recorded_since(&self, mark: u64) -> bool {
         self.history.recorded_since(mark)
+    }
+    /// The marks of the steps Undo and Redo would run next, to tie state
+    /// the app keeps outside the scene to one step.
+    pub fn undo_step_mark(&self) -> Option<u64> {
+        self.history.undo.last().map(|step| step.mark)
+    }
+    pub fn redo_step_mark(&self) -> Option<u64> {
+        self.history.redo.last().map(|step| step.mark)
     }
     /// How many undo steps are newer than `mark` (`History::steps_since`).
     pub fn steps_since(&self, mark: u64) -> usize {
@@ -328,51 +377,58 @@ impl crate::Editor {
     /// one. Sharing the list (stamped_items.rs) means a read through any
     /// copy opens the mesh for all of them, and an open copy can't be
     /// dropped through a shared reference. So each holder swaps in a list
-    /// without them (`static_mesh::shed_open_copies`), every holder of one
+    /// without them (`static_mesh::OpenCopySweep`), every holder of one
     /// old list getting the same new one, and the old list goes with its
     /// last holder.
     ///
     /// The steps are looked at only when the scene's own list held an open
     /// copy: that is one look per item of the scene on a normal call.
     pub fn shed_open_copies(&mut self) -> usize {
-        use crate::scene_items::stamped_items::StampedItems;
-        // Old list address -> (the old list, kept so that its address
-        // isn't used again while we walk, and the list that replaces it).
-        // A list found clean maps to itself.
-        let mut swaps: std::collections::HashMap<usize, (StampedItems, StampedItems)> =
-            std::collections::HashMap::new();
-        // Says whether it made a new list.
-        let mut shed = |items: &mut StampedItems| -> bool {
-            let mut made = false;
-            let fresh = match swaps.get(&items.addr()) {
-                Some((_, fresh)) => fresh.clone(),
-                None => {
-                    let old = items.clone();
-                    let mut fresh = items.clone();
-                    if let Some(list) = crate::static_mesh::shed_open_copies(items) {
-                        fresh.replace_with_equal(list);
-                        made = true;
-                    }
-                    swaps.insert(old.addr(), (old, fresh.clone()));
-                    fresh
-                }
-            };
-            if !StampedItems::same(items, &fresh) {
-                *items = fresh;
-            }
-            made
-        };
-        if !shed(&mut self.scene.items) {
+        let mut sweep = crate::static_mesh::ListSweep::default();
+        if !sweep.find(&self.scene.items) {
             return 0;
         }
-        let mut swapped = 1;
+        for scene in self.identities.kept_scenes() {
+            sweep.find(&scene.items);
+        }
+        // The scene as it was when a selection drag began becomes that
+        // drag's undo step.
+        if let Some(start) = &self.selection_start {
+            sweep.find(&start.items);
+        }
         let history = &mut self.history;
-        for step in history.undo.iter_mut().chain(history.redo.iter_mut()) {
-            let stale = |scene: &Scene| scene.items.iter().any(|i| i.mesh.has_spare_open());
-            if stale(&step.before) || stale(&step.after) {
+        let stale: Vec<bool> = history
+            .undo
+            .iter()
+            .chain(&history.redo)
+            .map(|step| {
+                let before = sweep.find(&step.before.items);
+                sweep.find(&step.after.items) || before
+            })
+            .collect();
+        let mut swapped = usize::from(sweep.shed(&mut self.scene.items));
+        // The identity runtime's own scene copies share the old list too,
+        // and its identity blocks hold the meshes they were numbered from
+        // (huge-scene E3c): both would keep the open forms alive.
+        for scene in self.identities.kept_scenes() {
+            swapped += usize::from(sweep.shed(&mut scene.items));
+        }
+        self.identities.shed_open_copies();
+        if let Some(start) = &mut self.selection_start {
+            swapped += usize::from(sweep.shed(&mut start.items));
+        }
+        let steps = history.undo.iter_mut().chain(history.redo.iter_mut());
+        for (step, stale) in steps.zip(stale) {
+            if stale {
                 let step = std::sync::Arc::make_mut(step);
-                swapped += usize::from(shed(&mut step.before.items));
-                swapped += usize::from(shed(&mut step.after.items));
+                swapped += usize::from(sweep.shed(&mut step.before.items));
+                swapped += usize::from(sweep.shed(&mut step.after.items));
+            }
+            for ids in [&step.identity_before, &step.identity_after]
+                .into_iter()
+                .flatten()
+            {
+                ids.shed_open_copies();
             }
         }
         swapped

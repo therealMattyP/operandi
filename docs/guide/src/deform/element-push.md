@@ -11,7 +11,10 @@
 2. Click **Element Push** in the **Move Tools** section of the **Deform** tool tab.
 3. Press on a point, edge or polygon and drag up to push it out, down to
    pull it in.
-4. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
+4. Press on another element to push that one too. The pushes before it
+   stay, and **Distance** starts again at 0. Pressing on the same element
+   goes on with its push.
+5. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
 
 ## Properties
 

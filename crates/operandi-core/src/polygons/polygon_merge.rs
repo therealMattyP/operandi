@@ -316,10 +316,10 @@ fn merged_faces(faces: &[Face], origins: &[FaceMergeOrigin]) -> Vec<Face> {
                         .iter()
                         .map(|&(f, c)| faces[f].uv.as_ref().map(|uv| uv[c]))
                         .collect(),
-                    material: material.clone(),
+                    material: *material,
                     smooth: *smooth,
-                    part: part.clone(),
-                    material_label: material_label.clone(),
+                    part: *part,
+                    material_label: *material_label,
                 }
             }
         })
@@ -407,9 +407,12 @@ fn remap_mesh(
         corner_colors,
         extrude_edge_uses,
         relative_morphs,
+        absolute_morphs,
+        rgba_colors,
         smoothing_labels,
         representations,
         creases,
+        vertex_weights,
         uv_records,
         normal_map_order,
         corner_normals,
@@ -441,6 +444,8 @@ fn remap_mesh(
             map_order: map_order.clone(),
             typed_maps,
             vertex_sets: vertex_sets.clone(),
+            // Points keep their numbers.
+            vertex_weights: vertex_weights.clone(),
             // Points keep their numbers; edges the edit removed leave their
             // sets when the edit is recorded.
             edge_sets: edge_sets.clone(),
@@ -451,6 +456,8 @@ fn remap_mesh(
             corner_colors: per_corner_maps(corner_colors, origins),
             extrude_edge_uses: edge_uses,
             relative_morphs: relative_morphs.clone(),
+            absolute_morphs: absolute_morphs.clone(),
+            rgba_colors: rgba_colors.clone(),
             smoothing_labels: if smoothing_labels.is_empty() {
                 Vec::new()
             } else {
@@ -818,7 +825,7 @@ impl Editor {
             return Err("Merge requires Polygon selection mode".into());
         }
         let item = self.scene.active().ok_or("Select a mesh before Merge")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Merge".into());
         }
         if self.scene.selection.faces.is_empty() {

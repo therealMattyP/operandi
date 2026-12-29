@@ -15,9 +15,11 @@
 //!    synced so the rename itself is on disk.
 //! 4. On any error only our own temporary is removed; the destination is
 //!    as it was.
+mod data_folder;
 pub mod digest;
 pub mod shared;
 
+pub use data_folder::data_folder;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};

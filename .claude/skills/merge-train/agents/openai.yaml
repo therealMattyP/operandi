@@ -1,0 +1,3 @@
+interface:
+  display_name: "Merge Train"
+  short_description: "Bundle, check and land pull requests"

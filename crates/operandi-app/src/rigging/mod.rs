@@ -10,10 +10,26 @@ pub(crate) mod bind_dialog_ui;
 pub(crate) mod bind_map_dialog_ui;
 pub(crate) mod character_rig_ui;
 #[cfg(test)]
+mod compact_name_tests;
+#[cfg(test)]
 pub(crate) mod graph_edit_history_tests;
 pub(crate) mod influence_dialog_ui;
+mod material_add;
+mod material_arrange;
+pub(crate) mod material_canvas;
+mod material_inputs;
+mod material_values;
+mod material_wires;
 pub(crate) mod muscle_live_ui;
+pub(crate) mod node_icons;
+#[cfg(test)]
+pub(crate) mod node_icons_tests;
+pub(crate) mod node_port_menu;
 pub(crate) mod pose_tool_ui;
+pub(crate) mod preset_canvas;
+#[cfg(test)]
+pub(crate) mod preset_canvas_tests;
+mod preset_values;
 #[cfg(test)]
 pub(crate) mod rig_tab_tests;
 #[cfg(test)]
@@ -22,6 +38,7 @@ pub(crate) mod rig_user_channels_ui;
 pub(crate) mod schematic_arrange;
 #[cfg(test)]
 pub(crate) mod schematic_arrange_tests;
+pub(crate) mod schematic_bar_groups;
 pub(crate) mod schematic_canvas;
 #[cfg(test)]
 pub(crate) mod schematic_canvas_tests;
@@ -37,7 +54,6 @@ pub(crate) mod schematic_display_tests;
 #[cfg(test)]
 pub(crate) mod schematic_elbows_tests;
 pub(crate) mod schematic_elbows_ui;
-pub(crate) mod schematic_flow_turn;
 pub(crate) mod schematic_group_cuts;
 pub(crate) mod schematic_group_drag;
 pub(crate) mod schematic_group_level;
@@ -75,6 +91,7 @@ pub(crate) mod schematic_replace_wire_tests;
 pub(crate) mod schematic_select;
 #[cfg(test)]
 pub(crate) mod schematic_select_tests;
+pub(crate) mod schematic_tool_aside;
 pub(crate) mod schematic_ui;
 #[cfg(test)]
 pub(crate) mod schematic_unmap_tests;
@@ -84,8 +101,32 @@ pub(crate) mod schematic_values_ui;
 #[cfg(test)]
 pub(crate) mod skeleton_tool_tests;
 pub(crate) mod skeleton_tool_ui;
+mod split_ports;
+#[cfg(test)]
+mod split_ports_tests;
 mod stack_add;
+mod stack_bar;
 pub(crate) mod stack_canvas;
 #[cfg(test)]
 pub(crate) mod stack_canvas_tests;
+mod stack_columns;
+#[cfg(test)]
+mod stack_columns_tests;
+mod stack_elbows;
+#[cfg(test)]
+mod stack_elbows_tests;
+mod stack_feed;
+mod stack_frame_events;
+mod stack_frame_flow;
+mod stack_frame_push;
+mod stack_frames;
+#[cfg(test)]
+mod stack_frames_tests;
 mod stack_menu;
+mod stack_ports;
+#[cfg(test)]
+mod stack_ports_tests;
+mod stack_value_wires;
+mod value_cells;
+#[cfg(test)]
+mod value_cells_tests;

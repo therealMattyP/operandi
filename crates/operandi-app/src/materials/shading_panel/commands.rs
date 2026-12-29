@@ -1,5 +1,6 @@
 //! Shading tab: command-line and MCP layer commands.
 use super::*;
+use crate::materials::image_sequence_ui::{ADD, SET};
 
 impl Operandi {
     /// Run a Node Material command line, or its help topic.
@@ -200,12 +201,20 @@ impl Operandi {
                 if paths.is_empty() {
                     self.status = format!("No scene image named {want}");
                 } else {
+                    // Files added to or gone from a sequence's folder count
+                    // from now on (IMS-20).
+                    self.editor.refresh_image_sequences();
                     for path in &paths {
                         self.resident_cache.reload_image(path);
                         self.sky_cache.forget(path);
                     }
+                    // IP-09: the Image Preview shows the new pixels too.
+                    self.image_preview.reloaded(&paths);
                     self.status = format!("Reloaded {}", paths.join(", "));
                 }
+            }
+            (c, _) if [ADD, SET].iter().any(|n| n.eq_ignore_ascii_case(c)) => {
+                self.image_sequence_command(c, &args[1..], usage)
             }
             (c, _) if c.starts_with("operandi.clip.") => self.clip_command(c, &args[1..], usage),
             _ => self.status = usage,

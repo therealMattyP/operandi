@@ -59,14 +59,13 @@ the left view to Top.
     A still looks active and Select All (Ctrl+A) selects A's polygons.
     Open a saved scene fresh: every mesh draws inactive until one is picked.
 14. **Visibility tab (P2).** The work plane is off by default: only the
-    floor grid shows, even after moving the work plane. Turn on Show Work
-    Plane (Work Plane Settings > Display, or Preferences > Display): the
-    work plane's blue grid shows at rest too, and stays on after a
-    restart. With Show Grid Inactive Work Plane (the default), moving the
-    work plane then hides the floor grid; Show Work Plane Active in this
-    tab shows the work plane only once it is moved. Draw Faded Grid off:
-    far grid lines no longer fade. Faded Grid Color Axes off: the floor's
-    axis lines draw plain. Show Locators off hides group locators; Show
+    floor grid shows. Click Work Plane: its blue grid is added and the
+    floor grid stays. Click again: only the floor grid. With Show Grid
+    Inactive Work Plane, turning the work plane on hides the floor grid.
+    Show Work Plane Always in this tab shows the automatic plane's grid
+    too, until the work plane is next turned off. Draw Faded Grid off:
+    far grid lines no longer fade and the floor's axis lines turn grey.
+    Faded Grid Color Axes off: they are grey too, not gone. Show Locators off hides group locators; Show
     Texture Locators on draws every texture gizmo.
 15. **Selections.** Polygon mode with polygons selected: Show Selection
     Normals draws dashed lines out of them; Show Selected Filling off
@@ -97,6 +96,37 @@ the left view to Top.
     it draws over meshes in front of it. Flat Shaded: no lighting. The
     rows grey while the mode is Normal or the style is Wireframe; the
     Inactive tab has the same rows (no Overlay).
+
+22. **Every row shows.** In a tall window press O and click each tab: the
+    panel is tall enough for the tab's last row without scrolling
+    (Visibility ends with Performance > Use Texture).
+23. **Displacements (GS-45).** Lux style, a material with a displacement
+    texture: Visibility > Performance > Displacements off puts the surface
+    back where the mesh is, in this view only. The render doesn't change.
+
+24. **Bookmarks (GS-42).** Select a polygon, Work Plane Settings > Assign
+    Bookmark…, type a name, OK. Reset Work Plane, move that polygon, then
+    pick the name in Use Bookmark: the polygon is selected, the plane lies
+    on it where it is now and the panel stays open. Undo takes it back.
+25. **Align to Screen (GS-40).** Automatic plane, angled view: turn on
+    Align to Screen in Work Plane Settings. The Work Plane button gets a
+    star and isn't lit; the grid doesn't move. Click three Pen points, then
+    orbit: they lie on a plane that faced you. In Top nothing changes.
+26. **Show Pivots, Show Centers (GS-44).** Two meshes, one with its pivot
+    moved. Show Pivots All: a diamond on each, with a line to the center
+    where they differ. Selected: only the selected mesh, in Items and in
+    Polygons mode. Clicking a mark does nothing special. The other views
+    don't change.
+27. **Use Shader Tree, Use Texture (GS-45).** A textured, coloured mesh in
+    Lux: Use Texture off shows the plain colour, Use Shader Tree off light
+    grey. Same in Default and Texture; Shaded doesn't change.
+28. **Work Plane Tool (GS-43).** Turn it on in Work Plane Settings. Click on
+    the ground: a light blue square, a green arrow and a red and a blue
+    square appear; the grid doesn't move. Drag the red square: it turns.
+    Drag the green arrow: it lifts. Untick Preview: the handles go, the
+    grid moves there, the Work Plane button lights. Undo twice: first the
+    plane goes back and the handles return, then the last change. Drop the
+    tool with Preview ticked: nothing is left.
 
 ## Advanced shading
 

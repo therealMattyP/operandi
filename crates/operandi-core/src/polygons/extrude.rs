@@ -52,7 +52,7 @@ pub fn effective_uv(m: &Mesh, name: &str, fi: usize, ci: usize) -> Option<DVec2>
 impl Mesh {
     pub fn validate_extrude_selection(&self, selected: &[u32]) -> Result<()> {
         self.validate()?;
-        self.require_surface_elements()?;
+        self.require_no_curves_in(selected)?;
         let set: BTreeSet<_> = selected.iter().copied().collect();
         if selected.is_empty() || set.len() != selected.len() {
             return Err("Select distinct polygons explicitly".into());

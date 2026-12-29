@@ -109,6 +109,15 @@ fn every_key() -> Vec<String> {
         .map(String::from),
     );
     keys.extend((0..=9).map(|n| format!("Numpad{n}")));
+    keys.extend(
+        [
+            "NumpadMultiply",
+            "NumpadMinus",
+            "NumpadPlus",
+            "NumpadEquals",
+        ]
+        .map(String::from),
+    );
     keys
 }
 
@@ -120,13 +129,15 @@ pub struct KeyRow {
 }
 
 /// The By Key view's rows: every bound key that passes the filters, in
-/// key order, then (with `unmapped`) the keys that run nothing.
+/// key order, then (with `unmapped`) the keys that run nothing. A search
+/// finds a command by its line and by what `label` calls it.
 pub fn key_rows(
     keymap: &KeyMap,
     search: &str,
     mode: Option<operandi_core::Mode>,
     chips: Chips,
     unmapped: bool,
+    label: impl Fn(&str) -> String,
 ) -> Vec<KeyRow> {
     let query = search.trim().to_lowercase();
     let mut rows: Vec<KeyRow> = vec![];
@@ -135,6 +146,7 @@ pub fn key_rows(
             .is_none_or(|m| binding.scope.when.has(m, false) || binding.scope.when.has(m, true));
         let found = query.is_empty()
             || binding.command.to_lowercase().contains(&query)
+            || label(&binding.command).to_lowercase().contains(&query)
             || input::display_chord(&binding.chord).to_lowercase() == query
             || (input::chord(search.trim()).is_some()
                 && input::same_chord(&binding.chord, search.trim()));
@@ -236,8 +248,7 @@ impl Operandi {
                     "Shift" => &mut state.chips.shift,
                     _ => &mut state.chips.cmd,
                 };
-                if ui
-                    .selectable_label(*chip, *name)
+                if crate::theme::lit::label(ui, *chip, *name)
                     .on_hover_text(format!(
                         "Only keys with exactly the modifiers turned on here ({name} and any others you turn on)"
                     ))
@@ -265,6 +276,7 @@ impl Operandi {
             state.mode,
             state.chips,
             state.show_unmapped,
+            |command| self.action_label(command),
         );
         ui.label(
             RichText::new(format!("Showing {} keys", rows.len()))

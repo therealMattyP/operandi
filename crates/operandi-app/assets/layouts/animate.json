@@ -5,12 +5,7 @@
   "starred": true,
   "open_command": "operandi.anim.timeline open:tall",
   "keys": {
-    "Key Scale": "Shift+R",
-    "Key Transforms": "Shift+Y",
-    "operandi.pie.open pie.animate": "Alt+Space",
-    "Play/Stop": "Slash",
-    "Step Back": "Comma",
-    "Step Forward": "Period"
+    "operandi.pie.open pie.animate": "Alt+Space"
   },
   "frame": {
     "type": "split",

@@ -105,10 +105,8 @@ fn faces_bytes(faces: &[Face], capacity: usize) -> u64 {
                 (f.vertices.capacity() * 4
                     + f.uv
                         .as_ref()
-                        .map_or(0, |u| u.capacity() * size_of::<glam::DVec2>())
-                    + f.material.capacity()
-                    + f.part.as_ref().map_or(0, String::capacity)
-                    + f.material_label.as_ref().map_or(0, String::capacity)) as u64
+                        .map_or(0, |u| u.capacity() * size_of::<glam::DVec2>()))
+                    as u64
             })
             .sum::<u64>()
 }
@@ -275,7 +273,7 @@ mod tests {
                 mesh.faces.push(Face {
                     vertices: vec![k, k + 1, k + n + 2, k + n + 1],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

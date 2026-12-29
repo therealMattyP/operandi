@@ -59,7 +59,31 @@ extern "C" {
 /* v34 (viewport quality): OcSettings.texture_size_limit caps uploaded images. */
 /* v35 (Antialiasing Filter, RS-S05): OcSettings.pixel_filter and
  * filter_width at its end. Before, Cycles' own 1 px Box was used. */
-#define OC_ABI_VERSION 39
+/* v43 (live viewport): oc_live_new / oc_live_update / oc_live_free, a
+ * running interactive session; OcControl.on_live at its end and the
+ * OC_LIVE_* states; OcSettings.denoise_start_sample,
+ * live_fixed_resolution and lights_rig_key at its end. oc_render and oc_session_render
+ * ignore the new fields and render exactly as in v42. */
+/* v44 (Geometry rows, CP-05..CP-08): OcView
+ * and OcSettings.dicing at its end. Defaults render as in v42. */
+/* v45 (render outputs CP-37..CP-40): OC_PASS_MIST ... OC_PASS_COUNT 57.
+ * Renders without them render as in v44. */
+/* v46 (Environment Mist rows): OcSettings.mist_start .. mist_falloff at
+ * its end. */
+/* v47 (Fast GI, Light Paths): OcGi and OcSettings.gi at its end. */
+/* v48 (Performance ▸ Acceleration, CP-19, CP-20): OcSettings
+ * bvh_spatial_splits and bvh_compact at its end. */
+/* v49 (Driver outputs, #1192): OC_VALUE_DRIVER_A .. OC_VALUE_DRIVER_D. */
+/* v50 (texture bakes): OcBake and OcSettings.bake at its end. Renders
+ * without a bake render as in v49. */
+/* v51 (smoke and fire in renders, physics stage 7): OcVolume and, at the
+ * end of OcSettings, volumes / volume_count. A render without volumes
+ * renders exactly as in v50. */
+/* v52 (Flame Core): OcVolume fire_core_color, fire_core, fire_core_low and fire_core_high after
+ * fire_blackbody. A volume with fire_core 0 renders as in v51. */
+/* v53 (hair render): OcMesh curve_* at its end (strands as Cycles hair)
+ * and OcSurface.hair. A render without strands renders as in v52. */
+#define OC_ABI_VERSION 53
 
 /* v36 (Cycles-only Render item rows, RS-C list): OcSettings
  * max_volume_bounces through guiding_training_samples. */
@@ -96,6 +120,7 @@ enum {
   OC_STRUCT_NODE = 9,
   OC_STRUCT_NODE_VALUE = 10,
   OC_STRUCT_NODE_LINK = 11,
+  OC_STRUCT_VOLUME = 12,
   OC_STRUCT_COUNT
 };
 
@@ -303,7 +328,11 @@ enum {
   OC_VALUE_TRANSPARENT_COLOR = 10,
   OC_VALUE_DPDU = 11, /* world-space unit tangent along the first UV map's U */
   OC_VALUE_DPDV = 12, /* cross(shading normal, that tangent) */
-  OC_VALUE_COUNT = 13
+  OC_VALUE_DRIVER_A = 13,
+  OC_VALUE_DRIVER_B = 14,
+  OC_VALUE_DRIVER_C = 15,
+  OC_VALUE_DRIVER_D = 16,
+  OC_VALUE_COUNT = 17
 };
 
 typedef struct OcSurface {
@@ -418,6 +447,12 @@ typedef struct OcSurface {
    * before the ops, so ops may read them and they may read ops. */
   const char *const *expr_sockets;
   uint32_t expr_socket_count;
+  /* 1 = the surface of strands (OcMesh curves, ABI 53): a Principled Hair
+   * BSDF (Chiang, direct colouring) with Color from the Base Color input
+   * and Roughness, Radial Roughness and IOR from the Roughness and IOR
+   * inputs, instead of the principled BSDF. Transparency, fog, the node
+   * material and the AOVs wrap it as they wrap the principled one. */
+  uint32_t hair;
 } OcSurface;
 
 enum {
@@ -477,6 +512,24 @@ typedef struct OcMesh {
    * (0 for an ordinary mesh). An Instancer gives each copy its own
    * (RP2-Q12). */
   uint32_t random_id;
+  /* Motion blur (CP-27, CP-28; ABI 40): motion_steps samples across the
+   * shutter, open to close (odd; the middle one is the shutter's middle),
+   * or 0. NULL, or a row-major 3x4 transform per sample (motion_steps * 12
+   * floats); NULL, or the points at each sample (motion_steps *
+   * vertex_count * 3 floats, or curve_key_count for strands; the mesh is
+   * then this render's own, geometry_key 0). */
+  const float *motion_transforms;
+  const float *motion_positions;
+  uint32_t motion_steps;
+  /* Strands (ABI 53): curve_count > 0 makes this mesh Cycles hair, round
+   * curves through curve_key_count keys of 4 floats (x, y, z in the mesh's
+   * space, radius); strand c uses keys curve_firsts[c] up to
+   * curve_firsts[c + 1] (curve_count + 1 entries). Such a mesh has no
+   * triangles. */
+  uint32_t curve_count;
+  const float *curve_keys;
+  const uint32_t *curve_firsts;
+  uint32_t curve_key_count;
 } OcMesh;
 
 /* One scene light. kind: 0 sun, 1 point, 2 spot, 3 area, 4 portal (an
@@ -589,6 +642,133 @@ typedef struct OcEnvironment {
   float ground_albedo;
   float aerosol;
 } OcEnvironment;
+
+/* A camera as Cycles sees it: the same fields OcSettings has for the
+ * render camera (camera_right .. clip_far, panorama, panorama_range). */
+typedef struct OcView {
+  float right[3];
+  float up[3];
+  float forward[3];
+  float position[3];
+  float fov;
+  uint32_t orthographic;
+  float ortho_half_short;
+  float shift[2];
+  float clip_near;
+  float clip_far;
+  uint32_t panorama;
+  float panorama_range[4];
+} OcView;
+
+/* Settings ▸ Geometry (ABI 44): how displaced surfaces are diced, besides
+ * OcSettings.dicing_rate. offscreen_scale coarsens pieces out of view
+ * (Cycles' Camera offscreen_dicing_scale; 1 = not at all). max_level caps
+ * the dicing (Cycles' Mesh subd_max_level). use_view 1 = dice as seen
+ * through `view` (the Dicing Camera row), else through the render camera. */
+typedef struct OcDicing {
+  float offscreen_scale;
+  uint32_t max_level;
+  uint32_t use_view;
+  OcView view;
+} OcDicing;
+
+/* Global Illumination ▸ Fast GI and ▸ Light Paths (ABI 47, CP-11..CP-15).
+ * fast_gi 0 leaves Cycles' ambient occlusion bounces off. light_paths:
+ * Cycles' integrator use_direct_light, use_indirect_light, use_diffuse,
+ * use_glossy, use_transmission, use_emission. */
+typedef struct OcGi {
+  uint32_t fast_gi;
+  uint32_t ao_bounces;
+  float ao_factor;
+  float ao_distance;
+  uint32_t light_paths[6];
+} OcGi;
+
+/* A texture bake (ABI 50): instead of looking through the camera, each
+ * pixel of the picture is a point on one mesh, shaded from straight above
+ * (Cycles' own baking, as Blender uses it). triangles NULL = an ordinary
+ * render. Every pass is written as in a render, except that Cycles stops
+ * at a pixel once it has written OC_PASS_POSITION or OC_PASS_NORMAL, so
+ * each of those needs a render of its own. */
+typedef struct OcBake {
+  /* Index into the meshes of the one baked. A displaced one is not diced
+   * (its triangles must stay the caller's): only its points move. */
+  uint32_t mesh;
+  /* Per pixel, top row first: the triangle's index in OcMesh.triangles, or
+   * -1 for no surface here (the pixel stays empty). */
+  const int32_t *triangles;
+  /* Per pixel, 2 floats: the weights of the triangle's first and second
+   * corner at the pixel's centre. */
+  const float *weights;
+  /* Per pixel, 4 floats: how those two weights change from one pixel to
+   * the next, across then down: d first / dx, d first / dy, d second / dx,
+   * d second / dy. Used for antialiasing and texture filtering. */
+  const float *spread;
+} OcBake;
+/* One smoke or fire volume (ABI 51): VDB grids rendered with a Principled
+ * Volume. The grids come from `file` (an OpenVDB file, read with OpenVDB)
+ * or, when file is NULL, from the dense arrays below. Needs a library
+ * built with OpenVDB and NanoVDB (oc_volumes_supported); others skip it. */
+typedef struct OcVolume {
+  /* NULL, or the .vdb file to read the grids from, by these names (NULL
+   * or "" = no such grid). */
+  const char *file;
+  const char *density_grid;
+  const char *temperature_grid;
+  const char *flame_grid;
+  /* Without a file: dims[0] * dims[1] * dims[2] values per grid, x
+   * fastest, then y, then z (NULL = no such grid). Voxel (0, 0, 0)'s near
+   * corner is `origin` and every voxel is voxel_size wide, in the
+   * volume's own space. */
+  uint32_t dims[3];
+  float origin[3];
+  float voxel_size;
+  const float *density;
+  const float *temperature;
+  const float *flame;
+  /* Voxels below this (in every grid) are left out. */
+  float cutoff;
+  /* Row-major 3x4 matrix from the volume's own space to the world. */
+  float transform[12];
+  /* Principled Volume: scattering colour (linear RGB), density per unit
+   * of the density grid (1/m), absorption colour and anisotropy. */
+  float color[3];
+  float density_scale;
+  float absorption_color[3];
+  float anisotropy;
+  /* Glow from heat: Cycles' blackbody (Stefan-Boltzmann) at the temperature
+   * grid's value plus temperature_offset kelvin, times blackbody_intensity
+   * and blackbody_tint. 0 = none. */
+  float blackbody_intensity;
+  float blackbody_tint[3];
+  float temperature_offset;
+  /* Glow from the flame grid: flame_strength times the grid, in flame_color. */
+  float flame_strength;
+  float flame_color[3];
+  /* Glow from heat as the viewport draws a VDB Volume's fire: with
+   * k = (temperature - fire_low) / (fire_high - fire_low) clamped to 0..1,
+   * fire_strength * k^2 per metre, coloured by a mix of fire_color and the
+   * blackbody colour at 800 + 5700 k kelvin, by fire_blackbody (0..1).
+   * fire_strength 0 = none. */
+  float fire_strength;
+  float fire_low;
+  float fire_high;
+  float fire_color[3];
+  float fire_blackbody;
+  /* Flame Core: as the temperature grid goes from fire_core_low to
+   * fire_core_high (smoothstep) the fire's colour turns fire_core_color.
+   * fire_core 0 = none. */
+  float fire_core_color[3];
+  float fire_core;
+  float fire_core_low;
+  float fire_core_high;
+  /* Ray-marching step, in voxels (Cycles' volume step size); 0 = automatic. */
+  float step_scale;
+  /* 1 = sample the grids with cubic interpolation (smooth), 0 = linear. */
+  int smooth;
+  /* Cryptomatte Object id (NULL = ""). */
+  const char *name;
+} OcVolume;
 
 typedef struct OcSettings {
   uint32_t width;
@@ -764,7 +944,82 @@ typedef struct OcSettings {
   /* 1 = only the best graphics card renders; 0 = every allowed card of its
    * kind (OptiX, CUDA, HIP...) shares each picture. CPU renders ignore it. */
   uint32_t single_gpu;
+  /* Motion blur (CP-21..CP-25; ABI 40): 1 = on. The shutter stays open
+   * shutter_time frames; motion_position is Cycles' MotionPosition (0
+   * start, 1 center, 2 end on the frame); rolling_shutter 1 = read out top
+   * to bottom, each line exposed for rolling_shutter_duration of the
+   * shutter. camera_motion: NULL, or the camera at camera_motion_steps
+   * samples across the shutter (odd; middle = shutter's middle), 12 floats
+   * each: right, up, forward and position like camera_* above. */
+  uint32_t motion_blur;
+  float shutter_time;
+  uint32_t motion_position;
+  uint32_t rolling_shutter;
+  float rolling_shutter_duration;
+  const float *camera_motion;
+  uint32_t camera_motion_steps;
+  /* Placement-spec rows (CP-01..CP-17; ABI 41). sampling_pattern is
+   * Cycles' SamplingPattern code (1 Tabulated Sobol, 2 Blue Noise, 3 Blue
+   * Noise on the first sample); scrambling_distance 1 = off. Minimum
+   * bounces and minimum transparent bounces; volume_biased 1 = ray
+   * marching; direct_light_sampling is Cycles' DirectLightSamplingType;
+   * transparent_glass 1 = see-through surfaces smoother than
+   * transparent_roughness show the transparent film. */
+  uint32_t sampling_pattern;
+  float scrambling_distance;
+  uint32_t min_bounces;
+  uint32_t min_transparent_bounces;
+  uint32_t volume_biased;
+  uint32_t direct_light_sampling;
+  uint32_t transparent_glass;
+  float transparent_roughness;
+  /* Denoising (ABI 42). denoiser: OC_DENOISER_*, the computer's
+   * Preferences choice (CP-42). denoise_on_gpu 0 = always on the CPU
+   * (CP-43). Quality, passes and prefilter are Cycles' DenoiserQuality,
+   * DenoiserPassMask bits and DenoiserPrefilter (CP-32..CP-34); quality
+   * and prefilter only apply to Open Image Denoise. */
+  uint32_t denoiser;
+  uint32_t denoise_on_gpu;
+  uint32_t denoise_quality;
+  uint32_t denoise_passes;
+  uint32_t denoise_prefilter;
+  /* Live viewport (ABI 43). denoise_start_sample: the sample the live
+   * view starts denoising at (CP-46); 0 keeps Cycles' default. Final
+   * renders denoise once, at the end, and ignore it.
+   * live_fixed_resolution: 1 when the caller sizes the picture itself
+   * while the camera moves (a fixed Navigation Resolution), so Cycles
+   * starts at full size; 0 lets Cycles pick its start resolution. */
+  uint32_t denoise_start_sample;
+  uint32_t live_fixed_resolution;
+  /* lights_key without the studio sun's direction (ABI 43): equal while
+   * only that sun turns with the camera, so a kept session turns the sun
+   * instead of building the lights again. 0 always rebuilds. */
+  uint64_t lights_rig_key;
+  /* Settings ▸ Geometry (ABI 44). */
+  OcDicing dicing;
+  /* The Environment's Mist rows (ABI 46, CP-37a..c): Cycles' film
+   * mist_start, mist_depth (metres) and mist_falloff. */
+  float mist_start;
+  float mist_depth;
+  float mist_falloff;
+  OcGi gi;
+  /* Performance ▸ Acceleration (ABI 48): Cycles' SceneParams
+   * use_bvh_spatial_split and use_bvh_compact_structure, 0 or 1. */
+  uint32_t bvh_spatial_splits;
+  uint32_t bvh_compact;
+  OcBake bake;
+  /* Smoke and fire (ABI 51). */
+  const OcVolume *volumes;
+  uint32_t volume_count;
 } OcSettings;
+
+/* OcSettings.denoiser. Automatic: OptiX when a card has it, otherwise
+ * Open Image Denoise. */
+enum {
+  OC_DENOISER_AUTOMATIC = 0,
+  OC_DENOISER_OIDN = 1,
+  OC_DENOISER_OPTIX = 2,
+};
 
 /* OcSettings.pixel_filter, in Cycles' FilterType order. */
 enum {
@@ -805,7 +1060,13 @@ enum {
   OC_PASS_VOLUME_DIRECT = 50,
   OC_PASS_VOLUME_INDIRECT = 51,
   OC_PASS_BACKGROUND = 52,
-  OC_PASS_COUNT = 53
+  /* ABI 45 (CP-37..CP-40): Cycles' Mist (with the film's mist settings),
+   * Position (world space) and the denoiser's albedo and normal guides. */
+  OC_PASS_MIST = 53,
+  OC_PASS_POSITION = 54,
+  OC_PASS_DENOISING_ALBEDO = 55,
+  OC_PASS_DENOISING_NORMAL = 56,
+  OC_PASS_COUNT = 57
 };
 
 /* What actually happened, filled by oc_render when not NULL. */
@@ -844,7 +1105,26 @@ typedef struct OcControl {
   /* CPU (NULL name), or a GPU with working kernels before the bulk scene upload. */
   void (*on_device)(void *user, const char *gpu_name, const char *device_id,
                     uint64_t metal_registry_id, uint64_t estimated_peak);
+  /* Live viewport only (ABI 43): `generation` is the oc_live_update the
+   * call belongs to. With state OC_LIVE_PICTURE, rgba holds the picture
+   * shown now: width * height * 4 linear floats, top row first, borrowed
+   * for the call; while the camera moves it can be smaller than the view
+   * (Cycles' start resolution), to be stretched over it. Otherwise rgba
+   * is NULL and samples_done / samples_total tell the progress; state
+   * OC_LIVE_DONE means no more work until the next update, and
+   * OC_LIVE_FAILED comes with a message. */
+  void (*on_live)(void *user, uint64_t generation, const float *rgba, uint32_t width,
+                  uint32_t height, uint32_t samples_done, uint32_t samples_total,
+                  uint32_t state, const char *message);
 } OcControl;
+
+/* OcControl.on_live states. */
+enum {
+  OC_LIVE_PICTURE = 0,
+  OC_LIVE_RENDERING = 1,
+  OC_LIVE_DONE = 2,
+  OC_LIVE_FAILED = 3,
+};
 
 /* Renders and fills rgba_out (width * height * 4 linear floats,
  * top row first). With a region, only the region's pixels are written and
@@ -884,11 +1164,45 @@ OC_API int oc_session_render(OcSession *session,
                              char *error,
                              size_t error_len);
 
+/* The live viewport: one interactive Cycles session that keeps running,
+ * as Blender's viewport does. Its render thread starts with the first
+ * update and waits for work once the picture converges. */
+typedef struct OcLive OcLive;
+
+OC_API OcLive *oc_live_new(void);
+/* Cancels the live render, waits for its thread to stop and frees it. */
+OC_API void oc_live_free(OcLive *live);
+
+/* Syncs the scene, settings, camera and size into the live session and
+ * restarts sampling, under `generation` (increasing). Pictures and
+ * progress arrive through control->on_live on Cycles' threads, tagged with
+ * the generation they belong to; one picture of the previous generation
+ * may still arrive after this returns. control must stay valid until the
+ * next update or oc_live_free. Meshes and settings are only read during
+ * the call. report gets the device and whether it denoises (samples 0).
+ * Returns 0, or 1 with a message in error; after an error the next update
+ * starts a fresh session. */
+OC_API int oc_live_update(OcLive *live,
+                          uint64_t generation,
+                          const OcMesh *meshes,
+                          uint32_t mesh_count,
+                          const OcSettings *settings,
+                          OcControl *control,
+                          OcReport *report,
+                          char *error,
+                          size_t error_len);
+
 /* Cycles version string, e.g. "5.1.0". */
 OC_API const char *oc_cycles_version(void);
 
+/* 1 when this computer has a card Cycles' OptiX denoiser runs on. */
+OC_API uint32_t oc_has_optix(void);
+
 /* OC_ABI_VERSION as this library was built. */
 OC_API uint32_t oc_abi_version(void);
+
+/* 1 when this library renders OcVolume (built with OpenVDB and NanoVDB). */
+OC_API uint32_t oc_volumes_supported(void);
 
 /* sizeof() of the shared struct `which` (OC_STRUCT_*) as this library was
  * built; 0 for an unknown one. */

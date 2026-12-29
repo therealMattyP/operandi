@@ -47,6 +47,11 @@ pub struct HookPush {
     pub body: BodyId,
     pub linear: Vec3,
     pub angular: Vec3,
+    /// An angular impulse about the centre of mass, N·m·s (a torque `T`
+    /// over the substep is `T * h`), which the solver turns with the
+    /// body's own inertia: for forces at points off the centre, whose
+    /// turn the hook can't work out without the inertia.
+    pub torque: Vec3,
 }
 
 pub trait StepHook: Send + Sync {

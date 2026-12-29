@@ -45,7 +45,7 @@ color = [0.8, 0.1, 0.1]
   default = 0.25
 
 [[menu]]
-label = "Add Car Paint"
+path = "Studio/Add Car Paint"
 command = "operandi.shader.create studio.paint"
 ```
 

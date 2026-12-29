@@ -22,7 +22,7 @@ pub fn plane_item_geometry() -> Mesh {
         faces: vec![Face {
             vertices: polygon,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

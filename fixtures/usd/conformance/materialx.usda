@@ -164,7 +164,9 @@ def Xform "root" (
             def Shader "Painted_image_1"
             {
                 uniform token info:id = "ND_image_vector3"
-                asset inputs:file = @./materialx_textures/normal.png@
+                asset inputs:file = @./materialx_textures/normal.png@ (
+                    colorSpace = "lin_rec709"
+                )
                 float3 outputs:out
             }
 
@@ -178,7 +180,9 @@ def Xform "root" (
             def Shader "Painted_image_3"
             {
                 uniform token info:id = "ND_image_color3"
-                asset inputs:file = @./materialx_textures/roughness.png@
+                asset inputs:file = @./materialx_textures/roughness.png@ (
+                    colorSpace = "lin_rec709"
+                )
                 color3f outputs:out
             }
 

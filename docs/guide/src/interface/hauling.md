@@ -1,4 +1,4 @@
-<!-- help-ids: FreeHaul, haul icon ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: FreeHaul, haul icon, value strip ; template: concept ; since: 0.1.0 -->
 # Dragging tool values in the 3D view (hauling)
 
 With a tool on, a drag in the 3D view away from the tool's handles can change one of its values: for example, a right drag sideways changes Polygon Bevel's **Segments**. This is called *hauling*. Each tool comes with a few of these, and you can choose your own for any number in its Tool Properties.
@@ -24,6 +24,16 @@ Your choices last until you quit Operandi, unless you save them as the tool's de
 - A click without a drag does what it did before: with Move, Rotate, Scale or Transform a left or right click still places the Action Center, and a middle click still repeats the last step.
 - **Control** makes a left or right drag ten times finer. A percentage snaps instead: **Control** lands it on whole percents and **Shift** on tens, at full speed.
 - A value that is greyed out, or that reaches its limit, stays where it is while the others go on changing.
+
+### Typing the exact number after a drag
+
+While you drag, a small strip at the bottom of the view shows the values the drag is changing, up to three of them. It works for every tool with numbers and for the handles of a Mesh Stack step and its falloff, on its handles as well as away from them, so you can drag to roughly the right place and then type the exact number without going to the Tool Properties:
+
+1. Drag in the view, then let go.
+2. Press **Tab** (or **Enter**). The value you just dragged opens with its number selected; if the drag changed several, the first of them does.
+3. Type the number. **Tab** accepts it and opens the next value; **Enter** accepts it and gives the keyboard back to the view; **Esc** puts the old number back.
+
+You can also click a value to type in it, or drag it sideways to change it. The strip fades away about a second after the last change, but stays while the pointer is on it or you are typing. Once it is gone, **Tab** turns subdivision on and off again as usual.
 
 ### Tools that keep the left button
 

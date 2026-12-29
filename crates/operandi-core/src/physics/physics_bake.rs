@@ -77,7 +77,8 @@ pub(crate) fn bake_track(scene: &mut Scene, id: u64, track: &[(i64, DMat4)]) -> 
         let (from, to) = (rate.tick_of(first), rate.tick_of(last));
         channel.curve.keys.retain(|k| k.time < from || k.time > to);
         for &i in &kept {
-            let mut k = Key::new(rate.tick_of(frames[i].into()), f64::from(values[i]));
+            let t = rate.tick_of(frames[i].into());
+            let mut k = Key::new(t, channel.curve.own_value(t, f64::from(values[i])));
             k.slope_in = Slope::Linear;
             k.slope_out = Slope::Linear;
             channel.curve.put(k);

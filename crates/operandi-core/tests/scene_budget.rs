@@ -14,7 +14,7 @@ fn quad() -> Shared<Mesh> {
         faces: vec![Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -146,4 +146,44 @@ fn undo_keeps_the_newest_steps_that_fit_its_memory_budget() {
     e.dispatch(Command::Undo).unwrap();
     assert_eq!(e.scene.items.len(), 55);
     const { assert!(operandi_core::UNDO_MEMORY_BUDGET >= 1 << 30) };
+}
+
+/// The tool handles ask for the active item many times for each pointer
+/// position. On the 2,000-part huge scene a walk of the item list for each
+/// ask doubled the time to start a point move (2026-12-28), so the ask
+/// goes through the id map and must not grow with the scene.
+#[test]
+fn asking_for_the_active_item_does_not_walk_a_big_scene() {
+    const ASKS: usize = 500;
+    let mut scene = big_scene(ITEMS);
+    let last = scene.items.last().unwrap().id;
+    scene.selection.item = Some(last);
+    assert_eq!(scene.active().map(|i| i.id), Some(last));
+
+    let t = Instant::now();
+    for _ in 0..ASKS {
+        std::hint::black_box(scene.active());
+    }
+    let asked = secs(t);
+    let t = Instant::now();
+    for _ in 0..ASKS {
+        std::hint::black_box(scene.items.iter().find(|i| i.id == last));
+    }
+    let walked = secs(t);
+    eprintln!("{ASKS} asks: {asked:.4} s; the same by walking {ITEMS} items: {walked:.4} s");
+    assert!(
+        asked * 20. < walked,
+        "asking took {asked:.4} s, walking the list {walked:.4} s"
+    );
+
+    // The answer follows the list when it changes under the map.
+    let first = scene.items[0].id;
+    scene.items.swap(0, ITEMS - 1);
+    assert_eq!(scene.active().map(|i| i.id), Some(last));
+    scene.selection.item = Some(first);
+    assert_eq!(scene.active().map(|i| i.id), Some(first));
+    scene.items.pop();
+    assert!(scene.active().is_none());
+    scene.selection.item = None;
+    assert!(scene.active().is_none());
 }

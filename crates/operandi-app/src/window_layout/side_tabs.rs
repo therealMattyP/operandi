@@ -18,27 +18,25 @@ fn tab_height(ui: &Ui, label: &str) -> f32 {
     ((galley.size().x + 10.).max(46.) * scale).ceil() / scale
 }
 
-/// Draws `labels` down `strip` and the content edge beside it. Returns the
+/// Draws `labels` (name, active) down `strip` and the content edge beside it. Returns the
 /// clicked tab's index. Each tab's rect is recorded in `rects` (tests).
 pub(crate) fn show(
     ui: &mut Ui,
     id: &str,
     strip: Rect,
-    labels: &[&str],
-    active: usize,
+    labels: &[(&str, bool)],
     rects: &mut Vec<Rect>,
 ) -> Option<usize> {
     rects.clear();
     let mut clicked = None;
     let mut y = strip.top();
-    for (index, label) in labels.iter().enumerate() {
-        let is_active = index == active;
+    for (index, &(label, is_active)) in labels.iter().enumerate() {
         let height = tab_height(ui, label);
         let hit = Rect::from_min_size(pos2(strip.left(), y), vec2(WIDTH, height));
         y += height + 2.;
         let response = ui.interact(hit, Id::new((id, index)), Sense::click());
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_active, *label)
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_active, label)
         });
         chrome::own_activation(ui, &response);
         // UIC-100: the same background across tabs, with a hover colour.
@@ -97,7 +95,8 @@ mod tests {
         let out = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let strip = Rect::from_min_size(pos2(200., 10.), vec2(WIDTH, 300.));
-                show(ui, "t", strip, &["Mesh", "Display"], 1, &mut Vec::new());
+                let labels = [("Mesh", false), ("Display", true)];
+                show(ui, "t", strip, &labels, &mut Vec::new());
             });
         });
         let colour = |name: &str| {

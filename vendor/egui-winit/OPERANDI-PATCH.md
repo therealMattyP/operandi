@@ -28,7 +28,10 @@ module at the end of `src/lib.rs`):
   hands over its navigation pointers once (`set_images`) and asks for one
   each frame (`request`); eframe makes them from the event loop
   (`prepare`), and `set_cursor_icon` shows the one asked for instead of
-  egui's icon. egui's `CursorIcon` has no custom images.
+  egui's icon. egui's `CursorIcon` has no custom images. Since 2026-12-28 a
+  request names its window, so a floating window's frame doesn't use it up,
+  and may stand in for one egui icon only (`only_for`), so any other icon
+  asked for in the same frame wins (the selection mode pointers).
 
 - Option-typed symbols (2026-12-12): on layouts where `[` `]` `{` `}` `\` `|`
   need Option (Swiss-German Option+5/6), the key event drops Option when
@@ -36,6 +39,16 @@ module at the end of `src/lib.rs`):
   Invert `[` and Connected `]` fire. The layout's own keys at the US `[` `]`
   spots (oe/ae) already worked through the physical-key fallback.
   Not in `operandi.patch` yet; re-apply by hand on upgrade.
+
+- The keypad's `*` (2026-12-22): egui has no key for it and dropped it, so
+  it is reported as `Key::F35`, which the app names "NumpadMultiply"
+  (`input::KEYPAD_MULTIPLY`). Not in `operandi.patch`; re-apply by hand.
+- The keypad's `=` (2026-12-22) types the main row's "=", so it is reported
+  as `Key::F34`, which the app names "NumpadEquals" (`input::KEYPAD_EQUALS`).
+  Not in `operandi.patch`; re-apply by hand.
+- The keypad's + and - (2026-12-22) are recorded like the slash, numbered
+  13 and 12 with the main row's = and -. Not in `operandi.patch`; re-apply
+  by hand.
 
 **Upgrading eframe/egui:** copy the new egui-winit release here, re-apply
 `operandi.patch` (`patch -p0 src/lib.rs < operandi.patch` from this

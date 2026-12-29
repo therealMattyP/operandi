@@ -248,8 +248,21 @@ fn save_and_load_round_trip() {
 fn tweak_moves_one_element_and_keeps_the_selection() {
     let mut b = Bridge::new();
     cube(&mut b);
-    call(&mut b, "select", json!({"mode": "polygon", "faces": [2]})).unwrap();
     let before = call(&mut b, "mesh_get", json!({})).unwrap();
+    // EMV-40: only selected points move, so pick a polygon on vertex 0.
+    let on_zero = |f: &Value| {
+        f["vertices"]
+            .as_array()
+            .is_some_and(|f| f.contains(&json!(0)))
+    };
+    let faces = before["faces"].as_array().unwrap();
+    let face = faces.iter().position(on_zero).unwrap();
+    call(
+        &mut b,
+        "select",
+        json!({"mode": "polygon", "faces": [face]}),
+    )
+    .unwrap();
     let point = |m: &Value, v: usize| -> Vec<f64> {
         m["vertices"][v]
             .as_array()
@@ -264,7 +277,7 @@ fn tweak_moves_one_element_and_keeps_the_selection() {
         json!({"tool": "tweak", "params": {"tweak": {"vertex": 0}, "delta": [0.5, 0, 0]}}),
     )
     .unwrap();
-    assert_eq!(state["selection"]["faces"], json!([2]));
+    assert_eq!(state["selection"]["faces"], json!([face]));
     let after = call(&mut b, "mesh_get", json!({})).unwrap();
     let mut expected = point(&before, 0);
     expected[0] += 0.5;
@@ -340,6 +353,11 @@ fn primitive_add_makes_every_numeric_primitive() {
             json!({"shape": "tube", "params": {"points": [[0, 0, 0], [0, 1, 0]], "sides": 4, "segments": 1, "radius": 0.25}}),
             (8, 6),
         ),
+        // #1457: a groove at full scale closes both ends to a point.
+        (
+            json!({"shape": "tube", "params": {"points": [[0, 0, 0], [0, 1, 0]], "sides": 4, "segments": 2, "profile": "v-groove", "profile_scale": 1}}),
+            (6, 8),
+        ),
         (
             json!({"shape": "ellipsoid", "params": {"sides": 8, "segments": 4}}),
             (26, 32),
@@ -372,7 +390,15 @@ fn primitive_add_makes_every_numeric_primitive() {
     let undo = call(&mut b, "scene_info", json!({})).unwrap()["undo"].clone();
     assert_eq!(
         undo,
-        json!(["Torus", "Capsule", "Arc", "Tube", "Ellipsoid", "Cone"])
+        json!([
+            "Torus",
+            "Capsule",
+            "Arc",
+            "Tube",
+            "Tube",
+            "Ellipsoid",
+            "Cone"
+        ])
     );
 }
 

@@ -235,3 +235,34 @@ fn kit_panels_pop_over_and_pinned_ones_stay() {
     frame(&mut a, &ctx, vec![]);
     assert!(!a.panel_popover_open(&kernel));
 }
+
+/// Jason, 2026-12-22: the Toolbox popover is always the full Open view,
+/// whatever mode the docked bar is in, and drawing it leaves the docked
+/// bar's mode and its strip alone.
+#[test]
+fn toolbox_popover_is_full_whatever_the_docked_mode() {
+    use crate::toolbar_mode::ToolbarMode;
+    for mode in [ToolbarMode::Compact, ToolbarMode::Collapsed] {
+        let mut a = box_app();
+        let ctx = Context::default();
+        let at = pos2(600., 400.);
+        a.set_toolbar_mode(mode);
+        frame(&mut a, &ctx, vec![Event::PointerMoved(at)]);
+        frame(&mut a, &ctx, vec![]);
+        let strip = a.toolbar.strip_rect;
+        a.execute("operandi.panel.popover panel:toolbox");
+        frame(&mut a, &ctx, vec![]);
+        frame(&mut a, &ctx, vec![]);
+        let rect = a.panel_popovers.active.as_ref().unwrap().rect.unwrap();
+        let transform = a.toolbox_rects.get(Tool::Transform.label()).copied();
+        assert!(
+            transform.is_some_and(|r| rect.contains(r.center())),
+            "{mode:?}: the popover shows Open's shared rows: {transform:?} in {rect:?}"
+        );
+        assert_eq!(a.toolbar_mode(), mode, "the docked bar keeps its mode");
+        assert_eq!(
+            a.toolbar.strip_rect, strip,
+            "{mode:?}: the docked strip stays"
+        );
+    }
+}

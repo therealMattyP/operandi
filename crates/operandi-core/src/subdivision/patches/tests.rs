@@ -80,7 +80,7 @@ fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -463,6 +463,32 @@ fn drag_updates_match_a_full_build() {
         }
         net = updated;
     }
+}
+
+/// Moving most of the points (a playing morph) gives the very net a full
+/// build gives too, bounds included, and keeps what the app set on it.
+#[test]
+fn moving_every_point_matches_a_full_build() {
+    // Past the size from which the clusters are worked out on every core.
+    let mut mesh = bumpy_grid(60);
+    let (mut state, mut net) = PatchState::new(&mesh, 2).unwrap();
+    net.steady_wire = true;
+    assert!(net.fill_clusters.len() > MOVED_PARALLEL[0]);
+    let all: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
+    for step in 1..4 {
+        for (i, p) in mesh.vertices.iter_mut().enumerate() {
+            *p = *p * 0.9 + DVec3::new(0.0, 0.0, (i as f64 * 0.3 + f64::from(step)).sin() * 0.1);
+        }
+        net = state.update(&net, &mesh, &all);
+        let mut full = build(&mesh, 2).unwrap();
+        (full.topology, full.steady_wire) = (net.topology, true);
+        assert!(net == full, "step {step}");
+    }
+    // A small move after it still updates only what is near.
+    mesh.vertices[70].z += 0.2;
+    let near = state.update(&net, &mesh, &[70]);
+    let full = build(&mesh, 2).unwrap();
+    assert!(near.controls == full.controls && near.wire_sides == full.wire_sides);
 }
 
 #[test]

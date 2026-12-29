@@ -68,6 +68,9 @@ pub struct Renderer {
     with_depth: wgpu::RenderPipeline,
     /// A5: depth 0 over the picture (no colour), so meshes can't cover it.
     claim: wgpu::RenderPipeline,
+    /// Behind a picture with its own depth (Storm): only where nothing is
+    /// drawn yet, so Storm's meshes cover the backdrops (BD-10).
+    behind: wgpu::RenderPipeline,
     camera_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     options_layout: wgpu::BindGroupLayout,
@@ -96,7 +99,7 @@ fn project(p: vec3<f32>) -> vec4<f32> {
 @vertex fn vs(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>) -> Out {
   var out: Out; out.position = project(p); out.uv = uv; return out;
 }
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn shade(in: Out) -> vec4<f32> {
   let texel = textureSample(picture, picture_sampler, in.uv);
   var v = texel.rgb;
   if (options.adjust.x > 0.5) { v = vec3<f32>(1.0) - v; }
@@ -105,6 +108,13 @@ fn project(p: vec3<f32>) -> vec4<f32> {
   // Transparency both let what is behind show through.
   let a = texel.a * (1.0 - options.adjust.w);
   return vec4<f32>(v * a, a);
+}
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> { return shade(in); }
+// Behind a picture that brought its own depth (Storm): at the far plane,
+// so the picture's meshes cover it and only its empty background shows it.
+struct Behind { @location(0) colour: vec4<f32>, @builtin(frag_depth) depth: f32 };
+@fragment fn fs_behind(in: Out) -> Behind {
+  var out: Behind; out.colour = shade(in); out.depth = 1.0; return out;
 }
 // Original-compatible A5: where the picture shows, the nearest depth, so
 // meshes drawn after it can't cover it. Clear parts of it don't claim.
@@ -171,7 +181,10 @@ impl Renderer {
             bind_group_layouts: &[&camera_layout, &texture_layout, &options_layout],
             push_constant_ranges: &[],
         });
-        let make = |entry: &str, write_depth: bool, colour: wgpu::ColorWrites| {
+        let make = |entry: &str,
+                    write_depth: bool,
+                    colour: wgpu::ColorWrites,
+                    compare: wgpu::CompareFunction| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Operandi backdrop pictures"),
                 layout: Some(&layout),
@@ -202,7 +215,7 @@ impl Renderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: write_depth,
-                    depth_compare: wgpu::CompareFunction::Always,
+                    depth_compare: compare,
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -214,9 +227,13 @@ impl Renderer {
                 cache: None,
             })
         };
-        let pipeline = make("fs", false, wgpu::ColorWrites::ALL);
-        let with_depth = make("fs", true, wgpu::ColorWrites::ALL);
-        let claim = make("fs_claim", true, wgpu::ColorWrites::empty());
+        use wgpu::CompareFunction::{Always, LessEqual};
+        let pipeline = make("fs", false, wgpu::ColorWrites::ALL, Always);
+        let with_depth = make("fs", true, wgpu::ColorWrites::ALL, Always);
+        let claim = make("fs_claim", true, wgpu::ColorWrites::empty(), Always);
+        // Depth is cleared to 1: the far-plane test passes only where the
+        // picture left its background.
+        let behind = make("fs_behind", false, wgpu::ColorWrites::ALL, LessEqual);
         let sampler = |filter| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("Backdrop sampler"),
@@ -231,6 +248,7 @@ impl Renderer {
             pipeline,
             with_depth,
             claim,
+            behind,
             camera_layout,
             texture_layout,
             options_layout,
@@ -370,6 +388,10 @@ impl Renderer {
     /// A5: the pictures with their depth written (before the grid).
     pub fn draw_with_depth(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared) {
         self.draw_with(pass, prepared, &self.with_depth);
+    }
+    /// Behind Storm's picture: only over its empty background (BD-10).
+    pub fn draw_behind(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared) {
+        self.draw_with(pass, prepared, &self.behind);
     }
     /// A5: claim the pictures' pixels at the nearest depth (after the grid).
     pub fn claim(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared) {

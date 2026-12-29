@@ -7,18 +7,19 @@ folder at operandi3d.org a minute after each push there.
 
 | When | Goes to |
 |---|---|
-| A push to main that changes the guide or its scripts | operandi3d.org/guide/test/ |
-| A release tag `vX.Y.Z` | operandi3d.org/guide/X.Y.Z/, and /guide/latest/ when it is the newest release |
-| A pre-release tag (`v0.2.0-beta.1`) | its own folder, never latest |
+| A push to main that changes the guide or its scripts | operandi3d.org/guide/test/ and operandi3d.org/guide/latest/ |
+| A release tag `vX.Y.Z` | operandi3d.org/guide/X.Y.Z/ |
+| A pre-release tag (`v0.2.0-beta.1`) | its own folder |
 | Run by hand (Actions > Publish guide > Run workflow) | as for the branch or tag picked |
 
-operandi3d.org/guide/ goes to latest/ (test/ until the first release has a
-guide). Help > User Guide in the app opens /guide/<its version>/, or
+operandi3d.org/guide/ goes to latest/, which is what the website's Guide
+link opens and what search engines list. It follows main, so it is never
+older than the app people are testing. Help > User Guide in the app opens /guide/<its version>/, or
 /guide/test/ in a test build. Every help id in a page header gets a
 redirect at /guide/<version>/go/<help-id>/; an id no page claims lands on
 the guide's search. A version folder that isn't published yet (a release
 build before its tag) gets guide/404.html (`tools/guide_404.py`), which
-sends it to the same page in latest/, or test/ before the first release.
+sends it to the same page in latest/.
 
 Build it locally with `scripts/guide-build.sh` (needs `brew install mdbook`).
 

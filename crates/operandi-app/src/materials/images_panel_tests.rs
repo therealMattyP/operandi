@@ -139,3 +139,21 @@ fn the_list_draws_one_row_per_image() {
     }
     assert_eq!(a.images_panel.tree.rects.len(), 4);
 }
+
+/// MIT-37, IP-01/IP-02: double-clicking a row shows the picture in the
+/// Image Preview, never as a Render window history slot.
+#[test]
+fn double_click_shows_the_image_preview() {
+    let mut a = image_app();
+    let id = id_of(&a, "uv-grid");
+    let slots = a.render.history.slots.len();
+    let mut panel = std::mem::take(&mut a.images_panel);
+    a.images_event(&mut panel, crate::tree_list::TreeEvent::DoubleClick(id));
+    assert!(a.image_preview.open);
+    assert_eq!(a.image_preview.clip, Some(id));
+    assert!(!a.render.open);
+    assert_eq!(a.render.history.slots.len(), slots);
+    // IP-03: again closes it.
+    a.images_event(&mut panel, crate::tree_list::TreeEvent::DoubleClick(id));
+    assert!(!a.image_preview.open);
+}

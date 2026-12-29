@@ -21,8 +21,11 @@
 # Cycles is pinned to one commit so every machine builds the same renderer,
 # plus the patches in crates/operandi-cycles/cycles/patches.
 # Enabled: CPU, Metal on macOS, CUDA and HIP when their compilers are here
-# with OptiX (above), OpenImageDenoise. Switched off for now: oneAPI, HIP RT,
-# OSL, OpenVDB, OpenSubdiv, USD and Alembic.
+# with OptiX (above), OpenImageDenoise, and OpenVDB with NanoVDB (smoke, fire
+# and VDB Volumes in renders: this Cycles keeps 3D images only as NanoVDB).
+# With --system, OpenVDB must be 11 or newer (older NanoVDB headers lack what
+# Cycles calls). Switched off for now: oneAPI, HIP RT, OSL, OpenSubdiv, USD
+# and Alembic.
 set -eu
 cd "$(dirname "$0")/.."
 CYCLES_URL="${CYCLES_URL:-https://projects.blender.org/blender/cycles.git}"
@@ -144,8 +147,8 @@ cmake -S crates/operandi-cycles/cycles -B "$BUILD" $GENERATOR \
     -DWITH_CYCLES_ALEMBIC=OFF \
     -DWITH_CYCLES_OPENIMAGEDENOISE=ON \
     -DWITH_CYCLES_OPENSUBDIV=OFF \
-    -DWITH_CYCLES_OPENVDB=OFF \
-    -DWITH_CYCLES_NANOVDB=OFF \
+    -DWITH_CYCLES_OPENVDB=ON \
+    -DWITH_CYCLES_NANOVDB=ON \
     -DWITH_CYCLES_OSL=OFF \
     -DWITH_CYCLES_USD=OFF \
     -DWITH_CYCLES_HYDRA_RENDER_DELEGATE=OFF \

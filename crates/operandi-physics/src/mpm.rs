@@ -26,9 +26,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{PhysicsError, Result};
+use crate::mpm_melt::MpmMelting;
 use crate::rest::RestLayers;
 use crate::setup::Vec3;
 use crate::smoke::GROW_REACH;
+use crate::values::Values;
 
 /// A material body's identity: core derives it from the item, in the same
 /// number space as bodies, particle systems and cloth (a force's body list
@@ -66,6 +68,11 @@ pub enum MpmMaterial {
     /// resists being squeezed, Pa; far below water's real one, so steps
     /// stay affordable) with a viscosity, Pa·s.
     Liquid { bulk_modulus: f32, viscosity: f32 },
+    /// A purely elastic solid (jelly, rubber, fruit flesh): it springs
+    /// back to its shape however far it is pushed, and never gives for
+    /// good. Its softness is Young's modulus; Poisson's ratio near 0.5
+    /// keeps its volume.
+    Elastic,
 }
 
 impl MpmMaterial {
@@ -101,6 +108,21 @@ impl MpmMaterial {
         }
     }
 
+    /// A jelly-like elastic solid.
+    pub fn elastic() -> MpmMaterial {
+        MpmMaterial::Elastic
+    }
+
+    /// The adhesion (Pa) that suits it: snow sticks to what it hits
+    /// (provisional: tuned on a snowball thrown at a wall, so it leaves
+    /// a patch on a wall and the rest breaks away).
+    pub fn adhesion(&self) -> f32 {
+        match self {
+            MpmMaterial::Snow { .. } => SNOW_ADHESION,
+            _ => 0.0,
+        }
+    }
+
     /// Young's modulus (Pa), Poisson's ratio and density (kg/m³) that suit
     /// it.
     pub fn defaults(&self) -> (f32, f32, f32) {
@@ -109,9 +131,15 @@ impl MpmMaterial {
             MpmMaterial::Snow { .. } => (1.4e5, 0.2, 400.0),
             MpmMaterial::Soil { .. } => (5.0e5, 0.3, 1800.0),
             MpmMaterial::Liquid { .. } => (0.0, 0.0, 1000.0),
+            // Firm jelly: soft enough that a drop wobbles, stiff enough
+            // that it keeps its shape under its own weight.
+            MpmMaterial::Elastic => (5.0e4, 0.4, 1050.0),
         }
     }
 }
+
+/// Snow's default adhesion, Pa.
+const SNOW_ADHESION: f32 = 5000.0;
 
 /// Where the material points start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -178,6 +206,11 @@ pub struct MpmDesc {
     pub push_bodies: bool,
     /// Coulomb friction against walls and bodies (`new` gives liquids 0).
     pub friction: f32,
+    /// Pa: the pull the material's surface holds bodies with once it
+    /// touches them, so it sticks to a wall it was thrown at until its own
+    /// weight or motion tears it off (`new` gives snow some, the rest 0).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub adhesion: f32,
     /// Rest positions for textures that stay on the material
     /// (`rest.rs`); none when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,6 +218,15 @@ pub struct MpmDesc {
     /// How each substep is solved.
     #[serde(default, skip_serializing_if = "MpmSolver::is_default")]
     pub solver: MpmSolver,
+    /// Simulation values every point starts with (values.rs); the rest
+    /// start at their defaults.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<(String, f32)>,
+    /// A solid that melts when hot and sets when it cools
+    /// (`mpm_melt.rs`); MLS only. The points' start temperature is their
+    /// `temperature` value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub melting: Option<MpmMelting>,
 }
 
 /// How a material body's substeps are solved.
@@ -258,18 +300,43 @@ impl MpmDesc {
             } else {
                 0.5
             },
+            adhesion: material.adhesion(),
             rest: None,
             solver: MpmSolver::Mls,
+            values: Vec::new(),
+            melting: None,
         }
     }
 
-    /// Grid nodes along each axis of the domain box.
+    /// Grid nodes along each axis of the domain box, with
+    /// [`WALL_PAD_CELLS`] more past each closed side.
     pub(crate) fn grid_dims(&self) -> [usize; 3] {
         std::array::from_fn(|a| {
-            ((self.domain_max[a] - self.domain_min[a]) / self.cell_size).ceil() as usize + 1
+            let n = ((self.domain_max[a] - self.domain_min[a]) / self.cell_size).ceil() as usize;
+            n + 1 + self.wall_pad(2 * a) + self.wall_pad(2 * a + 1)
         })
     }
+
+    /// The grid's first node: the domain's corner, moved out by
+    /// [`WALL_PAD_CELLS`] past each closed side.
+    pub(crate) fn grid_corner(&self) -> Vec3 {
+        std::array::from_fn(|a| self.domain_min[a] - (self.wall_pad(2 * a) as f32) * self.cell_size)
+    }
+
+    fn wall_pad(&self, side: usize) -> usize {
+        if self.open_sides[side] {
+            0
+        } else {
+            WALL_PAD_CELLS
+        }
+    }
 }
+
+/// Cells the grid reaches past a closed side of the domain box. Points
+/// stay a cell inside the grid and the nodes nearest its ends are walls,
+/// so with this the material stops at the box's face (on a ground plane
+/// at the bottom of the box) instead of a cell above it.
+pub(crate) const WALL_PAD_CELLS: usize = 1;
 
 fn is_false(v: &bool) -> bool {
     !v
@@ -293,6 +360,10 @@ fn default_cfl() -> f32 {
 
 fn is_default_cfl(v: &f32) -> bool {
     *v == default_cfl()
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -321,7 +392,7 @@ pub struct MpmFrame {
     /// which only keep a volume ratio) ...
     pub deformation: Vec<[f32; 9]>,
     /// ... and one number: snow's plastic volume ratio, a liquid's volume
-    /// ratio, 1 for sand and soil.
+    /// ratio, 1 for sand, soil and elastic solids.
     pub plastic: Vec<f32>,
     /// With [`MpmDesc::rest`], each point's rest positions, one per layer,
     /// point by point; empty without.
@@ -331,6 +402,10 @@ pub struct MpmFrame {
     /// order: [`crate::rest_weight`] turns it into the layer's weight.
     #[serde(default)]
     pub rest_distortion: Vec<f32>,
+    /// Each point's simulation values (values.rs). Format 3 of the cache
+    /// file's material point chunk.
+    #[serde(default)]
+    pub values: Values,
 }
 
 impl MpmFrame {
@@ -344,6 +419,7 @@ impl MpmFrame {
             && self.plastic.len() == n
             && self.rest.len() == self.rest_distortion.len()
             && (n == 0 || self.rest.len().is_multiple_of(n))
+            && self.values.is_consistent(n)
     }
 
     /// Rest layers per point (0 without rest positions).
@@ -377,8 +453,18 @@ fn finite(values: &[f32]) -> bool {
 pub(crate) fn validate_mpm(m: &MpmDesc) -> Result<()> {
     let id = m.id.0;
     validate_material(m)?;
+    crate::values::validate_given(&m.values, &format!("material body {id}"))?;
     if let Some(rest) = &m.rest {
         rest.validate(&format!("material body {id}"))?;
+    }
+    if let Some(melting) = &m.melting {
+        melting.validate().or_else(|why| bad(id, why))?;
+        if matches!(m.material, MpmMaterial::Liquid { .. }) {
+            return bad(id, "a liquid can't melt; melting is for solid materials");
+        }
+        if m.solver != MpmSolver::Mls {
+            return bad(id, "melting needs the MLS method");
+        }
     }
     if !(finite(&[m.spacing, m.cell_size]) && m.spacing > 0.0 && m.cell_size > 0.0) {
         return bad(id, "spacing and cell size are above 0");
@@ -387,9 +473,12 @@ pub(crate) fn validate_mpm(m: &MpmDesc) -> Result<()> {
         return bad(id, "spacing is at most the cell size (about half of it)");
     }
     if !(finite(&m.domain_min) && finite(&m.domain_max))
-        || (0..3).any(|a| m.domain_max[a] - m.domain_min[a] < 5.0 * m.cell_size)
+        || (0..3).any(|a| {
+            let pads = (m.wall_pad(2 * a) + m.wall_pad(2 * a + 1)) as f32;
+            m.domain_max[a] - m.domain_min[a] + pads * m.cell_size < 5.0 * m.cell_size
+        })
     {
-        return bad(id, "the domain box needs at least 5 cells along each axis");
+        return bad(id, "the domain box needs at least 3 cells along each axis");
     }
     let nodes = m
         .grid_dims()
@@ -421,8 +510,12 @@ pub(crate) fn validate_mpm(m: &MpmDesc) -> Result<()> {
     if !finite(&m.initial_velocity)
         || !m.gravity_scale.is_finite()
         || !(m.friction >= 0.0 && m.friction.is_finite())
+        || !(m.adhesion >= 0.0 && m.adhesion.is_finite())
     {
-        return bad(id, "a velocity, gravity scale or friction is out of range");
+        return bad(
+            id,
+            "a velocity, gravity scale, friction or adhesion is out of range",
+        );
     }
     validate_source(m)
 }
@@ -470,6 +563,7 @@ fn validate_material(m: &MpmDesc) -> Result<()> {
                 && viscosity >= 0.0
                 && viscosity.is_finite()
         }
+        MpmMaterial::Elastic => true,
     };
     if !ok {
         return bad(id, "a material setting is out of range");

@@ -33,6 +33,27 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
   [Properties panel](properties.md). With the pointer over the tree,
   **Up** and **Down** select the layer above or below, **Right** opens a
   group and **Left** closes it or steps out to its group.
+- **Edit several layers at once**: Shift-click a range of layers or
+  Ctrl-click (Cmd-click) to add them, then change a setting in
+  **Properties**. Every selected layer takes the new value, as one undo
+  step. The shared settings (**Enable**, **Invert**, **Blend Mode**,
+  **Opacity**, and for textures **Ignore Scale Group** and **Locator**)
+  come first, then one section per layer type, such as **Image Map** and
+  **Noise**. A section's settings change only the layers of its type.
+  Where the layers disagree, a field reads **(mixed)**, a checkbox shows a
+  dash and a colour shows a grey checker with "..." for its numbers. Type
+  a value, pick from the list or click the box to give all of them the
+  same setting. While a number reads **(mixed)** it can be typed but not
+  dragged. The **Texture Locator** tab works the same way, so you can set
+  **Repeat U** or **UV Rotation** on every selected layer's locator; a
+  locator two layers share changes once. The **Locator** field shows the
+  last selected layer's locator.
+- **Set how shiny a material is**: change **Specular Amount** in
+  **Properties**. What it means depends on the **Shading Model**: seen
+  straight on, **Principled** reflects 4% of the light at 50% and 8% at
+  100%, like ordinary plastic. **Traditional**, **Energy Conserving** and
+  **Physically Based** reflect the amount itself, so 50% reflects half the
+  light. With **Use Refractive Index** on, the index sets it instead.
 - **Rename a layer or group**: right-click it and choose **Rename…**, or
   select it and press **Enter**. Only
   its label in the tree changes. A material group keeps the same material:
@@ -64,11 +85,46 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
   **Transparency** tab of **Properties** and on **Material Ref**, beside
   **Use Refractive Index**; both are the same setting. The arrow next to
   it picks a common value.
+- **Darken a material's colour by a percentage**: set **Shading Model** to
+  **Physically Based**, then lower **Diffuse Amount**. A **Principled**
+  material has no Diffuse Amount: the row is hidden, and layers with that
+  Effect don't change it. Lower **Diffuse Color** instead.
+- **Start a node graph**: click **Add Layer ▾** and choose **Node
+  Material**. The layer starts with a small graph of its own: one grey
+  surface node wired to the material output. It covers the layers below at
+  once, like any other layer, and **Opacity** and masks work on it.
+  Double-click the layer to see its graph in the
+  [Schematic](../rigging/schematic.md#levels-and-the-bar-at-the-top). Delete
+  the layer without changing its graph and the graph goes too.
+- **Give a layer its own copy of a graph**: **Node Material** layers can
+  share one graph (duplicating a layer does that), and a change to the graph
+  then shows on all of them. To split one off, run
+  `operandi.nodeMaterial.makeUnique layer:<id>` in the command line. The
+  layer looks the same and keeps its own values, and from then on you can
+  change its graph alone. If a locked **Library** material uses the graph,
+  the graph can't be changed until you split your layer off or choose
+  **Unlock Preset**.
 - **Place a texture**: on its **Texture Locator** tab (in the strip down
   the right edge of **Properties**, under the layer's own tab), set **Position**,
   **Rotation** and **Size**. The chain button on each group's first row
   links X, Y and Z, as on an item's transform: off, same value, scale
-  together or add together.
+  together or add together. A new pattern starts in the middle of the
+  shapes its material is on, at a tenth of their longest side. A new
+  **Gradient** or **Constant** starts at their full size. That happens
+  once: change **Size** yourself if the model grows later.
+- **Repeat or turn a texture**: with **Projection Type** on **UV Map**,
+  **Repeat U**, **Repeat V** and **UV Rotation** on the **Texture Locator**
+  tab work from the middle of the picture, so it stays centered. On
+  **Planar**, **Cubic**, **Box**, **Triplanar** and **Solid** the repeats are
+  greyed out: make **Size** smaller to repeat the texture more often. A
+  picture on **Solid** shows the way it does on **Cubic**.
+- **Patterns on UV Map** follow the same repeats, rotation and tiling, and
+  **Size** sets how big the pattern is: 0.1 fits ten checker pairs across
+  the UV square.
+- **Textures in older scenes** keep the look they were saved with. Their
+  repeats and rotation work from the picture's corner, and **Brightness**
+  multiplies the picture where a new layer adds to it. To get the new
+  behavior, delete the layer and add it again.
 
 ## Add Image Maps from files
 
@@ -83,7 +139,8 @@ Color Output**, a **Base Shader** and a **Base Material**, plus the
 One **Undo** removes all the Image Maps added by the drop.
 
 A preview of the chosen picture sits under the **Image** field.
-Double-click it, or the field, to see the image in the **Image Viewer**.
+Double-click it, or the field, to see the image in the
+[Image Preview](images.md#image-preview) window.
 
 To pick a file for an existing **Image Map**, use **Browse…** under
 **Image** in **Properties**, or right-click the layer and choose
@@ -146,11 +203,11 @@ before. Scripts use `item.channel layer:<id> name:colorspace value:raw`
 
 ## In the 3D view
 
-Set a view's shading to **Texture** or **Advanced** to see the layers on
-the meshes. Image maps and procedural textures (such as **Checker** or
+Set a view's shading to **Performance** or **Quality** to see the layers on the meshes. Image maps and procedural textures (such as **Checker** or
 **Noise**) are drawn pixel by pixel, so a pattern shows on a mesh with few
 polygons too, and on subdivision surfaces.
 
 ## Related
 
+- [Materials basics](../materials/basics.md)
 - [Set Part and Set Material](../polygon/part-material.md)

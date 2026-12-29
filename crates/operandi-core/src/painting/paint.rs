@@ -48,6 +48,14 @@ impl PartialEq for PaintImages {
     }
 }
 
+impl PaintImages {
+    /// True when both hold the very same pictures, whatever their masks
+    /// (which no render shows).
+    pub fn same_pictures(&self, other: &Self) -> bool {
+        same_buffers(&self.buffers, &other.buffers)
+    }
+}
+
 /// The same keys holding the very same buffers.
 fn same_buffers<T>(a: &BTreeMap<u64, Arc<T>>, b: &BTreeMap<u64, Arc<T>>) -> bool {
     a.len() == b.len()
@@ -363,7 +371,7 @@ pub fn carry_images(from: &Scene, to: &mut Scene) {
 
 impl Scene {
     /// A free image name: `base`, else "base (2)", "base (3)"… (BD-03).
-    fn free_image_name(&self, base: &str) -> String {
+    pub(crate) fn free_image_name(&self, base: &str) -> String {
         let taken = |n: &str| self.images.iter().any(|i| i.name == n);
         if !taken(base) {
             return base.to_owned();
@@ -394,6 +402,7 @@ impl Scene {
             width: pixels.width,
             height: pixels.height,
             colorspace: Default::default(),
+            sequence: None,
         });
         self.paint.buffers.insert(id, Arc::new(pixels));
         Ok(id)
@@ -457,6 +466,14 @@ impl Editor {
             .ok_or("No such image")?;
         if image.path.is_empty() {
             return Err(format!("{} has no pixels or file", image.name));
+        }
+        // Its path is a different file at every frame: strokes would show
+        // on all of them and save over whichever shows then.
+        if image.sequence.is_some() {
+            return Err(format!(
+                "{} is an image sequence; only single images can be painted",
+                image.name
+            ));
         }
         let path = Path::new(&image.path);
         if operandi_paint::FileType::of(path).is_some_and(operandi_paint::FileType::is_psd) {
@@ -591,7 +608,7 @@ impl Editor {
             return Ok(());
         }
         let mut candidate = self.scene.clone();
-        candidate.shader_tree = self.scene.render_shader_tree().into_owned();
+        candidate.adopt_render_tree();
         let label: String = match edit {
             PaintEdit::NewImage(_) => unreachable!("handled above"),
             PaintEdit::AddTexture {
@@ -697,44 +714,8 @@ impl Editor {
                 uv_map,
                 border,
             } => {
-                let item = item
-                    .or(self.scene.selection.item)
-                    .and_then(|id| self.scene.item(id))
-                    .filter(|i| i.is_mesh())
-                    .ok_or("Select the mesh whose UVs the image uses")?;
-                if item.mesh.uv_maps.is_empty() {
-                    return Err(NO_UV.into());
-                }
-                let mesh = crate::bake::BakeMesh::new(
-                    &item.mesh,
-                    &self.scene.smoothing,
-                    uv_map.as_deref(),
-                )?;
-                let changed = self.edit_pixels(&mut candidate, image, via, |px| {
-                    let covered: Vec<bool> = crate::bake::rasterise(&mesh, px.width, px.height)
-                        .iter()
-                        .map(Option::is_some)
-                        .collect();
-                    if !covered.iter().any(|c| *c) {
-                        return Err(
-                            "No polygon's UVs fall inside the 0-1 square; nothing to expand".into(),
-                        );
-                    }
-                    let map = crate::bake::padding::DilationMap::new(
-                        &covered,
-                        px.width,
-                        px.height,
-                        Some(border),
-                    );
-                    let mut copied = 0;
-                    for (to, &from) in map.src.iter().enumerate() {
-                        if from != crate::bake::padding::NONE && from as usize != to {
-                            px.copy_pixel(from as usize, to);
-                            copied += 1;
-                        }
-                    }
-                    Ok(copied > 0)
-                })?;
+                let changed =
+                    self.expand_seams(&mut candidate, image, via, item, uv_map, border)?;
                 if !changed {
                     return Ok(());
                 }
@@ -743,6 +724,50 @@ impl Editor {
             PaintEdit::Flatten { layers } => return self.flatten_layers(&layers),
         };
         self.commit_paint(candidate, label)
+    }
+
+    /// Expand UV Seams: the pixels under the mesh's UVs spread `border`
+    /// pixels past the islands' edges. Answers whether any did.
+    fn expand_seams(
+        &mut self,
+        candidate: &mut Scene,
+        image: u64,
+        via: Option<NodeId>,
+        item: Option<u64>,
+        uv_map: Option<String>,
+        border: u32,
+    ) -> Result<bool> {
+        let item = item
+            .or(self.scene.selection.item)
+            .and_then(|id| self.scene.item(id))
+            .filter(|i| i.is_mesh())
+            .ok_or("Select the mesh whose UVs the image uses")?;
+        if item.mesh.uv_maps.is_empty() {
+            return Err(NO_UV.into());
+        }
+        let mesh =
+            crate::bake::BakeMesh::new(&item.mesh, &self.scene.smoothing, uv_map.as_deref())?;
+        self.edit_pixels(candidate, image, via, |px| {
+            let covered: Vec<bool> = crate::bake::rasterise(&mesh, px.width, px.height)
+                .iter()
+                .map(Option::is_some)
+                .collect();
+            if !covered.iter().any(|c| *c) {
+                return Err(
+                    "No polygon's UVs fall inside the 0-1 square; nothing to expand".into(),
+                );
+            }
+            let map =
+                crate::bake::padding::DilationMap::new(&covered, px.width, px.height, Some(border));
+            let mut copied = 0;
+            for (to, &from) in map.src.iter().enumerate() {
+                if from != crate::bake::padding::NONE && from as usize != to {
+                    px.copy_pixel(from as usize, to);
+                    copied += 1;
+                }
+            }
+            Ok(copied > 0)
+        })
     }
 
     /// Runs `f` on image `image`'s pixels into `candidate`: the picture
@@ -822,7 +847,7 @@ impl Editor {
         let image = self.scene.add_paint_image(&settings)?;
         self.paint.last_image = Some(image);
         let mut candidate = self.scene.clone();
-        candidate.shader_tree = self.scene.render_shader_tree().into_owned();
+        candidate.adopt_render_tree();
         let id = candidate.shader_tree.add(NewLayer::ImageMap, selected)?;
         let tree = &candidate.shader_tree;
         // Where it goes: Color and Displacement at the top of the selected
@@ -955,7 +980,7 @@ impl Editor {
         )?;
         let top = picked[*stack.last().expect("two or more")];
         let mut candidate = self.scene.clone();
-        candidate.shader_tree = tree;
+        candidate.shader_tree = tree.into();
         let image = candidate.add_paint_image(&NewImage {
             name: Some("Flattened".into()),
             resolution: 64,

@@ -205,17 +205,15 @@ fn ng135c_deleting_a_wires_node_clears_its_elbows() {
 }
 
 #[test]
-fn ng44_the_flow_switch_turns_elbows_with_the_nodes() {
+fn ng156_the_flow_switch_routes_wires_again_and_undo_gives_the_elbows_back() {
     let mut rig = Rig::new();
     let k = rig.two_elbows();
     let before = rig.elbows_of(&k);
     rig.s.a.execute("operandi.graph.orientation value:vertical");
     rig.frame(vec![]);
-    let turned: Vec<[f32; 2]> = before.iter().map(|p| [p[1], p[0]]).collect();
-    assert_eq!(rig.elbows_of(&k), turned);
-    rig.s
-        .a
-        .execute("operandi.graph.orientation value:horizontal");
+    // Arrange clears the elbows of the wires it lays out again (NG-135c).
+    assert_ne!(rig.elbows_of(&k), before);
+    rig.s.a.execute("app.undo");
     rig.frame(vec![]);
     assert_eq!(rig.elbows_of(&k), before);
 }

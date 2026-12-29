@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.materials",
+  "label": "Materials",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.continuum.make type:sand", "label": "Make Sand" },
+    { "command": "operandi.physics.continuum.make type:snow", "label": "Make Snow" },
+    { "command": "operandi.physics.continuum.make type:soil", "label": "Make Soil" },
+    { "command": "operandi.physics.continuum.make type:slurry", "label": "Make Slurry" },
+    { "command": "operandi.physics.continuum.make type:liquid", "label": "Make Liquid" },
+    { "command": "operandi.physics.continuum.make type:jelly", "label": "Make Jelly" },
+    { "command": "operandi.physics.continuum.remove", "label": "Remove Material" },
+    { "divider": "" },
+    { "command": "operandi.physics.surface.add", "label": "Add Particle Surface" },
+    { "command": "operandi.physics.whitewater.add", "label": "Add Whitewater" },
+    { "command": "operandi.physics.surface.freeze", "label": "Freeze Particle Surface" }
+  ]
+}

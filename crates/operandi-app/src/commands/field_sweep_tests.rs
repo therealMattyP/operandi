@@ -261,7 +261,11 @@ fn whole(text: &str) -> bool {
 // ---------------------------------------------------------------------
 // Working one field
 
-/// Everything behind the window that an edit could change.
+/// Everything behind the window that an edit could change. Not the
+/// selection: this sweep has no windows of their own, so a palette (Work
+/// Plane Settings) is drawn straight onto the main window and a press on its
+/// fields also reaches the 3D view under it, which deselects. In the app the
+/// palette is a separate window.
 #[derive(Clone, PartialEq)]
 struct State {
     scene: Scene,
@@ -273,8 +277,10 @@ fn state(a: &Operandi) -> State {
     let mut editor_rest = a.editor.clone();
     editor_rest.scene = Scene::default();
     editor_rest.history = Default::default();
+    let mut scene = a.editor.scene.clone();
+    scene.selection = Default::default();
     State {
-        scene: a.editor.scene.clone(),
+        scene,
         editor_rest,
         settings: wiring::settings(a),
     }

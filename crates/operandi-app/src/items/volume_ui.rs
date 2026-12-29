@@ -458,7 +458,9 @@ fn volume_shading_sections(ui: &mut Ui, next: &mut Volume) {
                         .range(0..=operandi_core::volume::MAX_SHADOW_STEPS)
                         .speed(0.2),
                 )
-                .on_hover_text("Samples along each shadow ray");
+                .on_hover_text(
+                    "How finely shadows are sampled: more catches thinner wisps, fewer is faster",
+                );
             });
         });
         number(
@@ -469,7 +471,7 @@ fn volume_shading_sections(ui: &mut Ui, next: &mut Volume) {
             0.1,
             " vox",
             1,
-            "How far a shadow ray reaches, in voxels: larger is softer",
+            "How far a shadow reaches through the smoke, in voxels: shorter gives lighter smoke",
         );
     });
     crate::form::rows::section(ui, "Light", true, |ui| {
@@ -525,6 +527,13 @@ fn volume_shading_sections(ui: &mut Ui, next: &mut Volume) {
             &mut next.blackbody,
             "0 % a flat flame colour, 100 % the blackbody ramp",
         );
+        percent(
+            ui,
+            "Flame Core",
+            &mut next.core,
+            "The hottest part of the fire that glows in Core Color instead: the blue just above a candle's wick, a gas burner's cone. 0 % is off",
+        );
+        colour(ui, "Core Color", &mut next.core_color);
     });
 }
 

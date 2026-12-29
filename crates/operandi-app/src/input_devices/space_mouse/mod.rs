@@ -181,7 +181,7 @@ impl Operandi {
             return;
         }
         let dt = self.space_mouse.step_length(now);
-        let fixed = |camera: &crate::camera::Camera| motion::is_fixed(camera.view);
+        let fixed = crate::camera::Camera::is_fixed;
         if motion::step(axes, &self.space_mouse.prefs, dt, false).is_rest() {
             // Within the dead zone: keep the clock so leaving it is smooth.
             return;

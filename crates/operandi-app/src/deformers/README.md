@@ -10,6 +10,8 @@ maths is in core's [`deformers/`](../../../operandi-core/src/deformers/README.md
 - `deform_panel.rs`: the Deform tab (Element Move, the presets, Push,
   Smooth).
 - `falloff_panel.rs`: falloff sections and their view handles.
+- `kit_falloff_panel.rs`: falloffs from kits in the menu and in Tool
+  Properties.
 
 ## Testing
 

@@ -5,23 +5,36 @@
 //! (Cmd on a Mac) on the picked profile un-picks it (PR-11).
 use crate::unavailable::Gate;
 use crate::*;
-use operandi_core::Profile;
-#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+use operandi_core::{CustomProfile, Profile};
+use std::sync::Arc;
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Folder {
     #[default]
     Library,
     Basic,
     Grooves,
     User,
+    UserDirectory(PathBuf),
 }
 
 impl Folder {
-    fn label(self) -> &'static str {
+    fn label(&self) -> String {
         match self {
-            Self::Library => "Profiles",
-            Self::Basic => "Basic",
-            Self::Grooves => "Grooves",
-            Self::User => "My Profiles",
+            Self::Library => "Profiles".into(),
+            Self::Basic => "Basic".into(),
+            Self::Grooves => "Grooves".into(),
+            Self::User => "My Profiles".into(),
+            Self::UserDirectory(path) => format!("My Profiles / {}", path.display()),
+        }
+    }
+
+    fn parent(&self) -> Self {
+        match self {
+            Self::UserDirectory(path) => path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map_or(Self::User, |p| Self::UserDirectory(p.to_owned())),
+            _ => Self::Library,
         }
     }
 }
@@ -51,8 +64,11 @@ struct StoredBrowser {
 impl ProfileBrowser {
     fn navigate(&mut self, folder: Folder) {
         if self.folder != folder {
+            if self.history.is_empty() {
+                self.history.push(self.folder.clone());
+            }
             self.history.truncate(self.cursor + 1);
-            self.history.push(folder);
+            self.history.push(folder.clone());
             self.cursor = self.history.len() - 1;
             self.folder = folder;
         }
@@ -75,7 +91,7 @@ impl ProfileBrowser {
         let data = serde_json::to_vec(&StoredBrowser {
             version: 1,
             browser: Self {
-                folder: self.folder,
+                folder: self.folder.clone(),
                 view: self.view,
                 search: self.search.clone(),
                 ..Default::default()
@@ -92,10 +108,10 @@ impl ProfileBrowser {
         ui: &mut Ui,
         editors: &mut std::collections::HashSet<Id>,
         selected: Option<&Profile>,
-        user: &[std::sync::Arc<operandi_core::CustomProfile>],
+        user: &BTreeMap<PathBuf, Vec<Arc<CustomProfile>>>,
     ) -> Option<Option<Profile>> {
         if self.history.is_empty() {
-            self.history.push(self.folder);
+            self.history.push(self.folder.clone());
         }
         ui.horizontal(|ui| {
             if ui
@@ -106,7 +122,7 @@ impl ProfileBrowser {
                 .clicked()
             {
                 self.cursor -= 1;
-                self.folder = self.history[self.cursor];
+                self.folder = self.history[self.cursor].clone();
             }
             if ui
                 .gated(
@@ -119,7 +135,7 @@ impl ProfileBrowser {
                 .clicked()
             {
                 self.cursor += 1;
-                self.folder = self.history[self.cursor];
+                self.folder = self.history[self.cursor].clone();
             }
             if ui
                 .gated(
@@ -131,12 +147,12 @@ impl ProfileBrowser {
                 )
                 .clicked()
             {
-                self.navigate(Folder::Library);
+                self.navigate(self.folder.parent());
             }
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, Presentation::List, "List");
-            ui.selectable_value(&mut self.view, Presentation::Grid, "Grid");
+            ui.selectable_value(&mut self.view, Presentation::Grid, "Thumbnails");
         });
         let response = ui.add(
             crate::controls::field_edit::singleline(&mut self.search)
@@ -146,7 +162,10 @@ impl ProfileBrowser {
         editors.insert(response.id);
         crate::numeric_tab::register(ui, &response, Some(&self.search));
         let mut choice = None;
-        let entries: Vec<(Profile, String)> = match self.folder {
+        if self.folder != Folder::Library {
+            ui.weak(format!("Profiles / {}", self.folder.label()));
+        }
+        let entries: Vec<(Profile, String)> = match &self.folder {
             Folder::Library => {
                 ui.weak("Profiles");
                 for folder in [Folder::Basic, Folder::Grooves, Folder::User] {
@@ -168,18 +187,8 @@ impl ProfileBrowser {
                     .map(|s| (Profile::from(s), String::new()))
                     .collect()
             }
-            Folder::User => user
-                .iter()
-                .filter(|p| p.dimension == operandi_core::ProfileDimension::OneD)
-                .map(|p| (Profile::Custom(p.clone()), p.caption.clone()))
-                .collect(),
+            Folder::User | Folder::UserDirectory(_) => self.show_user_folder(ui, user),
         };
-        if self.folder != Folder::Library {
-            ui.weak(format!("Profiles / {}", self.folder.label()));
-            if entries.is_empty() {
-                ui.weak("No profiles here yet. Draw a curve, then right-click its item > Presets > Save Profile Preset…");
-            }
-        }
         let filter = self.search.to_lowercase();
         let grid = self.view == Presentation::Grid;
         let unpick = ui.input(|i| i.modifiers.command);
@@ -190,12 +199,10 @@ impl ProfileBrowser {
                     continue;
                 }
                 let picked = selected == Some(shape);
-                ui.vertical(|ui| {
-                    let size = if grid {
-                        vec2(92., 60.)
-                    } else {
-                        vec2(ui.available_width(), 34.)
-                    };
+                let card = |ui: &mut Ui| {
+                    const GRID_SIZE: Vec2 = vec2(92., 60.);
+                    const LIST_SIZE: Vec2 = vec2(44., 28.);
+                    let size = if grid { GRID_SIZE } else { LIST_SIZE };
                     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                     let visuals = ui.style().interact_selectable(&response, picked);
                     ui.painter().rect_filled(rect, 2., visuals.bg_fill);
@@ -214,7 +221,12 @@ impl ProfileBrowser {
                             Some(shape.clone())
                         });
                     }
-                });
+                };
+                if grid {
+                    ui.vertical(card);
+                } else {
+                    ui.horizontal(card);
+                }
             }
         };
         if grid {
@@ -223,6 +235,42 @@ impl ProfileBrowser {
             cards(ui);
         }
         choice
+    }
+
+    /// Directory buttons only navigate. The profiles in the current folder
+    /// are returned to the same picker used for built-in shapes.
+    fn show_user_folder(
+        &mut self,
+        ui: &mut Ui,
+        user: &BTreeMap<PathBuf, Vec<Arc<CustomProfile>>>,
+    ) -> Vec<(Profile, String)> {
+        let path = match &self.folder {
+            Folder::UserDirectory(path) => path.clone(),
+            _ => PathBuf::new(),
+        };
+        let mut has_children = false;
+        for child in user.keys().filter(|p| p.parent() == Some(path.as_path())) {
+            let Some(name) = child.file_name() else {
+                continue;
+            };
+            has_children = true;
+            // UIC-04: folder labels also show their full path on hover.
+            if ui
+                .button(name.to_string_lossy())
+                .on_hover_text(child.display().to_string())
+                .clicked()
+            {
+                self.navigate(Folder::UserDirectory(child.clone()));
+            }
+        }
+        let entries = user.get(&path).map_or(&[][..], Vec::as_slice);
+        if entries.is_empty() && !has_children {
+            ui.weak("No profiles here yet. Draw a curve, then right-click its item > Presets > Save Profile Preset…");
+        }
+        entries
+            .iter()
+            .map(|p| (Profile::Custom(p.clone()), p.caption.clone()))
+            .collect()
     }
 }
 
@@ -275,7 +323,7 @@ impl Operandi {
             ui,
             &mut self.text_editors,
             self.editor.bevel_profile.as_ref(),
-            &self.profile_library.user,
+            &self.profile_library.folders,
         );
         if let Some(shape) = choice
             && self.confirm_fields()
@@ -295,6 +343,80 @@ impl Operandi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_profile_directories_are_browsable_in_both_views() {
+        let mut app = Operandi::empty();
+        let root = app.environment.paths().presets();
+        for (folder, name) in [("Profiles", "Ramp"), ("Profiles/Trim", "Bead Test")] {
+            let profile = operandi_core::CustomProfile {
+                name: name.into(),
+                label: String::new(),
+                caption: String::new(),
+                dimension: operandi_core::ProfileDimension::OneD,
+                axis: operandi_core::ProfileAxis::Z,
+                closed: false,
+                points: vec![glam::DVec2::ZERO, glam::DVec2::ONE],
+                size: glam::DVec2::ONE,
+                source: None,
+            };
+            operandi_core::profile_preset::save_profile(&root.join(folder), &profile, false)
+                .unwrap();
+        }
+        app.reload_profiles();
+        assert_eq!(app.profile_library.user.len(), 2);
+        app.profile_browser.navigate(Folder::User);
+        let ctx = Context::default();
+        let draw = |app: &mut Operandi, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320., 600.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.profile_browser_panel(ui));
+                },
+            )
+        };
+        let text_at = |frame: &egui::FullOutput, label: &str| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        let click = |app: &mut Operandi, label| {
+            let frame = draw(app, vec![]);
+            let pos = text_at(&frame, label).unwrap_or_else(|| panic!("Missing {label}"));
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(app, vec![egui::Event::PointerMoved(pos)]);
+            draw(app, vec![button(true), button(false)]);
+        };
+        let root_frame = draw(&mut app, vec![]);
+        assert!(text_at(&root_frame, "Profiles").is_some());
+        assert!(text_at(&root_frame, "Bead Test").is_none());
+        click(&mut app, "Profiles");
+        for view in [Presentation::List, Presentation::Grid] {
+            app.profile_browser.view = view;
+            let frame = draw(&mut app, vec![]);
+            assert!(text_at(&frame, "Trim").is_some());
+            assert!(text_at(&frame, "Ramp").is_some());
+            assert!(text_at(&frame, "Bead Test").is_none());
+        }
+        click(&mut app, "Trim");
+        let frame = draw(&mut app, vec![]);
+        assert!(text_at(&frame, "Bead Test").is_some());
+        assert!(text_at(&frame, "Ramp").is_none());
+        click(&mut app, "Parent");
+        assert!(text_at(&draw(&mut app, vec![]), "Ramp").is_some());
+        assert!(app.editor.bevel_profile.is_none());
+    }
     #[test]
     fn disk_roundtrip_defaults_byte_limits_and_occupied_temp() {
         let root = std::env::temp_dir().join(format!(
@@ -361,7 +483,7 @@ mod tests {
         b.navigate(Folder::Basic);
         assert_eq!(b.cursor, 1);
         b.cursor = 0;
-        b.folder = b.history[0];
+        b.folder = b.history[0].clone();
         b.navigate(Folder::Basic);
         assert_eq!(b.history.len(), 2);
         b.navigate(Folder::Library);

@@ -111,7 +111,7 @@ impl Operandi {
     /// (TLM-15): every tool starts from its factory values again. An open
     /// tool keeps its values until it is dropped.
     pub(crate) fn reset_all_tool_settings(&mut self) {
-        let fresh = ToolMemory::fresh();
+        let fresh = ToolMemory::reset(&self.editor);
         fresh.put(&mut self.editor);
         self.tool_memory.memory = Some(fresh);
         self.tool_memory.dirty = true;
@@ -122,6 +122,6 @@ impl Operandi {
     /// Whether any tool remembers something (the reset button is greyed
     /// otherwise, UIC-117).
     pub(crate) fn tools_remember_anything(&self) -> bool {
-        !ToolMemory::fresh().matches(&self.editor)
+        !ToolMemory::reset(&self.editor).matches(&self.editor)
     }
 }

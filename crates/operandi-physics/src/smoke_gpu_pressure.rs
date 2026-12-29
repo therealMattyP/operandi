@@ -166,7 +166,7 @@ pub(crate) fn solve(
     mg: &Multigrid,
     b: &[f64],
     iterations: u32,
-    tolerance: f64,
+    (tolerance, every): (f64, u32),
 ) -> Option<(Vec<f64>, u32)> {
     let device = gpu.device();
     let queue = gpu.queue();
@@ -213,19 +213,29 @@ pub(crate) fn solve(
     }
     queue.submit([encoder.finish()]);
     let mut taken = iterations;
-    for iteration in 1..=iterations {
+    let every = every.max(1);
+    let mut iteration = 0;
+    while iteration < iterations {
+        // `every` iterations per submission, the host looking at the last
+        // one's curvature and residual: past convergence an iteration
+        // changes next to nothing (and a non-positive curvature skips its
+        // step), so the few extra are harmless and save waits on the card.
+        let batch = every.min(iterations - iteration);
+        iteration += batch;
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            run(&mut pass, &k.matvec, plain, all);
-            run(&mut pass, &k.partial_curvature, plain, all);
-            run(&mut pass, &k.finish, to_curvature, one);
-            run(&mut pass, &k.step_solution, plain, all);
-            run(&mut pass, &k.partial_largest, plain, all);
-            run(&mut pass, &k.finish, to_largest, one);
-        }
-        encoder.copy_buffer_to_buffer(scalars, 0, scalars_back, 0, 16);
-        {
+        for n in 0..batch {
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                run(&mut pass, &k.matvec, plain, all);
+                run(&mut pass, &k.partial_curvature, plain, all);
+                run(&mut pass, &k.finish, to_curvature, one);
+                run(&mut pass, &k.step_solution, plain, all);
+                run(&mut pass, &k.partial_largest, plain, all);
+                run(&mut pass, &k.finish, to_largest, one);
+            }
+            if n + 1 == batch {
+                encoder.copy_buffer_to_buffer(scalars, 0, scalars_back, 0, 16);
+            }
             // The next direction, in the same submission; unused when this
             // iteration turns out to be the last.
             let mut pass = encoder.begin_compute_pass(&Default::default());

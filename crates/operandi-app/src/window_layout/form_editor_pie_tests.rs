@@ -1,5 +1,5 @@
 //! The Form Editor's pie ring (form_editor_pie.rs, UIC-308..313): pies
-//! listed together, the ring drawn with every slot, click to select a
+//! listed together, the ring drawn on the canvas with every slot, click to select a
 //! slot, drag one onto another to swap them, all through operandi.form.*
 //! lines and the user's copy (Revert brings the shipped pie back).
 use crate::layouts_tests::{data_root, frames, launch};
@@ -112,7 +112,6 @@ fn uic309_dragging_a_slot_onto_another_swaps_them() {
 #[test]
 fn uic160_new_pie_and_slot_lines_come_from_the_command_history() {
     let (mut a, ctx) = app();
-    a.form_editor.new_form = "my.pie".into();
     a.execute("operandi.form.new id:my.pie style:pie");
     a.execute("Open Render Window");
     a.execute("operandi.form.select form:my.pie index:3");

@@ -374,10 +374,14 @@ impl Operandi {
             else {
                 continue;
             };
-            let pixels = b
-                .image
-                .and_then(|i| scene.image(i))
-                .and_then(|image| self.backdrop_images.get(&image.path, &mut problem));
+            let image = b.image.and_then(|i| scene.image(i));
+            // A sequence with nothing to show now (IMS-18): no picture and
+            // no placeholder either, since nothing is wrong.
+            if image.is_some_and(|i| i.is_blank()) {
+                continue;
+            }
+            let pixels =
+                image.and_then(|image| self.backdrop_images.get(&image.path, &mut problem));
             let corners = if camera {
                 camera_frame.filter(|_| b.image.is_some())
             } else {
@@ -681,7 +685,7 @@ impl Operandi {
             .scene
             .item(item)
             .and_then(|i| faces.first().and_then(|&f| i.mesh.faces.get(f)))
-            .map(|f| f.material.clone())
+            .map(|f| f.material)
         else {
             return;
         };
@@ -690,7 +694,7 @@ impl Operandi {
         };
         if self.run_ok(Command::ShaderTree(
             operandi_core::ShaderTreeEdit::AddImageForTag {
-                tag: tag.clone(),
+                tag: tag.to_string(),
                 image: (path, width, height),
             },
         )) {

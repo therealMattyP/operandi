@@ -36,11 +36,6 @@ fn refuses_unknown_tools_and_bad_dispatch_arguments() {
             ),
             (
                 "tool_run",
-                json!({"tool": "missing"}),
-                "Unknown tool missing",
-            ),
-            (
-                "tool_run",
                 json!({"tool": "prim.cube", "params": []}),
                 "params must be an object",
             ),

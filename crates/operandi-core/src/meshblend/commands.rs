@@ -393,6 +393,7 @@ impl Editor {
         let item = self.scene.item_mut(id).expect("just made");
         item.mesh_stack = Some(MeshStack {
             layout: Default::default(),
+            elbows: Vec::new(),
             ops: vec![MeshOp {
                 name: None,
                 id: 1,

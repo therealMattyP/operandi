@@ -281,6 +281,48 @@ fn render_frame_range_and_playblast_queue_their_jobs() {
     assert!(a.editor.anim.progress.is_none());
 }
 
+/// TL-71: while a playblast records, the views leave out the wire over a
+/// filled style, the selection and the rollovers; a style made of lines
+/// keeps its own. All of it is back afterwards.
+#[test]
+fn a_playblast_leaves_the_wire_and_the_selection_out() {
+    use crate::view_display::{Overlay, Style};
+    let ctx = Context::default();
+    let (mut a, _) = items_app();
+    a.display.settings.drawing.item_mode_wireframe = true;
+    let wires = |a: &Operandi| a.projected_looks().map(|g| g.unwrap().overlay);
+    let before = wires(&a);
+    assert!(before.iter().all(|o| *o != Overlay::None), "{before:?}");
+    let (selections, rollovers) = (a.shows_selections(), a.rollovers_on());
+    assert!(selections && rollovers);
+
+    let dir = std::env::temp_dir().join(format!("operandi-pb-wire-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    a.execute(&format!(
+        "operandi.view.playblast start:0 end:2 format:images open:false folder:{{{}}}",
+        dir.display()
+    ));
+    frames(&mut a, &ctx, 1);
+    assert!(a.playblasting(), "{}", a.status);
+    assert_eq!(wires(&a), [Overlay::None; 2]);
+    assert!(!a.shows_selections() && !a.rollovers_on());
+    for style in [Style::Wireframe, Style::HiddenLine] {
+        let filled = a.display.settings.active.style;
+        a.display.settings.active.style = style;
+        assert_ne!(wires(&a)[1], Overlay::None, "{style:?} is its wire");
+        a.display.settings.active.style = filled;
+    }
+
+    a.execute("operandi.render.cancelRange");
+    frames(&mut a, &ctx, 1);
+    assert_eq!(wires(&a), before);
+    assert_eq!(
+        (a.shows_selections(), a.rollovers_on()),
+        (selections, rollovers)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// TL-71: a playblast's frames (numbered from 0, whatever the start
 /// frame) become an .mp4 through ffmpeg with the best encoder it has
 /// (skipped when ffmpeg isn't installed); the frames folder goes, and

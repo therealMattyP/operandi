@@ -5,7 +5,8 @@ use super::normal_depth_outputs as normal_depth;
 use super::{Image, MaterialValue, Pass, RenderMesh, Settings};
 use operandi_core::light_path_expressions::{self as lpe, Group, Part, Scatter, Term};
 use operandi_core::render_outputs::{
-    CryptomatteType, RenderOutput, adaptive_min_samples, depth_value, heat_color, id_color, process,
+    CryptomatteType, NormalSpace, RenderOutput, adaptive_min_samples, depth_value, heat_color,
+    id_color, process,
 };
 use operandi_core::shader_tree::OutputEffect;
 
@@ -16,6 +17,10 @@ fn passes_of(effect: OutputEffect) -> &'static [Pass] {
     match effect {
         O::FinalColor | O::Alpha | O::SubsurfaceShading | O::MotionVector => &[],
         O::Depth => &[Depth],
+        O::Mist => &[Mist],
+        O::WorldCoordinates => &[Position],
+        O::DenoisingAlbedo => &[DenoisingAlbedo],
+        O::DenoisingNormal => &[DenoisingNormal],
         O::ShadingNormal | O::GeometricNormal => &[Normal],
         O::DiffuseShadingTotal => &[DiffuseDirect, DiffuseIndirect, DiffuseColor],
         O::DiffuseShadingDirect => &[DiffuseDirect, DiffuseColor],
@@ -40,7 +45,11 @@ fn passes_of(effect: OutputEffect) -> &'static [Pass] {
         | O::TransparentAmount
         | O::TransparentColor
         | O::Dpdu
-        | O::Dpdv => &[],
+        | O::Dpdv
+        | O::DriverA
+        | O::DriverB
+        | O::DriverC
+        | O::DriverD => &[],
         // The diffuse light passes are light divided by the albedo: the
         // light arriving, without the surface colour (RO-Q10).
         O::IlluminationDirect => &[DiffuseDirect],
@@ -521,8 +530,8 @@ fn whole_picture(o: &RenderOutput, image: &Image) -> Option<Vec<f32>> {
     let depth = image.passes.iter().find(|(p, _)| *p == Pass::Depth)?;
     let n = image.width as usize * image.height as usize;
     let values: Vec<f32> = (0..n).map(|i| depth.1[i * 4]).collect();
-    let hit: Vec<bool> = (0..n).map(|i| image.rgba[i * 4 + 3] > 0.).collect();
-    Some(normal_depth::normalized_depth(&values, &hit))
+    let shown: Vec<bool> = (0..n).map(|i| image.rgba[i * 4 + 3] > 0.).collect();
+    Some(normal_depth::normalized_depth(&values, &shown))
 }
 
 /// What one output's pixels are made from.
@@ -581,7 +590,12 @@ impl PixelSource<'_> {
                     v
                 };
                 let axes = self.context.camera_axes;
-                normal_depth::normal_in_space(v, o.settings.normal_space, axes)
+                let v = normal_depth::normal_in_space(v, o.settings.normal_space, axes);
+                // Image Generation's normals are stored that way already.
+                match o.settings.remap && o.settings.normal_space != NormalSpace::ImageGeneration {
+                    true => v.map(|x| x * 0.5 + 0.5),
+                    false => v,
+                }
             }
             O::DiffuseShadingTotal | O::DiffuseShadingDirect | O::DiffuseShadingIndirect => {
                 let (d, ind) = (px(Pass::DiffuseDirect), px(Pass::DiffuseIndirect));
@@ -615,6 +629,12 @@ impl PixelSource<'_> {
             O::DiffuseColor => px(Pass::DiffuseColor),
             O::AmbientOcclusion => [px(Pass::Ao)[0]; 3],
             O::ObjectCoordinates => px(Pass::ObjectCoordinates),
+            // CP-37..CP-40: Cycles' passes as they are (Mist is one
+            // number per pixel).
+            O::Mist => [px(Pass::Mist)[0]; 3],
+            O::WorldCoordinates => px(Pass::Position),
+            O::DenoisingAlbedo => px(Pass::DenoisingAlbedo),
+            O::DenoisingNormal => px(Pass::DenoisingNormal),
             O::ShadingIncidence => [px(Pass::Incidence)[0]; 3],
             O::DiffuseAmount
             | O::DiffuseCoefficient
@@ -628,7 +648,11 @@ impl PixelSource<'_> {
             | O::TransparentAmount
             | O::TransparentColor
             | O::Dpdu
-            | O::Dpdv => self.material_value_pixel(o.effect, i),
+            | O::Dpdv
+            | O::DriverA
+            | O::DriverB
+            | O::DriverC
+            | O::DriverD => self.material_value_pixel(o.effect, i),
             O::IlluminationDirect => px(Pass::DiffuseDirect),
             O::IlluminationIndirect => px(Pass::DiffuseIndirect),
             O::IlluminationTotal => {
@@ -1055,7 +1079,6 @@ mod built_in_tests {
 
     #[test]
     fn normalized_depth_and_camera_normals_reach_the_pictures() {
-        use operandi_core::render_outputs::NormalSpace;
         // Two surfaces at depth 2 and 6, then background.
         let mut img = image(vec![
             (
@@ -1089,6 +1112,29 @@ mod built_in_tests {
         assert_eq!(rgb(n, 0), [0.5, 0.5, 1.], "facing the camera: blue");
         assert_eq!(rgb(n, 1), [1., 0.5, 0.5], "facing left: red");
         assert_eq!(rgb(n, 2), [0.; 3], "nothing hit stays black");
+    }
+
+    #[test]
+    fn remapped_normals_are_stored_from_0_to_1() {
+        let mut img = image(vec![(Pass::Normal, vec![-1., 0., 0.5, 1.])]);
+        img.rgba = vec![1.; 4];
+        let mut normal = output(OutputEffect::ShadingNormal);
+        let context = OutputContext {
+            camera_axes: Some([[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]]),
+            ..Default::default()
+        };
+        let color = |o: &RenderOutput| {
+            let pictures = output_pictures_in(std::slice::from_ref(o), &img, &context);
+            pictures[0].1[..3].to_vec()
+        };
+        assert_eq!(color(&normal), [-1., 0., 0.5], "off by default");
+        normal.settings.remap = true;
+        assert_eq!(color(&normal), [0., 0.5, 0.75]);
+        // Image Generation stores them its own way, remapped or not.
+        normal.settings.normal_space = NormalSpace::ImageGeneration;
+        let remapped = color(&normal);
+        normal.settings.remap = false;
+        assert_eq!(color(&normal), remapped);
     }
 
     #[test]

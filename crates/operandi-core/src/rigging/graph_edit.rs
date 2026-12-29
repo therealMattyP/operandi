@@ -18,6 +18,7 @@
 //! Positions: `along` is a node's x on the page and `across` its y, the
 //! same as `graph.query`'s layout (pages store places as drawn).
 
+use crate::rigging::composed_ports;
 use serde_json::Value;
 
 use crate::Editor;
@@ -159,11 +160,18 @@ pub fn plan(e: &Editor, name: &str, a: &Args) -> Option<Result<Plan, String>> {
 /// An edit on a Mesh Stack level (`stack:<item>`): the stack's own lines.
 fn stack_plan(e: &Editor, name: &str, a: &Args, item: u64) -> Result<Plan, String> {
     let port = |k: &str| text(a, k)?.ok_or_else(|| format!("Give {k} (<node>.<port>)"));
+    // A `nodes:{item:7,…}` list names ends too, so graph.place can bring
+    // an item onto the level (the Add menu's Item entry, NG-288d).
     let ends: Vec<&str> = ["from", "to", "nodes"]
         .iter()
         .filter_map(|k| a.get(*k).and_then(Value::as_str))
+        .flat_map(|t| t.trim_matches(|c| c == '{' || c == '}').split(','))
+        .map(str::trim)
         .collect();
-    let g = stack_level::build(e, item)?.with_item_ends(e, &ends);
+    let mut g = stack_level::build(e, item)?.with_item_ends(e, &ends);
+    if name == "operandi.graph.connect" {
+        crate::stack_values::with_ends(&mut g, &e.scene, text(a, "from")?, text(a, "to")?);
+    }
     let (label, lines) = match name {
         "operandi.graph.connect" => stack_level::connect(&g, port("from")?, port("to")?)?,
         "operandi.graph.disconnect" => stack_level::disconnect(&g, text(a, "from")?, port("to")?)?,
@@ -403,13 +411,9 @@ fn connect(e: &Editor, a: &Args) -> Result<Plan, String> {
     let (to, to_port) = split_port(need(a, "to", "<node>.<port>")?)?;
     let model = graph_connect::with_item_ends(level(e), &e.scene, &[from, to]);
     let line = graph_connect::connect_line(&model, from, from_port, to, to_port)?;
-    let old = model
-        .wires
-        .iter()
-        .find(|w| w.to == to && w.to_port == to_port && !w.locked);
     let mut lines = vec![];
-    if let Some(w) = old {
-        if w.from == from && w.from_port == from_port {
+    for w in composed_ports::replaced(&model, to, to_port) {
+        if w.from == from && w.from_port == from_port && w.to_port == to_port {
             return Err("Those ports are already wired".into());
         }
         if let Some(sel) = graph_delete::wire_selection(w) {
@@ -444,7 +448,10 @@ fn disconnect(e: &Editor, a: &Args) -> Result<Plan, String> {
         .wires
         .iter()
         .find(|w| w.to == to && w.to_port == to_port)
-        .ok_or_else(|| format!("Nothing is wired into {at}"))?;
+        .ok_or_else(|| {
+            composed_ports::blocked(&model, to, to_port, false)
+                .unwrap_or_else(|| format!("Nothing is wired into {at}"))
+        })?;
     if w.locked {
         return Err(format!(
             "The wire into {at} is part of its piece: delete the piece instead"
@@ -615,6 +622,10 @@ pub fn roll_back(e: &mut Editor, start: Start) {
 
 /// Runs an edit headless: its lines, then one undo step (NG-354).
 pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command>, String> {
+    // A Node Material's graph: its own edits, not rig lines.
+    if let Some(done) = crate::nodes::graph_layer_commands::run(e, name, a) {
+        return done.map(|()| None);
+    }
     let plan = plan(e, name, a).ok_or_else(|| format!("Unknown graph edit {name}"))??;
     e.history.ran_lines.clear();
     e.history.recorded_as = None;

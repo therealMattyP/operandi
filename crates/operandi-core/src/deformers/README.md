@@ -13,13 +13,16 @@ interactive-tool side.
 
 - `falloff.rs`: the one active weight field. Every falloff answers "how
   much does this point move", and transforms, Bevel and others scale by it.
-  The other `falloff_*.rs` files each add a family of falloff kinds.
+  The other `falloff_*.rs` files each add a family of falloff kinds;
+  one from a kit is `Falloff::Kit` (`kits/kit_falloffs.rs`).
 - `deform.rs`: the Deform tab presets (transform + falloff).
 - `bend.rs`: Bend (`xfrm.bend`).
 - `deform_finish.rs`: Jitter, Quantize, Radial and Linear Align, Relax.
 - `tweak.rs`: Tweak (key T), grab an element under the pointer without
-  selecting it.
+  selecting it. `tweak_maps.rs`: what it does to normal and morph maps.
 - `poly_haul.rs`, `poly_haul_modes.rs`: Poly Haul and its modes.
+- `smooth_step.rs`: what one iteration of Smooth does to each point;
+  `smooth_preserve.rs`: its Preserve Volume.
 - `laplacian_smooth.rs`, `heat_weight.rs`: Curvature Flow smoothing and
   Heat Weight maps (both Operandi's own additions).
 

@@ -2,6 +2,7 @@
 //! placed points (SYM3-23) and the status-bar notices (SYM3-25, SYM3-40,
 //! SS-SYM-04/08). The geometry rules live in `operandi_core::symmetry`.
 use crate::*;
+use glam::DMat4;
 
 /// Past this |cos| between the way to the symmetry plane and the view ray
 /// (about 11°), the plane faces the camera and the seam snap is skipped.
@@ -13,16 +14,31 @@ impl Operandi {
     /// of it on screen (the snap service's `Role::SymmetrySeam`); unchanged
     /// with Symmetry off or farther away.
     pub(crate) fn symmetry_seam_snap(&self, point: DVec3, r: Rect) -> DVec3 {
-        let symmetry = self.editor.active_symmetry();
+        let Some(space) = self.item_space() else {
+            return point;
+        };
+        self.snap_to_mirror(self.editor.active_symmetry(), space, point, r)
+    }
+
+    /// The same for a point of new geometry, mirrored in the world across
+    /// the work plane's axes (WPT-19).
+    pub(crate) fn new_point_seam_snap(&self, point: DVec3, r: Rect) -> DVec3 {
+        let symmetry = self.editor.new_geometry_symmetry();
+        self.snap_to_mirror(symmetry, DMat4::IDENTITY, point, r)
+    }
+
+    /// Where the active item's coordinates sit in the world.
+    fn item_space(&self) -> Option<DMat4> {
+        let item = self.editor.scene.active()?;
+        self.editor.scene.world_matrix(item.id).ok()
+    }
+
+    /// `point` on `symmetry`'s mirror, when near it on screen. `world` is
+    /// where the mirror's coordinates sit.
+    fn snap_to_mirror(&self, symmetry: Symmetry, world: DMat4, point: DVec3, r: Rect) -> DVec3 {
         if symmetry.axis.is_none() {
             return point;
         }
-        let Some(item) = self.editor.scene.active() else {
-            return point;
-        };
-        let Ok(world) = self.editor.scene.world_matrix(item.id) else {
-            return point;
-        };
         if world.determinant().abs() < 1e-18 {
             return point;
         }
@@ -94,7 +110,12 @@ impl Operandi {
         if !self.display.settings.drawing.symmetry_plane {
             return Vec::new();
         }
-        let symmetry = self.editor.active_symmetry();
+        let making = self.editor.makes_mirrored_geometry();
+        let symmetry = if making {
+            self.editor.new_geometry_symmetry()
+        } else {
+            self.editor.active_symmetry()
+        };
         let Some(n) = symmetry.normal() else {
             return Vec::new();
         };
@@ -102,13 +123,14 @@ impl Operandi {
             .editor
             .scene
             .active()
-            .filter(|i| self.editor.scene.shows(i))
+            .filter(|i| self.editor.scene.shows_to_edit(i))
         else {
             return Vec::new();
         };
-        let Ok(world) = self.editor.scene.world_matrix(item.id) else {
+        let Ok(item_world) = self.editor.scene.world_matrix(item.id) else {
             return Vec::new();
         };
+        let world = if making { DMat4::IDENTITY } else { item_world };
         // Remembered per mesh allocation, so no per-frame point scan.
         let Some((lo, hi)) = item
             .mesh
@@ -118,8 +140,12 @@ impl Operandi {
         else {
             return Vec::new();
         };
-        let centre = symmetry.onto_plane((lo + hi) / 2.);
-        let half = ((hi - lo).length() * 0.55).max(0.05);
+        // The mesh's middle and size, in the mirror's coordinates.
+        let to_mirror = world.inverse() * item_world;
+        let middle = to_mirror.transform_point3((lo + hi) / 2.);
+        let size = to_mirror.transform_vector3(hi - lo).length();
+        let centre = symmetry.onto_plane(middle);
+        let half = (size * 0.55).max(0.05);
         let u = n.any_orthonormal_vector();
         let v = n.cross(u);
         let corner = |a: f64, b: f64| world.transform_point3(centre + (u * a + v * b) * half);

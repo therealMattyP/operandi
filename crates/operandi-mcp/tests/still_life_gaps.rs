@@ -702,3 +702,55 @@ fn switching_light_type_keeps_what_still_applies() {
         "Light Properties"
     );
 }
+
+/// keKit finding 8: with `add`, components on a second mesh join the ones
+/// on the first, and items join without dropping components.
+#[test]
+fn select_add_keeps_what_is_selected_on_the_other_meshes() {
+    let mut b = Bridge::new();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        command(&mut b, "mesh.new", json!({})).unwrap();
+        let id = b.editor.scene.selection.item.unwrap();
+        call(&mut b, "primitive_add", json!({"shape": "cube"})).unwrap();
+        ids.push(id);
+    }
+    let [one, two, three] = ids[..] else {
+        unreachable!()
+    };
+    let pick = |item: u64, faces: &[u32], add: bool| json!({"mode": "polygon", "item": item, "faces": faces, "add": add});
+    let picked = |b: &Bridge| {
+        let s = &b.editor.scene.selection;
+        [one, two, three].map(|id| s.faces_of(id).to_vec())
+    };
+    call(&mut b, "select", pick(one, &[0, 1], false)).unwrap();
+    call(&mut b, "select", pick(two, &[2], true)).unwrap();
+    assert_eq!(picked(&b), [vec![0, 1], vec![2], vec![]]);
+    assert_eq!(b.editor.scene.selection.item, Some(two));
+    // Back on the first mesh, which is active again.
+    call(&mut b, "select", pick(one, &[3], true)).unwrap();
+    assert_eq!(picked(&b), [vec![0, 1, 3], vec![2], vec![]]);
+    assert_eq!(b.editor.scene.selected_items(), [one, two]);
+
+    // Items too, the earlier ones in the order they were picked.
+    let add = |id: u64| json!({"item": id, "mode": "add"});
+    command(&mut b, "select.item", add(three)).unwrap();
+    assert_eq!(b.editor.scene.selected_items(), [three, two, one]);
+    command(&mut b, "select.item", add(two)).unwrap();
+    assert_eq!(b.editor.scene.selected_items(), [two, one, three]);
+    command(&mut b, "select.item", add(two)).unwrap();
+    assert_eq!(picked(&b), [vec![0, 1, 3], vec![2], vec![]]);
+    call(
+        &mut b,
+        "select",
+        json!({"mode": "item", "item": one, "add": true}),
+    )
+    .unwrap();
+    assert_eq!(b.editor.scene.selection.item, Some(one));
+    assert_eq!(picked(&b), [vec![0, 1, 3], vec![2], vec![]]);
+
+    // Without add, only the one named stays.
+    call(&mut b, "select", pick(three, &[5], false)).unwrap();
+    assert_eq!(picked(&b), [vec![], vec![], vec![5]]);
+    assert_eq!(b.editor.scene.selected_items(), [three]);
+}

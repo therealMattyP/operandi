@@ -8,7 +8,7 @@ use std::path::Path;
 
 pub(super) enum Origin {
     Layers,
-    MaterialX(Document, String),
+    MaterialX(std::sync::Arc<Document>, String),
     Fallback,
 }
 

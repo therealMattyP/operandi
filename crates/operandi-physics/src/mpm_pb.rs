@@ -47,7 +47,7 @@
 
 use parry3d::math::{Matrix, Vector};
 
-use crate::mpm_material::{Law, svd3, trace};
+use crate::mpm_material::{Law, SnowYield, snow_yield, svd3, trace};
 
 /// How far one iteration moves a solid's displacement toward its target
 /// (over-relaxed, as in the reference).
@@ -68,8 +68,6 @@ const STRETCH_RANGE: (f32, f32) = (0.1, 1.0e4);
 /// the next one pushes back out at once, so grains caught between a moving
 /// body and a wall would shoot away at many times the body's speed.
 const GRAIN_MIN_STRETCH: f32 = 0.6;
-/// Snow's plastic volume ratio stays in here, as with MLS-MPM.
-const SNOW_JP_RANGE: (f32, f32) = (0.6, 20.0);
 /// The reference's (λ + 2μ)/2μ stand-in in the cone test (its elasticity
 /// ratio plus one). The material's own ratio would leave a free-standing
 /// column inside the cone in 3D, so it would never slump.
@@ -106,7 +104,8 @@ impl Constants {
 /// column standing.
 pub(crate) fn longest_step(law: &Law) -> f32 {
     match law {
-        Law::Snow { .. } => SNOW_LONGEST_STEP,
+        // An elastic solid keeps its shape like snow before it gives.
+        Law::Snow { .. } | Law::Elastic { .. } => SNOW_LONGEST_STEP,
         _ => LONGEST_STEP,
     }
 }
@@ -127,7 +126,7 @@ pub(crate) fn constrain(law: &Law, k: Constants, f: Matrix, plastic: f32, d: Mat
             let alpha = (1.0 / plastic - trace(d) - 1.0) / 3.0;
             d + Matrix::from_diagonal(Vector::splat(LIQUID_RELAXATION * alpha))
         }
-        Law::Snow { .. } => {
+        Law::Snow { .. } | Law::Elastic { .. } => {
             // Back toward the nearest rotation of where it would be.
             let trial = (Matrix::IDENTITY + d) * f;
             let (u, _, v) = svd3(trial);
@@ -175,17 +174,19 @@ pub(crate) fn settle(law: &Law, f: Matrix, plastic: f32, d: Matrix) -> (Matrix, 
         Law::Snow {
             compression,
             stretch,
+            hardening,
             ..
-        } => {
-            let clamped = s.clamp(
-                Vector::splat(1.0 - compression),
-                Vector::splat(1.0 + stretch),
-            );
-            let ratio = (s.x * s.y * s.z) / (clamped.x * clamped.y * clamped.z);
-            let jp = (plastic * ratio).clamp(SNOW_JP_RANGE.0, SNOW_JP_RANGE.1);
-            (clamped, jp)
-        }
+        } => snow_yield(
+            s,
+            plastic,
+            SnowYield {
+                compression,
+                stretch,
+                hardening,
+            },
+        ),
         Law::DruckerPrager { .. } => drucker_prager(law, s),
+        Law::Elastic { .. } => (s, plastic),
         Law::Liquid { .. } => unreachable!("handled above"),
     };
     (u * Matrix::from_diagonal(s) * v.transpose(), plastic)

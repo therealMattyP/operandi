@@ -559,10 +559,10 @@
           {
             "command": "operandi.uv.moveSew",
             "label": "Move and Sew",
-            "tooltip": "Move and Sew · move the island across the seam to meet it, then join · Shift: this island goes · Alt: the other comes · Ctrl: options",
+            "tooltip": "Move and Sew · bring both islands together halfway, then join · Shift: the island you picked stays · Alt: the other one stays · Ctrl: options",
             "variants": {
-              "shift": "operandi.uv.moveSew connect:unselected",
-              "alt": "operandi.uv.moveSew connect:selected",
+              "shift": "operandi.uv.moveSew connect:selected",
+              "alt": "operandi.uv.moveSew connect:unselected",
               "ctrl": "operandi.uv.dialog moveSew"
             },
             "icon": "uv-move-sew"
@@ -636,7 +636,7 @@
     {
       "command": "operandi.uv.dialog errors",
       "label": "Select Error UVs…",
-      "tooltip": "Select Error UVs... · overlapping, twisted, flipped, stacked, tile-crossing or zero-area UV polygons",
+      "tooltip": "Select Error UVs... · add overlapping, twisted, flipped, stacked, tile-crossing or zero-area UV polygons to the selection",
       "icon": "uv-errors"
     },
     {

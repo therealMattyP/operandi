@@ -7,8 +7,9 @@
 //! drawing caches, so this can't be a method on `Operandi` (that would
 //! borrow all of it). `WorldFrame` borrows just the parts it needs, under
 //! the names they have on `Operandi`, so the code reads the same.
-use super::view_components::{HIGHLIGHT_EDGE_WIDTH, WEIGHTED_EDGE_BRIGHTNESS, WEIGHTED_EDGE_WIDTH};
+use super::view_components::{HIGHLIGHT_EDGE_WIDTH, WEIGHTED_EDGE_WIDTH, weighted_edge_color};
 use super::*;
+use crate::items::item_extras_ui::draw_options_color;
 
 /// A tag selection's outline is a little wider than a selected edge.
 const TAG_OUTLINE_WIDTH: f32 = 2.5;
@@ -45,6 +46,8 @@ pub(super) struct WorldFrame<'a> {
     pub orbit_items: &'a super::orbit_items::OrbitItems,
     /// The scene as this view shows it (a tool preview or Mesh Stack result, else the scene).
     pub display_scene: &'a operandi_core::Scene,
+    /// A light Properties drag the view's lighting shows (light_preview.rs).
+    pub light_preview: Option<&'a crate::light_preview::LightPreview>,
     /// The view's rectangle.
     pub r: Rect,
     pub ctx: &'a Context,
@@ -67,6 +70,8 @@ pub(super) struct WorldFrame<'a> {
     pub muscle_wire: &'a std::collections::BTreeMap<u64, Color32>,
     /// The polygon under the pointer: item, polygon, distance.
     pub hover: Option<(u64, u32, f64)>,
+    /// The hovered polygon draws pre-highlighted: no tool is live, or it
+    /// is Element's pick (AS-09).
     pub polygon_rollovers: bool,
     /// Symmetry: the mirror half of the selection.
     pub mirror_vertices: &'a std::collections::BTreeSet<u32>,
@@ -84,6 +89,26 @@ pub(super) struct WorldFrame<'a> {
     pub wide_wire: bool,
     /// Point sizes (`point_radii`).
     pub radii: [f32; 2],
+    /// Kit items' own drawings and their stroke lists.
+    pub kit_draws: &'a mut dyn KitItemDrawings,
+}
+
+/// What a 3D view asks of kit items that draw themselves
+/// (kits/kit_item_draw.rs), so the view doesn't depend on the kits area.
+pub(crate) trait KitItemDrawings {
+    /// Add `item`'s depth-tested drawing, if it has one, to `draw`.
+    fn add_to_world(&mut self, draw: &mut crate::gpu::WorldDraw, item: KitItemView<'_>);
+}
+
+/// One kit item as this frame's view sees it.
+pub(crate) struct KitItemView<'a> {
+    pub id: u64,
+    pub world: glam::DMat4,
+    pub selected: bool,
+    /// A tool, a drag or playback is running (`ItemPass::live`).
+    pub live: bool,
+    pub camera: &'a Camera,
+    pub rect: Rect,
 }
 
 /// What one frame's walks over the items share.
@@ -165,6 +190,8 @@ impl<'a> WorldFrame<'a> {
         self.add_point_dots(&mut draw, selection, &pass);
         self.add_edge_mode_edges(&mut draw, selection, &pass);
         self.add_tag_outline(&mut draw, selection);
+        self.add_kit_drawings(&mut draw, &pass);
+        super::kit_event_tool::add_tested(self.editor, self.camera, self.r, &mut draw);
         self.resident_cache.retain(&self.sets.held);
         self.gpu_memory
             .restoring
@@ -241,6 +268,13 @@ impl<'a> WorldFrame<'a> {
             weights: self.display.settings.drawing.weights || crate::gpu_scene::falloff_tinted(),
             distortion: self.display.settings.drawing.distortion,
             material_transparency: self.viewport_preferences.material_transparency,
+            // A playblast leaves the wire over a filled style out, with the
+            // other overlays (TL-71).
+            overlay: if self.anim_ui.playblasting() && !look.style.is_lines() {
+                crate::view_display::Overlay::None
+            } else {
+                look.overlay
+            },
             ..look
         });
         // MT7 Topology Mode: the active group's own look
@@ -261,11 +295,12 @@ impl<'a> WorldFrame<'a> {
                 forward.as_vec3(),
             )
             .headlight();
-            crate::graphics::viewport_lighting::lights(
+            crate::graphics::viewport_lighting::lights_shown(
                 display_scene,
                 advanced.lighting,
                 drawing.scene_lighting,
                 head,
+                self.light_preview,
             )
         } else {
             Vec::new()
@@ -280,6 +315,7 @@ impl<'a> WorldFrame<'a> {
             raster_samples: advanced_view::raster_samples(&self.display.settings),
             looks,
             items: Vec::new(),
+            wire_colors: Default::default(),
             overlay: Default::default(),
             overlay_look: crate::gpu::LookGroup::Active,
             polygon_hover: None,
@@ -287,6 +323,7 @@ impl<'a> WorldFrame<'a> {
             replica_boxes: Vec::new(),
             instances: Vec::new(),
             seams: Vec::new(),
+            kit_drawings: Vec::new(),
             shadows: drawing.shadows && lights.iter().any(|light| light.casts),
             lights,
             display_override,
@@ -303,7 +340,15 @@ impl<'a> WorldFrame<'a> {
             topology,
             kinds: Vec::new(),
         };
-        // VDB Volumes whose voxels are read (volume_ui.rs).
+        // VDB Volumes whose voxels are read (volume_ui.rs), drawn quickly
+        // while the window is busy.
+        crate::volume_gpu::set_busy(
+            self.navigation.is_some()
+                || self.editor.anim.playing.is_some()
+                || self.anim_ui.time_moved
+                || ctx.input(|input| input.pointer.any_down())
+                || crate::physics_ui::running_job(ctx).is_some(),
+        );
         draw.kinds = crate::volume_ui::volume_draws(
             self.volumes,
             display_scene,
@@ -385,6 +430,7 @@ impl<'a> WorldFrame<'a> {
             || self.editor.anim.playing.is_some()
             || self.anim_ui.time_moved;
         self.resident_cache.begin_frame(ctx.cumulative_pass_nr());
+        self.resident_cache.set_moving(live);
         // A giant mesh is built behind the frames, unless this one must
         // show everything (a picture capture).
         self.resident_cache.set_behind(self.gpu_memory.fill.waits());
@@ -578,7 +624,7 @@ impl<'a> WorldFrame<'a> {
                 continue;
             }
             if let Some(matrix) = self.orbit_items.kept_matrix(scene, item.id) {
-                let color = self.box_colour_of(item.id);
+                let color = self.box_colour_of(item);
                 self.replica_boxes
                     .add(rep, item.mesh.bounds(), matrix, color);
             }
@@ -607,9 +653,23 @@ impl<'a> WorldFrame<'a> {
         lists
     }
 
-    /// Boxed item `id`'s colour.
-    fn box_colour_of(&self, id: u64) -> Color32 {
-        self.box_wire[usize::from(self.orbit_items.active.contains(&id))]
+    /// CP-D07: an Instancer's wire colour applies to all its copies.
+    /// With no override, a copy keeps its prototype's Draw Options.
+    fn mesh_wire_color(&self, item: &operandi_core::Item, owner: u64) -> Option<Color32> {
+        if owner != item.id
+            && let Some(color) = self.display_scene.item(owner).and_then(draw_options_color)
+        {
+            return Some(color);
+        }
+        draw_options_color(item)
+    }
+
+    /// Boxed item's colour, using the same Draw Options as its mesh wire.
+    fn box_colour_of(&self, item: &operandi_core::Item) -> Color32 {
+        self.mesh_wire_color(item, owner(item.id))
+            .unwrap_or_else(|| {
+                self.box_wire[usize::from(self.orbit_items.active.contains(&item.id))]
+            })
     }
 
     /// The rollover over a copy its batch draws (`add_instanced`): the only
@@ -751,6 +811,7 @@ impl<'a> WorldFrame<'a> {
             } else {
                 group
             };
+            draw.record_wire_color(item.id, self.mesh_wire_color(item, owner(item.id)));
             draw.items
                 .push((item.id, generation, geometry, patch, drawn, placement));
             sent = self.upload_built(draw, sent, &pass.ready_ids);
@@ -824,6 +885,7 @@ impl<'a> WorldFrame<'a> {
                 crate::gpu::LookGroup::Hidden,
                 carried.map_or(placement, |step| step.as_mat4() * placement),
             ));
+            draw.record_wire_color(item.id, self.mesh_wire_color(item, batch.rep));
             draw.instances.push(batch.list.clone());
             self.mark_batch(draw, batch, &pass.item_picked);
         }
@@ -895,7 +957,7 @@ impl<'a> WorldFrame<'a> {
             crate::gpu::LookGroup::Inactive => &draw.looks[1],
             crate::gpu::LookGroup::Hidden => return false,
         };
-        let out = item.mesh.polygon_count() >= crate::gpu_scene::OWN_SPACE_POLYGONS
+        let out = crate::gpu_scene::shares_own_space(item)
             && !draw.shadows
             && look.style != crate::view_display::Style::Advanced
             && !crate::gpu_scene::reference_drawing()
@@ -960,7 +1022,7 @@ impl<'a> WorldFrame<'a> {
             box_strokes(
                 item.mesh.bounds(),
                 matrix,
-                self.box_colour_of(item.id),
+                self.box_colour_of(item),
                 &mut draw.overlay.edges,
             );
             return true;
@@ -1145,7 +1207,6 @@ impl<'a> WorldFrame<'a> {
         };
         if let Some((id, f, _)) = hover
             && id == item.id
-            && self.editor.session.live.is_none()
             && polygon_rollovers
         {
             draw.overlay_look = group;
@@ -1302,8 +1363,9 @@ impl<'a> WorldFrame<'a> {
         }
     }
 
-    /// Edge mode: the active items' creased, locked and selected edges,
-    /// depth-tested on the graphics card like the points.
+    /// The active items' weighted edges (while the view shows edge weights,
+    /// in any mode), and Edge mode's locked and selected edges, depth-tested
+    /// on the graphics card like the points.
     fn add_edge_mode_edges(
         &mut self,
         draw: &mut crate::gpu::WorldDraw,
@@ -1314,14 +1376,16 @@ impl<'a> WorldFrame<'a> {
         let resident = self.resident;
         let selections_drawn = self.selections_drawn;
         let shows_selections = selections_drawn;
-        // Edge mode: the active item's creased and selected edges,
-        // depth-tested on the graphics card like the points (a CPU
+        // The active item's weighted and selected edges, depth-tested on the graphics card like the points (a CPU
         // hidden-line test needs the picking surface, which a drag
         // changes every frame). The pre-highlighted edge stays on
         // the CPU path below.
         let active = pass.active_items.iter().map(|&i| &display_scene.items[i]);
+        let edge_mode = selection.mode == Mode::Edge;
+        let shows_weights =
+            super::edge_weight_labels::edge_weights_shown(self.editor, self.display);
         for item in active.filter(|i| {
-            selection.mode == Mode::Edge
+            (edge_mode || shows_weights)
                 && resident.contains(&i.id)
                 && !self.gpu_memory.unloaded(i.id)
         }) {
@@ -1336,6 +1400,7 @@ impl<'a> WorldFrame<'a> {
                 .attributes
                 .creases
                 .iter()
+                .filter(|_| shows_weights)
                 .map(|c| {
                     (
                         (c.a.min(c.b), c.a.max(c.b)),
@@ -1347,11 +1412,11 @@ impl<'a> WorldFrame<'a> {
             let selected: std::collections::BTreeSet<(u32, u32)> = selection
                 .edges_of(item.id)
                 .iter()
-                .filter(|_| shows_selections)
+                .filter(|_| edge_mode && shows_selections)
                 .map(|&(a, b)| (a.min(b), a.max(b)))
                 .collect();
             // LCK-23: locked edges in the locked colour.
-            let locked: std::collections::BTreeSet<(u32, u32)> = if self.show_locked {
+            let locked: std::collections::BTreeSet<(u32, u32)> = if edge_mode && self.show_locked {
                 operandi_core::Protection::of(&item.mesh, &item.elements)
                     .map(|p| {
                         p.locked_edges()
@@ -1385,9 +1450,7 @@ impl<'a> WorldFrame<'a> {
                             pa,
                             pb,
                             WEIGHTED_EDGE_WIDTH[0] + WEIGHTED_EDGE_WIDTH[1] * w,
-                            palette::edge_weight().gamma_multiply(
-                                WEIGHTED_EDGE_BRIGHTNESS[0] + WEIGHTED_EDGE_BRIGHTNESS[1] * w,
-                            ),
+                            weighted_edge_color(w),
                         );
                     }
                 }
@@ -1483,6 +1546,35 @@ impl<'a> WorldFrame<'a> {
                     );
                 }
             }
+        }
+    }
+}
+
+impl WorldFrame<'_> {
+    /// Kit items that draw themselves: their depth-tested strokes and
+    /// preview meshes, kept on the graphics card, and their depth-tested
+    /// points for this frame.
+    /// The overlay marks and labels are painted with the locators
+    /// (camera_light_ui.rs `draw_kit_item_drawing`).
+    fn add_kit_drawings(&mut self, draw: &mut crate::gpu::WorldDraw, pass: &ItemPass) {
+        let scene = self.display_scene;
+        let locators = self.display.settings.drawing.locators;
+        for item in &scene.items {
+            if item.kit.is_none() || !scene.drawn_in_viewport(item.id, locators) {
+                continue;
+            }
+            let Ok(world) = scene.world_matrix(item.id) else {
+                continue;
+            };
+            let view = KitItemView {
+                id: item.id,
+                world,
+                selected: scene.selection.has_item(item.id),
+                live: pass.live,
+                camera: self.camera,
+                rect: self.r,
+            };
+            self.kit_draws.add_to_world(draw, view);
         }
     }
 }

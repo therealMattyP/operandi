@@ -84,6 +84,7 @@ pub fn translate(e: &Expr, image: &mut dyn FnMut(u64) -> Option<u32>) -> Option<
         memo: HashMap::new(),
         params: Vec::new(),
         param_memo: HashMap::new(),
+        fields: HashMap::new(),
         uv_map: None,
         slot: None,
         image,
@@ -138,6 +139,7 @@ pub fn translate_list(
         memo: HashMap::new(),
         params: Vec::new(),
         param_memo: HashMap::new(),
+        fields: HashMap::new(),
         uv_map: None,
         slot: None,
         image,
@@ -188,6 +190,7 @@ pub fn module(bodies: &[String]) -> String {
 pub fn module_with_lists(bodies: &[String], lists: &[String]) -> String {
     let mut out = String::from(PRELUDE);
     out.push_str(PATTERN_WGSL);
+    out.push_str(crate::materials::dot_field::WGSL);
     // Cycles' Voronoi and hashes: the Cellular patterns use them.
     out.push_str(crate::shader_func::VORONOI_WGSL);
     // Graph layers' node sums, only when a program calls them (they are
@@ -239,6 +242,8 @@ struct Gen<'a> {
     memo: HashMap<String, String>,
     params: Vec<[f32; 4]>,
     param_memo: HashMap<[u32; 4], usize>,
+    /// Where each dot field's rows start, by its address.
+    fields: HashMap<usize, usize>,
     uv_map: Option<String>,
     slot: Option<Expr>,
     image: &'a mut dyn FnMut(u64) -> Option<u32>,
@@ -319,6 +324,7 @@ impl Gen<'_> {
             | Expr::DistanceTo(..)
             | Expr::Hsv { .. }
             | Expr::Ramp { .. }
+            | Expr::Dots { .. }
             | Expr::Func(..) => self.emit_shading(e, s),
         }
     }
@@ -708,6 +714,25 @@ impl Gen<'_> {
                     } else {
                         format!("{r}.rgb")
                     },
+                )
+            }
+            Expr::Dots { of, field } => {
+                self.reads_pattern = true;
+                let p = self.emit(of, s);
+                // One table for the three points the bump looks at.
+                let key = std::sync::Arc::as_ptr(field) as usize;
+                let h = match self.fields.get(&key) {
+                    Some(h) => *h,
+                    None => {
+                        let h = self.param_block(field.rows());
+                        self.fields.insert(key, h);
+                        h
+                    }
+                };
+                self.bind(
+                    format!("do|{p}|{h}"),
+                    "vec3<f32>",
+                    format!("vec3<f32>(op_dots({p}, b + {h}u))"),
                 )
             }
             // Graph layers' node sums (shader_func.wgsl).

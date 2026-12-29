@@ -335,8 +335,8 @@ pub(super) fn write(meshes: &[WorldMesh], notes: &mut Vec<String>) -> Result<Vec
     for m in meshes {
         for f in m.surface_faces() {
             let tag = &m.mesh.faces[f].material;
-            if !tags.contains(tag) {
-                tags.push(tag.clone());
+            if !tags.iter().any(|known| known == tag) {
+                tags.push(tag.to_string());
             }
         }
     }

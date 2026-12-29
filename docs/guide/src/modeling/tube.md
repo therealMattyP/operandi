@@ -13,7 +13,8 @@
    without drawing and that empty mesh goes away again.
 2. Click **Tube** in the **Draw** section of the **Create** tool tab.
 3. Click in the **3D view** to add points on the **Work Plane**. The tube
-   appears once there are two.
+   appears once there are two. Square handles mark the points while you
+   draw, with the current point filled in.
 4. Drag a point to move it, or click it and type its place in
    **Tool Properties**. Middle-click a point to delete it
    (**Shift**+middle-click deletes it and every later one).
@@ -40,6 +41,16 @@ settings (**Sides**, **Radius** and the rest) are the ones you used last.
 | **Closed** | Joins the last point back to the first. | Off |
 | **By Length** | Spaces the rows evenly along the whole tube instead of evenly between points. | Off |
 | **Make UVs** | Gives the shape a UV layout in the **Texture** UV map, for textures. | On |
+| **Profile** | Narrows the tube along its length with a profile from the library. **None** is a plain tube. | None |
+| **Scale** | How far the profile pulls the tube in. 0 % is a plain tube, 100 % closes it to a point where the profile is narrowest, more turns it inside out there, and less than 0 % pushes it out. | 50 % |
+| **Repeat** | Uses the whole profile between each two points. Off uses it once over the whole tube. | On |
+| **Reverse Inset** | Flips the profile in and out. | Off |
+| **Reverse Direction** | Reads the profile from the other end. | Off |
+
+The widest place of a profile keeps the tube's full **Radius**. Raise
+**Segments** if a profile looks cut short: each of its points needs a row.
+**Tube** can't use a profile that runs past its own ends (**T Slot**),
+or a saved curve with more than one curved piece.
 
 - **Apply** adds the tube to the mesh and keeps the tool, so you can
   make another.

@@ -20,30 +20,41 @@ and by hand from the repo's Actions tab.
   or marked, then it becomes a gate. Jason's WinDev machine is kept for
   test builds and GPU or speed questions.
 
-- **Where it runs (checked 2026-12-06)**: every run uses GitHub's own
-  machines (`ubuntu-latest`, `macos-latest`), Jason's included. The
-  workflow only picks a self-hosted runner when the person who started the
-  run is the repo's owner, and since the repo moved to the `operandi3d`
-  organization the owner is the organization, never a person. The repo is
-  public, so GitHub's machines cost no minutes. The Linux runner on the
-  old "gaming" box (below) was only still used by release builds, which
-  now build Linux on GitHub too (`linux-build.yml`, see RELEASING.md); the
-  box itself was retired on 2026-12-06. The notes below are kept for
-  setting up a self-hosted runner again.
-- **Linux** (as first set up) ran on Jason's Linux machine through a
-  self-hosted runner. A manual run with "github_linux" ticked uses
-  GitHub's Linux machine instead.
-- **macOS** runs on GitHub's `macos-latest` (2026-12-08; the self-hosted
-  Mac runner and the "github_mac" option are gone).
-- Only runs Jason starts himself (his pushes and pull requests) use his
-  machines. A push or pull request by anyone else runs on GitHub's machines
-  (Mac at 10x minutes), so contributors' code never runs on Jason's.
+- **Where it runs**: GitHub's own machines (`ubuntu-latest`,
+  `macos-latest`, `windows-latest`), for everyone. The repo is public, so
+  they cost no minutes. The self-hosted Linux and Mac runners are gone
+  (the sections about them below are kept for setting one up again).
+- **Linux is split over machines** (2026-12-27). One machine took 35-60
+  minutes, about 30 of them running tests.
+  - *Linux checks*: fmt, the script checks, both clippy passes.
+  - *Linux test build*: builds every test program once and packs them
+    (`scripts/test-parts.py pack`); then the doc tests and the published
+    kits, which need the build folder.
+  - *Linux tests (1 of 4)* to *(4 of 4)*: each unpacks the programs and runs
+    a quarter of the tests, then lists its 25 slowest. Every program's
+    sorted test list is dealt out in turn, so there is no table of times to
+    keep up.
+  - *Linux*: the result. Green only when all of the above are, and when the
+    parts' counts add up to every test in the build, each run once.
+  - To run one part here: `python3 scripts/test-parts.py pack /tmp/tests
+    --workspace`, then `python3 scripts/test-parts.py run /tmp/tests 1/4
+    /tmp/results`.
+- **On main a run finishes** instead of being cancelled by the next push;
+  of the pushes waiting behind it only the newest runs. The nightly has its
+  own group, so a push can't cancel it.
+- **macOS** covers what the Mac merge check does too, so it's a second
+  opinion. The Mac's nightly huge-scene test needs the real machine, so it
+  runs from the Mac's own scheduler instead of a runner
+  (`scripts/huge-scene-nightly-install.sh`, docs/HUGE_SCENE_TEST.md).
 - Physics is on by default since 2026-12-09 (maintainer). All three CI
   jobs and all test and release packages include it. Particle compute uses
   wgpu (Metal, Vulkan or DX12) and falls back to the CPU when the GPU path
   is unavailable.
-- Cycles and USD aren't built; their features stay off. They're the Mac
-  merge check's job (below).
+- The Cycles and USD libraries aren't built, and the tests run with those
+  features off. They're the Mac merge check's job (below). The Linux job
+  does compile their code and tests (clippy with both features on, against
+  an empty library folder), so a change that breaks them shows up there
+  first.
 - Python scripting is a default feature, so all three
   jobs build and test it, with the same pinned CPython the app bundles
   (`scripts/fetch-python.sh`). The separate "macOS + Python" job
@@ -75,7 +86,7 @@ Since 2026-11-29 a merge needs two green results for the same commit:
 
 | Where | What | Why there |
 |---|---|---|
-| Cloud CI (this file's jobs) | fmt, area dependencies, clippy and tests of the default build, with Python on macOS, Linux and Windows | Needs nothing of Jason's; runs in parallel with other PRs |
+| Cloud CI (this file's jobs) | fmt, area dependencies, clippy and tests of the default build, with Python on macOS, Linux and Windows; on Linux also clippy with Cycles and USD on (compiled, not run) | Needs nothing of Jason's; runs in parallel with other PRs |
 | `scripts/merge-check.sh` on Jason's Mac | fmt, area dependencies, then clippy and every test with Cycles and USD on (Python too, a default feature) | Cycles and USD libraries, the private spec tests and the real Apple GPU are only there |
 | Nightly (`scripts/nightly.sh`) | Cycles alone and USD alone, each with every test; monkey sessions | Catches a feature that only breaks on its own, within a day |
 
@@ -94,7 +105,7 @@ night and on merge trains.
   means the whole workspace. In practice the saving is for changes inside
   `operandi-app` and the crates only the app uses (USD, Cycles, MCP,
   Python, layout, kit worker). `--self-test` checks its rules.
-- Cloud CI on a pull request: only the Linux job, with that scope. The
+- Cloud CI on a pull request: only the Linux jobs, with that scope. The
   macOS job (the Mac merge check covers macOS) and Windows (advisory) run
   on main, every night (08:30 UTC, full) and by hand; macOS also on merge
   trains.
@@ -189,12 +200,15 @@ job back to `ubuntu-latest`.
 
 ## Nightly run on the Mac
 
-`scripts/nightly.sh` tests the newest local `main` every night, in its own
+`scripts/nightly.sh` fetches GitHub's `main` and tests it every night, in its own
 detached worktree `~/Developer/Operandi-nightly`, so it never touches a
 checkout someone is working in. It's plain shell and cargo: no Claude.
 It runs fmt, clippy, every test, 2,000 random monkey-user sessions
 (`monkey_tests.rs`), and the Cycles and USD tests when their
-libraries are built in the main checkout's `development/` folder.
+libraries are built in the main checkout's `development/` folder. A
+Cycles library older than main's `OC_ABI_VERSION` is one failed line
+("run scripts/build-cycles.sh in the main checkout") instead of a wall of
+failing Cycles tests.
 
 Results go to `~/Developer/Operandi-Test-Results/`: `latest.md` (one line per
 step, failing tests, and failures that are new since the night before),
@@ -217,3 +231,40 @@ step, failing tests, and failures that are new since the night before),
   `wiring-sweep/<date>/` (pictures kept for 7 nights). A macOS
   notification appears only when something new broke. It never fails the
   night; `OPERANDI_NIGHTLY_WIRING=0` leaves it out.
+- Then the real-key test (`scripts/nightly-real-keys.sh`, a few minutes;
+  Mac only). The sweeps above run inside a pretend app with no window, so
+  they never see the Mac menu bar (bug #1990: the menu bar took Cmd+D for
+  Duplicate Hierarchy). This test starts the real app, sets a scene up
+  through the MCP bridge, presses real keys and reads the result back. Each
+  case in `scripts/real-keys-cases.json` gets a fresh copy of the app with
+  a throwaway data folder (`OPERANDI_DEV_DATA`), its own MCP socket and the
+  update check off, so the person's settings, scenes and any open Operandi
+  are never touched. Keys are sent by a small helper app,
+  "Operandi Key Tester" (`tools/real-keys/KeyTester.swift`), to that
+  copy's process only, and only while it is in front.
+  - **One-time permission:** macOS lets an app send keys only with
+    permission. Run `scripts/nightly-real-keys.sh --grant` in a Terminal,
+    then in System Settings > Privacy & Security:
+    - macOS 27.3 or later: System & App Protection Override, the + button,
+      "Operandi Key Tester" (under Recently Requested, or Choose App and
+      `~/Developer/Operandi-Test-Results/real-keys/Operandi Key Tester.app`),
+      then Override System Protections. "Choose Apps" is untried: the
+      test's Operandi is a plain build, not an app in Applications.
+    - Older macOS: Accessibility, switch on "Operandi Key Tester".
+
+    The permission covers that helper alone. It is rebuilt (and may need
+    the permission again) only when its source changes; the report says so.
+  - It skips the night quietly (a note in the report, no build, no
+    notification) until the permission is on, and when the Mac was used
+    in the last 10 minutes. It stops and closes its copy if anyone touches the keyboard or mouse.
+  - Results: `latest-real-keys.md` and `real-keys/<date>/` (report,
+    `results.json`, each case's app log). A notification appears only when
+    a case newly fails. It never fails
+    the night; `OPERANDI_NIGHTLY_REAL_KEYS=0` leaves it out.
+  - After the cases, the shortcut sweep presses every shortcut in
+    `scripts/real-keys-sweep.json` (each specified shortcut the helper
+    can type, in each selection mode) in one copy of the app, and checks
+    each press runs the same command lines as the app's own key rules,
+    from the keyboard and not the Mac menu bar. The list is written by
+    `real_key_sweep_tests.rs`; a stale list fails `cargo test`.
+  - Add a case for every shortcut bug that only the real app shows.

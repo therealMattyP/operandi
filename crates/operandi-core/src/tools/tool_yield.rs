@@ -6,7 +6,8 @@
 //! is selected now. A command that made a new mesh leaves the tool on it.
 //! Everything runs on a staged copy, so a failure anywhere leaves tool,
 //! scene and history as they were and reports the command's own refusal.
-use crate::{ActiveTask, Command, Editor, Result};
+use crate::tool_preset::FalloffKind;
+use crate::{ActiveTask, Command, Editor, Falloff, Result};
 
 /// The refusals `require_idle` and the surface commands' own guard give. Only these turn into a settle-and-run;
 /// a command's other refusals (no selection, wrong mode) stand.
@@ -40,14 +41,20 @@ const SURFACE_COMMANDS: [&str; 6] = [
 impl Editor {
     /// What starts the open task again after an outside command, or `None`
     /// when it can't be set aside now: nothing open, a drag or selection
-    /// gesture held, a preset row (its Drop restores remembered context),
-    /// or a Pen or Solid Sketch draft (drafts finish or cancel themselves).
-    pub(crate) fn restart_command(&self) -> Option<Command> {
+    /// gesture held, a preset row that can't be set
+    /// aside (`preset_restarts`), or a Pen or Solid Sketch draft (drafts finish or cancel themselves).
+    pub fn restart_command(&self) -> Option<Command> {
+        let live = self.session.live.as_ref();
         if self.session.tweak_held
+            || live.is_some_and(|live| live.kit_events.holding())
             || self.selection_start.is_some()
-            || self.session.preset.is_some()
         {
             return None;
+        }
+        if let Some(preset) = &self.session.preset {
+            return self
+                .preset_restarts()
+                .then(|| Command::ActivatePreset(preset.id.clone()));
         }
         Some(match self.session.active_task()? {
             ActiveTask::Live(tool) => Command::Activate(tool),
@@ -59,6 +66,21 @@ impl Editor {
             ActiveTask::Reduction => Command::ArmReduction,
             ActiveTask::ChannelHaul => Command::ArmChannelHaul,
             ActiveTask::Pen | ActiveTask::SolidSketch => return None,
+        })
+    }
+
+    /// #2721: Soft Drag and the Soft Selection tools carry on over another
+    /// selection. Their falloff isn't fitted to the selection or painted on
+    /// it, so its settings still hold there. The other rows still refuse.
+    fn preset_restarts(&self) -> bool {
+        matches!(
+            self.spatial_falloff,
+            Some(Falloff::Screen(_) | Falloff::SoftSelection(_))
+        ) && self.session.preset.as_ref().is_some_and(|p| {
+            matches!(
+                p.row().falloff_kind(),
+                Some(FalloffKind::Screen | FalloffKind::SoftSelection)
+            )
         })
     }
 
@@ -78,7 +100,14 @@ impl Editor {
         // back); with no mesh left it stays closed.
         let kept =
             crate::primitives::primitive_target::starts_primitive(&restart).then(|| staged.clone());
-        let _ = staged.dispatch(restart);
+        // A preset row's Drop gave the user's falloff back; the row starts
+        // again with the settings it had.
+        let row_falloff = matches!(restart, Command::ActivatePreset(_))
+            .then_some(self.spatial_falloff)
+            .flatten();
+        if staged.dispatch(restart).is_ok() && row_falloff.is_some() {
+            staged.spatial_falloff = row_falloff;
+        }
         if let Some(kept) = kept
             && staged.session.primitive_mesh.is_some()
         {

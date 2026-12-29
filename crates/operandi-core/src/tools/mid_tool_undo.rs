@@ -61,6 +61,9 @@ impl ToolTweaks {
 #[derive(Clone, PartialEq)]
 pub(crate) struct TweakState {
     falloff: Option<Arc<FalloffState>>,
+    /// The Element falloff's pick, which goes with the tool's values: they
+    /// were dragged on that element (#2721).
+    element: Option<crate::TweakGrab>,
     /// A falloff edit after Undo or Redo reweights the restored drag from its own base.
     transform: Option<Arc<crate::transform_repeat::TransformStep>>,
     /// The tweak began with Bevel's Continue: `scene` is where one bevel of
@@ -313,6 +316,7 @@ impl Editor {
         };
         Some(TweakState {
             falloff: None,
+            element: self.falloff_element,
             transform: self.session.last_transform_step.clone(),
             bevel_start: false,
             named: None,
@@ -326,15 +330,18 @@ impl Editor {
         if let Some(falloff) = state.falloff {
             falloff.restore(self);
         }
+        self.falloff_element = state.element;
         self.history.pending_records = state.records;
         self.scene = state.scene;
         self.identities.current = state.identities;
         self.identities.observe(&self.scene)?;
         match state.session {
-            ReopenSession::Live(l, relax) => {
+            ReopenSession::Live(mut l, relax) => {
                 if l.tool.is_transform() {
                     self.session.last_transform_step = state.transform;
                 }
+                // What a kit had yet to answer then is long answered.
+                l.kit_events.clear();
                 self.session.live = Some(*l);
                 self.restore_relax_display(relax);
             }
@@ -429,7 +436,16 @@ impl Editor {
             self.session.tweaks = ToolTweaks::default();
             return;
         }
-        if let Some(start) = start {
+        // EMV-34: a click that takes hold of an element moved nothing, so
+        // there is nothing to undo.
+        let only_holds = |start: &TweakStart| {
+            let live = self.session.live.as_ref();
+            start.state.scene == self.scene
+                && live.is_some_and(|l| {
+                    l.tool == Tool::Tweak && l.params.holds() && l.params.delta == glam::DVec3::ZERO
+                })
+        };
+        if let Some(start) = start.filter(|start| !only_holds(start)) {
             let changed = start.state.scene != self.scene
                 || self
                     .session_snapshot()
@@ -514,11 +530,15 @@ impl Editor {
     /// what Drop records from and Cancel goes back to.
     pub(crate) fn tweak_session_base(&self) -> Option<(Scene, IdentityScene)> {
         // Only the transform tools move their base along with each drag, and
-        // Bevel and Edge Extend with each fresh one they stack; a primitive's base is the
-        // session's start already.
+        // Bevel and Edge Extend with each fresh one they stack, and Push with
+        // each element it goes on to; a primitive's base is the session's
+        // start already.
         if !self.session.live.as_ref().is_some_and(|l| {
             l.tool.is_transform()
-                || matches!(l.tool, Tool::Bevel | Tool::TwistBevel | Tool::EdgeExtend)
+                || matches!(
+                    l.tool,
+                    Tool::Bevel | Tool::TwistBevel | Tool::EdgeExtend | Tool::Push
+                )
         }) {
             return None;
         }

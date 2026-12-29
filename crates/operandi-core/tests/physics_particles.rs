@@ -270,6 +270,31 @@ fn particles_land_on_a_collider() {
     assert!(resting > 0, "some came to rest on the floor");
 }
 
+/// A burst goes off in the first simulated step when the emitter starts
+/// with the solver (Start Auto, or the solver's start frame), not only
+/// when it starts later.
+#[test]
+fn a_burst_fires_when_the_emitter_starts_with_the_solver() {
+    let (mut e, s, m) = emitting(dvec3(0., 1., 0.), false);
+    for set in ["rate value:0", "burst value:60", "lifetime value:0"] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.emitter.set item:{m} attr:{set}"),
+        );
+    }
+    for (start, at) in [("auto", 1), ("0", 1), ("5", 5)] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.emitter.set item:{m} attr:start value:{start}"),
+        );
+        ok(&mut e, "operandi.physics.simulate frame:8");
+        go_to(&mut e, at - 1);
+        assert!(points(&e, s).is_empty(), "start {start}: none before");
+        go_to(&mut e, at);
+        assert_eq!(points(&e, s).len(), 60, "start {start}: the burst");
+    }
+}
+
 /// A directional force along +X with no gravity carries the particles
 /// along X; listing only the system in the force's body list still
 /// reaches it.

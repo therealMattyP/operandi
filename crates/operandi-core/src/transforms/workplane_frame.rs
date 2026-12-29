@@ -1,10 +1,11 @@
 //! The work plane's own axes (Work Plane spec WP-01): X and Z lie in the
-//! plane, Y is its normal. A plane fixed onto a major plane keeps
-//! `rotation: None` and its axes come from `plane` alone, as before; a
-//! plane aligned onto a slanted selection stores its turn in `rotation`
-//! (native version 95) and `plane` names the major plane nearest it, which
-//! the tools that only know major planes still use (WP-60..69 aren't built
-//! on a turned plane yet).
+//! plane, Y is its normal. An unturned plane has `rotation: None` and only
+//! faces major plane `plane`, as the automatic one does; a plane turned
+//! onto a selection, also one that ends up upright, stores its turn in
+//! `rotation` (native version 95). The flat views turn only for a stored
+//! turn (WP-90, WP-95). `plane` then names the major plane nearest it, which
+//! the curve and pen tools still use. New shapes lie along the full turn
+//! (`primitives/on_work_plane.rs`, WPT-10..16).
 use crate::Workplane;
 use glam::{DMat3, DQuat, DVec3};
 
@@ -32,18 +33,27 @@ impl Workplane {
         self.frame().y_axis
     }
     /// A fixed plane through `center` with the axes `frame` (columns X,
-    /// Y = normal, Z; right-handed). A frame that is exactly a major
-    /// plane's is stored without a rotation, so older builds and every
-    /// major-plane tool see it as before.
+    /// Y = normal, Z; right-handed). Only the world's own axes are stored
+    /// without a rotation.
     pub fn fixed_with_frame(center: DVec3, frame: DMat3) -> Self {
         let plane = crate::workplane_fit::nearest_major_plane(frame.y_axis);
-        let rotation = (!frame.abs_diff_eq(major_frame(plane), TINY))
+        let rotation = (!frame.abs_diff_eq(DMat3::IDENTITY, TINY))
             .then(|| DQuat::from_mat3(&frame).normalize());
         Self {
             fixed: true,
             plane,
             center,
             rotation,
+        }
+    }
+    /// A fixed plane through `center`, not turned, facing major plane
+    /// `plane` (0 XZ, 1 YZ, 2 XY).
+    pub fn unturned(center: DVec3, plane: u8) -> Self {
+        Self {
+            fixed: true,
+            plane: plane.min(2),
+            center,
+            rotation: None,
         }
     }
     /// Whether the plane can be used: a known major plane, a finite centre

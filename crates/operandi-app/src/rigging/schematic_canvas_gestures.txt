@@ -73,18 +73,18 @@
   piece at Some(("320.00", "46.00")), zoom Some("1.0000")
 ## wheel zooms about the pointer
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("302.29", "44.23")), zoom Some("1.2214")
+  piece at Some(("302.42", "44.00")), zoom Some("1.2214")
 ## pinch zooms, held at 0.1
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("392.00", "53.20")), zoom Some("0.1000")
+  piece at Some(("392.00", "53.00")), zoom Some("0.1000")
 ## Fit frames the page (SC-66)
   frame 0: operandi.rig.schematicFit
   status "Ready", item Some(3), lit nodes 1, lit wires 0, Delete Wire false
-  piece at Some(("522.50", "274.50")), zoom Some("1.5000")
+  piece at Some(("564.00", "255.00")), zoom Some("1.5000")
 ## Fit selected frames the selected node
   frame 3: operandi.rig.schematicFit selected:true
   status "Ready", item Some(3), lit nodes 2, lit wires 0, Delete Wire true
-  piece at Some(("297.50", "274.50")), zoom Some("1.5000")
+  piece at Some(("339.00", "255.00")), zoom Some("1.5000")
 ## a node drag interrupted by the panel closing
   (panel not drawn for three frames; released)
   frame 11: select.item item:3 mode:remove

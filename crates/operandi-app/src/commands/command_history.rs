@@ -114,7 +114,7 @@ impl Default for CommandHistory {
 }
 
 impl CommandHistory {
-    fn now(&self) -> f64 {
+    pub(crate) fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
 }
@@ -148,6 +148,16 @@ impl Operandi {
     /// Runs `text` as a line from `source` and records it (UIC-224).
     pub(crate) fn execute_from(&mut self, source: Source, text: &str) {
         let _ = self.execute_reporting(source, text);
+    }
+
+    /// Whether a person started the line that runs now, so a dialog has
+    /// someone to answer it.
+    pub(crate) fn a_person_runs_this(&self) -> bool {
+        let source = self.history.current.as_ref().map(|record| record.source);
+        !matches!(
+            source,
+            Some(Source::Script | Source::Macro | Source::Bridge)
+        )
     }
 
     /// [`Self::execute_from`] with the line's own result, as its record
@@ -205,7 +215,9 @@ impl Operandi {
         self.last_failure = None;
         self.history.current = Some(record.clone());
         self.history.depth = 1;
+        self.tool_line_starts();
         self.execute_line(text);
+        self.tool_line_ran(source);
         self.history.depth = 0;
         if let Some(current) = self.history.current.take() {
             record = current;

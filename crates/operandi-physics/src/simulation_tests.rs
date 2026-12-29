@@ -352,7 +352,7 @@ fn an_unreadable_checkpoint_resumes_from_an_earlier_one() {
     let start = sim.setup().settings.frame_start;
     for (&f, snapshot) in sim.cache.checkpoints.iter_mut() {
         if f != start {
-            *snapshot = vec![1, 2, 3];
+            *snapshot = vec![1, 2, 3].into();
         }
     }
     sim.cache.frames.retain(|&f, _| f < 25);
@@ -362,7 +362,7 @@ fn an_unreadable_checkpoint_resumes_from_an_earlier_one() {
     sim.advance_to(40, &no_cancel(), |_| {}).unwrap();
     assert_eq!(states(&sim, 40), states(&whole, 40));
     assert!(
-        sim.cache.checkpoints.values().all(|c| c != &vec![1, 2, 3]),
+        sim.cache.checkpoints.values().all(|c| c.len() != 3),
         "the unreadable ones are gone (stepping again wrote new ones)"
     );
 }

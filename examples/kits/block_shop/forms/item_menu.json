@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "kit.block_shop.itemMenu",
+  "label": "Block Shop",
+  "style": "menu",
+  "slot": { "form": "menu.item", "at": "tail" },
+  "controls": [
+    { "divider": "" },
+    { "command": "block_shop.blockout", "label": "New Blockout" }
+  ]
+}

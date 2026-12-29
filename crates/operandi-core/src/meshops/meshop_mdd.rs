@@ -99,7 +99,7 @@ fn mesh_item(scene: &Scene, item: u64) -> Result<&Item> {
     Ok(target)
 }
 
-fn rest_signature(mesh: &Mesh) -> String {
+pub(crate) fn rest_signature(mesh: &Mesh) -> String {
     // Exact native coordinates also catch reordering points that are not
     // referenced by a polygon. Stable byte order keeps bindings portable.
     let mut bytes = Vec::new();
@@ -121,9 +121,9 @@ fn rest_signature(mesh: &Mesh) -> String {
     sha256_hex(&bytes)
 }
 
-struct RestSignature(String);
+pub(crate) struct RestSignature(pub(crate) String);
 
-fn cached_rest(mesh: &Shared<Mesh>) -> Arc<RestSignature> {
+pub(crate) fn cached_rest(mesh: &Shared<Mesh>) -> Arc<RestSignature> {
     mesh.derived(|mesh| RestSignature(rest_signature(mesh)))
 }
 
@@ -487,6 +487,30 @@ fn attach_with_options(
         Ok(true)
     })?;
     Ok(OpRef { item, op })
+}
+
+/// The cache file an MDD Playback row reads, for project-relative saving
+/// (project_paths.rs); `None` on any other row.
+pub fn cache_file_mut(op: &mut MeshOp) -> Option<&mut String> {
+    match &mut op.kind {
+        OpKind::Op { type_id, values } if type_id == MDD_PLAYBACK_ID => {
+            match values.get_mut("path") {
+                Some(serde_json::Value::String(path)) => Some(path),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Read-only twin of [`cache_file_mut`].
+pub fn cache_file(op: &MeshOp) -> Option<&str> {
+    match &op.kind {
+        OpKind::Op { type_id, values } if type_id == MDD_PLAYBACK_ID => {
+            values.get("path").and_then(serde_json::Value::as_str)
+        }
+        _ => None,
+    }
 }
 
 /// A single MDD row immediately above the rest mesh, as required for recovery.

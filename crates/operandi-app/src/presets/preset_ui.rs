@@ -241,6 +241,10 @@ impl Operandi {
         if self.obj_canonical(args) {
             return true;
         }
+        // Export Selected Layers (export_selected_ui.rs).
+        if self.export_selected_canonical(args) {
+            return true;
+        }
         // Load Image… on an environment (environment_ui.rs).
         if self.environment_canonical(args) {
             return true;

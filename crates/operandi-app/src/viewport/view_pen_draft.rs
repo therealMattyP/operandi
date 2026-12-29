@@ -64,7 +64,7 @@ impl Operandi {
                         faces: (vec![Face {
                             vertices: (0..draft.points().len() as u32).collect(),
                             uv: None,
-                            material: String::new(),
+                            material: Default::default(),
                             smooth: false,
                             part: None,
                             material_label: None,

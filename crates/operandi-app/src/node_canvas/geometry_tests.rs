@@ -1,4 +1,5 @@
 //! Screen positions and hit tests of the shared node canvas.
+use super::dots::Edge;
 use super::geometry::{Hits, Primary, ScreenGeometry, wire_distance};
 use super::model::{BoxId, CanvasBox, CanvasModel, Port, PortRef, Side, Stub, Wire};
 use super::style::{CanvasStyle, HitRadius, PanAnchor, StubStyle};
@@ -347,4 +348,21 @@ fn a_wire_is_hit_between_its_samples() {
     assert!((wire_distance(pts, between) - 2.).abs() < 1e-3);
     // Off the end, the distance is to the end.
     assert!((wire_distance(pts, pos2(-3., 4.)) - 5.).abs() < 1e-3);
+}
+
+#[test]
+fn ng130b_nodes_far_apart_sideways_get_short_handles_not_a_loop() {
+    // Sylvain's case (2026-12-21): 12 apart along the flow, 1800 across.
+    let model = pair();
+    let style = CanvasStyle {
+        wire_spread: 24.,
+        ..CanvasStyle::default()
+    };
+    let g = ScreenGeometry::new(&model, &style, &at(1.));
+    let c = g.curve_between(pos2(0., 0.), Edge::Bottom, pos2(1800., 12.), Edge::Top);
+    assert!(close(c[1], pos2(0., 24.)), "{c:?}");
+    assert!(close(c[2], pos2(1800., -12.)), "{c:?}");
+    // 300 apart along the flow: half of it, whatever the distance across.
+    let c = g.curve_between(pos2(0., 0.), Edge::Bottom, pos2(1800., 300.), Edge::Top);
+    assert!(close(c[1], pos2(0., 150.)), "{c:?}");
 }

@@ -42,12 +42,7 @@ impl ScreenFalloff {
     /// 1 − d / Size, linear, 0 from Size on (hands-on check 2026-11-17,
     /// Soft Drag: full at the centre, falling straight to the edge).
     pub fn weight_at(self, screen: DVec2) -> f64 {
-        let d = screen.distance(self.center);
-        if self.size <= 0. || d >= self.size {
-            0.
-        } else {
-            1. - d / self.size
-        }
+        straight(screen.distance(self.center), self.size)
     }
 }
 
@@ -137,8 +132,17 @@ impl AirbrushFalloff {
     }
 }
 
+/// 1 − d / size, 0 from size on; a zero size reaches nothing.
+fn straight(d: f64, size: f64) -> f64 {
+    if size <= 0. || d >= size {
+        0.
+    } else {
+        1. - d / size
+    }
+}
+
 /// Smooth(d / size), 0 from size on; a zero size reaches nothing.
-fn brush(d: f64, size: f64) -> f64 {
+fn border(d: f64, size: f64) -> f64 {
     if size <= 0. || d >= size {
         0.
     } else {
@@ -241,13 +245,14 @@ pub fn lasso_weights(
         if inside(outline, q) {
             1.
         } else {
-            brush(border_distance(outline, q), soft_border)
+            border(border_distance(outline, q), soft_border)
         }
     })
 }
 
 /// FO-44: one airbrush pass at `at`: each point under the brush gains
-/// Strength × Smooth(d / Size), clamped to 1.
+/// Strength × (1 − d / Size), clamped to 1. The fade is a straight line
+/// (SBR-11, measured).
 pub fn airbrush_dab(
     weights: &mut [f64],
     mesh: &Mesh,
@@ -257,7 +262,7 @@ pub fn airbrush_dab(
     at: DVec2,
 ) {
     let add = stamp(mesh, world, view, f.transparent, |q| {
-        f.strength * brush(q.distance(at), f.size)
+        f.strength * straight(q.distance(at), f.size)
     });
     for (w, a) in weights.iter_mut().zip(add) {
         *w = (*w + a).min(1.);

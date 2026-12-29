@@ -1,7 +1,7 @@
 //! Node graph 4.1 part B (#1403): a mesh item's Mesh Stack on the
 //! Schematic panel (`stack_canvas.rs`).
 use super::stack_add::AddTo;
-use crate::node_canvas::events::{CanvasEvent, MoveEnd, WireDrop};
+use crate::node_canvas::events::{CancelReason, CanvasEvent, MoveEnd, WireDrop};
 use crate::node_canvas::geometry::Hits;
 use crate::node_canvas::model::{BoxId, PortRef, Side};
 use crate::nodes::schematic_editor::LEVEL_UP;
@@ -43,7 +43,7 @@ fn domain(app: &crate::Operandi) -> Domain {
 fn event(app: &mut crate::Operandi, id: u64, e: CanvasEvent) {
     let g = stack_level::build(&app.editor, id).unwrap();
     let mut lines = Vec::new();
-    app.stack_event(&g, &stack_level::address(id), id, e, &mut lines);
+    app.stack_level_event(&g, &stack_level::address(id), id, e, &mut lines);
     app.stack_run(lines);
 }
 
@@ -386,7 +386,7 @@ fn ng458_a_wire_right_clicked_or_selected_adds_into_it_with_room() {
         }),
     );
     assert_eq!(
-        app.schematic.stack.selected_wire.as_deref(),
+        app.schematic.stack.selected_wire().map(String::as_str),
         Some(wid.as_str())
     );
     assert_eq!(app.schematic.stack.tab_target(&g), AddTo::Into(wid.clone()));
@@ -430,7 +430,7 @@ fn ng462_delete_on_a_selected_chain_wire_unplugs_its_step() {
         .iter()
         .find(|w| w.to == format!("op:{}", ops[1]))
         .unwrap();
-    app.schematic.stack.selected_wire = Some(super::stack_add::wire_id(w));
+    app.schematic.stack.shell.selected_wires = [super::stack_add::wire_id(w)].into();
     event(&mut app, id, CanvasEvent::DeleteKey { backspace: false });
     let s = app
         .editor
@@ -483,7 +483,12 @@ fn ng280_a_dragged_step_follows_the_pointer_until_let_go() {
     assert!(b.movable, "steps move");
     let base = model.boxes.iter().find(|b| b.id.0 == "base").unwrap();
     assert!(base.movable, "the Base Mesh moves too (NG-459)");
-    assert!(b.title.starts_with("1 · "), "{}", b.title);
+    // Its place is on its corner badge, not in its title (mockup `.ord`).
+    assert_eq!(
+        b.look.badge,
+        Some(crate::node_canvas::model::Badge::Number(1))
+    );
+    assert!(!b.title.starts_with("1 · "), "{}", b.title);
 }
 
 #[test]
@@ -569,4 +574,222 @@ fn ng462_the_mesh_stack_list_shows_unplugged_steps_below_base_mesh() {
         "{}",
         app.status
     );
+}
+
+#[test]
+fn each_role_has_its_card_stripe_and_steps_their_order_badge() {
+    use super::stack_canvas::{badge, role_look};
+    use crate::node_canvas::model::Badge;
+    use crate::node_canvas::schematic_look as look;
+    let node = |role: &'static str| operandi_core::stack_level::StackNode {
+        key: role.into(),
+        label: role.into(),
+        role,
+        kind: None,
+        locked: false,
+        enabled: true,
+        unplugged: false,
+        broken: None,
+        notes: vec![],
+        inputs: vec![],
+        outputs: vec![],
+    };
+    let white = eframe::egui::Color32::WHITE;
+    // Mockup `.node.step`, `.selnode`, `.falloff`, `.link`, `.locked`.
+    for (role, stripe) in [
+        ("step", look::STEP_STRIPE),
+        ("selection", look::SELECTION_STRIPE),
+        ("falloff", look::FALLOFF_STRIPE),
+        ("item", look::LINK_STRIPE),
+    ] {
+        let l = role_look(&node(role), white);
+        assert_eq!((l.strip, l.header), (Some(stripe), Some(look::NODE_HEADER)));
+    }
+    for role in ["base", "result"] {
+        let l = role_look(&node(role), white);
+        assert_eq!((l.strip, l.header), (None, Some(look::LOCKED_HEADER)));
+    }
+    assert_eq!(badge(&node("step"), Some(0)), Some(Badge::Number(1)));
+    assert_eq!(badge(&node("step"), None), Some(Badge::Dash));
+    assert_eq!(badge(&node("base"), None), None);
+}
+
+/// Node graph 4.12 (NG-287a): clicking a step while another item is
+/// selected (a pinned stack tab, or a frame unfolded on the rig) makes its
+/// mesh the active item and picks the step, so Properties shows that step;
+/// Base Mesh shows the mesh; empty canvas leaves the selection alone.
+#[test]
+fn ng287a_clicking_a_step_selects_its_mesh_and_shows_the_step() {
+    let (mut app, id, ops) = stacked(2);
+    app.editor.scene.new_mesh().unwrap();
+    let other = app.editor.scene.items.last().unwrap().id;
+    app.editor.scene.select_item(Some(other));
+    let click = |app: &mut crate::Operandi, node: Option<&str>| {
+        event(
+            app,
+            id,
+            CanvasEvent::Clicked(Hits {
+                node: node.map(BoxId::new),
+                ..Hits::default()
+            }),
+        )
+    };
+    click(&mut app, Some(&format!("op:{}", ops[1])));
+    assert_eq!(
+        app.editor.scene.active().map(|i| i.id),
+        Some(id),
+        "{}",
+        app.status
+    );
+    let (mesh, op) = app.selected_mesh_op().expect("Properties shows a step");
+    assert_eq!((mesh.id, op), (id, ops[1]));
+    // Empty canvas: the selection stays as it is.
+    click(&mut app, None);
+    assert_eq!(app.editor.scene.active().map(|i| i.id), Some(id));
+    assert_eq!(app.selected_mesh_op().map(|(_, op)| op), Some(ops[1]));
+    // Base Mesh: the mesh's own properties (no step picked).
+    app.editor.scene.select_item(Some(other));
+    click(&mut app, Some("base"));
+    assert_eq!(app.editor.scene.active().map(|i| i.id), Some(id));
+    assert_eq!(
+        app.editor.meshop_row.map(|r| (r.item, r.op)),
+        Some((id, None))
+    );
+    assert!(app.selected_mesh_op().is_none());
+}
+
+/// Node graph 4.12: with the step's mesh already active, a click picks the
+/// step and leaves the rest of the item selection as it was, as picking
+/// its row in the list does.
+#[test]
+fn ng287a_a_step_of_the_active_mesh_keeps_the_item_selection() {
+    let (mut app, id, ops) = stacked(1);
+    app.editor.scene.new_mesh().unwrap();
+    let other = app.editor.scene.items.last().unwrap().id;
+    app.editor.scene.select_item(Some(other));
+    app.run_command_line(&format!("select.item {id} mode:add"));
+    let before = app.editor.scene.selected_items();
+    event(
+        &mut app,
+        id,
+        CanvasEvent::Clicked(Hits {
+            node: Some(BoxId::new(format!("op:{}", ops[0]))),
+            ..Hits::default()
+        }),
+    );
+    assert_eq!(app.editor.scene.selected_items(), before);
+    assert_eq!(app.selected_mesh_op().map(|(_, op)| op), Some(ops[0]));
+}
+
+/// A box drag over `keys` and every wire of the level.
+fn boxed(app: &crate::Operandi, id: u64, keys: &[String]) -> CanvasEvent {
+    let g = stack_level::build(&app.editor, id).unwrap();
+    CanvasEvent::Marked {
+        boxes: keys.iter().map(BoxId::new).collect(),
+        wires: g.wires.iter().map(super::stack_add::wire_id).collect(),
+        op: crate::node_canvas::marking::SelectOp::Replace,
+    }
+}
+
+fn click_with(app: &mut crate::Operandi, id: u64, key: &str, mods: eframe::egui::Modifiers) {
+    app.schematic.stack.shell.mods = mods;
+    let hits = Hits {
+        node: Some(BoxId::new(key)),
+        ..Hits::default()
+    };
+    event(app, id, CanvasEvent::Clicked(hits));
+    app.schematic.stack.shell.mods = eframe::egui::Modifiers::NONE;
+}
+
+#[test]
+fn ng162_a_box_over_the_stack_then_delete_takes_the_steps_as_one_step() {
+    let (mut app, id, ops) = stacked(3);
+    let keys = ["base".to_owned(), format!("op:{}", ops[0])];
+    let keys = [&keys[..], &[format!("op:{}", ops[2]), "result".into()]].concat();
+    let e = boxed(&app, id, &keys);
+    event(&mut app, id, e);
+    assert_eq!(app.schematic.stack.shell.selected.len(), 4);
+    event(&mut app, id, CanvasEvent::DeleteKey { backspace: false });
+    assert_eq!(ops_now(&app, id), [ops[1]], "{}", app.status);
+    assert!(app.schematic.stack.shell.selected.is_empty());
+    assert!(app.schematic.stack.shell.selected_wires.is_empty());
+    app.run(Command::Undo);
+    assert_eq!(ops_now(&app, id), ops, "one undo step");
+    // Alone, Base Mesh still refuses.
+    click_with(&mut app, id, "base", eframe::egui::Modifiers::NONE);
+    event(&mut app, id, CanvasEvent::DeleteKey { backspace: false });
+    assert!(app.status.contains("locked"), "{}", app.status);
+}
+
+#[test]
+fn ng160_shift_click_adds_steps_and_the_row_follows_the_selection() {
+    let (mut app, id, ops) = stacked(2);
+    let (a, b) = (format!("op:{}", ops[0]), format!("op:{}", ops[1]));
+    let shift = eframe::egui::Modifiers::SHIFT;
+    click_with(&mut app, id, &a, eframe::egui::Modifiers::NONE);
+    click_with(&mut app, id, &b, shift);
+    assert_eq!(app.schematic.stack.shell.selected.len(), 2);
+    assert_eq!(app.stack_selected_row(id), Some(b.clone()));
+    // Taking out the step whose row shows moves the row to the other.
+    click_with(&mut app, id, &b, shift);
+    assert_eq!(app.schematic.stack.shell.selected, [a.clone()].into());
+    assert_eq!(app.stack_selected_row(id), Some(a));
+}
+
+#[test]
+fn ng210_a_selection_of_steps_moves_as_one_step() {
+    let (mut app, id, ops) = stacked(2);
+    let (a, b) = (format!("op:{}", ops[0]), format!("op:{}", ops[1]));
+    let e = boxed(&app, id, &[a.clone(), b.clone()]);
+    event(&mut app, id, e);
+    // The chain wire under the pointer isn't a drop target for a group.
+    let with = CanvasEvent::MovedWith {
+        boxes: vec![(BoxId::new(&b), [0., 0.], [500., 60.])],
+        end: MoveEnd::Finished,
+    };
+    event(&mut app, id, with);
+    let_go(&mut app, id, &a, 290., 60., MoveEnd::Finished);
+    let l = layout(&app, id);
+    assert_eq!((l[&a], l[&b]), ([290., 60.], [500., 60.]), "{}", app.status);
+    app.run(Command::Undo);
+    assert!(layout(&app, id).is_empty(), "one undo step");
+    // Esc leaves every box where it was.
+    let with = CanvasEvent::MovedWith {
+        boxes: vec![(BoxId::new(&b), [0., 0.], [500., 60.])],
+        end: MoveEnd::Cancelled(CancelReason::Escape),
+    };
+    event(&mut app, id, with);
+    let_go(
+        &mut app,
+        id,
+        &a,
+        290.,
+        60.,
+        MoveEnd::Cancelled(CancelReason::Escape),
+    );
+    assert!(layout(&app, id).is_empty());
+}
+
+#[test]
+fn ng184a_cut_arms_on_the_stack_level_and_cuts_all_but_the_last_wire() {
+    let (mut app, id, ops) = stacked(2);
+    app.execute(&format!("operandi.graph.openLevel level:stack:{id}"));
+    app.execute("operandi.graph.tool value:cut");
+    assert!(app.schematic.stack.shell.cut_armed, "{}", app.status);
+    assert!(!app.schematic.cut_armed, "the rig's stays put");
+    let g = stack_level::build(&app.editor, id).unwrap();
+    let wires = g.wires.iter().map(super::stack_add::wire_id).collect();
+    event(&mut app, id, CanvasEvent::Cut { wires });
+    assert!(!app.schematic.stack.shell.cut_armed, "back to selecting");
+    let g = stack_level::build(&app.editor, id).unwrap();
+    for op in ops {
+        assert!(
+            g.node(&format!("op:{op}")).unwrap().unplugged,
+            "{}",
+            app.status
+        );
+    }
+    app.run(Command::Undo);
+    let g = stack_level::build(&app.editor, id).unwrap();
+    assert!(g.nodes.iter().all(|n| !n.unplugged), "one undo step");
 }

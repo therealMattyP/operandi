@@ -111,6 +111,73 @@ both_solvers! {
         assert!(dead < 0.05, "the dead ball came back {dead} m");
     }
 
+    fn a_rolling_ball_stays_on_the_ground() {
+        // A 3 cm ball sent off at 1 m/s: it slides, starts to roll, and
+        // must stay on the ground (AVBD once read the turn as the contact
+        // opening and let it sink through the floor).
+        let mut setup = falling_cubes(0, 48);
+        let mut ball = body(100, BodyKind::Dynamic, [0.0, 0.03, 0.0]);
+        ball.mass = MassSpec::Density(100.0);
+        ball.start_velocity.linear = [1.0, 0.0, 0.0];
+        setup.bodies.push(ball);
+        setup
+            .colliders
+            .push(collider(BodyId(100), ColliderShape::Sphere { radius: 0.03 }));
+        let sim = run(setup, 48);
+        for frame in 1..=48 {
+            let y = pose_of(&sim, frame, 100).position[1];
+            assert!((y - 0.03).abs() < 0.003, "frame {frame}: the ball is at {y}");
+        }
+        let x = pose_of(&sim, 48, 100).position[0];
+        assert!(x > 0.8, "the ball stopped at {x}");
+    }
+
+    fn a_toppling_column_of_balls_lands_on_the_ground() {
+        // Six light balls stacked a little askew topple over; every one ends
+        // up resting on the ground, none in or under it.
+        let mut setup = falling_cubes(0, 48);
+        for n in 0..6u64 {
+            let at = [0.015 * n as f32, 0.031 + 0.0605 * n as f32, 0.0];
+            let mut ball = body(100 + n, BodyKind::Dynamic, at);
+            ball.mass = MassSpec::Density(100.0);
+            setup.bodies.push(ball);
+            let shape = ColliderShape::Sphere { radius: 0.03 };
+            setup.colliders.push(collider(BodyId(100 + n), shape));
+        }
+        let sim = run(setup, 48);
+        for n in 0..6 {
+            let y = pose_of(&sim, 48, 100 + n).position[1];
+            assert!(y > 0.025, "ball {n} sank to {y}");
+        }
+    }
+
+    fn a_stack_of_bricks_does_not_sink_into_itself() {
+        // Twelve 7 cm bricks stacked exactly touching. AVBD let each one
+        // sink about g·h² into the one below before its contacts stiffened,
+        // and the stack fell asleep 8 mm short, whatever the bricks' size.
+        let half = [0.12, 0.035, 0.0575];
+        let mut setup = falling_cubes(0, 24);
+        for n in 0..12u64 {
+            let at = [0.0, half[1] * (2 * n + 1) as f32, 0.0];
+            let mut brick = body(100 + n, BodyKind::Dynamic, at);
+            brick.mass = MassSpec::Density(1900.0);
+            setup.bodies.push(brick);
+            let shape = ColliderShape::Box { half_extents: half };
+            setup.colliders.push(collider(BodyId(100 + n), shape));
+        }
+        let sim = run(setup, 24);
+        let top = pose_of(&sim, 24, 111).position[1];
+        let sank = half[1] * 23.0 - top;
+        // Rapier's contacts are soft springs (30 Hz by default), so its
+        // stack still settles about 4 mm a brick. That is Rapier's own
+        // tuning, kept on purpose; this only guards it from getting worse.
+        let most = match sim.setup().settings.method {
+            SolverMethod::Avbd => 0.002,
+            _ => 0.06,
+        };
+        assert!(sank < most, "the top brick sank {sank} m");
+    }
+
     fn the_results_are_the_same_on_every_machine() {
         // Pinned on an Apple-silicon Mac; Linux and Windows CI check the
         // same bits. A change here means the solver's maths changed (or,
@@ -151,9 +218,67 @@ fn a_heavy_box_rests_on_a_light_one() {
     assert!((heavy - 1.5).abs() < 0.06, "the heavy box is at {heavy}");
 }
 
+/// AVBD only: Newton's cradle. Five steel balls hang 0.1 mm apart and
+/// the first swings in from 30°: the swing must pass through the still
+/// middle balls to the last one. (Rapier's simultaneous contact solve
+/// moves the middle balls off with it at any substep count.)
+#[test]
+fn newtons_cradle_passes_the_swing_through() {
+    let (radius, length, pivot_y) = (0.02_f32, 0.2_f32, 0.3_f32);
+    let rest_x = |i: u64| (i as f32 - 2.0) * (2.0 * radius + 1.0e-4);
+    let mut setup = falling_cubes(0, 13);
+    setup.settings.method = SolverMethod::Avbd;
+    setup.bodies.clear();
+    setup.colliders.clear();
+    // sin and cos of 30°, written out so no machine's sin() is used.
+    let (sin30, cos30) = (0.5_f32, 0.866_025_4_f32);
+    for i in 0..5 {
+        let (dx, dy) = if i == 0 {
+            (-length * sin30, length * (1.0 - cos30))
+        } else {
+            (0.0, 0.0)
+        };
+        let at = [rest_x(i) + dx, pivot_y - length + dy, 0.0];
+        let mut ball = body(10 + i, BodyKind::Dynamic, at);
+        ball.mass = MassSpec::Density(7800.0);
+        ball.may_sleep = false;
+        setup.bodies.push(ball);
+        let mut c = collider(BodyId(10 + i), ColliderShape::Sphere { radius });
+        c.friction = 0.0;
+        c.restitution = 0.98;
+        setup.colliders.push(c);
+        setup.constraints.push(ConstraintDesc {
+            id: ConstraintId(10 + i),
+            body_a: BodyId(10 + i),
+            body_b: None,
+            frame: Pose::at([rest_x(i), pivot_y, 0.0]),
+            kind: ConstraintKind::Ball,
+            break_force: None,
+            break_torque: None,
+            collide_connected: false,
+            follows: None,
+        });
+    }
+    let start = length * (1.0 - cos30);
+    let sim = run(setup, 13);
+    let (mut rise, mut middle) = (0.0_f32, 0.0_f32);
+    for frame in 1..=13 {
+        rise = rise.max(pose_of(&sim, frame, 14).position[1] - (pivot_y - length));
+        for i in 1..4 {
+            let x = pose_of(&sim, frame, 10 + i).position[0];
+            middle = middle.max((x - rest_x(i)).abs());
+        }
+    }
+    assert!(middle < 0.003, "the middle balls swung {middle} m");
+    assert!(
+        rise > 0.55 * start,
+        "the last ball rose {rise} m of {start} m"
+    );
+}
+
 /// The fingerprints of `mixed_shapes(48)` on each solver.
 const PINNED_RAPIER: u64 = 0x1c43_a351_2bd7_311b;
-const PINNED_AVBD: u64 = 0x6c12_cbba_1f52_e263;
+const PINNED_AVBD: u64 = 0x949f_b7f7_357d_43f9;
 
 /// A static ramp tilted 20° about z and a unit cube resting on it.
 fn on_a_slope(friction: f32) -> SimSetup {

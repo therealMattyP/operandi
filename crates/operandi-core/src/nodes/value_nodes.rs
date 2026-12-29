@@ -148,6 +148,8 @@ pub fn get(id: &str) -> Option<&'static ValueNode> {
 pub struct MathOp {
     /// The `op` setting's value.
     pub name: &'static str,
+    /// What every domain's menu calls it (NG-253).
+    pub label: &'static str,
     /// What it computes, written with its inputs (#1193).
     pub formula: &'static str,
     /// The MaterialX node it saves as.
@@ -158,36 +160,43 @@ pub struct MathOp {
 pub const MATH_OPS: &[MathOp] = &[
     MathOp {
         name: "add",
+        label: "Add",
         formula: "A + B",
         materialx: "add",
     },
     MathOp {
         name: "subtract",
+        label: "Subtract",
         formula: "A − B",
         materialx: "subtract",
     },
     MathOp {
         name: "multiply",
+        label: "Multiply",
         formula: "A × B",
         materialx: "multiply",
     },
     MathOp {
         name: "divide",
+        label: "Divide",
         formula: "A ÷ B",
         materialx: "divide",
     },
     MathOp {
         name: "min",
+        label: "Minimum",
         formula: "min(A, B)",
         materialx: "min",
     },
     MathOp {
         name: "max",
+        label: "Maximum",
         formula: "max(A, B)",
         materialx: "max",
     },
     MathOp {
         name: "power",
+        label: "Power",
         formula: "A ^ B",
         materialx: "power",
     },

@@ -269,9 +269,9 @@ fn t9_format_1_is_refused_in_plain_words() {
 }
 
 #[test]
-fn old_02_metadata_over_the_limit_is_cut_short_not_refused() {
-    // OLD-03: an item of a known kind (a camera) with more sub-records than
-    // the limit: the file still opens, with a note.
+fn an_old_item_with_a_million_records_opens_whole() {
+    // OLD-03: an item of a known kind (a camera) with over a million
+    // sub-records, once the most a file could hold: all of it is read.
     let mut bytes = grid(&Grid {
         n: 2,
         uv: false,
@@ -292,11 +292,8 @@ fn old_02_metadata_over_the_limit_is_cut_short_not_refused() {
     bytes[4..8].copy_from_slice(&len.to_be_bytes());
     let c = open(&bytes).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(polygons(&c), 5);
-    assert!(
-        c.report.notes.iter().any(|n| n.contains("over a million")),
-        "{:?}",
-        c.report.notes
-    );
+    let left_out = c.report.omissions.get("ITEM.ZZZZ records not imported");
+    assert_eq!(left_out, Some(&1_000_010));
 }
 
 /// T7 / OLD-06: a 1,100 x 1,100 grid (1.21 M polygons) opens with the

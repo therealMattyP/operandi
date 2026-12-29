@@ -18,7 +18,7 @@
 //! Project can measure in world or item space. Project from View uses world
 //! space and keeps the screen-space aspect when fitting the result.
 use crate::topology::edge_key;
-use crate::uv_tools::{Axis3, DEFAULT_UV_MAP, target_uv_map};
+use crate::uv_tools::{Axis3, target_uv_map};
 use crate::{Mesh, Mode, Result, Scene};
 use glam::{DMat3, DMat4, DVec2, DVec3};
 use std::collections::BTreeSet;
@@ -117,7 +117,7 @@ impl Default for ProjectOptions {
         const ATLAS_SEGMENTS: u32 = 6;
         const ATLAS_ITERATIONS: u32 = 2;
         Self {
-            uv_map: Some(DEFAULT_UV_MAP.into()),
+            uv_map: Some(crate::user_defaults::texture_map()),
             create_new_map: true,
             world_space: true,
             kind: ProjectionKind::Planar,
@@ -374,7 +374,8 @@ pub fn project_mesh(scene: &Scene, faces: &[u32], o: &ProjectOptions) -> Result<
 }
 
 fn project_map(mesh: &Mesh, o: &ProjectOptions) -> Option<String> {
-    let name = o.uv_map.as_deref().unwrap_or(DEFAULT_UV_MAP);
+    let default = crate::user_defaults::texture_map();
+    let name = o.uv_map.as_deref().unwrap_or(&default);
     if o.create_new_map || mesh.uv_maps.contains_key(name) {
         return Some(name.to_owned());
     }

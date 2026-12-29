@@ -49,8 +49,8 @@ drawn by one shared canvas.
 | 2 | Graph level (G) on the shared canvas | Done (#912) |
 | 3 | Material level (B) on the shared canvas | Done (c08aded41) |
 | **4** | **Scene level (R, the rig Schematic) on the shared canvas** | **Next; not started** |
-| 5 | One window: new panel kind, breadcrumb, double-click to go in, view per level | Planned |
-| 6 | Retire the old Node View and Schematic windows | Planned |
+| 5 | One window: new panel kind, breadcrumb, go-in mark to go in (NG-153), view per level | Planned |
+| 6 | Retire the old Node View and Schematic windows | Node View tab retired (#1953); F12's window kept as a node graph window (NG-453a) |
 
 - The plan's own status lines are stale: they still say "step 1 is next".
 - **Shared by design:** pan/zoom/fit, box and port layout, Bézier wires,

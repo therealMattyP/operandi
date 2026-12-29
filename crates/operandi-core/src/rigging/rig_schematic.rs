@@ -36,6 +36,14 @@ pub struct Node {
     pub broken: bool,
     /// The column it lays out in: 0 drivers, 1 pieces, 2 driven.
     pub column: u8,
+    /// The width its widest value needs in an expanded node's middle
+    /// column (NG-91); 0 with no value to show.
+    #[serde(skip)]
+    pub value_w: f32,
+    /// Its composed ports (`pos`, a colour), which open into a row per part
+    /// (NG-120; composed_ports.rs).
+    #[serde(skip)]
+    pub composed: Vec<String>,
 }
 
 /// A wire from an output port to an input port.
@@ -153,8 +161,26 @@ pub fn build_with_drivers(scene: &Scene, catalog: &Catalog) -> Schematic {
     {
         driver_projection::extend(&mut out, scene, catalog);
     }
+    crate::rigging::composed_ports::gather(scene, &mut out);
     crate::rigging::rig_node_maps::extend(&mut out, scene);
+    for n in &mut out.nodes {
+        n.value_w = value_w(scene, n);
+        n.composed = crate::rigging::composed_ports::composed(scene, n);
+    }
     out
+}
+
+/// The width an item node's widest value needs (NG-91, NG-95). A rig
+/// piece's node has no value column: its ports aren't channels.
+pub fn value_w(scene: &Scene, n: &Node) -> f32 {
+    if n.piece || driver_projection::parse(&n.key).is_some() {
+        return 0.;
+    }
+    let ports = n.inputs.iter().chain(&n.outputs);
+    ports
+        .map(|p| crate::rigging::rig_port_types::item_channel_type(scene, n.id, p))
+        .map(|ty| crate::rigging::node_rows::value_width(&ty))
+        .fold(0., f32::max)
 }
 
 /// A piece node's second header line (`Node::detail`).
@@ -213,6 +239,8 @@ fn build_rig(scene: &Scene) -> Schematic {
             outputs: vec!["out".into()],
             broken: broken.contains(&p.id) || p.is_missing(),
             column: 1,
+            value_w: 0.,
+            composed: Vec::new(),
         };
         if p.kind.starts_with("mod.") {
             // Unwired inputs a modifier names (A, B...) as ports too; an
@@ -276,6 +304,8 @@ fn build_rig(scene: &Scene) -> Schematic {
                 (true, false) => 0,
                 _ => 2,
             },
+            value_w: 0.,
+            composed: Vec::new(),
         });
     }
     out

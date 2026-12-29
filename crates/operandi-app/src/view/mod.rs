@@ -42,11 +42,18 @@ pub(crate) mod cursor_wrap;
 pub(crate) mod curve_edges;
 #[cfg(test)]
 pub(crate) mod curve_edges_tests;
+#[cfg(test)]
+pub(crate) mod curve_highlight_tests;
 pub(crate) mod duplicate_view;
 #[cfg(test)]
 pub(crate) mod extend_handles_tests;
 #[cfg(test)]
 pub(crate) mod fit_empty_scene_tests;
+pub(crate) mod fixed_grid_overlay;
+#[cfg(test)]
+pub(crate) mod fixed_grid_overlay_tests;
+#[cfg(test)]
+pub(crate) mod fixed_view_tests;
 #[cfg(test)]
 pub(crate) mod frame_selection_tests;
 #[cfg(test)]
@@ -68,10 +75,15 @@ pub(crate) mod path_tool_view;
 pub(crate) mod perf_view_tests;
 pub(crate) mod picking;
 #[cfg(test)]
+pub(crate) mod pivot_snap_tests;
+#[cfg(test)]
 pub(crate) mod placement_snap_tests;
 #[cfg(test)]
 pub(crate) mod plane_handles_tests;
 pub(crate) mod preset_pie_menu;
+pub(crate) mod preset_switch;
+#[cfg(test)]
+pub(crate) mod preset_switch_tests;
 #[cfg(test)]
 pub(crate) mod ring_depth_tests;
 #[cfg(test)]
@@ -79,6 +91,8 @@ pub(crate) mod rotate_ring_tests;
 pub(crate) mod selection_normals;
 pub(crate) mod slice_view;
 pub(crate) mod snap_kinds;
+#[cfg(test)]
+pub(crate) mod snap_mesh_stack_tests;
 #[cfg(test)]
 pub(crate) mod snap_occluder_tests;
 pub(crate) mod snap_service;
@@ -92,9 +106,16 @@ pub(crate) mod snaps_panel;
 pub(crate) mod snaps_panel_tests;
 pub(crate) mod subdivision_view;
 pub(crate) mod trackball_offer;
+pub(crate) mod turned_view;
+#[cfg(test)]
+pub(crate) mod turned_view_tests;
 pub(crate) mod view_display;
 pub(crate) mod view_display_ui;
 pub(crate) mod view_fov;
+pub(crate) mod view_home;
+pub(crate) mod view_lock;
+#[cfg(test)]
+pub(crate) mod view_lock_tests;
 pub(crate) mod view_nav;
 pub(crate) mod viewport_buttons;
 #[cfg(test)]

@@ -522,6 +522,8 @@ impl<H> Registry<H> {
             if let ArgType::Choice(choices) = arg.ty
                 && !choices.iter().any(|c| c.eq_ignore_ascii_case(word))
                 && !word.parse::<usize>().is_ok_and(|n| n < choices.len())
+                // `Falloff` takes the falloffs of kits too.
+                && !crate::kit_falloffs::is_name(word)
             {
                 return None;
             }

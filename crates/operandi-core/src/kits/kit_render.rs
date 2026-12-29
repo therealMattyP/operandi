@@ -21,6 +21,8 @@
 //! writes `combined.exr` (or `combined.png`) and `<output>.exr` for the
 //! other outputs asked for, reports on stdout (`note:`, `progress:`,
 //! `status:`, `picture:` lines) and exits 0 ([`run_frame`]).
+
+use super::helper_start::StartHelper;
 use crate::Result;
 use crate::kit_folder::{FoundKit, KitState};
 use crate::kit_manifest::this_platform;
@@ -73,6 +75,30 @@ pub struct RendererSetting {
     #[serde(rename = "type")]
     pub kind: SettingKind,
     pub default: SettingValue,
+    /// Optional presentation of this float and the next two as linear RGB.
+    #[serde(
+        default,
+        deserialize_with = "color_hint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color: Option<ColorHint>,
+}
+
+/// On the red setting, identify the green and blue settings by key.
+/// The three values still travel independently in commands, scenes and snapshots.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ColorHint {
+    pub label: String,
+    pub green: String,
+    pub blue: String,
+}
+
+// A malformed presentation hint must never hide a working number field.
+fn color_hint<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<ColorHint>, D::Error> {
+    let value: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl RendererSetting {
@@ -197,6 +223,8 @@ pub struct KitRenderer {
     /// Its helper runs live sessions (`live = true`): the Preview window
     /// draws with it.
     pub live: bool,
+    /// The helper asks to receive surfaces before displacement and handle it itself.
+    pub renderer_displacement: bool,
 }
 
 impl KitRenderer {
@@ -383,6 +411,7 @@ pub fn load(kits: &[FoundKit], state: &KitState, cache_root: &Path) -> LoadRepor
                     Vec::new()
                 },
                 live: decl.live,
+                renderer_displacement: false,
             };
             if !decl.discover || declared.helper.is_none() {
                 report.renderers.push(declared);
@@ -419,6 +448,8 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// One renderer as `<helper> list` prints it.
 #[derive(Clone, Debug, serde::Deserialize)]
 struct Listed {
+    #[serde(default)]
+    renderer_displacement: bool,
     name: String,
     label: String,
     #[serde(default = "listed_supported")]
@@ -515,7 +546,7 @@ fn run_list(declared: &KitRenderer, helper: &Path) -> Result<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .start_helper()
         .map_err(|e| format!("can't run its helper's list: {e}"))?;
     let started = Instant::now();
     loop {
@@ -582,6 +613,7 @@ fn parse_list(declared: &KitRenderer, text: &str) -> Result<Vec<KitRenderer>> {
         out.push(KitRenderer {
             id,
             name: l.name,
+            renderer_displacement: l.renderer_displacement,
             label: l.label,
             settings,
             unavailable: (!l.supported).then(|| {
@@ -733,7 +765,7 @@ pub fn run_frame(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(stderr)
-        .spawn()
+        .start_helper()
         .map_err(|e| format!("{who}: can't start its helper program: {e}"))?;
     // Stdout lines come over a channel, so a quiet helper never blocks the
     // cancel and time-limit checks.

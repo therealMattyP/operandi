@@ -206,17 +206,11 @@ fn ng184c_add_note_in_the_page_menu_places_one_and_types_in_it() {
 }
 
 #[test]
-fn ng44_the_flow_switch_turns_notes_with_the_nodes() {
+fn ng156_the_flow_switch_leaves_notes_where_they_are() {
     let mut rig = Rig::new();
     rig.add_note();
     let before = rig.notes()[0].clone();
     rig.s.a.execute("operandi.graph.orientation value:vertical");
-    rig.frame(vec![]);
-    let now = rig.notes()[0].clone();
-    assert_eq!((now.x, now.y), (before.y, before.x));
-    rig.s
-        .a
-        .execute("operandi.graph.orientation value:horizontal");
     rig.frame(vec![]);
     assert_eq!(rig.notes()[0], before);
 }

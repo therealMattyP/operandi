@@ -160,7 +160,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh before Flatten Ngons")?;
         let (classes, outcome) = plan_mesh(&item.mesh);
         Ok(FlattenPlan {

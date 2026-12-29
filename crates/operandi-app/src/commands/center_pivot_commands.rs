@@ -50,6 +50,6 @@ pub(crate) fn register(commands: &mut Commands) {
         "operandi.pivot.toBounds",
         "operandi.center.toPivot",
     ] {
-        on_words(commands, &[name], |a, c| a.run_frame_edit_line(c.line));
+        on_words(commands, &[name], |a, c| a.move_center_or_pivot(c.line));
     }
 }

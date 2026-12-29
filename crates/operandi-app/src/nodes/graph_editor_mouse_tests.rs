@@ -610,3 +610,56 @@ fn the_native_preset_zooms_the_graph_with_alt_ctrl_left_drag() {
         "values zoomed in: {before:?} -> {after:?}"
     );
 }
+
+/// GE-21, measured 2026-12-22: F, Shift+F and Ctrl+F go by the keys in the
+/// time range showing now, time fits leave a tenth of the span free on each
+/// side, and Shift+A with nothing selected changes nothing.
+#[test]
+fn fits_go_by_the_keys_in_the_shown_time_range() {
+    let ctx = Context::default();
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Item));
+    let id = a.editor.scene.active().unwrap().id;
+    let y = ChannelKey::new(id, "pos.Y");
+    for (f, v) in [(0, 100.), (30, 5.), (60, 1.)] {
+        a.execute(&format!(
+            "operandi.key.add channel:{} frame:{f} value:{v}",
+            y.text()
+        ));
+    }
+    a.execute("operandi.key.select mode:clear");
+    a.execute("operandi.graph.open");
+    frames(&mut a, &ctx, 3);
+    let line_of = |modifiers: Modifiers, key: Key| {
+        crate::anim_keys::GRAPH_KEYS
+            .iter()
+            .find(|(m, k, _)| *m == modifiers && *k == key)
+            .unwrap()
+            .2
+    };
+    let mut fit = |from: [f64; 4], modifiers, key| {
+        a.graph.view = Some(from);
+        a.execute(line_of(modifiers, key));
+        frames(&mut a, &ctx, 1);
+        a.graph.view.unwrap()
+    };
+    let near = |got: [f64; 4], want: [f64; 4]| {
+        assert!(
+            got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3),
+            "{got:?} is not {want:?}"
+        );
+    };
+    let from = [12., 126., -50., 50.];
+    near(fit(from, Modifiers::NONE, Key::F), [12., 126., 0.52, 5.48]);
+    near(fit(from, Modifiers::SHIFT, Key::F), [27., 63., -50., 50.]);
+    near(
+        fit(from, Modifiers::COMMAND, Key::F),
+        [27., 63., 0.52, 5.48],
+    );
+    near(fit(from, Modifiers::SHIFT, Key::A), from);
+    let all = fit(from, Modifiers::NONE, Key::A);
+    assert_eq!((all[0], all[1]), (-6., 66.));
+    // No key showing: the values stay as they are.
+    let empty = [200., 300., -50., 50.];
+    near(fit(empty, Modifiers::NONE, Key::F), empty);
+}

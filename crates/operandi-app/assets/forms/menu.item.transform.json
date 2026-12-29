@@ -46,6 +46,25 @@
     {
       "command": "transform.freeze all",
       "label": "Freeze All"
+    },
+    {
+      "divider": ""
+    },
+    {
+      "command": "operandi.transform.zero translation",
+      "label": "Zero Position"
+    },
+    {
+      "command": "operandi.transform.zero rotation",
+      "label": "Zero Rotation"
+    },
+    {
+      "command": "operandi.transform.zero scale",
+      "label": "Zero Scale"
+    },
+    {
+      "command": "operandi.transform.zero all",
+      "label": "Zero All"
     }
   ]
 }

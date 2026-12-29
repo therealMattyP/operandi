@@ -161,6 +161,21 @@ pub enum ShaderTreeEdit {
         value: Vec<f64>,
         continuing: bool,
     },
+    /// A change to a Node Material layer's MaterialX graph
+    /// (nodes/graph_layer_edit.rs); every layer using it follows. A drag's
+    /// edits are one undo step.
+    Graph {
+        graph: u64,
+        edit: crate::nodes::graph_layer_edit::GraphEdit,
+        gesture: crate::nodes::graph_layer_edit::Gesture,
+    },
+    /// Escape during such a drag: the graph, Undo and Redo are as before it.
+    CancelGraphDrag {
+        graph: u64,
+    },
+    /// Make Unique: a Node Material layer gets its own copy of the graph
+    /// it shares with others (`nodes/make_unique.rs`).
+    MakeNodeGraphUnique(NodeId),
     /// A node-view change in Material Group `group` (node_view.rs,
     /// NE-02..NE-16): one undo step, named after it (NE-18).
     Nodes {
@@ -305,12 +320,23 @@ fn apply_edit(
             }
             format!("Edit {input}")
         }
+        ShaderTreeEdit::Graph { graph, edit, .. } => {
+            candidate.shader_tree.edit_graph(graph, &edit)?
+        }
+        ShaderTreeEdit::CancelGraphDrag { .. } => {
+            unreachable!("a cancelled drag is handled before the edit starts")
+        }
+        ShaderTreeEdit::MakeNodeGraphUnique(layer) => {
+            candidate.shader_tree.make_node_graph_unique(layer)?;
+            "Make Unique".into()
+        }
         ShaderTreeEdit::Nodes { group, edit } => node_edit(candidate, fold, group, edit)?,
         ShaderTreeEdit::AutoSize { layer } => auto_size(candidate, layer)?,
     })
 }
 
-/// Add Layer, with a locator of its own for a texture layer.
+/// Add Layer, with a locator of its own for a texture layer and a graph
+/// of its own for a Node Material.
 fn add_layer(
     candidate: &mut crate::Scene,
     next: &mut u64,
@@ -320,6 +346,7 @@ fn add_layer(
     Ok({
         let id = candidate.shader_tree.add(layer, selected)?;
         attach_texture_locator(candidate, next, id)?;
+        candidate.shader_tree.start_node_graph(id);
         format!("Add {}", layer.label())
     })
 }
@@ -339,6 +366,7 @@ fn attach_texture_locator(
         if let NodeKind::Texture(t) = &mut candidate.shader_tree.nodes[i].kind {
             t.locator = Some(locator);
         }
+        candidate.size_new_locator(id, locator);
     }
     Ok(())
 }
@@ -686,6 +714,10 @@ fn apply_scale(candidate: &mut crate::Scene, group: NodeId) -> crate::Result<Str
                 if sc.uv {
                     l.repeat = l.repeat.map(|r| r / sc.scale);
                 }
+                // Patterns count in the Size too (LTL-132).
+                if sc.size && l.measured {
+                    item.transform.scale *= sc.scale;
+                }
             } else if sc.size {
                 item.transform.scale *= sc.scale;
             }
@@ -802,10 +834,17 @@ impl crate::Editor {
             return Err("Finish or Cancel the Extrude stage before editing the shader tree".into());
         }
         self.require_idle()?;
+        if let ShaderTreeEdit::CancelGraphDrag { graph } = edit {
+            return self.cancel_graph_drag(graph);
+        }
+        let dragged = match &edit {
+            ShaderTreeEdit::Graph { graph, gesture, .. } => Some((*graph, *gesture)),
+            _ => None,
+        };
         let mut candidate = self.scene.clone();
         // An older file's materials join the tree on its first edit, so the
         // tree being edited is the one its renders already show.
-        candidate.shader_tree = self.scene.render_shader_tree().into_owned();
+        candidate.adopt_render_tree();
         let tree_before = candidate.shader_tree.clone();
         let mut unlocking = false;
         let mut next = self.scene.next_id.max(self.next_item_id);
@@ -818,6 +857,9 @@ impl crate::Editor {
         candidate.shader_tree.sync_instances(Some(&tree_before))?;
         // Wires into layers that went or left their group go too (NE-13).
         candidate.shader_tree.prune_node_views();
+        candidate
+            .shader_tree
+            .drop_unused_starting_graphs(&tree_before);
         if !unlocking {
             candidate.shader_tree.check_locks(&tree_before)?;
         }
@@ -835,6 +877,10 @@ impl crate::Editor {
                 .any(|(a, b)| a.id != b.id || a.texture != b.texture || a.transform != b.transform)
         {
             candidate.validate()?;
+        }
+        if let Some((graph, gesture)) = dragged {
+            self.record_graph_edit(graph, gesture, label, candidate);
+            return Ok(());
         }
         if candidate == self.scene {
             return Ok(());

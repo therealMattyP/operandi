@@ -1,5 +1,6 @@
 //! Boolean (booleans/BOOLEANS.md, stage 1: BOOL-01..25): Union, Intersect,
-//! Subtract and Add of the active mesh (the target) with driver meshes.
+//! Subtract and Add of the active mesh (the target) with driver meshes, and
+//! Union All of the target's own pieces (BOOLEAN-TYPES.md, BTY-01..12).
 //!
 //! The pipeline (plan from the boolean engine stress test, Jason
 //! 2026-11-10: "I do favor stability"):
@@ -25,9 +26,11 @@
 //! Provisional (see docs/SPECIFICATION_QUESTIONS.md BOOL-Q*): the Last
 //! Selected reading (Q1), no "Close holes and retry", no BOOL-30 named
 //! result sets, and no progress bar or Esc cancel (BOOL-22) yet.
+use crate::boolean_smoothing::{Kinds, command_kinds, set_kinds, split_notched};
+use crate::boolean_targets::{self, Changed};
 use crate::edge_commands::{CornerBlend, OutFace, rebuild};
 use crate::topology::edge_key;
-use crate::{Editor, Mesh, Mode, Result};
+use crate::{Editor, Mesh, Mode, Result, Scene, boolean_pieces, boolean_sides};
 use glam::{DMat4, DVec3};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -42,30 +45,52 @@ pub enum BooleanOp {
     Intersect,
     Subtract,
     Add,
+    /// BTY-01..05: the target's own overlapping pieces (and any driver)
+    /// joined to one skin.
+    UnionAll,
 }
 
 impl BooleanOp {
-    pub const ALL: [BooleanOp; 4] = [Self::Union, Self::Intersect, Self::Subtract, Self::Add];
+    pub const ALL: [BooleanOp; 5] = [
+        Self::Union,
+        Self::Intersect,
+        Self::Subtract,
+        Self::Add,
+        Self::UnionAll,
+    ];
+    /// What becomes of polygon kinds: Union All keeps them all (BTY-56), the
+    /// others do what the tool asking `usually` does.
+    pub(crate) fn kinds(self, usually: Kinds) -> Kinds {
+        match self {
+            Self::UnionAll => Kinds::Own,
+            _ => usually,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Union => "Union",
             Self::Intersect => "Intersect",
             Self::Subtract => "Subtract",
             Self::Add => "Add",
+            Self::UnionAll => "Union All",
         }
     }
-    /// `mode:<int>` or a readable word (union, intersect, subtract, add).
+    /// `mode:<int>` or a readable word (union, intersect, subtract, add,
+    /// unionAll).
     pub fn parse(text: &str) -> Result<Self> {
         let t = text.trim();
         if let Ok(i) = t.parse::<usize>() {
             return Self::ALL
                 .get(i)
                 .copied()
-                .ok_or_else(|| format!("Boolean mode must be 0 to 3, not {i}"));
+                .ok_or_else(|| format!("Boolean mode must be 0 to 4, not {i}"));
         }
         Self::ALL
             .into_iter()
-            .find(|o| o.label().eq_ignore_ascii_case(t))
+            .find(|o| {
+                let label = o.label();
+                label.eq_ignore_ascii_case(t) || label.replace(' ', "").eq_ignore_ascii_case(t)
+            })
             .ok_or_else(|| format!("Unknown Boolean mode: {t}"))
     }
 }
@@ -153,12 +178,27 @@ pub(crate) struct Input {
     pub(crate) point_offset: u32,
 }
 
+impl Input {
+    /// The same input with only `faces` of it.
+    pub(crate) fn with_faces(&self, faces: Vec<usize>) -> Self {
+        Self {
+            item: self.item,
+            name: self.name.clone(),
+            faces,
+            point_offset: self.point_offset,
+        }
+    }
+}
+
 /// The target mesh with every driver appended, all in the target's local
 /// space, so result polygons can name any input polygon as their source.
 pub(crate) struct Gathered {
     pub(crate) combined: Mesh,
     pub(crate) target: Input,
     pub(crate) drivers: Vec<Input>,
+    /// The target's polygons that take no part and stay as they are
+    /// (BTY-16).
+    pub(crate) aside: Vec<usize>,
     /// Target local → world.
     pub(crate) to_world: DMat4,
 }
@@ -375,6 +415,91 @@ pub(crate) fn preflight(
     Ok((tri, degenerate.len()))
 }
 
+/// What goes into the engines: solids in world space, checked.
+#[derive(Default)]
+struct Solids {
+    /// Each is changed on its own (BTY-10). Union All joins them instead.
+    targets: Vec<Tri>,
+    drivers: Vec<Tri>,
+    /// Zero-area polygons left out (BOOL-20).
+    dropped: usize,
+}
+
+type Checked<T> = std::result::Result<T, BooleanProblem>;
+
+/// Step 2: every input checked and split into the solids the engines take.
+fn check_inputs(g: &Gathered, op: BooleanOp) -> Checked<Solids> {
+    let mut solids = Solids::default();
+    if op == BooleanOp::UnionAll {
+        // The target's pieces come first, so they win where sides lie on
+        // each other (BTY-06), then the drivers (BTY-02).
+        // With nothing of the target selected only the drivers' pieces join.
+        if g.aside.is_empty() || !g.target.faces.is_empty() {
+            solids.targets = check_layers(g, &g.target, &mut solids.dropped)?;
+        }
+        for d in &g.drivers {
+            let layers = check_layers(g, d, &mut solids.dropped)?;
+            solids.targets.extend(layers);
+        }
+        return Ok(solids);
+    }
+    solids.targets = check_targets(g, op, &mut solids.dropped)?;
+    for d in &g.drivers {
+        // BTY-12: a driver's own overlapping pieces count as one solid.
+        let layers = check_layers(g, d, &mut solids.dropped)?;
+        solids.drivers.extend(layers);
+    }
+    Ok(solids)
+}
+
+fn check_layers(g: &Gathered, input: &Input, dropped: &mut usize) -> Checked<Vec<Tri>> {
+    let layers = boolean_pieces::layers(g, input);
+    if layers.is_empty() {
+        // No polygons at all, which `preflight` says.
+        return check_each(g, vec![input.with_faces(Vec::new())], dropped);
+    }
+    check_each(g, layers, dropped)
+}
+
+fn check_each(g: &Gathered, inputs: Vec<Input>, dropped: &mut usize) -> Checked<Vec<Tri>> {
+    let mut out = Vec::with_capacity(inputs.len());
+    for input in &inputs {
+        let (tri, degenerate) = preflight(g, input)?;
+        *dropped += degenerate;
+        out.push(tri);
+    }
+    Ok(out)
+}
+
+/// A cut can operate on independent target islands even when they touch or
+/// overlap (BTY-10). Try the whole target first, the usual case.
+fn check_targets(g: &Gathered, op: BooleanOp, dropped: &mut usize) -> Checked<Vec<Tri>> {
+    let mut problem = match preflight(g, &g.target) {
+        Ok((tri, degenerate)) => {
+            *dropped += degenerate;
+            return Ok(vec![tri]);
+        }
+        Err(problem) => problem,
+    };
+    let solids = boolean_pieces::solids(g, &g.target);
+    if solids.len() < 2 {
+        return Err(problem);
+    }
+    let islands = solids.into_iter().map(|f| g.target.with_faces(f)).collect();
+    if matches!(op, BooleanOp::Subtract | BooleanOp::Intersect) {
+        return check_each(g, islands, dropped);
+    }
+    // BTY-11: what Union gives when the driver meets several of them isn't
+    // measured (BTY-Q01), so it stays refused.
+    if check_each(g, islands, &mut 0).is_ok() {
+        problem.message = format!(
+            "{} has pieces that run into each other (Union All joins them)",
+            g.target.name
+        );
+    }
+    Err(problem)
+}
+
 fn c3(p: DVec3) -> robust::Coord3D<f64> {
     robust::Coord3D {
         x: p.x,
@@ -497,6 +622,24 @@ pub(crate) fn manifold_run(target: &Tri, drivers: &[Tri], op: EngineOp) -> Resul
         EngineOp::Intersect => a.intersection(&b),
         EngineOp::Subtract => a.difference(&b),
     };
+    manifold_triangles(&out)
+}
+
+/// Every one of `solids` joined. Where two sides lie on each other the
+/// engine keeps most of the second operand's, so the earlier solid goes
+/// second; `earlier_sides_win` settles the rest.
+pub(crate) fn manifold_join(solids: &[Tri]) -> Result<Tri> {
+    let loaded = solids
+        .iter()
+        .map(manifold_solid)
+        .collect::<Result<Vec<_>>>()?;
+    let out = boolean_pieces::join_in_order(loaded, |a, b| Ok(b.union(a)))?
+        .ok_or("there is nothing to join")?;
+    manifold_triangles(&out)
+}
+
+/// The engine's result, each triangle with its source polygon.
+fn manifold_triangles(out: &manifold_csg::Manifold) -> Result<Tri> {
     out.status()
         .map_err(|e| format!("the engine failed: {e}"))?;
     let gl = out.to_meshgl64();
@@ -528,16 +671,15 @@ pub(crate) fn manifold_run(target: &Tri, drivers: &[Tri], op: EngineOp) -> Resul
     Ok(tri)
 }
 
-/// boolmesh, the second opinion: just the result's triangles.
-fn boolmesh_run(target: &Tri, drivers: &[Tri], op: EngineOp) -> Result<Tri> {
-    use boolmesh::prelude::*;
-    let load = |m: &Tri| {
-        let pos: Vec<f64> = m.pos.iter().flat_map(|p| p.to_array()).collect();
-        let idx: Vec<usize> = m.tris.iter().flatten().map(|&i| i as usize).collect();
-        Manifold::new(&pos, &idx).map_err(|e| format!("the check engine refused the input: {e}"))
-    };
-    let empty = |e: &str| e == "empty pos matrix" || e == "empty idx matrix";
-    let to_tri = |out: &Manifold| Tri {
+fn boolmesh_solid(m: &Tri) -> Result<boolmesh::prelude::Manifold> {
+    let pos: Vec<f64> = m.pos.iter().flat_map(|p| p.to_array()).collect();
+    let idx: Vec<usize> = m.tris.iter().flatten().map(|&i| i as usize).collect();
+    boolmesh::prelude::Manifold::new(&pos, &idx)
+        .map_err(|e| format!("the check engine refused the input: {e}"))
+}
+
+fn boolmesh_triangles(out: &boolmesh::prelude::Manifold) -> Tri {
+    Tri {
         pos: out.ps.iter().map(|p| DVec3::new(p.x, p.y, p.z)).collect(),
         tris: out
             .hs
@@ -545,22 +687,40 @@ fn boolmesh_run(target: &Tri, drivers: &[Tri], op: EngineOp) -> Result<Tri> {
             .map(|h| [h[0].tail as u32, h[1].tail as u32, h[2].tail as u32])
             .collect(),
         owner: Vec::new(),
-    };
-    // Drivers union first, as Manifold does.
-    let mut b = to_tri(&load(&drivers[0])?);
-    for d in &drivers[1..] {
-        b = match compute_boolean(&load(&b)?, &load(d)?, OpType::Add) {
-            Ok(out) => to_tri(&out),
-            Err(e) => return Err(format!("the check engine failed: {e}")),
-        };
     }
+}
+
+/// [`manifold_join`] by the second engine.
+fn boolmesh_join(solids: &[Tri]) -> Result<boolmesh::prelude::Manifold> {
+    use boolmesh::prelude::*;
+    let loaded = solids
+        .iter()
+        .map(boolmesh_solid)
+        .collect::<Result<Vec<_>>>()?;
+    boolean_pieces::join_in_order(loaded, |a, b| {
+        compute_boolean(a, b, OpType::Add).map_err(|e| format!("the check engine failed: {e}"))
+    })?
+    .ok_or_else(|| "there is nothing to join".into())
+}
+
+/// The triangles of [`boolmesh_join`].
+pub(crate) fn boolmesh_union(solids: &[Tri]) -> Result<Tri> {
+    Ok(boolmesh_triangles(&boolmesh_join(solids)?))
+}
+
+/// boolmesh, the second opinion: just the result's triangles.
+fn boolmesh_run(target: &Tri, drivers: &[Tri], op: EngineOp) -> Result<Tri> {
+    use boolmesh::prelude::*;
+    let empty = |e: &str| e == "empty pos matrix" || e == "empty idx matrix";
+    // Drivers union first, as Manifold does.
+    let b = boolmesh_join(drivers)?;
     let kind = match op {
         EngineOp::Union => OpType::Add,
         EngineOp::Intersect => OpType::Intersect,
         EngineOp::Subtract => OpType::Subtract,
     };
-    match compute_boolean(&load(target)?, &load(&b)?, kind) {
-        Ok(out) => Ok(to_tri(&out)),
+    match compute_boolean(&boolmesh_solid(target)?, &b, kind) {
+        Ok(out) => Ok(boolmesh_triangles(&out)),
         // boolmesh reports an empty result (A - A, disjoint Intersect) as
         // an error; that is an empty mesh.
         Err(e) if empty(&e) => Ok(Tri::default()),
@@ -578,7 +738,7 @@ pub(crate) fn guarded(run: impl FnOnce() -> Result<Tri>) -> Result<Tri> {
 
 /// Closed (every directed edge has its reverse once), finite, indices in
 /// range. Shared by the result check.
-fn closed(m: &Tri) -> bool {
+pub(crate) fn closed(m: &Tri) -> bool {
     let n = m.pos.len() as u32;
     if m.tris.iter().flatten().any(|&i| i >= n) || m.pos.iter().any(|p| !p.is_finite()) {
         return false;
@@ -593,6 +753,11 @@ fn closed(m: &Tri) -> bool {
         .all(|(&(a, b), &count)| count == 1 && uses.get(&(b, a)) == Some(&1))
 }
 
+/// How far a result's volume may be off, for inputs of `total` volume.
+pub(crate) fn volume_slack(total: f64) -> f64 {
+    1e-6 * total + 1e-300
+}
+
 /// Step 4: the cheap check on Manifold's result. `va`/`vb` are the input
 /// volumes (vb the drivers' union).
 fn check_result(out: &Tri, op: EngineOp, va: f64, vb: f64) -> Result<()> {
@@ -600,7 +765,7 @@ fn check_result(out: &Tri, op: EngineOp, va: f64, vb: f64) -> Result<()> {
         return Err("the result wasn't a closed solid".into());
     }
     let v = out.volume();
-    let tol = 1e-6 * (va.abs() + vb.abs()) + 1e-300;
+    let tol = volume_slack(va.abs() + vb.abs());
     let (lo, hi) = match op {
         EngineOp::Union => (va.max(vb), va + vb),
         EngineOp::Intersect => (0., va.min(vb)),
@@ -614,8 +779,8 @@ fn check_result(out: &Tri, op: EngineOp, va: f64, vb: f64) -> Result<()> {
 
 /// Step 5: do the two engines agree? Same volume and the same extent, to
 /// a millionth of the inputs' size.
-fn engines_agree(a: &Tri, b: &Tri, va: f64, vb: f64, size: f64) -> bool {
-    let tol = 1e-6 * (va.abs() + vb.abs()) + 1e-300;
+pub(crate) fn engines_agree(a: &Tri, b: &Tri, va: f64, vb: f64, size: f64) -> bool {
+    let tol = volume_slack(va.abs() + vb.abs());
     if (a.volume() - b.volume()).abs() > tol {
         return false;
     }
@@ -781,6 +946,63 @@ pub(crate) fn regions(tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
     loops
 }
 
+/// How far from flat a polygon may be, as a share of its size, and still
+/// come out of a cut as one n-gon a piece.
+const FLAT_SHARE: f64 = 1e-4;
+
+/// The triangles of one source polygon sorted into flat sheets: one sheet
+/// for a flat polygon, one for each way a bent polygon faces.
+fn flat_sheets(tris: &[[u32; 3]], pos: &[DVec3]) -> Vec<Vec<[u32; 3]>> {
+    let corners: Vec<DVec3> = tris.iter().flatten().map(|&v| pos[v as usize]).collect();
+    let (lo, hi) = bbox(&corners);
+    let off = (hi - lo).max_element() * FLAT_SHARE;
+    let normal = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(|i| pos[i as usize]);
+        (b - a).cross(c - a)
+    };
+    // The largest triangles set the planes, so slivers don't.
+    let mut order: Vec<usize> = (0..tris.len()).collect();
+    order.sort_by(|&a, &b| {
+        let area = |i: usize| normal(&tris[i]).length_squared();
+        area(b).total_cmp(&area(a))
+    });
+    let mut planes: Vec<(DVec3, DVec3)> = Vec::new();
+    let mut sheet = vec![0; tris.len()];
+    for i in order {
+        let on = |(p, n): &(DVec3, DVec3)| {
+            (tris[i].iter()).all(|&v| (pos[v as usize] - *p).dot(*n).abs() <= off)
+        };
+        sheet[i] = planes.iter().position(on).unwrap_or_else(|| {
+            let n = normal(&tris[i]).normalize_or_zero();
+            planes.push((pos[tris[i][0] as usize], n));
+            planes.len() - 1
+        });
+    }
+    let mut sheets = vec![Vec::new(); planes.len()];
+    for (tri, s) in tris.iter().zip(sheet) {
+        sheets[s].push(*tri);
+    }
+    sheets
+}
+
+/// BOOL-09: one outline for each piece of a source polygon. A bent polygon that was cut gives one a flat sheet instead: an
+/// n-gon round pieces that face different ways is drawn, and cut again,
+/// over other triangles than the ones it was made of, which tears the
+/// surface. `original` says whether an outline is the polygon untouched.
+fn outlines(tris: &[[u32; 3]], pos: &[DVec3], original: impl Fn(&[u32]) -> bool) -> Vec<Vec<u32>> {
+    let whole = regions(tris);
+    if let [ring] = &whole[..]
+        && original(ring)
+    {
+        return whole;
+    }
+    let sheets = flat_sheets(tris, pos);
+    if sheets.len() < 2 {
+        return whole;
+    }
+    sheets.iter().flat_map(|sheet| regions(sheet)).collect()
+}
+
 /// Blend weights of `p` over polygon `face`'s corners: barycentric in the
 /// polygon's triangle that holds it (nearest when it is just outside).
 pub(crate) fn corner_blend(mesh: &Mesh, face: usize, p: DVec3) -> CornerBlend {
@@ -822,6 +1044,34 @@ pub(crate) fn corner_blend(mesh: &Mesh, face: usize, p: DVec3) -> CornerBlend {
         .collect()
 }
 
+/// Added points that are copies, each with the source point it copies.
+type Copies = Vec<(u32, u32)>;
+
+/// Keeps the engine's points one each instead of welding those in the same
+/// place, for Union All: its solids may meet along an edge or at a point,
+/// where a weld would put four polygons on one edge (BTY-09).
+#[derive(Default)]
+struct Apart {
+    /// Source points a result point has taken.
+    taken: HashSet<u32>,
+    /// New points with the source point each one is a copy of.
+    copies: Copies,
+}
+
+impl Apart {
+    fn point(&mut self, source: Option<u32>, at: DVec3, points: &mut Points) -> u32 {
+        if let Some(s) = source
+            && self.taken.insert(s)
+        {
+            return s;
+        }
+        let new = (points.base + points.new.len()) as u32;
+        points.new.push(at);
+        self.copies.extend(source.map(|s| (new, s)));
+        new
+    }
+}
+
 /// Turn one engine result into polygons of the combined mesh.
 fn polygons(
     g: &Gathered,
@@ -829,6 +1079,7 @@ fn polygons(
     shift: DVec3,
     tolerance: f64,
     points: &mut Points,
+    mut apart: Option<&mut Apart>,
 ) -> Vec<OutFace> {
     let mesh = &g.combined;
     let to_local = g.to_world.inverse();
@@ -855,7 +1106,11 @@ fn polygons(
     let mut point_of: Vec<Option<u32>> = vec![None; out.pos.len()];
     let mut point = |r: u32, points: &mut Points| -> u32 {
         *point_of[r as usize].get_or_insert_with(|| {
-            source[r as usize].unwrap_or_else(|| points.at(local[r as usize]))
+            let (at, source) = (local[r as usize], source[r as usize]);
+            match &mut apart {
+                Some(apart) => apart.point(source, at, points),
+                None => source.unwrap_or_else(|| points.at(at)),
+            }
         })
     };
     let mut by_owner: Vec<(u32, [u32; 3])> = out
@@ -870,7 +1125,13 @@ fn polygons(
         let owner = group[0].0 as usize;
         let tris: Vec<[u32; 3]> = group.iter().map(|g| g.1).collect();
         let source_face = &mesh.faces[owner];
-        for ring in regions(&tris) {
+        let untouched = |ring: &[u32]| {
+            ring.len() == source_face.vertices.len()
+                && ring
+                    .iter()
+                    .all(|&r| source[r as usize].is_some_and(|s| source_face.vertices.contains(&s)))
+        };
+        for ring in outlines(&tris, &out.pos, untouched) {
             let mut vertices: Vec<u32> = ring.iter().map(|&r| point(r, points)).collect();
             vertices.dedup();
             while vertices.len() > 1 && vertices.first() == vertices.last() {
@@ -921,7 +1182,84 @@ fn polygons(
     faces
 }
 
+/// Independent cuts can both use the same original driver point. Give the
+/// later island its own copy, carrying the point's attributes along with it.
+fn separate_source_points(
+    faces: &mut [OutFace],
+    mesh: &Mesh,
+    points: &mut Points,
+    used: &mut HashSet<u32>,
+    copies: &mut Vec<(u32, u32)>,
+) {
+    let mut mapped = HashMap::new();
+    for v in faces.iter_mut().flat_map(|face| &mut face.vertices) {
+        if (*v as usize) < points.base {
+            *v = *mapped.entry(*v).or_insert_with(|| {
+                if used.insert(*v) {
+                    *v
+                } else {
+                    let index = (points.base + points.new.len()) as u32;
+                    points.new.push(mesh.vertices[*v as usize]);
+                    copies.push((index, *v));
+                    index
+                }
+            });
+        }
+    }
+}
+
 // ── The command ─────────────────────────────────────────────────────────
+
+/// Every item below `root` in the item tree, without `root`.
+fn descendants(scene: &Scene, root: u64) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(p) = stack.pop() {
+        for i in scene.items.iter().filter(|i| i.parent == Some(p)) {
+            if !out.contains(&i.id) && i.id != root {
+                out.push(i.id);
+                stack.push(i.id);
+            }
+        }
+    }
+    out
+}
+
+/// BOOL-08: the item itself is left alone; a copy of its geometry, without
+/// its selection sets, is added to `combined`, placed by `to_target` after
+/// its own world transform. `None` for an item with no polygons.
+pub(crate) fn append_item(
+    scene: &Scene,
+    id: u64,
+    to_target: DMat4,
+    combined: &mut Mesh,
+) -> Result<Option<Input>> {
+    let Some(d) = scene.item(id) else {
+        return Ok(None);
+    };
+    if !d.is_mesh() || d.mesh.faces.is_empty() {
+        return Ok(None);
+    }
+    let mut mesh: Mesh = (*d.mesh).clone();
+    let to_target = to_target * scene.world_matrix(id)?;
+    for v in &mut mesh.vertices {
+        *v = to_target.transform_point3(*v);
+    }
+    let a = &mut mesh.attributes;
+    a.vertex_sets.clear();
+    a.polygon_sets.clear();
+    a.edge_sets.clear();
+    a.set_groups.clear();
+    let point_offset = combined.vertices.len() as u32;
+    let first = combined.faces.len();
+    crate::append_mesh(combined, mesh)?;
+    Ok(Some(Input {
+        item: id,
+        name: d.name.clone(),
+        faces: (first..combined.faces.len()).collect(),
+        point_offset,
+    }))
+}
 
 /// What a successful Boolean wants to tell the user (status line).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -930,13 +1268,9 @@ pub struct BooleanReport {
 }
 
 impl Editor {
-    /// BOOL-06/07: the target and its drivers, in the target's space.
-    fn boolean_gather(&self, o: &BooleanOptions, what: &str) -> Result<Gathered> {
-        self.drive_gather(o, what, None)
-    }
-
-    /// [`Self::boolean_gather`] with another tool's "no driver" message
-    /// (Solid and Axis Drill, DRILL-23).
+    /// BOOL-06/07: the active mesh and its drivers, in that mesh's space.
+    /// `no_driver` is another tool's message for having none (Solid and Axis
+    /// Drill, DRILL-23).
     pub(crate) fn drive_gather(
         &self,
         o: &BooleanOptions,
@@ -944,6 +1278,42 @@ impl Editor {
         no_driver: Option<&str>,
     ) -> Result<Gathered> {
         let target_id = self.edge_insert_target(what)?;
+        let scene = &self.scene;
+        let (mut combined, mut target, to_world) = self.target_input(target_id, what)?;
+        let mut drivers = Vec::new();
+        if o.drive == DriveMesh::LastSelected {
+            drivers.push(self.split_off_selected(&mut target, &combined, what)?);
+        }
+        let inverse = to_world.inverse();
+        for id in self.driver_items(o, what)? {
+            if id != target_id {
+                drivers.extend(append_item(scene, id, inverse, &mut combined)?);
+            }
+        }
+        if drivers.is_empty() {
+            if let Some(message) = no_driver {
+                return Err(message.to_owned());
+            }
+            return Err(match o.drive {
+                DriveMesh::Background => format!(
+                    "{what}: no driver. Show the meshes that should cut {}, and leave them unselected",
+                    target.name
+                ),
+                _ => format!("{what}: the chosen Surface Item has no polygons to cut with"),
+            });
+        }
+        Ok(Gathered {
+            combined,
+            target,
+            drivers,
+            aside: Vec::new(),
+            to_world,
+        })
+    }
+
+    /// Mesh `target_id` as the one to change: its geometry, all of it as
+    /// one input, and its place in the world.
+    fn target_input(&self, target_id: u64, what: &str) -> Result<(Mesh, Input, DMat4)> {
         let scene = &self.scene;
         let item = scene.item(target_id).ok_or("Select a mesh")?;
         if !item.is_mesh() {
@@ -962,57 +1332,82 @@ impl Editor {
                 item.name
             ));
         }
-        let mut combined: Mesh = (*item.mesh).clone();
-        let mut target = Input {
+        let combined: Mesh = (*item.mesh).clone();
+        let target = Input {
             item: target_id,
             name: item.name.clone(),
             faces: (0..combined.faces.len()).collect(),
             point_offset: 0,
         };
+        Ok((combined, target, to_world))
+    }
+
+    /// [`Self::target_input`] for a mesh that needn't be the active one.
+    pub(crate) fn shown_target(&self, id: u64, what: &str) -> Result<(Mesh, Input, DMat4)> {
+        let item = self.scene.item(id).ok_or("Select a mesh")?;
+        if !self.scene.shows_to_edit(item) {
+            return Err(format!("Show {} before {what}", item.name));
+        }
+        self.target_input(id, what)
+    }
+
+    /// BTY-03/04: Union All uses no driver. The mesh picked first is
+    /// changed, and every other `picked` mesh is joined into it.
+    pub(crate) fn union_all_gather(&self, picked: &[u64], what: &str) -> Result<Gathered> {
+        let (&first, others) = picked.split_first().ok_or("Select a mesh")?;
+        let (mut combined, target, to_world) = self.shown_target(first, what)?;
+        let inverse = to_world.inverse();
         let mut drivers = Vec::new();
-        let descendants = |root: u64| -> Vec<u64> {
-            let mut out = Vec::new();
-            let mut stack = vec![root];
-            while let Some(p) = stack.pop() {
-                for i in scene.items.iter().filter(|i| i.parent == Some(p)) {
-                    if !out.contains(&i.id) && i.id != root {
-                        out.push(i.id);
-                        stack.push(i.id);
-                    }
-                }
-            }
-            out
-        };
+        for &id in others {
+            drivers.extend(append_item(&self.scene, id, inverse, &mut combined)?);
+        }
+        Ok(Gathered {
+            combined,
+            target,
+            drivers,
+            aside: Vec::new(),
+            to_world,
+        })
+    }
+
+    /// BOOL-06 Last Selected: takes the pieces holding selected polygons out
+    /// of `target` and returns them as the driver.
+    fn split_off_selected(&self, target: &mut Input, combined: &Mesh, what: &str) -> Result<Input> {
+        let selection = &self.scene.selection;
+        if selection.mode != Mode::Polygon || selection.faces.is_empty() {
+            return Err(format!(
+                "{what} with Last Selected needs selected polygons: the pieces they belong to cut the rest"
+            ));
+        }
+        let selected: HashSet<u32> = selection.faces.iter().copied().collect();
+        let (cut, kept): (Vec<Vec<usize>>, Vec<Vec<usize>>) = crate::item_merge::pieces(combined)
+            .into_iter()
+            .partition(|piece| piece.iter().any(|&f| selected.contains(&(f as u32))));
+        target.faces = kept.into_iter().flatten().collect();
+        target.faces.sort_unstable();
+        if target.faces.is_empty() {
+            return Err(format!(
+                "{what}: every piece of {} is selected, so nothing is left to cut",
+                target.name
+            ));
+        }
+        let mut faces: Vec<usize> = cut.into_iter().flatten().collect();
+        faces.sort_unstable();
+        Ok(Input {
+            item: target.item,
+            name: format!("The selected part of {}", target.name),
+            faces,
+            point_offset: 0,
+        })
+    }
+
+    /// BOOL-06: the items Drive Mesh names, with their children when asked.
+    /// None for Last Selected, whose driver is part of the target.
+    fn driver_items(&self, o: &BooleanOptions, what: &str) -> Result<Vec<u64>> {
+        let scene = &self.scene;
         let mut chosen: Vec<u64> = Vec::new();
         match o.drive {
-            DriveMesh::LastSelected => {
-                if scene.selection.mode != Mode::Polygon || scene.selection.faces.is_empty() {
-                    return Err(format!(
-                        "{what} with Last Selected needs selected polygons: the pieces they belong to cut the rest"
-                    ));
-                }
-                let selected: HashSet<u32> = scene.selection.faces.iter().copied().collect();
-                let (cut, kept): (Vec<Vec<usize>>, Vec<Vec<usize>>) =
-                    crate::item_merge::pieces(&combined)
-                        .into_iter()
-                        .partition(|piece| piece.iter().any(|&f| selected.contains(&(f as u32))));
-                target.faces = kept.into_iter().flatten().collect();
-                target.faces.sort_unstable();
-                if target.faces.is_empty() {
-                    return Err(format!(
-                        "{what}: every piece of {} is selected, so nothing is left to cut",
-                        item.name
-                    ));
-                }
-                let mut faces: Vec<usize> = cut.into_iter().flatten().collect();
-                faces.sort_unstable();
-                drivers.push(Input {
-                    item: target_id,
-                    name: format!("The selected part of {}", item.name),
-                    faces,
-                    point_offset: 0,
-                });
-            }
+            DriveMesh::LastSelected => return Ok(chosen),
             DriveMesh::Background => {
                 let selected = scene.selected_items();
                 chosen = scene
@@ -1037,96 +1432,79 @@ impl Editor {
                     chosen.push(id);
                 } else {
                     // A group or locator: its meshes drive.
-                    chosen.extend(descendants(id));
+                    chosen.extend(descendants(scene, id));
                 }
             }
         }
-        if o.children && o.drive != DriveMesh::LastSelected {
+        if o.children {
             for id in chosen.clone() {
-                for d in descendants(id) {
+                for d in descendants(scene, id) {
                     if !chosen.contains(&d) {
                         chosen.push(d);
                     }
                 }
             }
         }
-        let inverse = to_world.inverse();
-        for id in chosen {
-            let Some(d) = scene.item(id) else {
-                continue;
-            };
-            if id == target_id || !d.is_mesh() || d.mesh.faces.is_empty() {
-                continue;
-            }
-            // BOOL-08: the driver item itself is left alone; a copy of its
-            // geometry, without its selection sets, comes along.
-            let mut mesh: Mesh = (*d.mesh).clone();
-            let to_target = inverse * scene.world_matrix(id)?;
-            for v in &mut mesh.vertices {
-                *v = to_target.transform_point3(*v);
-            }
-            let a = &mut mesh.attributes;
-            a.vertex_sets.clear();
-            a.polygon_sets.clear();
-            a.edge_sets.clear();
-            a.set_groups.clear();
-            let offset = combined.vertices.len() as u32;
-            let first = combined.faces.len();
-            crate::append_mesh(&mut combined, mesh)?;
-            drivers.push(Input {
-                item: id,
-                name: d.name.clone(),
-                faces: (first..combined.faces.len()).collect(),
-                point_offset: offset,
-            });
-        }
-        if drivers.is_empty() {
-            if let Some(message) = no_driver {
-                return Err(message.to_owned());
-            }
-            return Err(match o.drive {
-                DriveMesh::Background => format!(
-                    "{what}: no driver. Show the meshes that should cut {}, and leave them unselected",
-                    item.name
-                ),
-                _ => format!("{what}: the chosen Surface Item has no polygons to cut with"),
-            });
-        }
-        Ok(Gathered {
-            combined,
-            target,
-            drivers,
-            to_world,
-        })
+        Ok(chosen)
     }
 
     /// The input Boolean with `o` would refuse now (BOOL-19/21), for the
     /// refusal's "Select Problem Edges". None when every input passes or
     /// the refusal isn't about one input's geometry.
     pub fn boolean_problem(&self, o: &BooleanOptions) -> Option<BooleanProblem> {
-        let g = self.boolean_gather(o, "Boolean").ok()?;
-        std::iter::once(&g.target)
-            .chain(&g.drivers)
-            .find_map(|input| preflight(&g, input).err())
+        let targets = self.boolean_targets(o, "Boolean").ok()?;
+        targets.iter().find_map(|g| check_inputs(g, o.op).err())
     }
 
-    /// BOOL-01..22: run the boolean and return the target's new mesh and
-    /// what to tell the user. Changes nothing in the scene.
-    pub(crate) fn boolean_result(&self, o: &BooleanOptions) -> Result<(u64, Mesh, String)> {
+    /// BOOL-01..22: run the boolean and return every changed mesh. Changes
+    /// nothing in the scene.
+    pub(crate) fn boolean_result(&self, o: &BooleanOptions) -> Result<Vec<Changed>> {
         let what = format!("Boolean {}", o.op.label());
-        let g = self.boolean_gather(o, &what)?;
-        let (mesh, message) = boolean_gathered(&g, o.op, &what)?;
-        Ok((g.target.item, mesh, message))
+        let targets = self.boolean_targets(o, &what)?;
+        (targets.iter())
+            .map(|g| {
+                if o.op == BooleanOp::UnionAll && nothing_to_join(g) {
+                    return Err(if g.aside.is_empty() {
+                        format!(
+                            "{what}: {} is one piece already, so nothing changed",
+                            g.target.name
+                        )
+                    } else {
+                        format!(
+                            "{what}: the selected polygons are all on one piece, so there is nothing to join"
+                        )
+                    });
+                }
+                let (mesh, message) = boolean_with(g, o.op, &what, true, o.op.kinds(command_kinds(g)))?;
+                Ok(Changed {
+                    item: g.target.item,
+                    name: g.target.name.clone(),
+                    selected: self.still_selected(g, &mesh, o),
+                    mesh,
+                    message,
+                })
+            })
+            .collect()
     }
 
     /// `poly.boolean` (BOOL-24/25): one undo step "Boolean <op>". The
-    /// drivers are untouched; the target's polygons are replaced and
-    /// nothing is left selected (BOOL-14).
+    /// drivers are untouched; the changed meshes' polygons are replaced and
+    /// nothing is left selected on them (BOOL-14, but see BTY-45).
     pub(crate) fn boolean(&mut self, o: BooleanOptions) -> Result<()> {
-        let (item, mesh, message) = self.boolean_result(&o)?;
+        let mut changed = self.boolean_result(&o)?;
+        let label = format!("Boolean {}", o.op.label());
+        let note = boolean_targets::told(&changed, &label);
         *self.presets.get_mut::<crate::boolean::BooleanPreset>() = o.clone();
-        self.publish_polygon_edit(item, mesh, &format!("Boolean {}", o.op.label()), Vec::new())?;
-        self.boolean_note = Some(message);
+        let active_only = changed.len() == 1
+            && o.op != BooleanOp::UnionAll
+            && Some(changed[0].item) == self.scene.selection.item;
+        if active_only {
+            let one = changed.remove(0);
+            self.publish_polygon_edit(one.item, one.mesh, &label, Vec::new())?;
+        } else {
+            self.publish_changed(changed, &label)?;
+        }
+        self.boolean_note = Some(note);
         Ok(())
     }
 }
@@ -1135,65 +1513,40 @@ impl Editor {
 /// the user. The direct tool and the Boolean MeshOp share it (tool
 /// families: one engine).
 pub(crate) fn boolean_gathered(g: &Gathered, op: BooleanOp, what: &str) -> Result<(Mesh, String)> {
-    let o = BooleanOpOnly { op };
+    boolean_with(g, op, what, false, Kinds::Keep)
+}
+
+/// [`boolean_gathered`]; with `rim_uvs`, walls cut by a mesh without UVs
+/// take the UVs of the hole's rims (not with Add, which wasn't measured).
+/// `kinds` says what happens where a smoothed and a plain polygon meet.
+pub(crate) fn boolean_with(
+    g: &Gathered,
+    op: BooleanOp,
+    what: &str,
+    rim_uvs: bool,
+    kinds: Kinds,
+) -> Result<(Mesh, String)> {
     let mut notes = Vec::new();
-    let mut dropped = 0;
-    let mut check = |input: &Input| match preflight(g, input) {
-        Ok((tri, degenerate)) => {
-            dropped += degenerate;
-            Ok(tri)
-        }
-        Err(problem) => Err(format!("{what}: {}. Nothing changed.", problem.message)),
-    };
-    let mut target = check(&g.target)?;
-    let mut drivers = g
-        .drivers
-        .iter()
-        .map(&mut check)
-        .collect::<Result<Vec<_>>>()?;
-    if dropped > 0 {
+    let mut solids = check_inputs(g, op)
+        .map_err(|problem| format!("{what}: {}. Nothing changed.", problem.message))?;
+    if solids.dropped > 0 {
         notes.push(format!(
             "left out {}",
-            plural(dropped, "zero-area polygon", "zero-area polygons")
+            plural(solids.dropped, "zero-area polygon", "zero-area polygons")
         ));
     }
     // Step 3: centre the inputs on the origin.
-    let all: Vec<DVec3> = target
-        .pos
-        .iter()
-        .chain(drivers.iter().flat_map(|d| &d.pos))
+    let all: Vec<DVec3> = (solids.targets.iter().chain(&solids.drivers))
+        .flat_map(|solid| &solid.pos)
         .copied()
         .collect();
     let centre = bbox_centre(&all);
     let (lo, hi) = bbox(&all);
     let size = (hi - lo).length().max(1e-300);
-    for m in std::iter::once(&mut target).chain(drivers.iter_mut()) {
+    for m in solids.targets.iter_mut().chain(&mut solids.drivers) {
         for p in &mut m.pos {
             *p -= centre;
         }
-    }
-    // Drivers act as one solid (BOOL-07): its volume bounds the result.
-    let vb = if drivers.len() == 1 {
-        drivers[0].volume()
-    } else {
-        guarded(|| manifold_run(&drivers[0], &drivers[1..], EngineOp::Union))
-            .map_err(|e| format!("{what}: {e}. Nothing changed."))?
-            .volume()
-    };
-    let engine_ops: &[EngineOp] = match o.op {
-        BooleanOp::Union => &[EngineOp::Union],
-        BooleanOp::Intersect => &[EngineOp::Intersect],
-        BooleanOp::Subtract => &[EngineOp::Subtract],
-        // BOOL-04: both whole surfaces, split where they cross = the
-        // union's faces plus the intersection's.
-        BooleanOp::Add => &[EngineOp::Union, EngineOp::Intersect],
-    };
-    let mut results = Vec::new();
-    for &op in engine_ops {
-        results.push(
-            run_checked(&target, &drivers, op, vb, size)
-                .map_err(|e| format!("{what}: {e}. Nothing changed."))?,
-        );
     }
     // Step 6: polygons.
     let to_local_scale = {
@@ -1205,18 +1558,40 @@ pub(crate) fn boolean_gathered(g: &Gathered, op: BooleanOp, what: &str) -> Resul
     };
     let tolerance = 1e-9 * size * to_local_scale.max(1.);
     let mut points = Points::new(g.combined.vertices.len(), tolerance);
-    let mut faces = Vec::new();
-    for r in &results {
-        faces.extend(polygons(g, r, centre, tolerance, &mut points));
-    }
+    let (faces, copies) = if op == BooleanOp::UnionAll {
+        let mut joined = boolean_pieces::join_checked(&solids.targets, size)
+            .map_err(|e| format!("{what}: {e}. Nothing changed."))?;
+        boolean_sides::earlier_sides_win(g, &mut joined, centre, size);
+        let mut apart = Apart::default();
+        let mut faces = polygons(g, &joined, centre, tolerance, &mut points, Some(&mut apart));
+        boolean_sides::drop_straight_points(
+            &mut faces,
+            points.base,
+            |v| points.new[v as usize - points.base],
+            &g.combined,
+        );
+        (faces, apart.copies)
+    } else {
+        cut_islands(g, &solids, op, centre, size, tolerance, &mut points)
+            .map_err(|e| format!("{what}: {e}. Nothing changed."))?
+    };
     let mut vertices = g.combined.vertices.clone();
     vertices.extend_from_slice(&points.new);
-    let rebuilt = rebuild(&g.combined, vertices, faces, &[], what)?;
-    let mut mesh = rebuilt;
+    let mut faces = split_notched(faces, g, &vertices, kinds);
+    boolean_targets::put_back(&mut faces, g);
+    let sources: Vec<usize> = faces.iter().map(|f| f.template).collect();
+    let mut mesh = rebuild(&g.combined, vertices, faces, &copies, what)?;
+    set_kinds(&mut mesh, &sources, g, kinds);
+    if rim_uvs && !matches!(op, BooleanOp::Add | BooleanOp::UnionAll) {
+        crate::boolean_uvs::walls_take_rim_uvs(&mut mesh, &sources, g);
+    }
     mesh.attributes.extrude_edge_uses.clear();
-    if o.op == BooleanOp::Add {
+    if op == BooleanOp::Add {
         // Deliberately non-manifold along the crossing line (BOOL-04).
         mesh.attributes.extrude_edge_uses = mesh.edge_uses();
+    } else if !g.aside.is_empty() {
+        // What took no part may hold such edges from before.
+        mesh.attributes.extrude_edge_uses = crate::interchange::edge_exceptions(&mesh);
     }
     // Points the inputs used and the result doesn't are removed; lone
     // points the target had stay (BOOL-20).
@@ -1235,7 +1610,8 @@ pub(crate) fn boolean_gathered(g: &Gathered, op: BooleanOp, what: &str) -> Resul
     // A last look at the polygons: closed again (Add: two or four
     // polygons on every edge).
     let mut uses: HashMap<(u32, u32), usize> = HashMap::new();
-    for f in &mesh.faces {
+    let aside: HashSet<usize> = g.aside.iter().copied().collect();
+    for (f, _) in (mesh.faces.iter().zip(&sources)).filter(|(_, from)| !aside.contains(from)) {
         for i in 0..f.vertices.len() {
             *uses
                 .entry(edge_key(
@@ -1245,14 +1621,15 @@ pub(crate) fn boolean_gathered(g: &Gathered, op: BooleanOp, what: &str) -> Resul
                 .or_default() += 1;
         }
     }
-    let fine = |n: usize| n == 2 || (o.op == BooleanOp::Add && n == 4);
+    let fine = |n: usize| n == 2 || (op == BooleanOp::Add && n == 4);
     if !uses.values().all(|&n| fine(n)) {
         return Err(format!(
             "{what}: the rebuilt polygons didn't close up, so nothing changed"
         ));
     }
-    if mesh.faces.is_empty() {
-        notes.push(match o.op {
+    if uses.is_empty() {
+        notes.push(match op {
+            _ if !mesh.faces.is_empty() => "nothing is left of the selected pieces".into(),
             BooleanOp::Intersect => "the meshes don't overlap, so the result is empty".into(),
             _ => "the result is empty".into(),
         });
@@ -1267,10 +1644,66 @@ pub(crate) fn boolean_gathered(g: &Gathered, op: BooleanOp, what: &str) -> Resul
     };
     Ok((mesh, message))
 }
-/// The one option [`boolean_gathered`] reads, named like the dialog's so
-/// the shared code reads the same.
-struct BooleanOpOnly {
+
+/// Union All with one clean piece and no driver has nothing to do.
+fn nothing_to_join(g: &Gathered) -> bool {
+    g.drivers.is_empty()
+        && boolean_pieces::solids(g, &g.target).len() < 2
+        && preflight(g, &g.target).is_ok()
+}
+
+/// Steps 4-6 for the operations with a driver: each island of the target
+/// against all drivers. Returns the polygons, and the points that had to be
+/// copied with the point each came from.
+fn cut_islands(
+    g: &Gathered,
+    solids: &Solids,
     op: BooleanOp,
+    centre: DVec3,
+    size: f64,
+    tolerance: f64,
+    points: &mut Points,
+) -> Result<(Vec<OutFace>, Copies)> {
+    let Solids {
+        targets, drivers, ..
+    } = solids;
+    // Drivers act as one solid (BOOL-07): its volume bounds the result.
+    let vb = if drivers.len() == 1 {
+        drivers[0].volume()
+    } else {
+        guarded(|| manifold_run(&drivers[0], &drivers[1..], EngineOp::Union))?.volume()
+    };
+    let engine_ops: &[EngineOp] = match op {
+        BooleanOp::Union => &[EngineOp::Union],
+        BooleanOp::Intersect => &[EngineOp::Intersect],
+        BooleanOp::Subtract => &[EngineOp::Subtract],
+        // BOOL-04: both whole surfaces, split where they cross = the
+        // union's faces plus the intersection's.
+        BooleanOp::Add => &[EngineOp::Union, EngineOp::Intersect],
+        BooleanOp::UnionAll => return Err("Union All has no driver to cut with".into()),
+    };
+    let mut faces = Vec::new();
+    let mut copies = Vec::new();
+    let mut used = HashSet::new();
+    for target in targets {
+        let start = faces.len();
+        for &op in engine_ops {
+            let result = run_checked(target, drivers, op, vb, size)?;
+            faces.extend(polygons(g, &result, centre, tolerance, points, None));
+        }
+        if targets.len() > 1 {
+            separate_source_points(
+                &mut faces[start..],
+                &g.combined,
+                points,
+                &mut used,
+                &mut copies,
+            );
+            // Points on coincident cut surfaces belong to their own island.
+            points.grid.clear();
+        }
+    }
+    Ok((faces, copies))
 }
 
 /// Boolean's last-used options (BOOL-23).
@@ -1342,7 +1775,9 @@ mod tests {
     fn modes_parse_from_numbers_and_words() {
         assert_eq!(BooleanOp::parse("2").unwrap(), BooleanOp::Subtract);
         assert_eq!(BooleanOp::parse("add").unwrap(), BooleanOp::Add);
-        assert!(BooleanOp::parse("4").is_err());
+        assert_eq!(BooleanOp::parse("4").unwrap(), BooleanOp::UnionAll);
+        assert_eq!(BooleanOp::parse("unionAll").unwrap(), BooleanOp::UnionAll);
+        assert!(BooleanOp::parse("5").is_err());
         assert_eq!(
             DriveMesh::parse("lastSelected").unwrap(),
             DriveMesh::LastSelected

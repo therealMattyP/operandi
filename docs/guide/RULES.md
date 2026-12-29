@@ -21,11 +21,13 @@ Source: Markdown in docs/guide/ in the main repo, one file per page, with a head
 Why main repo: docs branch, merge and version with the code. The website repo only receives built HTML.
 Build tool: mdBook (built-in search, offline, themeable).
 Generated pages: keyboard shortcuts and commands reference are generated from the command registry and key map, never typed by hand.
-Publishing: a GitHub Action in the main repo builds the guide and pushes HTML into the website repo using a scoped token (deploy keys are off on the org). operandi3d.org/guide/<version>/ frozen per release; /guide/latest/ = newest release; /guide/test/ rebuilt from main with a "test build" banner; test-only features tagged "Preview".
+Publishing: a GitHub Action in the main repo builds the guide and pushes HTML into the website repo using a scoped token (deploy keys are off on the org). operandi3d.org/guide/<version>/ frozen per release; /guide/latest/ follows main (the newest release until 2026-12-26); /guide/test/ rebuilt from main with a "test build" banner; test-only features tagged "Preview".
 Screenshots: made by the offscreen QA harness from a shot list; default Steel theme, fixed window size, 2x, CC0 asset pack scenes only; remade every release; short loops/GIFs only where a still can't show it.
 Clean room: pages are written only from Operandi's own app, code and behaviour-only specs. Other apps and their makers are never named, quoted, paraphrased or shown. No comparison pages. The build runs the repo's clean-room name check over docs/guide/.
 
 ## 3. Voice and style
+[STYLE.md](STYLE.md) shows how a page should read, with before and after lines. Read it before you write or change a page.
+
 Plain and friendly, leaning neutral. Humour in small doses: at most one light touch per page, in intros and tips, never in numbered steps or reference tables.
 1. Talk to the reader as "you". Present tense. Short sentences.
 2. Lead with what the thing does in one sentence.
@@ -50,7 +52,7 @@ Templates (in docs/guide/_templates/):
 
 ## 5. Help > User Guide and context help
 Help > User Guide opens operandi3d.org/guide/<running version>/ (test builds: /guide/test/). F1 or Help > What's This? enters help mode (UIC-06); the next click opens that control's page.
-A version not published yet (no release tag) falls back to the same page in /guide/latest/, or /guide/test/ before the first release (the site's guide/404.html).
+A version not published yet (no release tag) falls back to the same page in /guide/latest/ (the site's guide/404.html).
 Help id = the command-registry name of the tool/command/panel/preference. Pages list the help ids they cover; the build makes a redirect per id at /guide/<version>/go/<help-id>. The app only opens that URL. Missing id: lands on search with the name filled in, and the coverage report flags it. Tooltips (UIC-04) remain the first line of help.
 
 If a page covers a feature that can be compiled out, put

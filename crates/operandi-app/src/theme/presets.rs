@@ -52,6 +52,8 @@ impl Preset {
             Self::ClassicGrey => (!id.follows_another_by_default()
                 || matches!(id, ColorId::Selection | ColorId::SelectionFill))
             .then_some(id.entry().classic_default),
+            // Steel is the factory look, where the selection follows Accent.
+            Self::Steel if matches!(id, ColorId::Selection | ColorId::SelectionFill) => None,
             Self::Steel => steel_color(id),
             Self::SlateBlue => SLATE_BLUE.color(id),
             Self::Fog => FOG.color(id),

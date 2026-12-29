@@ -1,6 +1,7 @@
 //! Select Through (`select_through.rs`): with the switch on and Move live,
-//! a press on an unselected polygon selects it and drags it; a press on
-//! empty space drags the tool and keeps the selection.
+//! a press on the working mesh's geometry selects as with no tool (click
+//! picks, drag paints, nothing moves); a drag that starts off it moves the
+//! selection and keeps it. Item mode picks an item and moves it.
 use super::*;
 use crate::tests::{box_app, draw};
 
@@ -57,8 +58,9 @@ fn on_top(a: &Operandi) -> Pos2 {
     a.viewport_rect.center() + vec2(25., 25.)
 }
 
+/// Jason, 2026-12-21: on the working mesh a drag selects, it never moves.
 #[test]
-fn press_on_an_unselected_polygon_selects_it_and_drags_it() {
+fn press_on_an_unselected_polygon_selects_it_and_moves_nothing() {
     let ctx = Context::default();
     let mut a = app(true);
     draw(&mut a, &ctx, SIZE, vec![]);
@@ -68,13 +70,29 @@ fn press_on_an_unselected_polygon_selects_it_and_drags_it() {
     };
     let before = points(&a);
     press_drag(&mut a, &ctx, at);
-    assert_eq!(selected_faces(&a), vec![top], "{}", a.status);
-    // Only the picked polygon's four points moved, not the whole box.
-    assert_eq!(moved(&before, &points(&a)), 4, "{}", a.status);
+    assert!(selected_faces(&a).contains(&top), "{}", a.status);
+    assert_eq!(moved(&before, &points(&a)), 0, "{}", a.status);
     assert_eq!(
         a.editor.session.live.as_ref().map(|l| l.tool),
         Some(Tool::Move)
     );
+}
+
+/// A press on a polygon that is already selected selects too (Jason,
+/// 2026-12-21: "I think that is ok"); the selection doesn't move.
+#[test]
+fn press_on_a_selected_polygon_selects_and_moves_nothing() {
+    let ctx = Context::default();
+    let mut a = app(true);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let at = on_top(&a);
+    click_held(&mut a, &ctx, at, Modifiers::NONE);
+    let picked = selected_faces(&a);
+    assert_eq!(picked.len(), 1, "{}", a.status);
+    let before = points(&a);
+    press_drag(&mut a, &ctx, at);
+    assert_eq!(moved(&before, &points(&a)), 0, "{}", a.status);
+    assert!(selected_faces(&a).contains(&picked[0]), "{}", a.status);
 }
 
 #[test]
@@ -83,7 +101,7 @@ fn press_on_empty_space_keeps_the_selection_and_drags_it() {
     let mut a = app(true);
     draw(&mut a, &ctx, SIZE, vec![]);
     let at = on_top(&a);
-    press_drag(&mut a, &ctx, at);
+    click_held(&mut a, &ctx, at, Modifiers::NONE);
     let picked = selected_faces(&a);
     assert_eq!(picked.len(), 1);
     let before = points(&a);
@@ -114,7 +132,10 @@ fn undo_takes_back_the_drag_then_the_pick() {
     draw(&mut a, &ctx, SIZE, vec![]);
     let before = points(&a);
     let at = on_top(&a);
-    press_drag(&mut a, &ctx, at);
+    click_held(&mut a, &ctx, at, Modifiers::NONE);
+    let empty = a.viewport_rect.min + vec2(60., 120.);
+    press_drag(&mut a, &ctx, empty);
+    assert_eq!(moved(&before, &points(&a)), 4, "{}", a.status);
     a.run(Command::Drop);
     a.run(Command::Undo);
     assert_eq!(points(&a), before);
@@ -210,4 +231,79 @@ fn ctrl_in_empty_space_keeps_the_selection() {
     let empty = a.viewport_rect.min + vec2(60., 120.);
     click_held(&mut a, &ctx, empty, Modifiers::CTRL);
     assert_eq!(selected_faces(&a), picked, "{}", a.status);
+}
+
+/// Two 1 m boxes at x = -1 and x = 1, seen from above; the second is the
+/// working (active) mesh.
+fn two_boxes(a: &mut Operandi) -> (u64, u64) {
+    let mut ids = Vec::new();
+    for x in [-1., 1.] {
+        a.run(Command::NewMesh);
+        let mut mesh = operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap();
+        for v in &mut mesh.vertices {
+            v.x += x;
+        }
+        let item = a.editor.scene.active_mut().unwrap();
+        item.mesh = mesh.into();
+        ids.push(item.id);
+    }
+    a.camera.view = View::Top;
+    (ids[0], ids[1])
+}
+
+fn points_of(a: &Operandi, id: u64) -> Vec<DVec3> {
+    a.editor.scene.item(id).unwrap().mesh.vertices.clone()
+}
+
+/// Over the top of the box at `x`, a little off its centre.
+fn over_box(a: &Operandi, x: f64) -> Pos2 {
+    let r = a.viewport_rect;
+    a.camera
+        .project(DVec3::new(x + 0.2, 0.5, 0.2), r)
+        .unwrap()
+        .0
+}
+
+/// A drag that starts on another mesh is off the working mesh: the tool
+/// moves the selection and keeps it.
+#[test]
+fn a_drag_from_another_mesh_moves_the_selection() {
+    let ctx = Context::default();
+    let mut a = Operandi::empty();
+    let (other, working) = two_boxes(&mut a);
+    a.run(Command::Mode(Mode::Polygon));
+    a.selection_preferences.select_through = true;
+    a.activate(Tool::Move);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let at = over_box(&a, 1.);
+    click_held(&mut a, &ctx, at, Modifiers::NONE);
+    let picked = a.editor.scene.selection.faces_of(working).to_vec();
+    assert_eq!(picked.len(), 1, "{}", a.status);
+    let (before, other_before) = (points_of(&a, working), points_of(&a, other));
+    let at = over_box(&a, -1.);
+    press_drag(&mut a, &ctx, at);
+    assert_eq!(moved(&before, &points_of(&a, working)), 4, "{}", a.status);
+    assert_eq!(points_of(&a, other), other_before);
+    assert_eq!(a.editor.scene.selection.faces_of(working), picked);
+}
+
+/// Item mode keeps the first version: a press on another item picks it
+/// and the same drag moves it.
+#[test]
+fn item_mode_picks_another_item_and_moves_it() {
+    let ctx = Context::default();
+    let mut a = Operandi::empty();
+    let (other, working) = two_boxes(&mut a);
+    a.run(Command::Mode(Mode::Item));
+    a.selection_preferences.select_through = true;
+    a.activate(Tool::Move);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let (other_before, working_before) = (points_of(&a, other), points_of(&a, working));
+    let before = a.editor.scene.item(other).unwrap().transform.clone();
+    let at = over_box(&a, -1.);
+    press_drag(&mut a, &ctx, at);
+    assert_eq!(a.editor.scene.selection.item, Some(other), "{}", a.status);
+    assert_ne!(a.editor.scene.item(other).unwrap().transform, before);
+    assert_eq!(points_of(&a, other), other_before);
+    assert_eq!(points_of(&a, working), working_before);
 }

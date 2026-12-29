@@ -1,5 +1,6 @@
-//! The Node View as a docked panel (node_material_ui.rs, panel_docking.rs):
-//! Show as Nodes docks it under the views, it saves with the layout and
+//! The Node View, which is the docked Schematic panel since #1953 (NG-453a;
+//! node_material_ui.rs, panel_docking.rs): Show as Nodes docks it under
+//! the views, it saves with the layout and
 //! reopens after a restart, and it follows the Shader Tree's selection.
 use crate::layouts_tests::{data_root, frames, launch};
 use crate::panel_registry::PanelKind;
@@ -28,7 +29,7 @@ fn node_views(a: &Operandi) -> usize {
     a.views
         .dock_tabs
         .values()
-        .filter(|s| s.kind == "Node View")
+        .filter(|s| s.kind == "Schematic")
         .count()
 }
 
@@ -38,15 +39,15 @@ fn show_as_nodes_docks_the_node_view_under_the_views_once() {
     let ctx = Context::default();
     let mut a = launch(&root, &ctx);
     frames(&mut a, &ctx, 2);
-    assert!(!a.registry_panel_open(PanelKind::NodeView));
+    assert!(!a.registry_panel_open(PanelKind::Schematic));
     let group = add_group(&mut a);
     a.execute(&format!("operandi.nodeMaterial.showGraph layer:{group}"));
     frames(&mut a, &ctx, 2);
     let pane = a
-        .registry_dock_pane(PanelKind::NodeView)
+        .registry_dock_pane(PanelKind::Schematic)
         .unwrap_or_else(|| panic!("docked: {}", a.status));
     assert_eq!(a.graph_window.group, Some(group));
-    assert!(a.dock_tab_visible(PanelKind::NodeView));
+    assert!(a.dock_tab_visible(PanelKind::Schematic));
     // Under the views: a stacked split with the view area above it.
     let tree = &a.views.main;
     let slot = a.views.dock_slot(pane).unwrap();
@@ -92,17 +93,19 @@ fn the_docked_node_view_is_saved_with_the_layout() {
     frames(&mut a, &ctx, 2);
     a.execute("operandi.panel.show kind:{Node View}");
     frames(&mut a, &ctx, 3);
-    assert!(a.registry_panel_open(PanelKind::NodeView), "{}", a.status);
+    assert!(a.registry_panel_open(PanelKind::Schematic), "{}", a.status);
     let doc = a.capture_layout().unwrap();
     assert!(
-        serde_json::to_string(&doc).unwrap().contains("Node View"),
+        serde_json::to_string(&doc)
+            .unwrap()
+            .contains("\"Schematic\""),
         "the layout file names it"
     );
     drop(a);
     let ctx = Context::default();
     let mut b = launch(&root, &ctx);
     frames(&mut b, &ctx, 2);
-    assert!(b.registry_panel_open(PanelKind::NodeView));
+    assert!(b.registry_panel_open(PanelKind::Schematic));
     assert_eq!(node_views(&b), 1);
     // Empty until a material is picked: no crash, nothing shown.
     assert_eq!(b.graph_window.group, None);

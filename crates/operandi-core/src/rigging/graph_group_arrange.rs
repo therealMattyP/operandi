@@ -13,7 +13,8 @@ use crate::rigging::graph_groups::{self, PortView};
 use crate::schematic_layout::{self, Metrics};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A frame's title band, in page units.
+/// The room a frame's title chip takes outside it, in page units: above
+/// it, or on its left when the flow runs down.
 pub const HEADER_H: f32 = 22.;
 /// The room round the members on the sides without ports, in page units.
 pub const MARGIN: f32 = 14.;
@@ -80,8 +81,18 @@ pub fn bank_room(set: &[PortView]) -> f32 {
     if set.is_empty() { MARGIN } else { BANK_ROOM }
 }
 
+/// About how long an open frame's title chip named `title` is along the
+/// flow (NG-127f), in page units: its fold mark, name and go-in mark with
+/// their gaps and padding, as the Schematic draws it.
+pub fn chip_length(title: &str) -> f32 {
+    const MARKS: f32 = 50.;
+    const CHAR: f32 = 12. * 0.58;
+    MARKS + CHAR * title.chars().count() as f32
+}
+
 /// Group `id`'s open frame room along the flow (NG-127e): left to right,
-/// or top to bottom when `vertical` (the title band then sits upstream).
+/// or top to bottom when `vertical`. Its title chip lies along the flow
+/// too, across from the frame's first side.
 pub fn room(scene: &Scene, model: &Schematic, id: u64, vertical: bool) -> Room {
     let p = graph_groups::ports(scene, model, id);
     let need = p.inputs.len().max(p.outputs.len()) as f32 * bank_step(&p, vertical);
@@ -91,11 +102,11 @@ pub fn room(scene: &Scene, model: &Schematic, id: u64, vertical: bool) -> Room {
     );
     if vertical {
         Room {
-            left: HEADER_H + din,
-            top: MARGIN,
+            left: din,
+            top: HEADER_H + MARGIN,
             right: dout,
             bottom: MARGIN,
-            min_h: need,
+            min_h: HEADER_H + need,
         }
     } else {
         Room {
@@ -117,7 +128,13 @@ struct Ctx<'a> {
     keys: &'a BTreeSet<String>,
     /// How the page draws its nodes.
     shape: Shape,
+    /// Sizes the caller knows better, `[width, height]` in page units: an
+    /// unfolded Mesh Stack's frame, arranged as one block (NG-212h).
+    sizes: &'a Sizes,
 }
+
+/// Node sizes by key, `[width, height]` in page units.
+pub type Sizes = BTreeMap<String, [f32; 2]>;
 
 /// How the page being arranged draws its nodes (NG-212a: Arrange follows
 /// their real sizes).
@@ -130,6 +147,48 @@ pub struct Shape {
     /// The smallest gap between two nodes (NG-212f), in page units;
     /// `None` is [`SAFE_ZONE`].
     pub safe: Option<f32>,
+    /// The nodes show + IN / + OUT buttons beside them (a rig page, not a
+    /// Mesh Stack's nodes): the gap across the flow keeps room for them
+    /// (NG-212f, Sylvain 2026-12-20).
+    pub buttons: bool,
+}
+
+impl Shape {
+    /// The smallest gap between two nodes along the flow.
+    pub fn safe_zone(&self) -> f32 {
+        self.safe.unwrap_or(SAFE_ZONE)
+    }
+
+    /// The smallest gap between two nodes across the flow: the safe zone,
+    /// plus the room the + buttons take beside a node when there are some
+    /// (NG-212f).
+    pub fn across_gap(&self) -> f32 {
+        self.safe_zone()
+            + if self.buttons {
+                plus_room(self.vertical)
+            } else {
+                0.
+            }
+    }
+}
+
+/// The room a node's + IN / + OUT buttons take beside it, in page units
+/// (NG-115, NG-212f; the mockup's `plusRoom`): under the node in a
+/// horizontal flow, the pill's 5-point gap, its 7-point circle twice and
+/// 3 points of pill each side; on its right in a vertical flow, the gap,
+/// the circle, 3 points of pill, the word "OUT" with its 4-point space
+/// (26) and 8 points of pill at the end.
+pub fn plus_room(vertical: bool) -> f32 {
+    const GAP: f32 = 5.;
+    const CIRCLE: f32 = 14.;
+    const PAD: f32 = 3.;
+    const WORD: f32 = 26.;
+    const PAD_END: f32 = 8.;
+    if vertical {
+        GAP + CIRCLE + PAD + WORD + PAD_END
+    } else {
+        GAP + CIRCLE + 2. * PAD
+    }
 }
 
 /// The safe zone's default, in page units (NG-212f, Sylvain 2026-12-13).
@@ -143,8 +202,9 @@ impl Ctx<'_> {
     fn node_size(&self, key: &str) -> [f32; 2] {
         let node = self.model.nodes.iter().find(|n| n.key == key);
         let size = match node {
+            _ if let Some(s) = self.sizes.get(key) => *s,
             Some(n) if self.shape.compact => schematic_layout::compact_size(n, self.shape.vertical),
-            Some(n) => [self.m.node_w, self.m.height(n)],
+            Some(n) => schematic_layout::expanded_size(n, self.m),
             None => [self.m.node_w, self.m.head_h + self.m.row_h + 6.],
         };
         if self.shape.vertical {
@@ -220,6 +280,8 @@ fn stand_in(key: String) -> Node {
         outputs: vec![],
         broken: false,
         column: 1,
+        value_w: 0.,
+        composed: Vec::new(),
     }
 }
 
@@ -241,9 +303,24 @@ fn lay_out(c: &Ctx, units: &BTreeSet<String>, edges: bool) -> Inside {
             Some(id) => {
                 let inner: BTreeSet<String> = direct_units(c, id);
                 let inside = lay_out(c, &inner, true);
-                let r = room(c.scene, c.model, id, c.shape.vertical);
-                let h = (inside.size[1] + r.top + r.bottom).max(r.min_h);
-                sizes.insert(u.clone(), [inside.size[0] + r.left + r.right, h]);
+                let r = match c.sizes.get(u) {
+                    // A closed group (Node graph 1.11): a node-sized block,
+                    // its members gathered at its corner, where the app
+                    // draws the closed box.
+                    Some(size) => {
+                        sizes.insert(u.clone(), *size);
+                        Room::default()
+                    }
+                    None => {
+                        let r = room(c.scene, c.model, id, c.shape.vertical);
+                        let h = (inside.size[1] + r.top + r.bottom).max(r.min_h);
+                        // A name longer than its frame keeps its room.
+                        let name = graph_groups::group(c.scene, id).map_or("", |g| &g.name);
+                        let w = (inside.size[0] + r.left + r.right).max(chip_length(name));
+                        sizes.insert(u.clone(), [w, h]);
+                        r
+                    }
+                };
                 s.nodes.push(stand_in(u.clone()));
                 insides.insert(u.clone(), (inside, r));
             }
@@ -254,19 +331,11 @@ fn lay_out(c: &Ctx, units: &BTreeSet<String>, edges: bool) -> Inside {
                 }
                 // Its real size, turned along the flow; its wires leave
                 // its middle.
-                if c.shape.vertical || c.shape.compact {
+                if c.shape.vertical || c.shape.compact || c.sizes.contains_key(u) {
                     sizes.insert(u.clone(), c.node_size(u));
                 }
             }
         }
-    }
-    let way = |key: &str, s: &mut Schematic, sizes: &mut BTreeMap<String, [f32; 2]>| {
-        s.nodes.push(stand_in(key.to_owned()));
-        sizes.insert(key.to_owned(), [1., 1.]);
-    };
-    if edges {
-        way(WAY_IN, &mut s, &mut sizes);
-        way(WAY_OUT, &mut s, &mut sizes);
     }
     for w in &c.model.wires {
         let (a, b) = (unit_for(c, &w.from, units), unit_for(c, &w.to, units));
@@ -281,6 +350,14 @@ fn lay_out(c: &Ctx, units: &BTreeSet<String>, edges: bool) -> Inside {
             to,
             ..w.clone()
         });
+    }
+    // The way in and out only when wired: a lone stand-in would take a
+    // place in the row of unwired nodes (NG-212g).
+    for key in [WAY_IN, WAY_OUT] {
+        if s.wires.iter().any(|w| w.from == key || w.to == key) {
+            s.nodes.push(stand_in(key.to_owned()));
+            sizes.insert(key.to_owned(), [1., 1.]);
+        }
     }
     let l = schematic_layout::layout_sized(&s, c.m, &sizes);
     let mut places = BTreeMap::new();
@@ -364,14 +441,31 @@ pub fn lots(
     m: &Metrics,
     shape: Shape,
 ) -> Vec<Lot> {
+    lots_sized((scene, model), (page, chosen), m, shape, &Sizes::new())
+}
+
+/// [`lots`], with the sizes of some nodes given (`sizes`, page units):
+/// an unfolded Mesh Stack's frame goes as one block of its size
+/// (NG-212h).
+pub fn lots_sized(
+    (scene, model): (&Scene, &Schematic),
+    (page, chosen): (&BTreeSet<String>, &BTreeSet<String>),
+    m: &Metrics,
+    shape: Shape,
+    sizes: &Sizes,
+) -> Vec<Lot> {
     // Packed as close as the safe zone allows (NG-212f): columns two
-    // safe zones and a little curve room apart, nodes one safe zone apart,
-    // no gap wider than two.
-    let safe = shape.safe.unwrap_or(SAFE_ZONE);
+    // safe zones and a little curve room apart; across the flow nodes one
+    // safe zone apart, plus the + buttons' room on a rig page, and no gap
+    // wider than that plus one safe zone. Separate wired groups keep the
+    // same gap across.
+    let safe = shape.safe_zone();
+    let across = shape.across_gap();
     let m = &Metrics {
         gap_x: 2. * safe + CURVE_ROOM,
-        gap_y: safe,
-        max_gap: Some(2. * safe),
+        gap_y: across,
+        group_gap: across,
+        max_gap: Some(across + safe),
         ..*m
     };
     let c = Ctx {
@@ -380,6 +474,7 @@ pub fn lots(
         m,
         keys: page,
         shape,
+        sizes,
     };
     let mut by_group: BTreeMap<Option<u64>, BTreeSet<String>> = BTreeMap::new();
     for k in chosen {
@@ -398,4 +493,61 @@ pub fn lots(
             Lot { group, places }
         })
         .collect()
+}
+
+/// Nodes `keys` wired by `edges` (from, to), laid out by data flow the way
+/// Arrange lays out a page (NG-212, NG-212f), packed at the safe zone:
+/// the inside of an unfolded Mesh Stack (NG-212h, NG-465). `sizes` are
+/// the drawn `[width, height]`; places come back as `[along, across]` the
+/// flow, the block starting at the origin, so the caller turns them for a
+/// flow running down.
+pub fn flow_layout(
+    keys: &[String],
+    edges: &[(String, String)],
+    sizes: &Sizes,
+    shape: Shape,
+    m: &Metrics,
+) -> BTreeMap<String, [f32; 2]> {
+    let safe = shape.safe_zone();
+    let across = shape.across_gap();
+    let m = Metrics {
+        gap_x: 2. * safe + CURVE_ROOM,
+        gap_y: across,
+        group_gap: across,
+        max_gap: Some(across + safe),
+        ..*m
+    };
+    let mut s = Schematic::default();
+    let mut along = Sizes::new();
+    for k in keys {
+        s.nodes.push(stand_in(k.clone()));
+        let [w, h] = sizes.get(k).copied().unwrap_or([m.node_w, m.head_h]);
+        along.insert(k.clone(), if shape.vertical { [h, w] } else { [w, h] });
+    }
+    for (from, to) in edges {
+        if from == to || !keys.contains(from) || !keys.contains(to) {
+            continue;
+        }
+        s.wires.push(Wire {
+            from: from.clone(),
+            from_port: "out".into(),
+            to: to.clone(),
+            to_port: "in".into(),
+            piece: 0,
+            locked: false,
+        });
+    }
+    let mut places: BTreeMap<String, [f32; 2]> = schematic_layout::layout_sized(&s, &m, &along)
+        .positions
+        .into_iter()
+        .collect();
+    let lo = places
+        .values()
+        .fold([f32::MAX; 2], |lo, p| [lo[0].min(p[0]), lo[1].min(p[1])]);
+    if lo[0] != f32::MAX {
+        for p in places.values_mut() {
+            *p = [p[0] - lo[0], p[1] - lo[1]];
+        }
+    }
+    places
 }

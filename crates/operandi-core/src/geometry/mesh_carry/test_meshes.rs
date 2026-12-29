@@ -115,10 +115,10 @@ fn plain_face(vertices: Vec<u32>, r: &mut Random) -> Face {
     Face {
         vertices,
         uv: None,
-        material: format!("material {}", r.below(3)),
+        material: format!("material {}", r.below(3)).into(),
         smooth: r.chance(50),
-        part: r.chance(40).then(|| format!("part {}", r.below(3))),
-        material_label: r.chance(20).then(|| "label".to_string()),
+        part: r.chance(40).then(|| format!("part {}", r.below(3)).into()),
+        material_label: r.chance(20).then(|| "label".into()),
     }
 }
 

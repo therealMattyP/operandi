@@ -110,7 +110,7 @@ fn bounds2(points: &[DVec2]) -> (DVec2, DVec2) {
 }
 
 /// A point as the view facing `axis` shows it.
-fn flatten(p: DVec3, axis: ProfileAxis) -> DVec2 {
+pub(crate) fn flatten(p: DVec3, axis: ProfileAxis) -> DVec2 {
     match axis {
         ProfileAxis::Z => DVec2::new(p.x, p.y),
         ProfileAxis::X => DVec2::new(-p.z, p.y),

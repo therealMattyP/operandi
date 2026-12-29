@@ -14,8 +14,9 @@
 //!
 //! Tool-audit Tier 1 options ([`SlideExtras`], shared with Vertex Slide; all
 //! provisional, TA1-Q04..Q06): Stop Negative Slide, Loop Slide (Vertex Slide
-//! only), Preserve Curvature with Tension, and Slip UVs. Duplicate (SL-05,
-//! edges only) is in `edge_slide_duplicate.rs`.
+//! only), Preserve Curvature with Tension, and Slip UVs. Duplicate is in
+//! `edge_slide_duplicate.rs` (SL-05) and, for points,
+//! `polygons/vertex_slide_duplicate.rs` (SSF-05).
 use crate::topology::edge_key;
 use crate::{Mesh, Result};
 use glam::{DVec2, DVec3};
@@ -49,12 +50,12 @@ pub struct SlideExtras {
     /// Slid points take UVs interpolated along the rail so the texture
     /// stays put. Applies to every UV map of the mesh.
     pub slip_uvs: bool,
-    /// Edge Slide: leave the selected edges where they are and slide a new
-    /// copy of them, joined to the original by a strip of new polygons
-    /// (SL-05).
+    /// Leave the selection where it is and slide a copy of it. Edge Slide
+    /// joins the two with a strip of new polygons (SL-05); Vertex Slide
+    /// puts each new point on the edge slid along (SSF-05).
     pub duplicate: bool,
-    /// Duplicate: extra rows of polygons, evenly spaced between the
-    /// original and the copy (SL-05).
+    /// Duplicate: extra rows of polygons (edges, SL-05) or extra points
+    /// (points, SSF-05), evenly spaced between the original and the copy.
     pub segments: u32,
     /// Edge Slide Mode: Linear (on) or Radial (off, the default). Linear
     /// uses [`Self::direction`] only to pick each point's side; points

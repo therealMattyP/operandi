@@ -21,6 +21,15 @@ pub(super) const COMMANDS: &[Entry] = &[
         )
         .args(&[arg("filename", ArgType::Path, N), opt("layer", INT, N, None)])
         .undo(),
+    script("operandi.nodeMaterial.makeUnique", Shading, "Gives a Node Material layer its own copy of the graph it shares with other layers, so editing it leaves them alone (NM-04). One undo step.")
+        .operandi()
+        .headless(
+            "Give a Node Material layer its own copy of the graph it shares with other layers, one undo step. Refused when no other layer uses the graph.",
+            &[jreq("layer", "integer", "The Node Material layer's id (shader_tree_get lists layers).")],
+        )
+        .args(&[arg("layer", INT, N)])
+        .undo()
+        .example("operandi.nodeMaterial.makeUnique layer:5"),
     script("operandi.nodeMaterial.showGraph", Shading, "Shows a Node Material's graph read-only in the Node View panel, docking it under the views if it isn't open (NM-15); bare, the selected Node Material layer's. A Material Group shows its own MaterialX graph (Show as Nodes).")
         .operandi()
         .ui()
@@ -67,13 +76,13 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .args(&[arg("group", INT, N), arg("node", TEXT, N)])
         .undo(),
-    script("operandi.nodes.connect", Shading, "Wires a free node's output into a free node's input or a Material layer's channel, which it then drives (NE-03). One undo step.")
+    script("operandi.nodes.connect", Shading, "Wires a free node's output into a free node's input or a Material layer's channel, which it then drives (NE-03). Either end may name one part of a colour or vector (out.x, Mix.fg.r); a whole wire replaces the part wires at its ends, and a part takes no wire while its port has a whole one there (NG-29a). One undo step.")
         .operandi()
-        .headless("Wire a free node into <node>.<input> or layer:<id>.<channel>; the input's own value is kept but stops applying.", &[
+        .headless("Wire a free node into <node>.<input> or layer:<id>.<channel>, or one part of it (.r, .u, .x...); the input's own value is kept but stops applying.", &[
             jreq("group", "integer", "The Material Group's layer id."),
             jreq("from", "string", "The free node."),
-            jopt("output", "string", "Its output (out)."),
-            jreq("to", "string", "<node>.<input> or layer:<id>.<channel>, e.g. layer:4.diffuse_color."),
+            jopt("output", "string", "Its output (out), or one part of it (out.x)."),
+            jreq("to", "string", "<node>.<input> or layer:<id>.<channel>, with a part after a dot if one (layer:4.diffuse_color.g)."),
         ])
         .args(&[arg("group", INT, N), arg("from", TEXT, N), opt("output", TEXT, N, None), arg("to", TEXT, N)])
         .undo()
@@ -86,11 +95,11 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .args(&[arg("group", INT, N), arg("node", TEXT, N)])
         .undo(),
-    script("operandi.nodes.disconnect", Shading, "Removes the wire into an input: its own value applies again (NE-03). One undo step.")
+    script("operandi.nodes.disconnect", Shading, "Removes the wire into an input: its own value applies again (NE-03). Several inputs, comma-separated, are one undo step (NG-184a).")
         .operandi()
-        .headless("Remove the wire into <node>.<input> or layer:<id>.<channel>.", &[
+        .headless("Remove the wires into one or more inputs.", &[
             jreq("group", "integer", "The Material Group's layer id."),
-            jreq("to", "string", "<node>.<input> or layer:<id>.<channel>."),
+            jreq("to", "string", "<node>.<input> or layer:<id>.<channel>, comma-separated for several."),
         ])
         .args(&[arg("group", INT, N), arg("to", TEXT, N)])
         .undo(),
@@ -119,6 +128,24 @@ pub(super) const COMMANDS: &[Entry] = &[
             jreq("node", "string", "Box names or node graph keys (free:Noise), comma-separated."),
         ])
         .args(&[arg("group", INT, N), arg("node", TEXT, N)])
+        .undo(),
+    script("operandi.nodes.setOperation", Shading, "Sets a Math node's Operation on a Material Group's board (NG-271): add, subtract, multiply, divide, min, max or power. Its values and wires stay. One undo step.")
+        .operandi()
+        .headless("Set a Math node's Operation (add, subtract, multiply, divide, min, max or power).", &[
+            jreq("group", "integer", "The Material Group's layer id."),
+            jreq("node", "string", "The Math node."),
+            jreq("op", "string", "add, subtract, multiply, divide, min, max or power."),
+        ])
+        .args(&[arg("group", INT, N), arg("node", TEXT, N), arg("op", TEXT, N)])
+        .undo(),
+    script("operandi.nodes.setSplit", Shading, "Shows a colour, UV or vector port on a Material Group's board split into its parts or whole (NG-28). Its wires stay; renders don't change. One undo step.")
+        .operandi()
+        .headless("Show a board port split into its parts (r g b, u v, x y z) or whole.", &[
+            jreq("group", "integer", "The Material Group's layer id."),
+            jreq("port", "string", "<node>.<port>, e.g. Mix.fg, Noise.out or layer:4.diffuse_color."),
+            jreq("split", "boolean", "true to split it, false to show it whole."),
+        ])
+        .args(&[arg("group", INT, N), arg("port", TEXT, N), arg("split", BOOL, N)])
         .undo(),
     script("operandi.nodes.setValue", Shading, "Sets a free node's input value (NE-01). One undo step; a drag is one step on release.")
         .operandi()

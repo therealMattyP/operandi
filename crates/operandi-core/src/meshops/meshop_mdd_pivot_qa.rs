@@ -39,7 +39,7 @@ fn fixture_mesh() -> Mesh {
             Face {
                 vertices: indices.to_vec(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -112,7 +112,7 @@ fn verify_operandi_inputs(object: &Path, shot: &Path, native_scene: &Path) {
     let item = &imported.items[0];
     // A scene shares absolute LWO points across instances, each with
     // its own pivot. The standalone object above is pivot-relative.
-    let pivot = imported.animation.rig.pivots[&item.id].position;
+    let pivot = imported.pivot_of(item.id).unwrap().position;
     assert_eq!(pivot, native(PIVOT));
     assert_eq!(item.transform.translation, native(INITIAL_POSITION - PIVOT));
     assert_eq!(item.transform.translation + pivot, native(INITIAL_POSITION));

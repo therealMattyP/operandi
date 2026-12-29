@@ -1,0 +1,174 @@
+{
+  "about": "Cases for scripts/real-keys.py: each starts a fresh Operandi, sets it up through the MCP bridge (mcp: tool + args) or app command lines (line), presses real keys (keys, Mac names like cmd+shift+z), then checks scene_info (expect). expect keys: live_tool (active tool's name or null), last_undo (newest undo step's name), no_undo (a step name that must not appear since the keys), items_added and undo_delta (counted from just before the keys). The first case only proves keys reach the app at all, so a failure there is the harness, not a shortcut.",
+  "cases": [
+    {
+      "name": "keys-reach-the-app",
+      "steps": [
+        {
+          "mcp": "primitive_add",
+          "args": {
+            "shape": "cube"
+          }
+        },
+        {
+          "keys": [
+            "cmd+z"
+          ]
+        },
+        {
+          "expect": {
+            "undo_delta": -1
+          }
+        },
+        {
+          "keys": [
+            "cmd+shift+z"
+          ]
+        },
+        {
+          "expect": {
+            "undo_delta": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "ctrl-d-resets-the-active-tool",
+      "about": "Bug #1990 + Jason 12-22: on a Mac the REAL Control+D resets an active tool (MN-05); the menu bar used to run Duplicate Hierarchy instead.",
+      "steps": [
+        {
+          "mcp": "primitive_add",
+          "args": {
+            "shape": "cube"
+          }
+        },
+        {
+          "line": "Polygons"
+        },
+        {
+          "line": "Select All"
+        },
+        {
+          "keys": [
+            "w"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": "Move"
+          }
+        },
+        {
+          "keys": [
+            "ctrl+d"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": "Move",
+            "last_undo": "Reset Move",
+            "items_added": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "ctrl-d-duplicates-in-items-mode",
+      "about": "Jason 12-22: in Items mode, no tool active, an item selected: Control+D makes a duplicate mesh item.",
+      "steps": [
+        {
+          "mcp": "primitive_add",
+          "args": {
+            "shape": "cube"
+          }
+        },
+        {
+          "line": "Items"
+        },
+        {
+          "line": "Select All"
+        },
+        {
+          "keys": [
+            "ctrl+d"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": null,
+            "items_added": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "ctrl-option-d-duplicates-in-items-mode",
+      "about": "PR 1995: Duplicate is Control+Option+D in Items mode only; the Mac menu could take it before PR 1993.",
+      "steps": [
+        {
+          "mcp": "primitive_add",
+          "args": {
+            "shape": "cube"
+          }
+        },
+        {
+          "line": "Items"
+        },
+        {
+          "line": "Select All"
+        },
+        {
+          "keys": [
+            "ctrl+alt+d"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": null,
+            "items_added": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "ctrl-option-d-does-nothing-with-a-tool-on",
+      "about": "PR 1995: Control+Option+D must not duplicate in Polygons mode with a tool on.",
+      "steps": [
+        {
+          "mcp": "primitive_add",
+          "args": {
+            "shape": "cube"
+          }
+        },
+        {
+          "line": "Polygons"
+        },
+        {
+          "line": "Select All"
+        },
+        {
+          "keys": [
+            "w"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": "Move"
+          }
+        },
+        {
+          "keys": [
+            "ctrl+alt+d"
+          ]
+        },
+        {
+          "expect": {
+            "live_tool": "Move",
+            "items_added": 0,
+            "undo_delta": 0
+          }
+        }
+      ]
+    }
+  ]
+}

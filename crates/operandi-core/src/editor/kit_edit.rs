@@ -186,6 +186,37 @@ mod tests {
         }
     }
 
+    /// `item.channel` writes what it reads: a kit's field on an item.
+    #[test]
+    fn item_channel_sets_a_kits_field_in_one_undo_step() {
+        use crate::channels::{Target, get, set};
+        let (mut editor, id) = light_scene();
+        let target = Target::Item(id.0);
+        assert!(set(&mut editor, target, "loom.profile.gain", "1").is_err());
+        let plan = EditPlan {
+            operations: vec![attach(id)],
+        };
+        plan.replay(&mut editor).unwrap();
+        let before = editor.scene.clone();
+        let mark = editor.history.history_mark;
+        set(&mut editor, target, "loom.profile.gain", "0.75").unwrap();
+        assert_eq!(editor.steps_since(mark), 1);
+        assert_eq!(
+            get(&editor.scene, target, "loom.profile.gain").unwrap(),
+            "0.75"
+        );
+        editor.dispatch(Command::Undo).unwrap();
+        assert_eq!(editor.scene, before);
+        for (name, value) in [
+            ("loom.profile.gain", "much"),
+            ("loom.profile.none", "1"),
+            ("loom.other.gain", "1"),
+        ] {
+            assert!(set(&mut editor, target, name, value).is_err(), "{name}");
+        }
+        assert_eq!(editor.scene, before);
+    }
+
     #[test]
     fn kit_edit_round_trips_on_a_light_without_loom() {
         let (mut editor, id) = light_scene();

@@ -20,8 +20,10 @@ and argument structs). The code that *runs* commands is in
 - `tool_ids.rs`: `TOOL_IDS` (the `tool.set` ids, in display order) and
   `TOOL_PHRASES` (each tool's Input Map phrase, sorted).
 - `lookup.rs`: finding a row by name, by command line or by filter.
-- `scene_sample.rs`, `scene_snapshot.rs`: two kit-facing commands that
-  dump scene data as JSON.
+- `scene_sample.rs`, `scene_snapshot.rs`, `selection_query.rs`,
+  `state_query.rs`: kit-facing commands that read
+  scene data, the selection and the open tool with the settings it
+  works with, as JSON.
 - `tests.rs`: the table's own checks (names, examples, sorted lists).
 
 ## Adding a command

@@ -269,7 +269,7 @@ impl UvProxy {
         // proxy once here. An out-of-budget starting UV can still be moved
         // back into range, so only the resulting preview must pass.
         let _ = it.mesh.validate();
-        it.transform = Default::default();
+        it.place_whole(Default::default());
         it.parent = None;
         it.subdivision = None;
         it.elements = Default::default();
@@ -900,6 +900,8 @@ impl crate::Editor {
         live.params.rotation_delta = DVec3::ZERO;
         live.params.scale_delta = DVec3::ONE;
         live.params.tweak = None;
+        live.params.tweak_more.clear();
+        live.params.tweak_at = None;
         live.params.tweak_plan = None;
         if redo_start {
             self.scene = live.base.clone();

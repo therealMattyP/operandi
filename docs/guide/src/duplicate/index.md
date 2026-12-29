@@ -1,4 +1,4 @@
-<!-- help-ids: operandi.generator.set, operandi.pushApart.set, operandi.replicator.detach, operandi.replicator.set ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: operandi.generator.freeze, operandi.generator.set, operandi.pointOp.move, operandi.pointOp.remove, operandi.pointOp.set, operandi.pushApart.set, operandi.replicator.addOperator, operandi.replicator.detach, operandi.replicator.pickCopies, operandi.replicator.set ; template: concept ; since: 0.1.0 -->
 # Duplicate tab
 
 The **Duplicate** tool tab makes copies: in a line, a grid, round a circle,
@@ -8,7 +8,7 @@ versions:
 | Version | Makes |
 |---|---|
 | Plain (**Clone**, **Array** ...) | Copies of the selected geometry inside the same mesh. |
-| **Instance** (Alt-click, or its own button) | Mesh Instances: new items that share the source item's mesh, so editing one edits them all. |
+| **Instance** (hold Alt, or Option on a Mac, or pick it from the button's list) | Mesh Instances: new items that share the source item's mesh, so editing one edits them all. |
 | **Instancer** | One **Instancer** item with a point per copy, drawn as boxes until shaded. Light on memory for thousands of copies. |
 | **Transform** | No copies: moves the selected *items* onto the places the tool works out, one item per place. |
 
@@ -23,6 +23,12 @@ its copies with it, about the Instancer's own position. Moving the mesh
 whose points it uses moves them too; a group that holds both moves them
 once. The **Prototype**'s own position doesn't matter.
 
+To colour an Instancer's copies, select the Instancer and open **Display** in
+Properties. Click **Add Draw Options**, set **Wireframe** to **User**, and
+choose **Wireframe Color**. The colour applies to both shaded copies' wires
+and their wire boxes. With the Instancer's custom colour disabled, copies
+use their prototype's wire colour.
+
 More on the **Instancer** tab:
 
 - **Point Source** can also be a **Surface Generator** (**Add Item ▾ ›
@@ -32,9 +38,13 @@ More on the **Instancer** tab:
   Spacing keeps the points you have and adds more, and editing one polygon
   only moves the points on it. With **Align to Normal** each copy stands
   along its polygon's normal (its Y axis), so **Random Rotation Y** spins
-  copies on the surface. One generator can feed several Instancers. Good
-  for scattering stones or plants on a ground mesh.
-- **Max Points** (on both generators, 1,000 to start) is a safety limit:
+  copies on the surface. On a subdivided mesh the copies stand on the
+  smooth surface at its **render level**, in the views too, so they can sit
+  slightly off the drawn surface when the display level differs. Scaling
+  the mesh spreads the copies with it but doesn't resize them. One
+  generator can feed several Instancers. Good for scattering stones or
+  plants on a ground mesh.
+- **Max Points** (on the Surface and Curve Generators, 1,000 to start) is a safety limit:
   when Spacing would make more points than that, the generator spreads
   them wider so they still cover the whole Source, and the count under
   the settings says how many Spacing alone would make. Raise it when you
@@ -47,6 +57,8 @@ More on the **Instancer** tab:
   follows the curve and its Y axis stays upright. Good for fence posts,
   lamps along a road or beads on a wire. Editing one curve leaves the
   copies on the other curves alone.
+- A **Stitch Generator** lays stitches along curves or edges, resting on
+  another mesh. See [Stitch Mesh](stitch-mesh.md).
 - A **Push Apart** (**Add Item ▾ › Particles › Push Apart**) sits between
   a generator (or a mesh) and the Instancer so copies don't overlap: set
   its **Input** to the generator and pick the Push Apart as the
@@ -61,6 +73,50 @@ More on the **Instancer** tab:
   **Padding** keeps extra room. The result depends only on the points and
   settings, so it's the same every time, and moving or animating the
   source moves the copies as one.
+- An **Array Generator** (**Add Item ▾ › Particles › Array Generator**)
+  needs no Source: it lays out points as a **Grid** (**Count** and
+  **Size** per axis; Z fills first, then Y, then X), a **Circle**
+  (**Count**, **Radius**, **Start Angle**, **End Angle** and **Offset**;
+  the last point sits one step before the End Angle, so a full circle
+  never repeats its first; **Align to Circle** turns each point's X
+  outward) or a **Line** (**Count**, **Start At**, and **Length** from
+  one point to the next; **Step Rotation** bends the line at each point,
+  **Rotation** turns each point in place a little more than the one
+  before, and **Step Scale** adds its change to every next point, for
+  spirals and tapering rows). **Centered** puts the points around the
+  generator (a Circle without it moves by its Radius along X). Its own
+  transform places the points, so moving the generator moves every copy.
+  **Random Ids** scrambles the ids from the **Seed**, so copies get
+  different random values while their places stay.
+- **Operators** (at the bottom of the Instancer tab) change the points
+  between the Point Source and the copies. **Add Transform** adds a
+  **Point Transform**: **Position**, **Rotation** and **Scale** for every
+  point, each about the point itself and along its own axes, plus
+  **Random Position**, **Rotation** and **Scale** per point. **Add Shade**
+  adds a **Point Shade**, which gives each point a colour from **Start
+  Color** to **End Color**, picked by its place in the list (**Index**),
+  its random number or a value the points carry (**Attribute**, from
+  **Low** to **High**). Its **Mode** says how that colour goes over the
+  one the point brings: **Normal**, **Add**, **Subtract** or **Multiply**;
+  a new Point Shade starts **Off** and changes nothing. Every operator has
+  a **Strength** (above 100 % carries on); **Enable** off passes the
+  points through. The rows run from the Instancer at the top to the
+  source at the bottom: **Up** and **Down** reorder them and **Remove**
+  takes one out (what read it then reads its input). Each is one undo
+  step. Operators are items too (**Add Item ▾ › Particles**), so one can
+  feed several Instancers; the stack marks such a row *shared*.
+- Points carry values by name: a vertex map on a point-cloud mesh (a
+  weight map, a colour map or another map with one or three values)
+  comes along under its own name. A value named `visible` under 0.5 hides
+  that copy, and `time_offset` (seconds) and `time_scale` shift and speed
+  up an animated copy's time. A point the map doesn't cover stays shown
+  and keeps its speed. A colour map's alpha is left out. A Point Shade
+  writes `color`. An older scene whose cloud already has a map with one
+  of these names shows its copies differently now.
+- **Freeze Points** (on a generator's or operator's tab) turns its points
+  into a hidden points-only mesh with every value as a vertex map. The
+  Instancers and operators that read it read the mesh instead, so you can
+  edit single points by hand. The generator stays. One undo step.
 - **Edit Points** shows the hidden point cloud and selects it, so you can
   move, add or delete copies' points (with a Surface or Curve
   Generator, **Select Generator** selects it).
@@ -83,7 +139,11 @@ More on the **Instancer** tab:
   more, per copy), **Speed** and **Random Speed** (percent), and **Time
   Loop** (Hold, Loop or Ping-Pong within the scene's range). Copies of
   flickering lights or a rig of moving parts then don't move in
-  lockstep. Deformed meshes still show the scene's time.
+  lockstep. A prototype shaped by its Mesh Stack (deformers, a skin on a
+  rig, an MDD cache, keyed op values) plays offset too: each copy shows
+  the stack's result at its own time. Each distinct time costs one more
+  evaluation of the stack, so many random times on a heavy rig slow
+  playback. Simulated cloth and smoke still show the scene's time.
   **Viewport Detail** keeps big fields quick to navigate: past the
   **Detail Distance** from the view (or everywhere, at 0) copies draw as
   a **Proxy** (a lighter mesh you pick, placed like each copy), a
@@ -100,24 +160,44 @@ More on the **Instancer** tab:
   Instancer's **Seed**) on the texture's gradient. An ordinary mesh reads
   0. The viewport shows every copy at the gradient's start; the render
   shows the variation.
+- To colour each copy by a number its point carries, add a **Vertex
+  Map** texture (Weight) to the prototype's material and type the map's
+  name, for example a simulated particle's value `heat` or a weight map
+  painted on the point mesh. Each copy renders at its own point's value
+  (0 to 1, as a weight map is); a point without the map leaves the
+  prototype's own. Copies that read different values are no longer one
+  shared mesh in the render, so many of them take more memory. The
+  viewport doesn't show it.
 - In Item mode, click a copy in the view to select its Instancer. The
   nearest surface takes the click, so a copy wins over a mesh behind it.
   The pointer over a copy pre-highlights the whole Instancer, and a
   selected one shows all its copies in the selection color: boxes as
   colored boxes, shaded copies as **Item Highlight** says (an outline by
   default).
-  With the extended options on, that click also picks the copy (Shift+click adds more of
-  the same Instancer's copies) for the **Picked Copies** rows: with one
-  copy picked, **Copy Offset**, **Copy Rotation**, **Copy Scale** and
-  **Copy Variant** change only that copy; **Hide Copies** hides the picked
-  copies, **Reset Copies** gives them back what the Instancer gives them,
-  and **Clear Overrides** does that for every copy. **Detach Selected**
-  turns the picked viewport copies into items beside the Instancer, even
-  if **Density** would leave them out of the render. When **Hierarchy** is
-  on, each detached item keeps its copied children. The original copies
-  are hidden in the Instancer. Overrides follow stable ids when other
-  points change (a generator's points, or
-  **Assign Instance Ids**).
+- **Double-click** a copy to pick that copy on its own (Shift+double-click
+  adds more copies of the same Instancer, or takes one out again). While
+  copies are picked, **Move**, **Rotate**, **Scale** and **Transform** move
+  only them: the handle sits on the picked copies, and a drag is one undo
+  step. The copies stay part of the Instancer; the drag changes their
+  overrides. A single click, a pick in the Items list or another mode ends
+  the pick, and the tools move the whole Instancer again.
+- The picked copies show in the Instancer tab's **Picked Copies** rows:
+  with one copy picked, **Copy Offset**, **Copy Rotation**, **Copy Scale**
+  and **Copy Variant** change only that copy; **Hide Copies** hides the
+  picked copies, **Reset Copies** gives them back what the Instancer gives
+  them, and **Clear Overrides** does that for every copy.
+- **Detach Selected** (or **Item > Detach Picked Copies**, also in the
+  view's right-click menu) turns the picked copies into real items beside
+  the Instancer, even if **Density** would leave them out of the render.
+  When **Hierarchy** is on, each detached item keeps its copied children.
+  The original copies are hidden in the Instancer. Overrides follow stable
+  ids when other points change (a generator's points, or **Assign Instance
+  Ids**).
+- Scripts reach single copies too: `item_get` with `copies:true` lists
+  them (Python `operandi.instancer_copies`), `operandi.replicator.pickCopies`
+  picks them (Python `operandi.pick_copies`), and
+  `operandi.replicator.set merge:true` changes one override (Python
+  `operandi.copy_set`).
 - To turn the copies into ordinary instance items, right-click the
   Instancer (or its group) in the Items list and choose **Freeze
   Instancer**. It keeps the copied children when **Hierarchy** is on and
@@ -145,6 +225,8 @@ a first click in the view before they start.
 | [Symmetrize](symmetrize.md) | one side over the other |
 
 Also on the tab: [Bridge](bridge.md), [Tack Tool](tack-tool.md),
-[Duplicate and Duplicate Hierarchy](duplicate-item.md),
+[Duplicate and Duplicate Hierarchy](duplicate-item.md), the
+[Instances](../selection/instances.md) buttons (select, change source,
+convert to mesh),
 [Mesh Paint](../modeling/mesh-paint.md), [Patch](../modeling/patch.md)
 (as **Patch Curves**) and the [Paste Tool](../modeling/cut-copy-paste.md).

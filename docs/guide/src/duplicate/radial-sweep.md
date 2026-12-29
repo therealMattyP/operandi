@@ -24,6 +24,10 @@
 | **Cap Start**, **Cap End** | Closes the ends of a sweep that doesn't go all the way round. | — |
 | **Sweep UVs** | Gives the swept shape UVs, with the chosen direction (**U** or **V**) running round the axis. | — |
 
+## Material and part
+
+The new polygons take the material, part and smoothing of the face each swept edge belongs to, caps included. An edge two faces share takes the later one in the mesh. A line or curve passes nothing on: its sweep gets the default material, so assign one afterwards.
+
 ## Related
 
 - [Duplicate tab](index.md): copies, instances, Instancers and Transform versions

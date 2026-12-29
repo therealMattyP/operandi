@@ -109,7 +109,8 @@ impl WeightMapFalloff {
 enum Row<'a> {
     /// A falloff that weighs positions.
     Place(Weight<'a>),
-    /// WMF-04..07: a raw value per point, or one value for every point.
+    /// WMF-04..07: a raw value per point, or one value for every point; a
+    /// kit's falloff reads its weights the same way.
     Map(MapRead<'a>, f64),
     /// A group's rows (MSS-80).
     Group(Vec<(&'a ChainFalloff, Row<'a>)>),
@@ -117,12 +118,17 @@ enum Row<'a> {
 enum MapRead<'a> {
     Values(&'a BTreeMap<u32, f64>),
     Every(f64),
+    /// By point number.
+    Points(&'a [f64]),
 }
 
 impl ChainFalloff {
-    /// Whether this row is, or a group row holds, a Weight Map Falloff.
+    /// Whether this row's weights aren't kept to 0..1: it is, or a group
+    /// row holds, a Weight Map Falloff or a kit's that goes below 0.
     pub fn reads_map(&self) -> bool {
-        self.map.is_some() || self.group.iter().any(ChainFalloff::reads_map)
+        self.map.is_some()
+            || self.kit.as_ref().is_some_and(|kit| kit.signed())
+            || self.group.iter().any(ChainFalloff::reads_map)
     }
     fn row<'a>(&'a self, mesh: &'a Mesh) -> Row<'a> {
         if let Some(map) = &self.map {
@@ -132,6 +138,9 @@ impl ChainFalloff {
                 Err(()) => MapRead::Every(0.),
             };
             return Row::Map(read, map.strength);
+        }
+        if let Some(kit) = &self.kit {
+            return Row::Map(MapRead::Points(kit.weights()), FULL_STRENGTH);
         }
         if self.group.is_empty() {
             return Row::Place(self.weight());
@@ -158,6 +167,7 @@ fn blend(list: &[(&ChainFalloff, Row)], i: u32, p: DVec3) -> Option<f64> {
                 let raw = match read {
                     MapRead::Values(values) => values.get(&i).copied().unwrap_or(0.),
                     MapRead::Every(w) => *w,
+                    MapRead::Points(weights) => weights.get(i as usize).copied().unwrap_or(0.),
                 };
                 (if f.invert { 1. - raw } else { raw }) * strength
             }

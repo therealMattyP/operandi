@@ -95,19 +95,26 @@ impl Rig {
         shapes
     }
 
-    /// A node's top-left corner on screen, read from its title (drawn at
-    /// the corner plus (6, 4) at zoom 1), and the node.
+    /// A node's top-left corner on screen, read from its title (at zoom
+    /// 1), and the node.
     fn node(&mut self, key: &str) -> (Pos2, operandi_core::rig_schematic::Node) {
         let page = self.a.schematic.page.expect("a page");
         let view = self.a.schematic_page(page);
         let node = view.schematic.nodes.iter().find(|n| n.key == key);
         let node = node.expect(key).clone();
         let shapes = self.frame(vec![]);
+        // The card look: the name follows the 8-point padding, an item's
+        // 16-point icon with 5 points of room each side and a 6-point gap
+        // (NG-90a, NG-90b), centred on the header.
+        let head = Metrics::default().head_h;
         let at = shapes.iter().find_map(|s| match s {
-            Shape::Text(t) if t.galley.text() == node.label => Some(t.pos),
+            Shape::Text(t) if t.galley.text() == node.label => {
+                Some(t.pos - vec2(0., (head - t.galley.size().y) / 2.))
+            }
             _ => None,
         });
-        (at.expect(key) - vec2(6., 4.), node)
+        let icon = if key.starts_with("item:") { 32. } else { 0. };
+        (at.expect(key) - vec2(8. + icon, 0.), node)
     }
 
     /// A port on screen.
@@ -115,7 +122,8 @@ impl Rig {
         let (corner, node) = self.node(key);
         let m = Metrics::default();
         let y = m.port_y(&node, port, output).expect(port);
-        corner + vec2(if output { m.node_w } else { 0. }, y)
+        let [w, _] = operandi_core::schematic_layout::expanded_size(&node, &m);
+        corner + vec2(if output { w } else { 0. }, y)
     }
 
     /// The middle of the wire from the source's pos.X into the driver: a
@@ -128,7 +136,7 @@ impl Rig {
     }
 }
 
-fn flatten(shape: Shape, out: &mut Vec<Shape>) {
+pub(super) fn flatten(shape: Shape, out: &mut Vec<Shape>) {
     match shape {
         Shape::Vec(v) => v.into_iter().for_each(|s| flatten(s, out)),
         Shape::Noop => {}
@@ -191,10 +199,10 @@ fn a_click_on_a_kit_driver_wire_selects_nothing() {
         "no wire is lit"
     );
     assert!(
-        !shapes
-            .iter()
-            .any(|s| matches!(s, Shape::Text(t) if t.galley.text() == "Delete")),
-        "no Delete button"
+        !shapes.iter().any(
+            |s| matches!(s, Shape::Text(t) if t.galley.text() == "Delete" && t.override_text_color.unwrap_or(t.fallback_color).a() == 255)
+        ),
+        "Delete stays greyed"
     );
     let ran: Vec<&str> = rig
         .a

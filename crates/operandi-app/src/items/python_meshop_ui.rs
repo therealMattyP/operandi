@@ -29,14 +29,14 @@ type Draft = (String, String);
 /// A unit with its shown-from-stored and stored-from-shown conversions.
 type Shown = (Unit, fn(f64) -> f64, fn(f64) -> f64);
 
-/// The op's sections. Writes changed values into `changes` (code,
+/// The sections of op `op` on mesh `item`. Writes changed values into `changes` (code,
 /// channels, trust); returns whether a field is being dragged.
 pub(crate) fn sections(
     ui: &mut egui::Ui,
-    item: u64,
-    op: u64,
+    (item, op): (u64, u64),
     values: &Value,
     status: Option<&OpStatus>,
+    runtime: &operandi_core::mesh_stack::Runtime,
     changes: &mut Map<String, Value>,
     light: &OpLight,
 ) -> bool {
@@ -47,7 +47,11 @@ pub(crate) fn sections(
             return false;
         }
     };
-    script_section(ui, item, op, &v, status, changes);
+    let log = runtime.script_log(item, op);
+    script_section(ui, item, op, &v, status, log.as_ref(), changes);
+    if crate::items::python_meshop_log_ui::section(ui, item, op, log.as_ref(), &v.code) {
+        runtime.clear_script_log(item, op);
+    }
     channels_section(ui, item, op, &v, changes, light)
 }
 
@@ -57,6 +61,7 @@ fn script_section(
     op: u64,
     v: &PyOpValues,
     status: Option<&OpStatus>,
+    log: Option<&operandi_core::meshop_python_log::ScriptLog>,
     changes: &mut Map<String, Value>,
 ) {
     let id = egui::Id::new(("python-meshop-draft", item, op));
@@ -105,16 +110,26 @@ fn script_section(
             draft.1 = presets[pick - 1].code.to_owned();
         }
         ui.add_space(2.0);
-        let editor = ui.add(
-            crate::controls::field_edit::multiline(&mut draft.1)
-                .code_editor()
-                .desired_rows(14)
-                .desired_width(f32::INFINITY)
-                .hint_text("def run(mesh, channels):\n    return mesh"),
+        // The failed run's line, marked while the editor holds that
+        // script (edits move lines about).
+        let error_line = match status {
+            Some(OpStatus::Failed(reason)) if draft.1 == v.code => {
+                operandi_core::meshop_python_log::error_line(reason)
+            }
+            _ => None,
+        }
+        .or_else(|| {
+            log.and_then(|l| l.last_error_line())
+                .filter(|_| draft.1 == v.code)
+        });
+        crate::controls::code_editor::show(
+            ui,
+            editor_id(item, op),
+            &mut draft.1,
+            error_line,
+            14,
+            "def run(mesh, channels):\n    return mesh",
         );
-        // UIC-51: Tab moves on to the next field, as in every text field
-        // (indent with spaces).
-        crate::numeric_tab::register(ui, &editor, None);
         let edited = draft.1 != v.code;
         ui.gated_ui(unless(edited, "No edits to apply"), |ui| {
             if rows::button(ui, "Apply Script")
@@ -155,6 +170,11 @@ fn script_section(
         );
     });
     ui.data_mut(|d| d.insert_temp(id, draft));
+}
+
+/// The script editor's id (the log's Go to Line focuses it).
+pub(crate) fn editor_id(item: u64, op: u64) -> egui::Id {
+    egui::Id::new(("python-meshop-editor", item, op))
 }
 
 /// The user channels as rows, then Add and Remove. Returns whether one
@@ -312,6 +332,22 @@ fn channel_rows(ui: &mut egui::Ui, c: &mut Channel, light: &OpLight) -> (bool, b
             dragged |= r.dragged();
             if r.changed() {
                 c.value = json!(n);
+                changed = true;
+            }
+        }
+        ChannelKind::Gradient => {
+            // The shared gradient editor: a strip and its keys.
+            let Ok(mut curve) = py::gradient_keys(&c.value) else {
+                ui.label(format!("{label}: not a gradient"));
+                return (false, false);
+            };
+            let before = curve.clone();
+            ui.label(&label).on_hover_text(&tip);
+            dragged |=
+                crate::materials::gradient_ui::value_curve(ui, &format!("py-{name}"), &mut curve);
+            curve.sort();
+            if curve != before {
+                c.value = json!(curve.keys);
                 changed = true;
             }
         }

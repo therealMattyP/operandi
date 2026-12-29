@@ -224,17 +224,9 @@ impl Scene {
         mut local: DMat4,
         include_pivot: bool,
     ) -> Result<()> {
-        if include_pivot {
-            let (offset, axes) = self.item_pivot_offset(id);
-            if offset != DVec3::ZERO || axes != glam::DMat3::IDENTITY {
-                let linear = glam::DMat3::from_mat4(local);
-                // Invert Pivot::apply to recover the transform channels.
-                let translation = local.transform_point3(offset) - offset;
-                local = crate::item_shear::placed(axes.transpose() * linear * axes, translation);
-            }
-        }
         let index = self.item_index(id).ok_or_else(|| format!("No item {id}"))?;
-        // Added stack entries stay as they are: the channels make the rest.
+        // Added stack entries and the pivot stay as they are: the channels
+        // make the rest.
         local = self.items[index].primaries_for_placement(local)?;
         let old = self.items[index].transform.clone();
         let tolerance = 1e-9

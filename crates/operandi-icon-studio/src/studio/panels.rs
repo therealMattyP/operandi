@@ -6,6 +6,7 @@ use super::*;
 pub(super) fn slug(sample: Sample) -> Option<&'static str> {
     Some(match sample {
         Sample::ImagesPanel => "images-panel",
+        Sample::PresetBrowserPanel => "preset-browser-panel",
         _ => return super::preset_browser::slug(sample),
     })
 }
@@ -14,6 +15,7 @@ pub(super) fn slug(sample: Sample) -> Option<&'static str> {
 pub(super) fn sample_mesh(sample: Sample) -> Result<Option<Mesh>> {
     Ok(Some(match sample {
         Sample::ImagesPanel => symbol(framed_picture()?)?,
+        Sample::PresetBrowserPanel => symbol(folder_with_ball()?)?,
         _ => return super::preset_browser::sample_mesh(sample),
     }))
 }
@@ -76,4 +78,46 @@ fn framed_picture() -> Result<Vec<Mesh>> {
     }
     parts.extend(picture_marks(0., 0., W - RIM, H - RIM)?);
     Ok(parts)
+}
+
+/// The Preset Browser: a Clay folder (back with its tab, a front flap
+/// standing proud of it) and a gold ball, a preset, resting in front of
+/// the flap's right corner. Same front-facing build as the Images icon so
+/// the strip reads as one set.
+fn folder_with_ball() -> Result<Vec<Mesh>> {
+    const W: f64 = 0.62;
+    const BOTTOM: f64 = -0.46;
+    const TOP: f64 = 0.34;
+    let back = slab(
+        &[(-W, BOTTOM), (W, BOTTOM), (W, TOP), (-W, TOP)],
+        0.06,
+        CLAY,
+    )?;
+    let tab = slab(
+        &[
+            (-W, TOP - 0.02),
+            (-0.06, TOP - 0.02),
+            (-0.16, TOP + 0.14),
+            (-W, TOP + 0.14),
+        ],
+        0.06,
+        CLAY,
+    )?;
+    // The flap is a little narrower at the top, as an open folder's is.
+    let flap = slab(
+        &[
+            (-W, BOTTOM),
+            (W, BOTTOM),
+            (W - 0.04, 0.16),
+            (-W + 0.04, 0.16),
+        ],
+        0.06,
+        CLAY,
+    )?;
+    Ok(vec![
+        deformed(back, |v| v - DVec3::Z * 0.08),
+        deformed(tab, |v| v - DVec3::Z * 0.08),
+        deformed(flap, |v| v + DVec3::Z * 0.04),
+        ball(DVec3::new(0.34, -0.22, 0.26), 0.25, "Selected")?,
+    ])
 }

@@ -345,7 +345,8 @@ fn cloth_saves_reopens_and_keeps_its_cache() {
     );
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 104);
+    // A new cloth pushes bodies (version 195).
+    assert_eq!(doc["version"], 195);
     let back = persistence::decode(&bytes).unwrap();
     assert_eq!(
         back.item(sheet).unwrap().cloth(),
@@ -410,10 +411,11 @@ fn a_vbd_sheet_drapes_over_a_collider() {
     );
     let q = answer(&mut e, "operandi.physics.query");
     assert_eq!(q["cloths"][0]["method"], "vbd");
-    // Saved as version 153; an older file holding it is refused.
+    // Saved as version 195 (it pushes bodies, and VBD needs 153); an
+    // older file holding VBD is refused.
     let bytes = persistence::encode(&e.scene).unwrap();
     let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(doc["version"], 153);
+    assert_eq!(doc["version"], 195);
     assert_eq!(
         persistence::decode(&bytes)
             .unwrap()
@@ -445,4 +447,50 @@ fn a_vbd_sheet_drapes_over_a_collider() {
     e.dispatch(Command::Undo).unwrap();
     let c = e.scene.item(sheet).unwrap().cloth().unwrap().clone();
     assert_eq!(c.method, operandi_core::physics_cloth::ClothMethod::Xpbd);
+}
+
+/// Push Bodies: on for a new cloth, set by command and channel, shown by
+/// the query, undone, saved as version 195 (left out of the file while
+/// on), and off for a cloth from an older file, which left the bodies
+/// alone when it was saved.
+#[test]
+fn push_bodies_is_on_for_a_new_cloth_and_off_in_an_older_file() {
+    let mut e = Editor::default();
+    let sheet = curtain(&mut e);
+    let pushes = |e: &Editor| e.scene.item(sheet).unwrap().cloth().unwrap().push_bodies;
+    assert!(pushes(&e));
+    let q = answer(&mut e, "operandi.physics.query");
+    assert_eq!(q["cloths"][0]["pushBodies"], true);
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 195);
+    assert!(
+        persistence::decode(&bytes)
+            .unwrap()
+            .item(sheet)
+            .unwrap()
+            .cloth()
+            .unwrap()
+            .push_bodies
+    );
+    doc["version"] = 194.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    let back = persistence::decode(&older).unwrap();
+    assert!(!back.item(sheet).unwrap().cloth().unwrap().push_bodies);
+
+    ok(
+        &mut e,
+        &format!("operandi.physics.cloth.set item:{sheet} attr:pushBodies value:off"),
+    );
+    assert!(!pushes(&e));
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        doc["version"].as_u64().unwrap() < 195,
+        "off needs no newer file"
+    );
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(!back.item(sheet).unwrap().cloth().unwrap().push_bodies);
+    e.dispatch(Command::Undo).unwrap();
+    assert!(pushes(&e));
 }

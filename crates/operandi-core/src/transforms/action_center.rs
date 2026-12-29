@@ -160,11 +160,9 @@ impl AxisOrientation {
             Self::Local => "Local",
         }
     }
-    /// The axes under `scene`. Automatic's and (none)'s rule (`World`,
-    /// the sheet's A-AUTO and A-NONE) follows the work plane when it has
-    /// been set off the world's ground plane (`Scene::workplane_axes`);
-    /// every other rule is [`AxisOrientation::basis`], and `Origin` is the
-    /// World axes always (ACR-Q38, Jason 2026-11-30).
+    /// Automatic's and (none)'s axes follow the fixed work plane's full
+    /// orientation (ACR-Q38, issue #2306). Origin follows the same axes
+    /// under ACR-Q49.
     pub fn basis_in(self, scene: &Scene) -> Result<DMat3> {
         match self {
             Self::World => Ok(scene.workplane_axes().unwrap_or(DMat3::IDENTITY)),
@@ -196,16 +194,18 @@ pub struct ActionContext {
     pub axis: AxisOrientation,
 }
 impl Scene {
-    /// The work plane's axes when it has been set off the world's ground
-    /// plane: fixed to YZ or XY (Work Plane > Plane). The frame is that
-    /// plane's (`AxisOrientation::Workplane`): its normal on Y, as World's
-    /// Y is the ground's. `None` for the automatic work plane (picked per
-    /// view) and for one fixed to XZ, whose axes are the World's.
+    /// The fixed work plane's axes, with its normal on Y. `None` when the
+    /// plane is automatic or its axes already match the world's.
+    /// Whether the work plane is fixed to YZ or XY (Work Plane > Plane).
+    /// Item-mode (none) turns and scales along those planes (ACR-Q38);
+    /// a plane tilted any other way is measured only for Move (#2306,
+    /// WPT-31, WPT-33), so the other tools keep the item's own channels.
+    pub fn workplane_upright(&self) -> bool {
+        self.workplane.fixed && matches!(self.workplane.plane, 1 | 2)
+    }
     pub fn workplane_axes(&self) -> Option<DMat3> {
-        let plane = &self.workplane;
-        (plane.fixed && matches!(plane.plane, 1 | 2))
-            .then(|| AxisOrientation::Workplane(plane.plane).basis().ok())
-            .flatten()
+        let axes = self.workplane_origin_axes();
+        (axes != DMat3::IDENTITY).then_some(axes)
     }
     /// Where the Origin centre (C-ORIGIN) sits: the work plane's centre
     /// once the work plane is fixed (Work Plane > Plane, or aligned to a
@@ -328,7 +328,7 @@ impl ActionContext {
             // parent or a fixed point (`item_pivots.rs`).
             return crate::item_pivots::handle_frame(self, scene, None);
         }
-        if !scene.shows(item) || scene.world_matrix(item.id)? != glam::DMat4::IDENTITY {
+        if !scene.shows_to_edit(item) || scene.world_matrix(item.id)? != glam::DMat4::IDENTITY {
             return Err(
                 "Component action centers require a visible identity world transform".into(),
             );
@@ -386,8 +386,8 @@ pub fn box_centre(points: impl Iterator<Item = DVec3>) -> DVec3 {
 /// clusters joined through the selection itself. A cluster moves, turns
 /// and scales about the middle of its own item-space bounding box (as
 /// Selection, AC-Q20). Its own frame is the one it would get alone
-/// (`piece`: AFS-15 for a piece, AFS-13 for a lone point, AC-73 for a
-/// straight line); with several pieces their axes are related to the first
+/// (`piece`: AFS-15 for a piece, AFS-13 for a lone point, AFS-16 for a
+/// lone edge, AC-73 for any other straight line); with several pieces their axes are related to the first
 /// piece's (AFS-12, `relative_to_first`). Item space; `LocalPiece::frame`
 /// places it in the world. Built once per drag base by the pivot service,
 /// from the selection's neighbourhood.
@@ -544,20 +544,17 @@ pub fn local_clusters(
 /// Each cluster's piece alone (`piece`), from its item-space points
 /// `members` and polygon normals; `edges`: the selection is one of edges.
 ///
-/// AFS-16 is measured on single elements: one polygon or flat patch, one
-/// edge. With several pieces each keeps its AFS-15 / AC-73 frame
-/// (provisional, AFS-Q16): Z with AFS-02's signs, so two opposite walls
-/// still lean the same way under AFS-12 (Jason, 2026-11-28).
+/// AFS-16's polygon frame is measured on one polygon or flat patch. With
+/// several pieces each keeps its AFS-15 frame (provisional, AFS-Q16): Z
+/// with AFS-02's signs, so two opposite walls still lean the same way under
+/// AFS-12 (Jason, 2026-11-28). A lone edge has AFS-16's edge frame however
+/// many pieces there are (LCE-30, `lone_edge_axes`).
 fn own_pieces(
     members: std::collections::BTreeMap<usize, Vec<DVec3>>,
     normals: &mut std::collections::BTreeMap<usize, Vec<DVec3>>,
     edges: bool,
 ) -> std::collections::BTreeMap<usize, LocalPiece> {
-    let single = if members.len() == 1 {
-        Single::Piece { edge: edges }
-    } else {
-        Single::No
-    };
+    let only = members.len() == 1;
     members
         .into_iter()
         .map(|(r, cloud)| {
@@ -566,7 +563,7 @@ fn own_pieces(
                 |(lo, hi), &p| (lo.min(p), hi.max(p)),
             );
             let up = normals.get_mut(&r).and_then(|list| normal_vote(list));
-            (r, piece(&cloud, (lo + hi) / 2., up, single))
+            (r, piece(&cloud, (lo + hi) / 2., up, only, edges))
         })
         .collect()
 }
@@ -589,10 +586,10 @@ const LINED_UP_SPREAD: f64 = 1e-6;
 /// it gets when it is the only piece; `relative_to_first` then relates
 /// several). AFS-15, AFS-16 and AC-73:
 ///
-/// - the only piece, one selected edge with polygons (`single`): AFS-16's
-///   edge frame (`selection_axes::edge_frame`);
-/// - any other straight line (edges in a row, a wire edge): the tool's
-///   axes turned onto it (AC-73);
+/// - one selected edge (`edges`): AFS-16's edge frame, also among several
+///   pieces (LCE-30, `lone_edge_axes`);
+/// - any other straight line (edges in a row, the only piece a wire edge):
+///   the tool's axes turned onto it (AC-73);
 /// - a lone point with a normal: AFS-16 (`lone_point_axes`);
 /// - flat (every point in one plane: one polygon, a flat patch, a flat
 ///   piece): X the largest spread in the plane with its largest part
@@ -606,14 +603,14 @@ const LINED_UP_SPREAD: f64 = 1e-6;
 /// - not flat and not lined up (a piece turned inside the item, two
 ///   polygons at an angle): the principal-spread frame with AFS-02's
 ///   signs (as the Selection frame; AFS-04 part 1).
-fn piece(cloud: &[DVec3], center: DVec3, up: Option<DVec3>, single: Single) -> LocalPiece {
-    let edge = match (single, cloud, up) {
-        (Single::Piece { edge: true }, &[a, b], Some(normal)) => {
-            crate::selection_axes::edge_frame(a, b, normal)
-        }
+///
+/// `only`: it is the only piece.
+fn piece(cloud: &[DVec3], center: DVec3, up: Option<DVec3>, only: bool, edges: bool) -> LocalPiece {
+    let edge = match cloud {
+        &[a, b] if edges => lone_edge_axes(a, b, up, only),
         _ => None,
     };
-    let own_normal = (single != Single::No).then_some(up).flatten();
+    let own_normal = only.then_some(up).flatten();
     let line = (edge.is_none() && is_line(cloud)).then(|| line_direction(cloud));
     let (axes, normal_z) = match (edge, line, up) {
         (Some(frame), _, _) => (Some(frame), Some(NormalFrame::Edge)),
@@ -631,16 +628,41 @@ fn piece(cloud: &[DVec3], center: DVec3, up: Option<DVec3>, single: Single) -> L
         voted: up.is_some(),
         selection_signs: true,
         normal_z,
-        turn: axes.map(turn_frame),
+        turn: match edge {
+            Some(frame) => Some(turn_frame(edge_z_positive(frame), true)),
+            None => axes.map(|f| turn_frame(f, false)),
+        },
     }
 }
 
-/// Whether a Local piece is the only one (AFS-16 applies), and whether
-/// the selection is one of edges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Single {
-    No,
-    Piece { edge: bool },
+/// LCE-30 (our own rule, a deliberate difference; Jason, 2026-12-26,
+/// #2178): a lone edge has the frame it gets when it is selected alone
+/// (AFS-16), Y along it, so one Scale Y stretches each of several edges
+/// along itself. Z is its normal as it faces, so Move Z pushes edges on
+/// opposite walls apart, as measured (LCE-10).
+///
+/// A wire edge, or one whose polygons' normals cancel, has no normal: among
+/// several it gets `wire_edge_axes` (LCE-Q02), as the `only` piece it keeps
+/// AC-73.
+fn lone_edge_axes(a: DVec3, b: DVec3, up: Option<DVec3>, only: bool) -> Option<DMat3> {
+    up.and_then(|normal| crate::selection_axes::edge_frame(a, b, normal))
+        .or_else(|| (!only).then(|| wire_edge_axes(b - a)).flatten())
+}
+
+/// An edge frame with Z on its positive side (AFS-02), Y kept, X = Y × Z:
+/// what its turn is worked out from, as a polygon piece's is, so parallel
+/// edges on opposite walls turn the same way (LCE-33, our own rule).
+fn edge_z_positive(f: DMat3) -> DMat3 {
+    let z = crate::selection_axes::largest_part_positive(f.z_axis);
+    DMat3::from_cols(f.y_axis.cross(z), f.y_axis, z)
+}
+
+/// The frame of an edge along `along` with no normal: Y along it, Z the
+/// item's Y (its Z for an edge nearer Y) made square to it.
+fn wire_edge_axes(along: DVec3) -> Option<DMat3> {
+    let steep = along.y.abs() > along.x.abs().max(along.z.abs());
+    let up = if steep { DVec3::Z } else { DVec3::Y };
+    crate::selection_axes::edge_frame(DVec3::ZERO, along, up)
 }
 
 /// `piece`'s axes for a piece that is neither a line nor a lone point, and
@@ -718,9 +740,10 @@ const LONE_POINT_TIE: f64 = 1e-9;
 
 /// AFS-12 rule 1: a piece's turn frame R = [L, N, L × N] from its own
 /// axes `f`: N its Z, L its X, except that a default-frame piece uses the
-/// item's X for L (so its R is the identity).
-fn turn_frame(f: DMat3) -> DMat3 {
-    let (l, n) = if f == DEFAULT_LOCAL_AXES {
+/// item's X for L (so its R is the identity). A lone `edge` never does,
+/// though its own frame can look the same (an edge along X facing up).
+fn turn_frame(f: DMat3, edge: bool) -> DMat3 {
+    let (l, n) = if f == DEFAULT_LOCAL_AXES && !edge {
         (DVec3::X, f.z_axis)
     } else {
         (f.x_axis, f.z_axis)
@@ -735,6 +758,11 @@ fn turn_frame(f: DMat3) -> DMat3 {
 /// axes (AFS-01) and moves along its own frame. A first piece with no axes
 /// (a straight line) leaves every piece its own frame. Straight-line
 /// pieces keep their AC-73 frame and turn about the world axes.
+///
+/// A lone edge always moves and scales along its own frame (LCE-30), and
+/// turns as rule 3 says (LCE-21). When the first piece is a lone edge,
+/// joined pieces keep their own frame and turn about the world axes, as
+/// after any straight line (not measured, LCE-Q03).
 fn relative_to_first(pieces: &mut std::collections::BTreeMap<usize, LocalPiece>, first: usize) {
     let Some(first_piece) = pieces.get(&first).copied() else {
         return;
@@ -745,12 +773,18 @@ fn relative_to_first(pieces: &mut std::collections::BTreeMap<usize, LocalPiece>,
         }
         return;
     };
+    let is_edge = |piece: &LocalPiece| piece.normal_z == Some(NormalFrame::Edge);
+    let after_edge = is_edge(&first_piece);
     for (&r, piece) in pieces.iter_mut() {
+        let lone_edge = is_edge(piece);
         match piece.turn {
             _ if r == first => piece.turn = Some(DMat3::IDENTITY),
+            _ if after_edge && !lone_edge => piece.turn = None,
             Some(ri) => {
                 let q = ri * r1.transpose();
-                piece.axes = Some(q * f1);
+                if !lone_edge {
+                    piece.axes = Some(q * f1);
+                }
                 piece.turn = Some(q);
             }
             None => {}
@@ -790,8 +824,8 @@ pub fn local_piece_frames(
 pub struct LocalPiece {
     pub center: DVec3,
     pub axes: Option<DMat3>,
-    /// A straight line (one edge, or edges in a row): its direction, item
-    /// space. Its frame is the tool's axes turned onto it (AC-73).
+    /// A straight line that isn't a lone edge with axes of its own (edges in
+    /// a row, the only piece a wire edge): its direction, item space. Its frame is the tool's axes turned onto it (AC-73).
     pub line: Option<DVec3>,
     /// Whether Z is pointed by its polygons' normal vote; without one (a
     /// wire, or normals that cancel as round a tunnel) Z is pointed by the
@@ -818,7 +852,7 @@ pub struct LocalPiece {
 pub enum NormalFrame {
     /// One polygon or a flat patch: X its largest in-plane spread.
     Polygon,
-    /// One edge: Y along it.
+    /// One edge: Y along it (LCE-30, `lone_edge_axes`).
     Edge,
 }
 
@@ -848,11 +882,20 @@ impl LocalPiece {
             };
         }
         // The normal (Z) goes to the world by the inverse transpose; X by
-        // the item's own matrix, then squared up against it.
-        let basis = self
-            .axes
-            .and_then(|a| crate::selection_axes::frame_to_world(a, world))
-            .unwrap_or(fallback);
+        // the item's own matrix, then squared up against it. A lone edge's
+        // Y goes by the matrix instead, so it runs along the edge in a
+        // stretched item too.
+        let placed = |a: DMat3| match self.normal_z {
+            Some(NormalFrame::Edge) => {
+                let normal = linear.inverse().transpose() * a.z_axis;
+                let along = (linear * a.y_axis).normalize_or_zero();
+                let z = (normal - along * normal.dot(along)).normalize_or_zero();
+                let ok = |v: DVec3| v != DVec3::ZERO && v.is_finite();
+                (ok(along) && ok(z)).then(|| DMat3::from_cols(along.cross(z), along, z))
+            }
+            _ => crate::selection_axes::frame_to_world(a, world),
+        };
+        let basis = self.axes.and_then(placed).unwrap_or(fallback);
         ActionFrame {
             center: world.transform_point3(self.center),
             basis,
@@ -877,6 +920,9 @@ impl LocalPiece {
                         // AFS-16: the twin's own edge frame, Y along it.
                         Some(NormalFrame::Edge) => {
                             let y = sign(symmetry.mirror_vector(a.y_axis));
+                            if !self.voted {
+                                return wire_edge_axes(y).unwrap_or(a);
+                            }
                             DMat3::from_cols(y.cross(z), y, z)
                         }
                         Some(NormalFrame::Polygon) => DMat3::from_cols(x, z.cross(x), z),

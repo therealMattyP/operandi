@@ -84,6 +84,7 @@ impl Operandi {
         editor.meshop_row.map(|r| (r.item, r.op)).hash(h);
         self.rig_row.hash(h);
         (&self.collapsed_items, &self.open_skins).hash(h);
+        self.isolate.hash(h);
         let mut open: Vec<u64> = self
             .mesh_stack_toggled
             .open_helpers

@@ -52,7 +52,10 @@ fn chamfer_edit_wraps_a_bevel_ring_around_its_corners() {
     assert_eq!(out.faces.len(), mesh.faces.len() + 4 * 2);
     // Each strip gets 2 shared profile points per corner seam.
     assert_eq!(out.vertices.len(), mesh.vertices.len() + 4 * 2);
-    // Cap: still flat at y = 0.7 and inset by 0.05 on every side.
+    // Cap: still flat at y = 0.7. The cap's diagonal (0.2828) is the longest
+    // distance to a corner, so it grows by 0.05 and the insets by 0.035355
+    // (CEO-06).
+    let grown = 0.05 / 2f64.sqrt();
     let cap_points: Vec<DVec3> = out.faces[cap as usize]
         .vertices
         .iter()
@@ -61,18 +64,18 @@ fn chamfer_edit_wraps_a_bevel_ring_around_its_corners() {
     for q in &cap_points {
         assert!((q.y - 0.7).abs() < 1e-9, "{q}");
         assert!(
-            (q.x.abs() - 0.25).abs() < 1e-9 && (q.z.abs() - 0.25).abs() < 1e-9,
+            (q.x.abs() - (0.3 - grown)).abs() < 1e-9 && (q.z.abs() - (0.3 - grown)).abs() < 1e-9,
             "{q}"
         );
     }
-    // Walls: their top edge moved down by 0.05; walls stay vertical.
+    // Walls: their top edge moved down as far; walls stay vertical.
     for &w in &walls {
         let top = out.faces[w as usize]
             .vertices
             .iter()
             .map(|&v| out.vertices[v as usize].y)
             .fold(f64::NEG_INFINITY, f64::max);
-        assert!((top - 0.45).abs() < 1e-9, "{top}");
+        assert!((top - (0.5 - grown)).abs() < 1e-9, "{top}");
         assert!(out.normal(w as usize).y.abs() < 1e-9);
     }
     // Selecting the ring itself gives the same edit.
@@ -81,7 +84,7 @@ fn chamfer_edit_wraps_a_bevel_ring_around_its_corners() {
     let widened = chamfer_geometry(&mesh, &outer, ChamferParameters { segments: 1, ..p }).unwrap();
     assert_eq!(widened.faces.len(), mesh.faces.len());
     // Too wide: the walls' side edges are only 0.5 tall above the bottom.
-    assert!(chamfer_geometry(&mesh, &outer, ChamferParameters { offset: 0.6, ..p }).is_err());
+    assert!(chamfer_geometry(&mesh, &outer, ChamferParameters { offset: 1.5, ..p }).is_err());
 }
 
 #[test]
@@ -133,7 +136,8 @@ fn chamfer_edit_narrows_but_not_through_itself() {
             .fold(f64::MAX, f64::min)
     };
     assert!(width(&narrowed) < width(&mesh));
-    for offset in [-0.2, -0.3, -2.] {
+    // The cap's diagonal, 0.2828, is the most Offset can take off (CEO-06).
+    for offset in [-0.2829, -0.3, -2.] {
         let error = chamfer_geometry(&mesh, &outer, p(offset)).unwrap_err();
         assert!(error.contains("narrows"), "{offset}: {error}");
     }

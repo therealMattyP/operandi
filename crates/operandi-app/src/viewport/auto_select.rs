@@ -53,14 +53,16 @@ impl Operandi {
         if target == mode {
             return None;
         }
-        self.run(Command::Mode(target));
-        self.run(Command::BeginSelection);
-        self.click_select(Click {
-            hit: Some((item, hit)),
-            how: ClickHow::Replace,
-            over_skipped_mesh: false,
+        self.as_one_step(|app| {
+            app.run(Command::Mode(target));
+            app.run(Command::BeginSelection);
+            app.click_select(Click {
+                hit: Some((item, hit)),
+                how: ClickHow::Replace,
+                over_skipped_mesh: false,
+            });
+            app.run(Command::EndSelection { cancel: false });
         });
-        self.run(Command::EndSelection { cancel: false });
         self.selection_status();
         Some(input::GestureKind::Blocked)
     }

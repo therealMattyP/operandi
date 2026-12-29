@@ -19,6 +19,7 @@ use super::doc::{Document, Element, Port, numbers};
 use super::stdlib;
 use crate::openpbr::{self, Kind, Param, Value, Values};
 use crate::preset::{Preset, PresetHeader, PresetKind};
+use crate::shader_eval::UvRead;
 use crate::shader_tree::{
     BlendMode, GroupMask, ImageSettings, Layer, NewLayer, Node, NodeKind, ShaderTree, Swizzle,
     TextureEffect, TextureLayer, TextureSource,
@@ -84,6 +85,8 @@ pub enum Src {
     Uv {
         repeat: [f64; 2],
         rotate: f64,
+        /// Added after both.
+        offset: [f64; 2],
         /// A named vector2 geometry property used as texture coordinates.
         map: Option<String>,
     },
@@ -151,7 +154,24 @@ impl Scope<'_> {
 
     fn port_inner(&mut self, port: &Port) -> Result<Option<Src>> {
         if let Some(i) = &port.interfacename {
-            return Ok(self.interface.and_then(|m| m.get(i)).cloned());
+            if let Some(m) = self.interface {
+                return Ok(m.get(i).cloned());
+            }
+            // A nodegraph's own input: its value or what it is wired to
+            // outside the graph.
+            let Some(outer) = self.graph.and_then(|g| g.input(i)).cloned() else {
+                return Ok(None);
+            };
+            let mut top = Scope {
+                doc: self.doc,
+                graph: None,
+                interface: None,
+                folder: self.folder,
+                notes: self.notes,
+                depth: self.depth,
+                constants: BTreeMap::new(),
+            };
+            return top.port(&outer);
         }
         if let Some(g) = &port.nodegraph {
             let graph = self
@@ -478,6 +498,7 @@ impl Scope<'_> {
         Ok(Src::Uv {
             repeat: [1., 1.],
             rotate: 0.,
+            offset: [0., 0.],
             map,
         })
     }
@@ -487,13 +508,14 @@ impl Scope<'_> {
             Some(s) => Some(s),
             None => self.input(node, "in")?,
         };
-        let (mut repeat, mut rotate, map) = match base {
+        let (mut repeat, mut rotate, moved, map) = match base {
             Some(Src::Uv {
                 repeat,
                 rotate,
+                offset,
                 map,
-            }) => (repeat, rotate, map),
-            None => ([1., 1.], 0., None),
+            }) => (repeat, rotate, offset, map),
+            None => ([1., 1.], 0., [0., 0.], None),
             Some(_) => return Err(refuse(node)),
         };
         let usd = node.category == "UsdTransform2d";
@@ -506,25 +528,25 @@ impl Scope<'_> {
             ],
         )?;
         let s = fit(i[0].clone(), 2);
+        // place2d divides the coordinates by its scale; UsdTransform2d
+        // multiplies them.
+        let own = [0, 1].map(|k| match s[k] {
+            v if usd => v,
+            0. => 1.,
+            v => 1. / v,
+        });
         for k in 0..2 {
-            // place2d divides the coordinates by its scale; UsdTransform2d
-            // multiplies them.
-            repeat[k] *= if usd {
-                s[k]
-            } else if s[k] != 0. {
-                1. / s[k]
-            } else {
-                1.
-            };
+            repeat[k] *= own[k];
         }
         rotate += i[1][0];
-        if fit(i[2].clone(), 2).iter().any(|v| *v != 0.) {
-            self.notes
-                .push(format!("{}: UV offset left out", node.name));
-        }
+        // place2d takes its offset away; UsdTransform2d adds it.
+        let sign = if usd { 1. } else { -1. };
+        let by = fit(i[2].clone(), 2);
+        let carried = crate::texture_locator::uv_transform(moved, own, i[1][0]);
         Ok(Src::Uv {
             repeat,
             rotate,
+            offset: [0, 1].map(|k| carried[k] + sign * by[k]),
             map,
         })
     }
@@ -555,23 +577,28 @@ impl Scope<'_> {
             Some(p) => self.port(&p)?,
             None => None,
         };
-        let (mut repeat, rotate, uv_map) = match uv {
+        let (mut repeat, rotate, mut offset, uv_map) = match uv {
             Some(Src::Uv {
                 repeat,
                 rotate,
+                offset,
                 map,
-            }) => (repeat, rotate, map),
-            None => ([1., 1.], 0., None),
+            }) => (repeat, rotate, offset, map),
+            None => ([1., 1.], 0., [0., 0.], None),
             Some(_) => return Err(refuse(node)),
         };
         if node.category == "tiledimage" {
             let i = self.consts(node, &[("uvtiling", &[1., 1.]), ("uvoffset", &[0., 0.])])?;
             let t = fit(i[0].clone(), 2);
             repeat = [repeat[0] * t[0], repeat[1] * t[1]];
-            if fit(i[1].clone(), 2).iter().any(|v| *v != 0.) {
-                self.notes
-                    .push(format!("{}: UV offset left out", node.name));
-            }
+            let by = fit(i[1].clone(), 2);
+            offset = [0, 1].map(|k| offset[k] * t[k] - by[k]);
+        }
+        // Only the shift that turns about the middle has a place here.
+        if offset != [0., 0.] && !UvRead::is_about_middle(repeat, rotate, offset) {
+            self.notes
+                .push(format!("{}: UV offset left out", node.name));
+            offset = [0., 0.];
         }
         let mut img = Img {
             file: path,
@@ -587,7 +614,7 @@ impl Scope<'_> {
             rotate,
             node: node.name.clone(),
             uv_map,
-            offset: [0., 0.],
+            offset,
         };
         if node.category == "UsdUVTexture" {
             img.channel = match output.unwrap_or("rgb") {
@@ -1317,6 +1344,8 @@ fn settings(
             notes.push(format!("{}: scale {scale:.3} capped at 10", img.node));
         }
         s.brightness = scale.clamp(0., 10.);
+        // A multiplier here, not an amount added.
+        s.measured = false;
     }
     if effect == TextureEffect::Normal && img.normal.is_some_and(|k| (k - 1.).abs() > 1e-9) {
         notes.push(format!("{}: normal map scale left out", img.node));
@@ -1370,9 +1399,38 @@ pub fn preset(
     folder: &Path,
     size_of: &dyn Fn(&Path) -> Option<(u32, u32)>,
 ) -> Result<(Preset, Vec<String>)> {
+    layers_or_graph(doc, material, folder, size_of, || {
+        super::graph::preset(doc, material, folder)
+    })
+}
+
+/// [`preset`] for `doc` read from `text`. A graph keeps the file's own
+/// text, and a file exported from a graph layer always gives one.
+pub fn preset_from_text(
+    doc: &Document,
+    text: &str,
+    material: Option<&str>,
+    folder: &Path,
+    size_of: &dyn Fn(&Path) -> Option<(u32, u32)>,
+) -> Result<(Preset, Vec<String>)> {
+    let graph = || super::graph::preset_from_text(doc, text, material, folder);
+    if super::source::is_graph_layer(text) {
+        return graph();
+    }
+    layers_or_graph(doc, material, folder, size_of, graph)
+}
+
+/// The material as layers when it is simple, else what `graph` gives.
+fn layers_or_graph(
+    doc: &Document,
+    material: Option<&str>,
+    folder: &Path,
+    size_of: &dyn Fn(&Path) -> Option<(u32, u32)>,
+    graph: impl FnOnce() -> Result<(Preset, Vec<String>)>,
+) -> Result<(Preset, Vec<String>)> {
     match layers_preset(doc, material, folder, size_of) {
         Err(e) if e.starts_with(NEEDS_NODES) => {
-            let (preset, mut notes) = super::graph::preset(doc, material, folder)?;
+            let (preset, mut notes) = graph()?;
             if let Some(node) = e
                 .strip_prefix(NEEDS_NODES)
                 .and_then(|s| s.strip_prefix(": "))
@@ -1570,165 +1628,39 @@ pub fn surface_preset(
     }
     let (mut material_channels, more) = openpbr::to_material(&surface.values);
     notes.extend(more);
-    let mut scene = Scene {
-        shader_tree: ShaderTree {
-            node_views: Default::default(),
-            nodes: Vec::new(),
-            next_id: 1,
-            outputs: Default::default(),
-            node_graphs: Default::default(),
+    let mut layers = SurfaceLayers {
+        name: &name,
+        size_of,
+        scene: Scene {
+            shader_tree: ShaderTree::of_nodes(Vec::new(), 1).into(),
+            ..Scene::default()
         },
-        ..Scene::default()
+        nodes: vec![node(1, None, &name, NodeKind::Group(GroupMask::default()))],
+        next: 2,
+        notes,
+        placements: Vec::new(),
     };
-    let mut nodes = vec![node(1, None, &name, NodeKind::Group(GroupMask::default()))];
-    let mut next = 2;
-    type Placement = (u64, [f64; 2], f64, Option<String>, [f64; 2]);
-    let mut repeats: Vec<Placement> = Vec::new();
-    let mut add = |nodes: &mut Vec<Node>,
-                   scene: &mut Scene,
-                   notes: &mut Vec<String>,
-                   img: &Img,
-                   effect: TextureEffect,
-                   extra: f64,
-                   blend: BlendMode,
-                   opacity: f64|
-     -> Result<()> {
-        let Some((w, h)) = size_of(&img.file) else {
-            notes.push(format!(
-                "{} left out: the picture can't be read",
-                img.file
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default()
-            ));
-            return Ok(());
-        };
-        let image = scene.image_for_path(&img.file.to_string_lossy(), w, h)?;
-        let mut kind = NewLayer::ImageMap.kind();
-        if let NodeKind::Texture(TextureLayer {
-            source, effect: e, ..
-        }) = &mut kind
-        {
-            *source = TextureSource::ImageMap {
-                image: Some(image),
-                settings: Box::new(settings(img, effect, extra, notes)),
-            };
-            *e = effect;
-        }
-        let mut n = node(next, Some(1), &format!("{name} {}", effect.label()), kind);
-        n.layer = Layer {
-            blend,
-            opacity,
-            ..Layer::default()
-        };
-        if img.repeat != [1., 1.]
-            || img.rotate != 0.
-            || img.uv_map.is_some()
-            || img.offset != [0., 0.]
-        {
-            repeats.push((next, img.repeat, img.rotate, img.uv_map.clone(), img.offset));
-        }
-        next += 1;
-        nodes.push(n);
-        Ok(())
-    };
-    // AO multiplies the base colour from the top, as in a texture set.
-    if let Some(ao) = &surface.occlusion {
-        let img = ao
-            .single()
-            .ok_or_else(|| format!("{NEEDS_NODES}: occlusion"))?;
-        add(
-            &mut nodes,
-            &mut scene,
-            &mut notes,
-            img,
-            TextureEffect::DiffuseColor,
-            1.,
-            BlendMode::Multiply,
-            1.,
-        )?;
-    }
-    for p in ORDER {
-        if *p == Param::GeometryOpacity {
-            if let Some((height, distance)) = &surface.displacement {
-                let img = height
-                    .single()
-                    .ok_or_else(|| format!("{NEEDS_NODES}: displacement"))?;
-                add(
-                    &mut nodes,
-                    &mut scene,
-                    &mut notes,
-                    img,
-                    TextureEffect::Displacement,
-                    1.,
-                    BlendMode::Normal,
-                    1.,
-                )?;
-                material_channels.displacement_distance = distance.clamp(0., 1e6);
-            } else {
-                material_channels.displacement_distance = 0.;
-            }
-        }
-        for (_, src) in surface.images.iter().filter(|(q, _)| q == p) {
-            let Src::Layers { under, layers } = src else {
-                continue;
-            };
-            // base_weight multiplies the base colour.
-            let (fx, extra, base_blend) = match effect(*p) {
-                Some((fx, extra)) => (fx, extra, BlendMode::Normal),
-                None => (TextureEffect::DiffuseColor, 1., BlendMode::Multiply),
-            };
-            if let Some(c) = under {
-                set_constant(&mut material_channels, *p, c);
-            }
-            // Top of the group first: the last layer goes in first.
-            for (img, blend, opacity) in layers.iter().rev() {
-                let blend =
-                    if *blend == BlendMode::Normal && *opacity == 1. && *p == Param::BaseWeight {
-                        base_blend
-                    } else {
-                        *blend
-                    };
-                add(
-                    &mut nodes, &mut scene, &mut notes, img, fx, extra, blend, *opacity,
-                )?;
-            }
-        }
-    }
+    layers.add_inputs(surface, &mut material_channels)?;
     material_channels.bump_amplitude = 0.;
+    let SurfaceLayers {
+        mut scene,
+        mut nodes,
+        next,
+        notes,
+        placements,
+        ..
+    } = layers;
     nodes.push(node(
         next,
         Some(1),
         &format!("{name} Material"),
         NodeKind::Material(Box::new(material_channels)),
     ));
-    next += 1;
-    scene.shader_tree = ShaderTree {
-        node_views: Default::default(),
-        nodes,
-        next_id: next,
-        outputs: Default::default(),
-        node_graphs: Default::default(),
-    };
+    scene.shader_tree = ShaderTree::of_nodes(nodes, next + 1).into();
     let mut next_item = scene.next_id;
-    scene.give_layers_locators(&mut next_item)?;
+    scene.give_layers_locators(&mut next_item, true)?;
     scene.next_id = scene.next_id.max(next_item);
-    for (layer, repeat, rotate, uv_map, offset) in repeats {
-        let locator = scene.shader_tree.nodes.iter().find_map(|n| match &n.kind {
-            NodeKind::Texture(t) if n.id == layer => t.locator,
-            _ => None,
-        });
-        if let Some(item) = scene.items.iter_mut().find(|i| Some(i.id) == locator)
-            && let Some(TextureItem::Locator(l)) = &mut item.texture
-        {
-            l.repeat = repeat;
-            l.uv_rotation = rotate;
-            if uv_map.is_some() {
-                l.uv_map = uv_map;
-            }
-            l.tile_offset = offset;
-        }
-    }
+    place_layers(&mut scene, placements);
     scene.validate()?;
     Ok((
         Preset {
@@ -1741,6 +1673,172 @@ pub fn surface_preset(
         },
         notes,
     ))
+}
+
+/// How an image layer sits on its UVs, where that isn't the plain fit.
+struct Placement {
+    layer: u64,
+    repeat: [f64; 2],
+    rotate: f64,
+    uv_map: Option<String>,
+    offset: [f64; 2],
+}
+
+/// Puts each placement on its layer's Texture Locator.
+fn place_layers(scene: &mut Scene, placements: Vec<Placement>) {
+    for p in placements {
+        let locator = scene.shader_tree.nodes.iter().find_map(|n| match &n.kind {
+            NodeKind::Texture(t) if n.id == p.layer => t.locator,
+            _ => None,
+        });
+        if let Some(item) = scene.items.iter_mut().find(|i| Some(i.id) == locator)
+            && let Some(TextureItem::Locator(l)) = &mut item.texture
+        {
+            l.repeat = p.repeat;
+            l.uv_rotation = p.rotate;
+            // Most files repeat and turn about (0, 0), a Texture Locator
+            // about the picture's middle.
+            l.measured = UvRead::is_about_middle(p.repeat, p.rotate, p.offset);
+            if p.uv_map.is_some() {
+                l.uv_map = p.uv_map;
+            }
+            l.tile_offset = if l.measured { [0., 0.] } else { p.offset };
+        }
+    }
+}
+
+/// A surface's material group while its image layers go in, top first.
+struct SurfaceLayers<'a> {
+    name: &'a str,
+    size_of: &'a dyn Fn(&Path) -> Option<(u32, u32)>,
+    scene: Scene,
+    nodes: Vec<Node>,
+    next: u64,
+    notes: Vec<String>,
+    placements: Vec<Placement>,
+}
+
+impl SurfaceLayers<'_> {
+    /// Every pictured input, in [`ORDER`]. Constants under the pictures and
+    /// the displacement distance go into the Material's `channels`.
+    fn add_inputs(
+        &mut self,
+        surface: &Surface,
+        channels: &mut crate::shader_tree::MaterialChannels,
+    ) -> Result<()> {
+        // AO multiplies the base colour from the top, as in a texture set.
+        if let Some(ao) = &surface.occlusion {
+            let img = ao
+                .single()
+                .ok_or_else(|| format!("{NEEDS_NODES}: occlusion"))?;
+            self.add(
+                img,
+                TextureEffect::DiffuseColor,
+                1.,
+                BlendMode::Multiply,
+                1.,
+            )?;
+        }
+        for p in ORDER {
+            if *p == Param::GeometryOpacity {
+                if let Some((height, distance)) = &surface.displacement {
+                    let img = height
+                        .single()
+                        .ok_or_else(|| format!("{NEEDS_NODES}: displacement"))?;
+                    self.add(img, TextureEffect::Displacement, 1., BlendMode::Normal, 1.)?;
+                    channels.displacement_distance = distance.clamp(0., 1e6);
+                } else {
+                    channels.displacement_distance = 0.;
+                }
+            }
+            for (_, src) in surface.images.iter().filter(|(q, _)| q == p) {
+                let Src::Layers { under, layers } = src else {
+                    continue;
+                };
+                // base_weight multiplies the base colour.
+                let (fx, extra, base_blend) = match effect(*p) {
+                    Some((fx, extra)) => (fx, extra, BlendMode::Normal),
+                    None => (TextureEffect::DiffuseColor, 1., BlendMode::Multiply),
+                };
+                if let Some(c) = under {
+                    set_constant(channels, *p, c);
+                }
+                // Top of the group first: the last layer goes in first.
+                for (img, blend, opacity) in layers.iter().rev() {
+                    let plain = *blend == BlendMode::Normal && *opacity == 1.;
+                    let blend = if plain && *p == Param::BaseWeight {
+                        base_blend
+                    } else {
+                        *blend
+                    };
+                    self.add(img, fx, extra, blend, *opacity)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One image layer, or a note when its picture can't be read.
+    fn add(
+        &mut self,
+        img: &Img,
+        effect: TextureEffect,
+        extra: f64,
+        blend: BlendMode,
+        opacity: f64,
+    ) -> Result<()> {
+        let Some((w, h)) = (self.size_of)(&img.file) else {
+            self.notes.push(format!(
+                "{} left out: the picture can't be read",
+                img.file
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default()
+            ));
+            return Ok(());
+        };
+        let image = self
+            .scene
+            .image_for_path(&img.file.to_string_lossy(), w, h)?;
+        let mut kind = NewLayer::ImageMap.kind();
+        if let NodeKind::Texture(TextureLayer {
+            source, effect: e, ..
+        }) = &mut kind
+        {
+            *source = TextureSource::ImageMap {
+                image: Some(image),
+                settings: Box::new(settings(img, effect, extra, &mut self.notes)),
+            };
+            *e = effect;
+        }
+        let mut n = node(
+            self.next,
+            Some(1),
+            &format!("{} {}", self.name, effect.label()),
+            kind,
+        );
+        n.layer = Layer {
+            blend,
+            opacity,
+            ..Layer::default()
+        };
+        if img.repeat != [1., 1.]
+            || img.rotate != 0.
+            || img.uv_map.is_some()
+            || img.offset != [0., 0.]
+        {
+            self.placements.push(Placement {
+                layer: self.next,
+                repeat: img.repeat,
+                rotate: img.rotate,
+                uv_map: img.uv_map.clone(),
+                offset: img.offset,
+            });
+        }
+        self.next += 1;
+        self.nodes.push(n);
+        Ok(())
+    }
 }
 
 /// A constant under an input's pictures goes into the Material.

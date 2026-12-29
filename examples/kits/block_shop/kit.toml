@@ -1,0 +1,73 @@
+# An example kit that joins Operandi's own menus, toolbox, pies and keys
+# (kit API 2, docs/KITS.md "Forms and keys"). It has no code: every button
+# runs one of the kit's [[command]]s or a command Operandi already has.
+# Install it with
+#   operandi.kit.install path:{examples/kits/block_shop}
+# then turn it on with operandi.kit.enable id:block_shop.
+
+[kit]
+id = "block_shop"
+name = "Block Shop"
+version = "1.0.0"
+api_version = 2
+licence = "GPL-3.0-or-later"
+authors = ["Operandi contributors"]
+description = "Example kit: a toolbox tab, menu entries, a mode bar button, a Properties section, a pie and a key."
+
+[[command]]
+name = "block_shop.blockout"
+help = "Adds an empty mesh to block out in, named Blockout."
+example = "block_shop.blockout"
+run = ["mesh.new name:{name}"]
+
+[[command.arg]]
+name = "name"
+type = "text"
+default = "Blockout"
+label = "Name"
+
+# -- Forms: files in the kit folder, made or edited with the Form Editor ----
+
+# A toolbox tab, after the Model set's own tabs.
+[[form]]
+file = "forms/tab.json"
+tab = "Blocks"
+tool_set = "Model"
+
+# Entries at the end of Operandi's Item menu: the file's slot says so.
+[[form]]
+file = "forms/item_menu.json"
+
+# A pie of the kit's own.
+[[form]]
+file = "forms/pie.json"
+
+# A button at the end of the mode bar, wearing the kit's own picture.
+[[form]]
+file = "forms/mode_bar.json"
+
+# -- Properties: rows and buttons for the selected item ----------------------
+
+# A Blocks tab for every mesh. Its row is a channel each item has.
+[[properties]]
+target = "item:mesh"
+tab = "Blocks"
+label = "Block"
+
+[[properties.field]]
+channel = "rotOrder"
+label = "Rotation Order"
+kind = "choice"
+choices = ["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"]
+
+[[properties.button]]
+label = "New Blockout"
+command = "block_shop.blockout"
+icon = "icons/block.svg"
+
+# -- Keys: only while nothing else uses them --------------------------------
+
+[[keymap]]
+line = "operandi.pie.open kit.block_shop.pie"
+chord = "Ctrl+Shift+Alt+B"
+panel = "view"

@@ -59,7 +59,7 @@ fn rect_of(a: &Operandi, key: OpKey) -> Rect {
 fn the_tool_chain_opens_from_the_op_row_and_offers_add() {
     let (mut a, ctx, op) = stacked();
     assert!(!keys(&a).contains(&OpKey::Chain(op.item, op.op)));
-    a.mesh_stack_toggled.toggled.insert((op.item, op.op));
+    a.mesh_stack_toggled.op_open.insert((op.item, op.op), true);
     draw(&mut a, &ctx, SIZE, vec![]);
     assert_eq!(
         keys(&a),
@@ -341,4 +341,45 @@ fn a_falloff_tab_shows_its_row_settings() {
         rects["Blend"].top() < rects["Falloff Type"].top(),
         "the row's settings come first"
     );
+}
+
+/// Adding a step's first falloff from its opened row keeps the row open
+/// (it folded shut), and the Falloffs group then gets an arrow that folds
+/// just its own rows (UIC-35). With nothing in it, it has none (MOL-04).
+#[test]
+fn a_first_falloff_keeps_its_step_open_and_gives_the_group_an_arrow() {
+    use crate::tree_list::TreeEvent;
+    let (mut a, ctx, op) = stacked();
+    let chain = OpKey::Chain(op.item, op.op);
+    let arrow = |a: &Operandi| {
+        let item = a.editor.scene.item(op.item).unwrap();
+        let rows = a.mesh_stack_rows(item, None, false);
+        rows.into_iter()
+            .find(|r| r.key == chain)
+            .map(|r| r.disclosure)
+    };
+    let press = |a: &mut Operandi, key| {
+        let ops = a.editor.scene.item(op.item).unwrap();
+        let ops = ops.mesh_stack.as_ref().unwrap().ops.clone();
+        let event = TreeEvent::Disclosure {
+            key,
+            subtree: false,
+        };
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                a.mesh_stack_event(ui, event.clone(), &ops);
+            });
+        });
+    };
+    let step = OpKey::Op(op.item, op.op);
+    press(&mut a, step);
+    assert_eq!(arrow(&a), Some(None), "open, and an empty group");
+    a.run_command_line("meshop.falloffAdd type:linear");
+    assert_eq!(arrow(&a), Some(Some(true)), "still open");
+    press(&mut a, chain);
+    assert_eq!(arrow(&a), Some(Some(false)));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    assert!(!keys(&a).contains(&OpKey::AddFalloff(op.item, op.op)));
+    press(&mut a, step);
+    assert_eq!(arrow(&a), None, "the step's own arrow still folds it all");
 }

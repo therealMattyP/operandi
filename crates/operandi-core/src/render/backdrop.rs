@@ -174,6 +174,32 @@ pub struct SceneImage {
     /// out of the file) keeps the rule by what it's plugged into.
     #[serde(default, skip_serializing_if = "ImageColorspace::is_default")]
     pub colorspace: ImageColorspace,
+    /// Numbered files shown one after another (image_sequence.rs); `path`
+    /// is then the file showing at the current time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<super::image_sequence::ImageSequence>,
+}
+
+/// Starts [`SceneImage::pick_text`] of an image sequence.
+const SEQUENCE_PICK: &str = "scene-image:";
+
+impl SceneImage {
+    /// What an edit that picks a picture by its file path is given to pick
+    /// this image ([`Scene::image_for_path`]): the path, or for a sequence
+    /// its id, since its path changes with the time and two sequences may
+    /// share their files.
+    pub fn pick_text(&self) -> String {
+        match self.sequence {
+            Some(_) => format!("{SEQUENCE_PICK}{}", self.id),
+            None => self.path.clone(),
+        }
+    }
+
+    /// Whether the image shows nothing at the current time: a sequence with
+    /// a missing file and Frame Hold Type Off (IMS-18).
+    pub fn is_blank(&self) -> bool {
+        self.sequence.as_ref().is_some_and(|s| s.is_blank())
+    }
 }
 
 /// Panel edits, one per control, so each is its own undo step.
@@ -417,7 +443,19 @@ impl Scene {
         if width == 0 || height == 0 {
             return Err("The image has no pixels".into());
         }
-        if let Some(existing) = self.images.iter().find(|i| i.path == path) {
+        if let Some(id) = path.strip_prefix(SEQUENCE_PICK) {
+            return id
+                .parse()
+                .ok()
+                .and_then(|id| self.image(id))
+                .map(|i| i.id)
+                .ok_or_else(|| "The image sequence is no longer in the scene".into());
+        }
+        if let Some(existing) = self
+            .images
+            .iter()
+            .find(|i| i.path == path && i.sequence.is_none())
+        {
             return Ok(existing.id);
         }
         let id = self.images.iter().map(|i| i.id).max().unwrap_or(0) + 1;
@@ -425,17 +463,7 @@ impl Scene {
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_owned());
-        // BD-03: a different file with a name already taken gets " (2)",
-        // " (3)" and so on.
-        let taken = |name: &str| self.images.iter().any(|i| i.name == name);
-        let name = if taken(&base) {
-            (2..)
-                .map(|n| format!("{base} ({n})"))
-                .find(|n| !taken(n))
-                .unwrap_or(base)
-        } else {
-            base
-        };
+        let name = self.free_image_name(&base);
         self.images.push(SceneImage {
             id,
             name,
@@ -443,7 +471,40 @@ impl Scene {
             width,
             height,
             colorspace: Default::default(),
+            sequence: None,
         });
+        Ok(id)
+    }
+
+    /// The entry in this scene for `image` of another scene (a preset, a
+    /// copied Backdrop): the same file, or a sequence with the same files
+    /// and settings, is the same entry; anything else is added.
+    pub fn adopt_image(&mut self, image: &SceneImage) -> Result<u64> {
+        let Some(sequence) = &image.sequence else {
+            let known = self.images.len();
+            let id = self.image_for_path(&image.path, image.width, image.height)?;
+            if self.images.len() > known
+                && let Some(entry) = self.images.last_mut()
+            {
+                entry.colorspace = image.colorspace;
+            }
+            return Ok(id);
+        };
+        let folder = |i: &SceneImage| std::path::Path::new(&i.path).parent().map(|p| p.to_owned());
+        let same = self.images.iter().find(|i| {
+            i.sequence
+                .as_ref()
+                .is_some_and(|s| s.pattern == sequence.pattern && s.settings == sequence.settings)
+                && folder(i) == folder(image)
+        });
+        if let Some(same) = same {
+            return Ok(same.id);
+        }
+        let size = (image.width.max(1), image.height.max(1));
+        let id = super::image_sequence::add(self, &image.path, sequence.clone(), size)?;
+        if let Some(entry) = self.images.iter_mut().find(|i| i.id == id) {
+            entry.colorspace = image.colorspace;
+        }
         Ok(id)
     }
 
@@ -461,33 +522,9 @@ impl Scene {
             name,
             visible: true,
             transform: Default::default(),
-            transform_stack: None,
             mesh: crate::Mesh::default().into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
             backdrop: Some(settings),
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            falloff: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         self.selection = crate::scene::Selection {
             item: Some(id),

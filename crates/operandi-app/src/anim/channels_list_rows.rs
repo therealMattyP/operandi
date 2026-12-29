@@ -17,13 +17,12 @@
 //!
 //! A channel with channel links gets a +/- (CHL-149) that opens one row
 //! per link, "To Item:Channel" or "From Item:Channel".
-use crate::anim::channels_list_ui::{
-    Grouping, ViewOptions, display_name, item_name, listed_channels,
-};
+use crate::anim::channels_list_ui::{Grouping, ViewOptions, display_name, listed_channels};
 use crate::camera_light_ui::LocatorGlyph;
 use crate::tree_list::{Cell, NameStyle, RowIcon, Selected, TreeRow};
 use operandi_core::Scene;
 use operandi_core::animation::ChannelKey;
+use operandi_core::rig::pivot_part;
 use operandi_core::transform_stack::{StackKind, StackSlot};
 use std::collections::BTreeSet;
 
@@ -119,7 +118,7 @@ fn has_transform(scene: &Scene, id: u64) -> bool {
 /// Whether `key` passes the header toggles (CHL-14..16, 137): a link
 /// driving a channel doesn't make it animated.
 pub(crate) fn shown(scene: &Scene, o: &ViewOptions, key: &ChannelKey) -> bool {
-    let transform = key.transform_part().is_some();
+    let transform = key.transform_part().is_some() || in_pivot_row(scene, key);
     if transform && !o.transforms || !transform && !o.item_channels {
         return false;
     }
@@ -239,7 +238,7 @@ pub(crate) fn build_rows(src: &Source) -> (Vec<TreeRow<u32>>, Vec<RowFor>) {
             }
             continue;
         }
-        let name = item_name(src.scene, id);
+        let name = crate::anim::channel_panel_ui::owner_name(src.scene, id);
         let title = if merged_count > 1 {
             format!("{name} [{merged_count}]")
         } else {
@@ -284,6 +283,11 @@ impl Rows<'_> {
         if transforms {
             for slot in stack_slots(self.src.scene, id) {
                 let stem = match &slot {
+                    // ITS-12: an Inverse row has no channels to list.
+                    StackSlot::Pivot(row) => match row.channel_group() {
+                        Some(group) => group.to_string(),
+                        None => continue,
+                    },
                     StackSlot::Primary(k) => k.channel_group().to_string(),
                     StackSlot::Extra(e) => format!("xfrm{}.{}", e.id, e.kind.channel_group()),
                 };
@@ -305,12 +309,17 @@ impl Rows<'_> {
                         let title = entry_title(self.src.scene, id, name, e.id);
                         self.entry_node(id, e.id, e.kind, title, in_slot);
                     }
+                    StackSlot::Pivot(row) => {
+                        if let Some(group) = row.channel_group() {
+                            self.transform_node(id, name, group, row.label(), in_slot);
+                        }
+                    }
                 }
             }
         }
         let own: Vec<Vec<ChannelKey>> = channels
             .into_iter()
-            .filter(|ks| ks[0].transform_part().is_none())
+            .filter(|ks| ks[0].transform_part().is_none() && !in_pivot_row(self.src.scene, &ks[0]))
             .collect();
         if o.item_channels && !(own.is_empty() && o.animated_only) {
             self.type_group(id, own);
@@ -535,10 +544,20 @@ fn stack_slots(scene: &Scene, id: u64) -> Vec<StackSlot> {
     }
 }
 
+/// Whether pivot channel `key` belongs to a row of its item's stack, so it
+/// lists there (ITS-50). An item whose pivot was never moved has none.
+fn in_pivot_row(scene: &Scene, key: &ChannelKey) -> bool {
+    pivot_part(&key.channel)
+        .is_some_and(|(row, _)| stack_slots(scene, key.item).contains(&StackSlot::Pivot(row)))
+}
+
 /// A transform channel's node: "pos" for `pos.X`, "xfrm3.pos" for an
-/// added entry's `xfrm3.pos.X`; `None` for other channels.
+/// added entry's `xfrm3.pos.X`, "pivot.pos" for the pivot's `pivot.pos.X`;
+/// `None` for other channels.
 pub(crate) fn transform_stem(key: &ChannelKey) -> Option<&str> {
-    key.transform_part()?;
+    if key.transform_part().is_none() {
+        pivot_part(&key.channel)?;
+    }
     key.channel.rsplit_once('.').map(|(stem, _)| stem)
 }
 
@@ -569,10 +588,16 @@ pub(crate) fn entry_title(scene: &Scene, id: u64, item: &str, entry: u32) -> Str
 /// The transform nodes' icons (CHL-141, ICONS.md; placeholders).
 fn transform_icon(group: &str) -> crate::icons::Icon {
     match group {
-        "pos" => crate::icons::Icon::Move,
-        "rot" => crate::icons::Icon::Rotate,
+        "pos" | "pivot.pos" | "pivot.posComp" => crate::icons::Icon::Move,
+        "rot" | "pivot.rot" | "pivot.rotComp" => crate::icons::Icon::Rotate,
         _ => crate::icons::Icon::Scale,
     }
+}
+
+/// Whether the rows have a node for item `id`'s transform row `group`.
+fn lists_node(rows: &[RowFor], id: u64, group: &str) -> bool {
+    rows.iter()
+        .any(|r| matches!(r, RowFor::Transform(i, g) if *i == id && *g == group))
 }
 
 /// The keys of every channel row under the node at `index`.
@@ -609,7 +634,9 @@ pub(crate) fn channels_under(rows: &[RowFor], index: usize) -> Vec<String> {
         .filter(|ks| match &part {
             Part::All => true,
             Part::Transform(g) => transform_stem(&ks[0]) == Some(g.as_str()),
-            Part::Own => ks[0].transform_part().is_none(),
+            // A pivot row's channels are under that row, not here.
+            Part::Own => transform_stem(&ks[0])
+                .is_none_or(|g| g.starts_with("pivot.") && !lists_node(rows, id, g)),
         })
         .flat_map(|ks| ks.iter().map(ChannelKey::text))
         .collect()
@@ -659,7 +686,10 @@ pub(crate) fn related(scene: &Scene, rows: &[RowFor], keys: &[ChannelKey]) -> Ve
 pub(crate) fn name_heading(scene: &Scene, items: &[u64]) -> String {
     match items {
         [] => "Name".into(),
-        [one] => item_name(scene, *one),
-        [first, ..] => format!("{}, etc.", item_name(scene, *first)),
+        [one] => crate::anim::channel_panel_ui::owner_name(scene, *one),
+        [first, ..] => format!(
+            "{}, etc.",
+            crate::anim::channel_panel_ui::owner_name(scene, *first)
+        ),
     }
 }

@@ -12,6 +12,7 @@
 //! kind, so each kind is open at most once in the layout (provisional): the
 //! "+" menu greys a kind that is already open.
 use crate::unavailable::Gate;
+use crate::window_layout::kit_panel_tab::{self, KitPanelId};
 use crate::*;
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +34,6 @@ pub enum PanelKind {
     UvMaps,
     /// The Command History (UIC-228, command_history_ui.rs).
     CommandHistory,
-    /// A material's node view (node_material_ui.rs): docks like any panel
-    /// and follows the Shader Tree's selected material.
-    NodeView,
     /// Vertex Normal Tools (vertex_normal_ui.rs, G9 VN-0).
     VertexNormalTools,
     /// The Statistics panel (statistics_ui.rs): counts by group, +/− to
@@ -47,13 +45,20 @@ pub enum PanelKind {
     /// Render passes (render_passes_ui.rs): the pass table and
     /// combinations.
     RenderPasses,
+    /// Bakes of render outputs into textures (bake_items_panel.rs).
+    BakeItems,
+    /// The shot list (shots_ui.rs): shots, takes, Looks and clip stacks.
+    Shots,
     /// Tool Properties as a panel of its own (TMB-43): a tab in any panel
     /// group, torn off, docked or floated. While one is anywhere in the
     /// layout, the tool bar shows no Tool Properties (TMB-44).
     ToolProperties,
     /// The Schematic (schematic_ui.rs), docked in the main window: the
     /// Windows pie puts it under the views (window_pie.rs). Its own window
-    /// stays shut while it is docked.
+    /// stays shut while it is docked. Since One Schematic step 6 it is also
+    /// the material Node View: saved layouts and zones naming `node_view`
+    /// (or a "Node View" tab) open it (#1953).
+    #[serde(alias = "node_view")]
     Schematic,
     /// The Preview, docked in a viewport zone (window_pie.rs); its own
     /// window stays shut while it is.
@@ -71,6 +76,8 @@ pub enum PanelKind {
     ToolPresets,
     /// Every image in the scene (images_panel.rs, #1743).
     Images,
+    /// A kit's `[[panel]]` (kit_panel_tab.rs): offered while its kit is on.
+    Kit(KitPanelId),
     /// A tab whose kind a layout file names but this build doesn't have
     /// (LAY-49, UIC-209): an empty panel showing the name its group keeps
     /// at this index (`PanelGroup::missing`). Never offered by "+".
@@ -122,7 +129,30 @@ pub struct PanelType {
     pub name: &'static str,
     pub category: Category,
     /// Draws the panel's body into the rect under the group's tabs.
-    pub draw: fn(&mut Operandi, &mut Ui, Rect),
+    /// Private: [`PanelKind::draw`] calls it, and draws kit panels too.
+    draw: fn(&mut Operandi, &mut Ui, Rect),
+}
+
+impl PanelType {
+    /// A kit panel's entry. [`PanelKind::draw`] draws it by its id.
+    pub(crate) fn kit(kind: PanelKind, name: &'static str, category: Category) -> Self {
+        Self {
+            kind,
+            name,
+            category,
+            draw: |_, _, _| {},
+        }
+    }
+}
+
+impl PanelKind {
+    /// Draws the panel's body into `rect`.
+    pub(crate) fn draw(self, app: &mut Operandi, ui: &mut Ui, rect: Rect) {
+        match self {
+            PanelKind::Kit(id) => app.kit_panel_tab_ui(ui, id),
+            kind => (panel_type(kind).draw)(app, ui, rect),
+        }
+    }
 }
 
 /// Every panel kind Operandi has.
@@ -229,16 +259,22 @@ pub static REGISTRY: &[PanelType] = &[
         draw: |a, ui, rect| a.render_passes_panel(ui, rect),
     },
     PanelType {
+        kind: PanelKind::BakeItems,
+        name: "Bake Items",
+        category: Category::Editors,
+        draw: |a, ui, rect| a.bake_items_panel(ui, rect),
+    },
+    PanelType {
+        kind: PanelKind::Shots,
+        name: "Shots",
+        category: Category::Editors,
+        draw: |a, ui, rect| a.shots_panel(ui, rect),
+    },
+    PanelType {
         kind: PanelKind::ToolProperties,
         name: "Tool Properties",
         category: Category::Properties,
         draw: |a, ui, rect| a.tool_properties_panel(ui, rect, false),
-    },
-    PanelType {
-        kind: PanelKind::NodeView,
-        name: "Node View",
-        category: Category::Editors,
-        draw: |a, ui, _| a.node_view_tab(ui),
     },
     PanelType {
         kind: PanelKind::Schematic,
@@ -282,6 +318,9 @@ pub fn panel_type(kind: PanelKind) -> &'static PanelType {
     if let PanelKind::Missing(_) = kind {
         return &MISSING;
     }
+    if let PanelKind::Kit(id) = kind {
+        return kit_panel_tab::panel_type(id);
+    }
     REGISTRY
         .iter()
         .chain([&TIMELINE])
@@ -289,12 +328,16 @@ pub fn panel_type(kind: PanelKind) -> &'static PanelType {
         .expect("every panel kind is registered")
 }
 
-/// The "+" menu's categories with their registered panels; empty
-/// categories are left out.
-pub fn menu() -> Vec<(Category, Vec<&'static PanelType>)> {
+/// The "+" menu's categories with their registered panels, then the
+/// panels of the kits that are on (`kits`); empty categories are left out.
+pub fn menu(kits: &[PanelKind]) -> Vec<(Category, Vec<&'static PanelType>)> {
     Category::ALL
         .iter()
-        .map(|&c| (c, REGISTRY.iter().filter(|t| t.category == c).collect()))
+        .map(|&c| {
+            let kits = kits.iter().map(|&k| panel_type(k));
+            let types = REGISTRY.iter().chain(kits);
+            (c, types.filter(|t| t.category == c).collect())
+        })
         .filter(|(_, types): &(Category, Vec<_>)| !types.is_empty())
         .collect()
 }
@@ -327,7 +370,8 @@ impl PanelGroup {
             missing: Vec::new(),
         }
     }
-    /// A tab's name: the registry's, or the one a layout file gave a kind
+    /// A tab's name as people see it: a kit panel's label, the registry's
+    /// name, or the one a layout file gave a kind
     /// this build doesn't have.
     pub fn name(&self, kind: PanelKind) -> String {
         match kind {
@@ -336,7 +380,14 @@ impl PanelGroup {
                 .get(usize::from(i))
                 .cloned()
                 .unwrap_or_else(|| "Missing".into()),
-            k => panel_type(k).name.into(),
+            k => kit_panel_tab::label(k),
+        }
+    }
+    /// A tab's name in layout files (`layouts::kind_named` reads it back).
+    pub fn saved_name(&self, kind: PanelKind) -> String {
+        match kind {
+            PanelKind::Kit(_) => panel_type(kind).name.into(),
+            kind => self.name(kind),
         }
     }
     /// The panel in front, if the group has any.
@@ -476,6 +527,7 @@ impl Operandi {
         ui: &mut Ui,
         open_elsewhere: &[PanelKind],
         detached: &[PanelKind],
+        kits: &[PanelKind],
     ) -> (Vec<(PanelKind, Response)>, TabAction) {
         use theme::workspace as palette;
         let mut responses = Vec::new();
@@ -596,12 +648,29 @@ impl Operandi {
         }
         // +: add a panel from the registry (UIC-156).
         let plus = Rect::from_min_size(pos2(x + 2., strip.top()), vec2(PLUS, 22.));
+        if let Some(kind) = Self::group_plus_menu(group, ui, plus, open_elsewhere, detached, kits) {
+            action = TabAction::Add(kind);
+        }
+        (responses, action)
+    }
+
+    /// The "+" after a group's tabs (UIC-156): its menu lists every
+    /// registered panel by category. Returns the panel picked.
+    fn group_plus_menu(
+        group: &mut PanelGroup,
+        ui: &mut Ui,
+        plus: Rect,
+        open_elsewhere: &[PanelKind],
+        detached: &[PanelKind],
+        kits: &[PanelKind],
+    ) -> Option<PanelKind> {
         group.plus_rect = plus;
+        let mut picked = None;
         let button = ui
             .put(plus, Button::new("+").frame(false))
             .on_hover_text("Add a panel to this group");
         egui::Popup::menu(&button).show(|ui| {
-            for (category, types) in menu() {
+            for (category, types) in menu(kits) {
                 ui.menu_button(category.label(), |ui| {
                     for t in types {
                         let here = group.contains(t.kind);
@@ -612,7 +681,7 @@ impl Operandi {
                             } else {
                                 crate::unavailable::unless(!here, "Already in this group")
                             },
-                            Button::new(t.name),
+                            Button::new(kit_panel_tab::label(t.kind)),
                         );
                         let response = if elsewhere {
                             response.on_hover_text("Open in another group: it moves here")
@@ -620,14 +689,14 @@ impl Operandi {
                             response
                         };
                         if response.clicked() {
-                            action = TabAction::Add(t.kind);
+                            picked = Some(t.kind);
                             ui.close();
                         }
                     }
                 });
             }
         });
-        (responses, action)
+        picked
     }
 }
 
@@ -657,18 +726,19 @@ mod tests {
             PanelKind::UvMaps,
             PanelKind::VertexMaps,
             PanelKind::CommandHistory,
-            PanelKind::NodeView,
             PanelKind::VertexNormalTools,
             PanelKind::Statistics,
             PanelKind::ImportStructure,
             PanelKind::RenderPasses,
+            PanelKind::BakeItems,
+            PanelKind::Shots,
             PanelKind::ToolProperties,
             PanelKind::Channels,
             PanelKind::ToolPresets,
         ] {
             assert_eq!(REGISTRY.iter().filter(|t| t.kind == kind).count(), 1);
         }
-        let shown: Vec<_> = menu().into_iter().map(|(c, _)| c).collect();
+        let shown: Vec<_> = menu(&[]).into_iter().map(|(c, _)| c).collect();
         assert_eq!(
             shown,
             [
@@ -679,7 +749,7 @@ mod tests {
                 Category::Utilities
             ]
         );
-        let lists: Vec<_> = menu()[1].1.iter().map(|t| t.name).collect();
+        let lists: Vec<_> = menu(&[])[1].1.iter().map(|t| t.name).collect();
         assert_eq!(
             lists,
             [

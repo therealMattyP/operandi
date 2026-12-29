@@ -17,7 +17,10 @@ crate; the UV editor UI is in the app's [`uv/`](../../../operandi-app/src/uv/REA
   transform pipe in UV space.
   Small proxy edits reuse retired UV row buffers and record which faces
   differ from the base. A retained scene keeps its own preview coordinates.
+- `tangent_basis.rs`: tangent basis maps, by the MikkTSpace method.
 - `uv_ops.rs`: everyday one-shot commands.
+- `uv_errors.rs`: Select Error UVs, on every selected mesh.
+  `uv_errors/pairs.rs` compares polygons (overlapping, stacked).
 - `uv_seams.rs`, `uv_symmetry.rs`, `uv_export.rs`.
 - `corner_uv.rs`, `primitive_uv.rs`, `planar_texture.rs`: UVs for new
   points, primitives and planar textures.

@@ -7,6 +7,7 @@ pub mod colour_math;
 pub mod cycles_noise;
 pub mod cycles_voronoi;
 pub mod dispersion;
+pub mod dot_field;
 pub mod editor_color;
 pub mod gradient;
 pub mod material;

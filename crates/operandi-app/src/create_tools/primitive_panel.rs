@@ -133,7 +133,7 @@ fn make_uvs() -> tf::Field<Parameters> {
         |p: &Parameters| p.make_uvs,
         |p, on| p.make_uvs = on,
     )
-    .tip("Add a basic UV layout to the \"Texture\" map (provisional layout)")
+    .tip("Add a basic UV layout to the default UV map (provisional layout)")
     .command(|app, p| app.run(Command::PrimitiveUvs(p.make_uvs)))
 }
 
@@ -218,20 +218,21 @@ fn box_form(f: &mut ToolForm<Parameters>, p: &Parameters) {
     );
     f.separator();
     rounding_rows(f, p);
-    f.field(
-        tf::axis(|p: &Parameters| p.radial_axis, |p, a| p.radial_axis = a)
-            .tip("The axis the corners round around; the falloff shapes the cube along it too"),
-    )
-    .field(
-        tf::check(
-            "cube_patch",
-            "Patch",
-            |p: &Parameters| p.cube_patch,
-            |p, on| p.cube_patch = on,
+    f.separator()
+        .field(
+            tf::axis(|p: &Parameters| p.radial_axis, |p, a| p.radial_axis = a)
+                .tip("The axis the corners round around; the falloff shapes the cube along it too"),
         )
-        .tip("Make the cube's polygons subdivision polygons (same points and UVs)"),
-    )
-    .field(make_uvs());
+        .field(
+            tf::check(
+                "cube_patch",
+                "Patch",
+                |p: &Parameters| p.cube_patch,
+                |p, on| p.cube_patch = on,
+            )
+            .tip("Make the cube's polygons subdivision polygons (same points and UVs)"),
+        )
+        .field(make_uvs());
     uv_option_rows(f, p);
     f.separator()
         .field(tf::choice(
@@ -272,13 +273,17 @@ fn box_form(f: &mut ToolForm<Parameters>, p: &Parameters) {
             },
         ));
     }
+    f.separator();
 }
 
 /// The Cube's rounding rows (spec rounded-cube-quad-ball-2026-12-02,
-/// RC-01): Radius 0 is a sharp box. Bulge needs a Radius (RC-05), so it's
-/// greyed with the reason until there is one (UIC-117).
+/// RC-01): Radius 0 is a sharp box, so the rows that shape the rounding are
+/// greyed with the reason until there is one (CH-03, RC-05, UIC-117).
+/// Scripts may still set Radius Segments and Sharp first.
 fn rounding_rows(f: &mut ToolForm<Parameters>, p: &Parameters) {
+    const NEEDS_RADIUS: &str = "Set a Radius above 0 first";
     let max = CubeRounding::MAX_SEGMENTS;
+    let rounds = p.cube_rounding.rounds();
     f.field(
         tf::number(
             "cube_radius",
@@ -304,7 +309,9 @@ fn rounding_rows(f: &mut ToolForm<Parameters>, p: &Parameters) {
             |p: &Parameters| f64::from(p.cube_rounding.segments),
             |p, n| p.cube_rounding.segments = n,
         )
-        .tip("Rows across each rounded edge"),
+        .tip("Rows across each rounded edge")
+        .enabled_if(rounds, NEEDS_RADIUS)
+        .script_when_greyed(),
     )
     .field(
         tf::check(
@@ -313,7 +320,9 @@ fn rounding_rows(f: &mut ToolForm<Parameters>, p: &Parameters) {
             |p: &Parameters| p.cube_rounding.sharp,
             |p, on| p.cube_rounding.sharp = on,
         )
-        .tip("Adds a holding row beside each rounded edge so it stays crisp when subdivided"),
+        .tip("Adds a holding row beside each rounded edge so it stays crisp when subdivided")
+        .enabled_if(rounds, NEEDS_RADIUS)
+        .script_when_greyed(),
     )
     .field(
         tf::number(
@@ -331,7 +340,7 @@ fn rounding_rows(f: &mut ToolForm<Parameters>, p: &Parameters) {
         )
         .tip("Makes the rounding fuller (above 0) or flatter (below 0)")
         .enabled_if(
-            p.cube_rounding.rounds(),
+            rounds,
             "Bulge needs a Radius above 0 (corner radius must be non-zero)",
         ),
     );
@@ -546,7 +555,7 @@ pub(crate) fn polygon_type<P>(
     .otherwise("Unsupported Polyline")
 }
 
-/// The UV map a numeric primitive writes: none (the "Texture" map) or one
+/// The UV map a numeric primitive writes: none (the default map) or one
 /// of the active mesh's maps.
 pub(crate) fn uv_map<P>(
     app: &Operandi,
@@ -560,7 +569,11 @@ pub(crate) fn uv_map<P>(
         .active()
         .map(|item| operandi_core::vertex_map_order::ordered_uv_maps(&item.mesh))
         .unwrap_or_default();
-    let mut options: Vec<(Option<String>, &str)> = vec![(None, "Texture (no map selected)")];
+    let label = format!(
+        "{} (no map selected)",
+        operandi_core::user_defaults::texture_map()
+    );
+    let mut options: Vec<(Option<String>, &str)> = vec![(None, &label)];
     options.extend(names.iter().map(|n| (Some(n.clone()), n.as_str())));
     tf::choice(key, "UV Map", &options, get, set)
 }

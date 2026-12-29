@@ -436,12 +436,9 @@ fn every_relax_mode_pulls_a_crumpled_uv_back_towards_its_place() {
         });
         let end = uv_of(&e, 12).distance(target);
         assert!(end < start * 0.5, "{mode:?}: {start} -> {end}");
-        // Locked: the border stays exactly where it was (Spring has no
-        // Boundary choice: it relaxes borders too).
-        if mode != RelaxMode::Spring {
-            assert!(near(uv_of(&e, 0), DVec2::ZERO), "{mode:?}");
-            assert!(near(uv_of(&e, 24), DVec2::ONE), "{mode:?}");
-        }
+        // Locked: the border stays exactly where it was.
+        assert!(near(uv_of(&e, 0), DVec2::ZERO), "{mode:?}");
+        assert!(near(uv_of(&e, 24), DVec2::ONE), "{mode:?}");
         assert_eq!(mesh(&e).vertices, points, "UVT-06");
     }
 }

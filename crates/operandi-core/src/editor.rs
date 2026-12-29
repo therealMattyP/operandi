@@ -1,5 +1,6 @@
 use crate::{Mode, Result, Scene};
 use glam::DVec3;
+use std::sync::Arc;
 
 mod activate;
 mod command;
@@ -10,19 +11,26 @@ mod dispatch;
 mod dispatch_commands;
 mod dispatch_items;
 mod dispatch_routes;
+mod falloff_commands;
 pub(crate) mod falloff_history;
 mod finish;
+pub mod graph_drag;
 mod history;
 pub mod kit_edit;
+mod kit_event_tool;
 pub mod kit_events;
 pub mod kit_request;
 mod live_tool;
 mod parameters;
 mod point_copy_drag;
+pub mod preset_history;
 mod preview;
 mod preview_deform;
 mod preview_edges;
 mod preview_extrude;
+mod preview_extrude_curves;
+pub(crate) mod preview_falloff;
+mod preview_kit;
 mod preview_polygons;
 mod preview_primitives;
 mod preview_transform;
@@ -31,6 +39,7 @@ mod script_items;
 mod tool;
 pub mod tool_memory;
 mod transform_stack_edit;
+pub mod tweak_states;
 
 /// The Transform tool's batch 4 options (switches, hands-on rows).
 pub use crate::transforms::transform_options;
@@ -56,17 +65,27 @@ pub struct Live {
     /// (`SetActionMainAxis`); it goes when the placed centre goes.
     pub main_axis: Option<u8>,
     pub preview_error: Option<String>,
+    /// What a kit still has to work out before the scene shows `params`;
+    /// until then it shows an older result (preview_kit.rs).
+    pub kit_waiting: Vec<crate::kit_tools::Call>,
+    /// What a kit's event tool has yet to answer (kit_event_tool.rs).
+    pub kit_events: crate::kit_tool_events::Queue,
     /// Point-copy drags keep falloff weights on the copies without reaching originals.
     pub(crate) point_copy_drag: bool,
     /// The pivot service's answer for this tool on `base`, kept so a drag
     /// resolves it once (`Editor::live_pivots`). Derived; not compared.
     pub pivots: crate::pivot_service::PivotCache,
+    /// The tool changed topology while a morph was picked, so for the rest
+    /// of this session it acts on the base (MRF-17, morph_edit.rs).
+    pub(crate) morph_on_base: bool,
 }
 #[derive(Clone, PartialEq)]
 pub struct Checkpoint {
     /// A tool falloff edit's runtime settings, when this step changed them.
     #[doc(hidden)]
     pub falloff: Option<falloff_history::FalloffChange>,
+    /// The user tool presets' change, when this step made one (NG-299).
+    pub tool_presets: Option<preset_history::PresetChange>,
     pub identity_before: Option<crate::IdentityScene>,
     pub identity_after: Option<crate::IdentityScene>,
     pub label: String,
@@ -124,6 +143,12 @@ pub struct Editor {
     pub symmetry_unpaired: Vec<u32>,
     /// The setting Toggle Symmetry turns back on (the last one before Off).
     pub symmetry_resume: Option<crate::Symmetry>,
+    /// AA-30 Auto Fit: making an action active sets the current range to
+    /// its keys. An app preference for every scene, not scene data.
+    pub action_auto_fit: bool,
+    /// OS-11: whose onion skins show and in which 3D views. A preference
+    /// like Auto Fit.
+    pub onion_view: crate::anim::actors::onion::OnionView,
     /// Interactive Pen options, kept between Pen sessions.
     pub pen_options: crate::PenOptions,
     /// Solid Sketch options, kept between sessions (spec Q18).
@@ -151,7 +176,8 @@ pub struct Editor {
     /// (VMF-10, VMF-11). Picking another falloff type clears them.
     pub added_falloffs: Vec<(crate::Falloff, crate::MixMode)>,
     /// The active falloff's own Mix Mode (FO-11). Shown on every layer;
-    /// on the first layer it has no effect (FO-32, measured). Picking
+    /// on the first layer it has no effect (FO-32, measured), except over
+    /// Element Move's own falloff (EMV-41). Picking
     /// another type resets it.
     pub spatial_falloff_mix: crate::MixMode,
     /// The Element falloff's pick (FO-45): the element a press on the
@@ -170,6 +196,20 @@ pub struct Editor {
     /// it and the Vertex Map falloff reads it. Tool context, not scene
     /// data.
     pub selected_weight_map: Option<String>,
+    /// The picked morph maps, first-picked first (MRF-13): point-moving
+    /// edits write the first one, and the views draw it. Tool context, not
+    /// scene data (morph_edit.rs).
+    pub picked_morphs: Vec<String>,
+    /// The picked colour maps' names, first-picked first (CLR-10, CLR-29b):
+    /// colour edits write only the first, and the views' Vertex Map style
+    /// shows it. Tool context (color_maps.rs).
+    pub picked_color_maps: Vec<String>,
+    /// The Vertex Map style shows the picked colour map rather than the
+    /// selected weight map: whichever of the two was picked last.
+    pub color_map_shown: bool,
+    /// The meshes drawn at the picked morph, kept until a mesh changes.
+    #[doc(hidden)]
+    pub morph_lens: crate::morph_edit::LensCache,
     /// Last Linear and Radial settings, offered on reactivation (FAL-M-03).
     pub linear_falloff_preset: crate::LinearFalloff,
     pub radial_falloff_preset: crate::RadialFalloff,
@@ -227,8 +267,10 @@ pub struct Editor {
     /// data.
     pub primitive_place: [Option<PrimitivePlace>; 3],
     /// Cut/Copy's app-wide clipboard (clipboard.rs); not scene data and
-    /// not undone.
-    pub clipboard: Option<Box<crate::Clipboard>>,
+    /// not undone. Every command runs on a copy of the editor, so this and
+    /// the other clipboards below are held by a shared pointer: a copied
+    /// mesh is never copied again by the commands that follow.
+    pub clipboard: Option<Arc<crate::Clipboard>>,
     /// Memory free for the app now, in bytes (the undo history's budget).
     /// The app sets it; without it (scripts, tests) nothing is checked.
     pub free_memory: FreeMemory,
@@ -242,11 +284,11 @@ pub struct Editor {
     pub added_commands: crate::command_exec::AddedTable,
     /// The UV map clipboard: a whole map copied from the map list (UVE-1
     /// section 1).
-    pub uv_map_clipboard: Option<crate::uv_maps::UvMapClipboard>,
+    pub uv_map_clipboard: Option<Arc<crate::uv_maps::UvMapClipboard>>,
     /// The E7 dialog values plain clicks use (UVT-08, uv_edit.rs).
     pub uv_island_memory: crate::uv_edit::IslandMemory,
     /// The UV clipboard of Copy / Cut / Paste UVs (UVT-90, uv_ops.rs).
-    pub uv_clipboard: Option<crate::uv_ops::UvClipboard>,
+    pub uv_clipboard: Option<Arc<crate::uv_ops::UvClipboard>>,
     /// The Texel Density panel's values (UVT §7.9), kept between uses.
     pub uv_texel: crate::uv_ops::TexelOptions,
     /// The Cut Map popover's UV Seam: the seam map its buttons use (""
@@ -258,7 +300,7 @@ pub struct Editor {
     pub uv_symmetry: crate::uv_symmetry::UvSymmetry,
     /// A remesh the app worked out on a worker thread, used by the next
     /// remesh command when it matches (`remesh::RemeshPrepared`).
-    pub remesh_prepared: Option<Box<crate::remesh::RemeshPrepared>>,
+    pub remesh_prepared: Option<Arc<crate::remesh::RemeshPrepared>>,
     /// What the last successful Boolean wants on the status line.
     pub boolean_note: Option<String>,
     /// Mesh Cleanup counts collected for an interactive run. The app opens
@@ -301,8 +343,8 @@ pub struct Editor {
     /// (item_transform_ops.rs, spec section 7).
     pub transform_note: Option<String>,
     /// Why the selection on a Mesh Stack was cleared or not captured
-    /// (MSS-32, MSS-41, mesh_stack_selection.rs); the app shows and
-    /// clears it.
+    /// (MSS-32, MSS-41, mesh_stack_selection.rs), or that Cut removed
+    /// nothing from it (CPD-11, clipboard.rs); the app shows and clears it.
     pub stack_selection_note: Option<String>,
 }
 pub const BACKDROP_NO_GEOMETRY: &str =

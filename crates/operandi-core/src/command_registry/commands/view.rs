@@ -9,6 +9,12 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().ui(),
     action("Right View", View, "Right view (again: left).")
         .operandi().ui(),
+    action("Bottom View", View, "Bottom view (again: top).")
+        .operandi().ui(),
+    action("Back View", View, "Back view (again: front).")
+        .operandi().ui(),
+    action("Left View", View, "Left view (again: right).")
+        .operandi().ui(),
     action("Perspective View", View, "Perspective view.")
         .operandi().ui(),
     action("View", View, "Sets the active view's direction.")
@@ -37,6 +43,16 @@ pub(super) const COMMANDS: &[Entry] = &[
     action("Zoom In", View, "Zooms in a step.")
         .operandi().ui(),
     action("Zoom Out", View, "Zooms out a step.")
+        .operandi().ui(),
+    action("Zoom In More", View, "Zooms in two steps.")
+        .operandi().ui(),
+    action("Zoom Out More", View, "Zooms out two steps.")
+        .operandi().ui(),
+    action("Work Plane Settings", View, "Opens or closes Work Plane Settings.")
+        .operandi().ui(),
+    action("Find", View, "Finds a command, an item or a material by name.")
+        .operandi().ui(),
+    action("Go to Command Line", View, "Puts the cursor in the command line.")
         .operandi().ui(),
     action("Re-centre", View, "Moves the view centre to the point under the pointer.")
         .operandi()
@@ -72,28 +88,44 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("operandi.workPlane.alignToView", View, "Aligns the work plane to the view through the camera target.")
         .spelled("Align Work Plane to View")
         .operandi().ui(),
-    script("operandi.workPlane.offsetToSurface", View, "Moves the work plane origin to the surface under the pointer and keeps its orientation.")
+    script("operandi.workPlane.alignToScreen", View, "Turns Align to Screen on or off, or flips it: new points land on a plane facing the view while the work plane is automatic.")
+        .args(&[opt("state", ArgType::Choice(&["on", "off"]), N, None)])
+        .example("operandi.workPlane.alignToScreen on")
+        .operandi().ui(),
+    script("operandi.workPlane.tool", View, "Turns the Work Plane Tool on or off: place the work plane with handles in the view, then untick Preview to set it.")
+        .operandi().ui(),
+    script("operandi.workPlane.offsetToSurface", View, "Puts an untilted work plane, facing the axis nearest the view, at the depth of the surface under the pointer.")
         .spelled("Offset Work Plane to Surface")
         .operandi().ui(),
     script("operandi.workPlane.walk", View, "Moves the work plane one grid step along its normal.")
         .args(&[arg("direction", ArgType::Choice(&["out", "in"]), N)])
         .example("operandi.workPlane.walk out")
         .operandi().ui(),
-    script("operandi.workPlane.rotate", View, "Turns the work plane about its local axis by the given degrees.")
-        .args(&[arg("axis", ArgType::Choice(&["x", "y", "z"]), N), arg("degrees", FLOAT, N)])
+    script("operandi.workPlane.rotate", View, "Turns the work plane about its own axis by the given degrees, opposite to the Rotation fields; bare opens the dialog.")
+        .args(&[opt("axis", ArgType::Choice(&["x", "y", "z"]), N, None), opt("degrees", FLOAT, N, None)])
         .example("operandi.workPlane.rotate x 90")
         .operandi().ui(),
-    script("operandi.workPlane.offset", View, "Moves the work plane along its local axis by the given distance in metres.")
-        .args(&[arg("axis", ArgType::Choice(&["x", "y", "z"]), N), arg("distance", FLOAT, N)])
+    script("operandi.workPlane.offset", View, "Moves the work plane along its own axis by the given distance in metres; bare opens the dialog.")
+        .args(&[opt("axis", ArgType::Choice(&["x", "y", "z"]), N, None), opt("distance", FLOAT, N, None)])
         .example("operandi.workPlane.offset y 1")
         .operandi().ui(),
-    script("operandi.workPlane.edit", View, "Sets the work plane’s world centre in metres and its rotation in degrees (Y, then X, then Z). Six zeros restore automatic.")
+    script("operandi.workPlane.edit", View, "Sets the work plane’s world centre in metres and its rotation in degrees (Y, then X, then Z). Six zeros restore automatic; bare opens the dialog.")
         .args(&[
-            arg("cx", FLOAT, N), arg("cy", FLOAT, N), arg("cz", FLOAT, N),
-            arg("rx", FLOAT, N), arg("ry", FLOAT, N), arg("rz", FLOAT, N),
+            opt("cx", FLOAT, N, None), opt("cy", FLOAT, N, None), opt("cz", FLOAT, N, None),
+            opt("rx", FLOAT, N, None), opt("ry", FLOAT, N, None), opt("rz", FLOAT, N, None),
         ])
         .example("operandi.workPlane.edit 0 1 0 0 0 0")
         .operandi().ui(),
+    script("operandi.workPlane.query", View, "Reads the work plane as JSON: automatic, or its centre and axes.")
+        .on_editor(
+            "Read the work plane as JSON: automatic (each view picks its own; center, axes and normal are then null), center [x, y, z] in world metres, axes (X and Z in the plane, Y its normal) and normal.",
+            &[],
+            crate::state_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.workPlane.query"),
     action("Rotate Work Plane X", View, "Turns the work plane 90 degrees about its local X axis.")
         .operandi().ui(),
     action("Rotate Work Plane Z", View, "Turns the work plane 90 degrees about its local Z axis.")
@@ -107,6 +139,22 @@ pub(super) const COMMANDS: &[Entry] = &[
     action("Shaded View", ViewportOptions, "Shaded drawing style.")
         .operandi().ui(),
     action("Wireframe View", ViewportOptions, "Wireframe drawing style.")
+        .operandi().ui(),
+    action("Texture View", ViewportOptions, "Texture drawing style: material colours and image maps.")
+        .operandi().ui(),
+    action("Matcap View", ViewportOptions, "Matcap drawing style.")
+        .operandi().ui(),
+    action("Solid View", ViewportOptions, "Solid drawing style: flat, unlit fill.")
+        .operandi().ui(),
+    action("Ray-Traced View", ViewportOptions, "Steps this Perspective view through Cycles: full, then plain materials (no textures or reflections), then off.")
+        .operandi().ui(),
+    action("Lux View", ViewportOptions, "Lux drawing style: materials, lights, shadows and effects.")
+        .operandi().ui(),
+    action("Toggle Smooth Shade", ViewportOptions, "Draws this view's active meshes flat, or smooth again as their materials say (the Smooth Shade row). Renders don't change.")
+        .operandi().ui(),
+    action("Vertex Map View", ViewportOptions, "Vertex Map drawing style.")
+        .operandi().ui(),
+    action("Toggle Work Plane Display", ViewportOptions, "Shows the work plane's grid in this view, or hides it.")
         .operandi().ui(),
     action("Wireframe Overlay None", ViewportOptions, "No wireframe over active meshes.")
         .operandi().ui(),
@@ -128,8 +176,16 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("view3d.TransparencyOverride Ghost bgmesh:1").ui(),
     action("Inactive Transparency X-Ray", ViewportOptions, "This view's inactive meshes in X-Ray.")
         .modo("view3d.TransparencyOverride X-Ray bgmesh:1").ui(),
+    script("operandi.view3d.toggleTransparency", ViewportOptions, "The view header's Transparency button: turns this view's active meshes from Ghost or X-Ray to Normal, or back to the last of the two you used.")
+        .spelled("Toggle Transparency")
+        .operandi()
+        .ui(),
     script("operandi.view3d.toggleXRay", ViewportOptions, "Toggles this view's active meshes between Normal and X-Ray (Ghost goes to X-Ray). No default key.")
         .spelled("Toggle X-Ray")
+        .operandi()
+        .ui(),
+    script("operandi.view3d.toggleAnalysis", ViewportOptions, "The view header's Analysis button: turns this view's analysis views off (Weightmaps, Edge Weights, UV Distortion, UV Checker, UV Boundaries, Curvature), or the last ones you had on back on.")
+        .spelled("Toggle Analysis Views")
         .operandi()
         .ui(),
     action("Shading", ViewportOptions, "Sets the active meshes' drawing style.")
@@ -204,13 +260,13 @@ pub(super) const COMMANDS: &[Entry] = &[
         )])
         .ui()
         .example("toggle grid"),
-    // Any viewport preset by name, built-in (Lux, Quick, Matcap ...) or
+    // Any viewport preset by name, built-in (Quality, Performance, Matcap ...) or
     // the user's own, so a pie slot or key can hold it (Jason 2026-12-19).
-    action("Viewport Preset", ViewportOptions, "Applies the viewport preset named name: to this view: a built-in (Wireframe, Vertex Map, Matcap, Random, Hidden Line, Lux, Quick) or one you saved.")
+    action("Viewport Preset", ViewportOptions, "Applies the viewport preset named name: to this view: a built-in (Wireframe, Vertex Map, Matcap, Random, Hidden Line, Quality, Performance) or one you saved.")
         .operandi()
         .args(&[arg("name", ArgType::Text, N)])
         .ui()
-        .example("viewport preset Lux"),
+        .example("viewport preset Quality"),
     // The viewport-modes trial (2026-12-19): the shading pie's Lux and
     // Simple slots apply a Lux preset and switch the view to Lux.
     action("Lux Preset", ViewportOptions, "Switches the active meshes to Lux with one of its presets: quality (everything on) or simple (the old Default look, nothing costly).")
@@ -255,7 +311,7 @@ pub(super) const COMMANDS: &[Entry] = &[
     action("Pie: Inactive Meshes", ViewportOptions, "Opens the Inactive Meshes pie: how this view draws the meshes that aren't active, Invisible, Same as Active, Wireframe, Flat Shaded or Show Weightmaps (Ctrl+6).")
         .operandi().ui(),
     // Layouts stage 2 (UIC-18, LAY-32): the real Ctrl key on a Mac.
-    action("Pie: Layouts", View, "Opens the Layouts pie: each slot shows a layout (Ctrl+`).")
+    action("Pie: Layouts", View, "Opens the Layouts pie: each slot shows a layout (Ctrl+Alt+`).")
         .operandi().ui(),
     action("Layout Switcher", View, "The quick layout switcher while Ctrl+Shift are held: each Tab moves the outline on, releasing switches (UIC-18; no key by default since Ctrl+Shift+Tab pages the tool tabs).")
         .operandi().ui(),
@@ -264,6 +320,15 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().ui(),
     action("Previous Tool Set", View, "Shows the previous tool set of the tool set bar, wrapping to the last (Alt+Shift+Tab).")
         .operandi().ui(),
+    // The tabs of the panel under the pointer (measured 2026-12-22).
+    action("First Panel Tab", View, "Opens the first tab of the panel under the pointer.")
+        .operandi().ui(),
+    action("Last Panel Tab", View, "Opens the last tab of the panel under the pointer.")
+        .operandi().ui(),
+    action("Next Panel Tab", View, "Opens the next tab to the right in the panel under the pointer, wrapping to the first.")
+        .operandi().ui(),
+    action("Previous Panel Tab", View, "Opens the previous tab to the left in the panel under the pointer, wrapping to the last.")
+        .operandi().ui(),
     // Tool tab cycling (tool-tab-cycling v1.1): the real Ctrl key on a Mac.
     action("Next Tool Tab", View, "Opens the next tool tab to the right, wrapping to the first (Ctrl+Tab).")
         .operandi().ui(),
@@ -271,7 +336,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().ui(),
     // Layouts stage 6 (LAY-53, UIC-206): the backtick key.
     // Animation keys (Items mode; the app's anim_ui.rs runs their lines).
-    action("Play/Stop", Items, "Plays or stops playback (TK-60; / in the Animate layout).")
+    action("Play/Stop", Items, "Plays or stops playback (TK-60; / in Items mode).")
         .operandi().ui(),
     action("Play Backwards", Items, "Plays backwards through the current range (TK-60).")
         .operandi().ui(),
@@ -279,9 +344,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().ui(),
     action("Forward One Frame", Items, "Steps forward one frame (TK-63, Shift+Right).")
         .operandi().ui(),
-    action("Step Back", Items, "Steps back one frame (TK-63; comma in the Animate layout).")
+    action("Step Back", Items, "Steps back one frame (TK-63; comma in Items mode).")
         .operandi().ui(),
-    action("Step Forward", Items, "Steps forward one frame (TK-63; period in the Animate layout).")
+    action("Step Forward", Items, "Steps forward one frame (TK-63; period in Items mode).")
         .operandi().ui(),
     action("First Frame", Items, "Goes to the current range's first frame (TK-63, Shift+Up).")
         .operandi().ui(),
@@ -303,9 +368,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().ui(),
     action("Key Rotation", Items, "Keys the selected items' rotation (TK-22, Shift+E).")
         .operandi().ui(),
-    action("Key Scale", Items, "Keys the selected items' scale (TK-22; Shift+R in the Animate layout).")
+    action("Key Scale", Items, "Keys the selected items' scale (TK-22; Shift+R in Items mode).")
         .operandi().ui(),
-    action("Key Transforms", Items, "Keys the selected items' position, rotation and scale (TK-22; Shift+Y in the Animate layout).")
+    action("Key Transforms", Items, "Keys the selected items' position, rotation and scale (TK-22; Shift+Y in Items mode).")
         .operandi().ui(),
     action("Graph Editor", View, "Opens or closes the Graph Editor (F7; also the timeline's Graph Editor button).")
         .operandi().ui(),

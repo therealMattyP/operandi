@@ -480,7 +480,10 @@ fn draw_patch_fills_four_curves_that_meet() {
         })));
     }
     frame(&mut a, &ctx, vec![]);
-    for k in [0usize, 1, 2, 3, 0] {
+    // The first click only shows the squares.
+    let empty = spot(&a, 300., 200.);
+    click(&mut a, &ctx, empty);
+    for k in 0..4 {
         let middle = (corners[k] + corners[(k + 1) % 4]) / 2.;
         let p = screen(&a, middle);
         click(&mut a, &ctx, p);
@@ -492,7 +495,7 @@ fn draw_patch_fills_four_curves_that_meet() {
 }
 
 #[test]
-fn draw_patch_refuses_a_curve_that_does_not_join() {
+fn draw_patch_starts_again_from_a_curve_that_does_not_join() {
     let (mut a, ctx) = frozen_patch_app();
     for (p, q) in [
         (DVec3::new(-1., 0., -1.), DVec3::new(1., 0., -1.)),
@@ -509,12 +512,14 @@ fn draw_patch_refuses_a_curve_that_does_not_join() {
         })));
     }
     frame(&mut a, &ctx, vec![]);
-    let p = screen(&a, DVec3::new(0., 0., -1.));
-    click(&mut a, &ctx, p);
-    let p = screen(&a, DVec3::new(0., 0., 1.));
-    click(&mut a, &ctx, p);
-    assert_eq!(a.draw.as_ref().unwrap().picks.len(), 1);
-    assert!(a.status.contains("shares an end"), "{}", a.status);
+    pick(
+        &mut a,
+        &ctx,
+        &[DVec3::new(0., 0., -1.), DVec3::new(0., 0., 1.)],
+    );
+    // PAT-01: it replaces the one before.
+    assert_eq!(a.draw.as_ref().unwrap().picks, vec![(1, 0)]);
+    assert!(a.status.contains("start again"), "{}", a.status);
 }
 
 #[test]
@@ -702,27 +707,29 @@ fn cv03_space_opens_mini_properties_and_keeps_the_curve_tool() {
     press_key(&mut a, &ctx, Key::Space);
     // MP-01/05: open (and still open after the release), the tool as it was.
     assert_eq!(a.draw, before, "Space leaves the curve tool as it was");
-    assert_eq!(a.mini_properties.map(|m| m.at), Some(over));
-    assert!(a.mini_shows_tool(), "the curve tool's short view");
+    frame(&mut a, &ctx, vec![]);
+    let place = a.toolbar.popout_rect.expect("the floating Tool Properties");
+    assert_eq!(a.floating_props_title(), "Curve", "headed by the tool");
     // MP-07: it stays put when the pointer moves away (opened pinned).
-    let away = spot(&a, -300., -200.);
+    let away = spot(&a, 100., -200.);
+    assert!(!place.contains(away));
     frame(&mut a, &ctx, vec![Event::PointerMoved(away)]);
-    assert_eq!(a.mini_properties.map(|m| m.at), Some(over));
+    assert_eq!(a.toolbar.popout_rect, Some(place));
     // MP-06: a click outside goes to the tool (adds a point) and the
     // pop-over stays.
     let points = curves(&a)[0].0.len();
     click(&mut a, &ctx, away);
     assert_eq!(curves(&a)[0].0.len(), points + 1);
-    assert!(a.mini_properties.is_some());
+    assert!(a.floating_props_shown());
     // MP-04: Esc drops the tool; the pop-over stays, now on the item.
     frame(&mut a, &ctx, vec![Event::PointerMoved(over)]);
     press_key(&mut a, &ctx, Key::Escape);
     assert!(a.draw.is_none());
-    assert!(a.mini_properties.is_some());
-    assert!(!a.mini_shows_tool());
+    assert!(a.floating_props_shown());
+    assert_ne!(a.floating_props_title(), "Curve");
     // MP-06: Space again closes it.
     press_key(&mut a, &ctx, Key::Space);
-    assert!(a.mini_properties.is_none());
+    assert!(!a.floating_props_shown());
 }
 
 #[test]
@@ -745,7 +752,7 @@ fn n03_presses_on_the_mini_properties_title_bar_skip_the_tool() {
     // The title bar: a click there is the pop-over's, not a new point.
     click(&mut a, &ctx, rect.center_top() + vec2(-40., 12.));
     assert_eq!(curves(&a)[0].0.len(), points);
-    assert!(a.mini_properties.is_some());
+    assert!(a.floating_props_shown());
     // Closed, nothing is held back any more.
     press_key(&mut a, &ctx, Key::Space);
     frame(&mut a, &ctx, vec![]);
@@ -815,14 +822,14 @@ fn cv27_a_one_point_curve_is_discarded_when_the_tool_drops() {
 // ------------------------------------------------ G7 Patch Curves
 
 /// Draw Patch with Freeze on (PC-1..PC-6): the patch is frozen polygons.
-fn frozen_patch_app() -> (Operandi, Context) {
+pub(crate) fn frozen_patch_app() -> (Operandi, Context) {
     let (mut a, ctx) = app(DrawKind::Patch);
     a.draw.as_mut().unwrap().patch.freeze = true;
     (a, ctx)
 }
 
 /// Adds one open curve through `points` to the active mesh.
-fn add_curve(a: &mut Operandi, points: &[DVec3], kind: CurveKind) {
+pub(crate) fn add_curve(a: &mut Operandi, points: &[DVec3], kind: CurveKind) {
     a.run(Command::SetCurve(Box::new(operandi_core::CurveEdit {
         item: None,
         face: None,
@@ -834,9 +841,14 @@ fn add_curve(a: &mut Operandi, points: &[DVec3], kind: CurveKind) {
     })));
 }
 
-/// Clicks the middle handle of each listed curve (by its middle point).
-fn pick(a: &mut Operandi, ctx: &Context, middles: &[DVec3]) {
+/// Clicks the square of each listed curve piece (by its middle point),
+/// after the first click that shows the squares.
+pub(crate) fn pick(a: &mut Operandi, ctx: &Context, middles: &[DVec3]) {
     frame(a, ctx, vec![]);
+    if !a.draw.as_ref().unwrap().patch_zones {
+        let empty = spot(a, 300., 200.);
+        click(a, ctx, empty);
+    }
     for m in middles {
         let p = screen(a, *m);
         click(a, ctx, p);
@@ -853,14 +865,14 @@ fn line_loop(a: &mut Operandi, corners: &[DVec3]) -> Vec<DVec3> {
         .collect()
 }
 
-fn mesh(a: &Operandi) -> &operandi_core::Mesh {
+pub(crate) fn mesh(a: &Operandi) -> &operandi_core::Mesh {
     &a.editor.scene.active().unwrap().mesh
 }
 
-/// PC-2 test 1: four picks build nothing; the fifth click, on the first
-/// curve again, builds the patch as one undo step.
+/// PAT-01: the first click picks nothing, three picks of four build nothing
+/// and the fourth builds the patch as one undo step.
 #[test]
-fn patch_curves_build_on_the_closing_click() {
+fn patch_curves_build_on_the_last_pick() {
     let (mut a, ctx) = frozen_patch_app();
     let mids = line_loop(
         &mut a,
@@ -872,11 +884,16 @@ fn patch_curves_build_on_the_closing_click() {
         ],
     );
     let undo = a.editor.history.undo.len();
-    pick(&mut a, &ctx, &mids);
-    assert_eq!(mesh(&a).faces.len(), 4, "four picks alone build nothing");
-    assert_eq!(a.draw.as_ref().unwrap().picks.len(), 4);
-    assert!(a.status.contains("close the loop"), "{}", a.status);
-    pick(&mut a, &ctx, &mids[..1]);
+    frame(&mut a, &ctx, vec![]);
+    let p = screen(&a, mids[0]);
+    click(&mut a, &ctx, p);
+    assert!(a.draw.as_ref().unwrap().picks.is_empty(), "first click");
+    pick(&mut a, &ctx, &mids[..3]);
+    // A picked square again, and empty space: nothing.
+    pick(&mut a, &ctx, &[mids[2], DVec3::ZERO]);
+    assert_eq!(mesh(&a).faces.len(), 4, "three picks build nothing");
+    assert_eq!(a.draw.as_ref().unwrap().picks.len(), 3);
+    pick(&mut a, &ctx, &mids[3..]);
     assert_eq!(mesh(&a).faces.len(), 4 + 100, "{}", a.status);
     assert_eq!(a.editor.history.undo.len(), undo + 1);
     assert!(a.draw.as_ref().unwrap().picks.is_empty());
@@ -884,8 +901,8 @@ fn patch_curves_build_on_the_closing_click() {
     assert_eq!(mesh(&a).faces.len(), 4);
 }
 
-/// PC-3 test 2: three curves make N x N cells, the row at the corner
-/// opposite the first curve (PC-Q1) triangles, and that corner one point.
+/// PAT-04: three curves make a grid whose triangles meet between the first
+/// two picks, at one point; Parallel runs along those two.
 #[test]
 fn patch_curves_three_curves_collapse_one_corner() {
     let (mut a, ctx) = frozen_patch_app();
@@ -896,21 +913,21 @@ fn patch_curves_three_curves_collapse_one_corner() {
     );
     let mids = line_loop(&mut a, &[p0, p1, p2]);
     if let Some(t) = a.draw.as_mut() {
-        t.patch.parallel = 16;
-        t.patch.perpendicular = 16;
+        t.patch.parallel = 7;
+        t.patch.perpendicular = 4;
     }
-    pick(&mut a, &ctx, &[mids[0], mids[1], mids[2], mids[0]]);
+    pick(&mut a, &ctx, &mids);
     let m = mesh(&a);
     let cells: Vec<usize> = (3..m.faces.len()).collect();
     let tris = cells.iter().filter(|&&f| m.faces[f].vertices.len() == 3);
     let quads = cells.iter().filter(|&&f| m.faces[f].vertices.len() == 4);
-    assert_eq!((quads.count(), tris.count()), (240, 16), "{}", a.status);
-    // The apex is the curves' own point, shared by all 16 triangles.
+    assert_eq!((quads.count(), tris.count()), (24, 4), "{}", a.status);
+    // The apex is the curves' own point, shared by all 4 triangles.
     let apex = m
         .vertices
         .iter()
         .enumerate()
-        .filter(|(_, v)| (**v - p2).length() < 1e-9)
+        .filter(|(_, v)| (**v - p1).length() < 1e-9)
         .map(|(i, _)| i as u32)
         .collect::<Vec<_>>();
     let curve_points: Vec<u32> = (0..3).flat_map(|f| m.faces[f].vertices.clone()).collect();
@@ -922,7 +939,7 @@ fn patch_curves_three_curves_collapse_one_corner() {
         .iter()
         .filter(|&&f| m.faces[f].vertices.iter().any(|v| apex.contains(v)))
         .count();
-    assert_eq!(at_apex, 16);
+    assert_eq!(at_apex, 4);
     for &f in &cells {
         assert!(m.normal(f).length() > 0.5, "polygon {f} has no area");
     }
@@ -952,7 +969,7 @@ fn patch_curves_oracle_four_by_six() {
     }
     let before = mesh(&a).vertices.len();
     let mids: Vec<DVec3> = curves.iter().map(|c| c[1]).collect();
-    pick(&mut a, &ctx, &[mids[0], mids[1], mids[2], mids[3], mids[0]]);
+    pick(&mut a, &ctx, &mids);
     let m = mesh(&a);
     assert_eq!(m.faces.len(), 4 + 24, "{}", a.status);
     assert!(m.faces[4..].iter().all(|f| f.vertices.len() == 4));
@@ -1013,7 +1030,7 @@ fn patch_curves_parallel_runs_along_the_first_pick() {
             t.patch.perpendicular = 4;
             t.patch.parallel = 6;
         }
-        let order: Vec<DVec3> = (0..5).map(|k| mids[(first + k) % 4]).collect();
+        let order: Vec<DVec3> = (0..4).map(|k| mids[(first + k) % 4]).collect();
         pick(&mut a, &ctx, &order);
         let m = mesh(&a);
         assert_eq!(m.faces.len(), 4 + 24, "{}", a.status);
@@ -1100,7 +1117,7 @@ fn patch_curves_live_patch_is_one_polygon() {
         ],
     );
     let undo = a.editor.history.undo.len();
-    pick(&mut a, &ctx, &[mids[0], mids[1], mids[2], mids[3], mids[0]]);
+    pick(&mut a, &ctx, &mids);
     assert_eq!(a.editor.history.undo.len(), undo + 1, "{}", a.status);
     let m = mesh(&a).clone();
     assert_eq!(m.faces.len(), 5);
@@ -1141,7 +1158,7 @@ fn patch_curves_option_change_rebuilds_the_last_patch() {
             DVec3::new(-1., 0., 1.),
         ],
     );
-    pick(&mut a, &ctx, &[mids[0], mids[1], mids[2], mids[3], mids[0]]);
+    pick(&mut a, &ctx, &mids);
     let undo = a.editor.history.undo.len();
     a.draw.as_mut().unwrap().patch.parallel = 3;
     a.rebuild_patch_for_test();

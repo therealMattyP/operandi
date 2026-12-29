@@ -13,7 +13,17 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().undo(),
     action("Materials", Selection, "Toggles the polygon tag (Materials) selection mode.")
         .operandi().undo(),
-    // CV-03 / UIC-66: Alt+Shift+Space (Space's old job before Mini
+    script("operandi.selection.query", Selection, "Reads what is selected as JSON: the mode, the active item, the selected items and each active mesh's vertices, edges and polygons; item: reads one mesh's.")
+        .on_editor(
+            "Read the selection as JSON: mode (vertex, edge, polygon, item, center, pivot), tag_mode (material, part, selection_set, or null), item (the active one), items (every selected one, active first), vertices, edges ([a, b]) and faces of the active mesh in pick order, meshes [{item, vertices, edges, faces}] for every active mesh, and on_stack {level, vertices, edges, faces} or null: components picked on the active mesh's Mesh Stack result, whose numbers are that result's (level: top, base, or an operation's id). Each mode keeps its own list, also while another mode is on. With item, the lists are that mesh's and meshes is left out.",
+            &[jopt("item", "integer", "Read this mesh's own vertices, edges and polygons.")],
+            crate::selection_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.selection.query"),
+    // CV-03 / UIC-66: Ctrl+Shift+Space (Space's old job before Mini
     // Properties). The mode argument isn't supported yet.
     script("select.nextMode", Selection, "Switches to the next selection mode (Vertices, Edges, Polygons).")
         .args(&[opt("mode", INT, N, None)])
@@ -114,7 +124,7 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("select.ring", Selection, "Selects rings.")
         .spelled("Ring").undo(),
     script("select.all", Selection, "Selects everything.").spelled("Select All").undo(),
-    script("select.drop", Selection, "Drops the selection of the selection mode (Esc with no tool on).")
+    script("select.drop", Selection, "Drops the selection of the selection mode, or every selected item and Shader Tree row when that is empty (Esc with no tool on).")
         .spelled("Drop Selection").undo(),
     script("select.invert", Selection, "Inverts the selection.")
         .spelled("Invert").undo(),
@@ -129,6 +139,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("select.convert edge").undo(),
     script("select.boundary", Selection, "Selects the selection's boundary.")
         .spelled("Boundary").undo(),
+    action("Boundary Edges", Selection, "Selects the outline of the selected polygons, or every open border edge from Vertices or Edges mode, and switches to Edges mode.")
+        .operandi().undo(),
     action("Select Set", Selection, "Selects a polygon set by name.")
         .operandi()
         .args(&[arg("name", TEXT, N)])

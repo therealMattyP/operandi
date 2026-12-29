@@ -29,8 +29,8 @@ language.
 - Commit with a sign-off (`git commit -s`), as every contributor must
   (DCO; see "Signing off your work" in CONTRIBUTING.md). The sign-off is
   the human's name, never the AI tool's. This includes the maintainer's own
-  commits and small fix-ups made while merging (for example a PROGRESS.md
-  touch-up): an unsigned commit on `main` can't be fixed later without
+  commits and small fix-ups made while merging (for example a
+  touch-up to a note in `docs/notes/`): an unsigned commit on `main` can't be fixed later without
   rewriting history.
 - AI-assisted commits end the commit message with a `Co-Authored-By` line
   for the AI tool used, for example
@@ -57,13 +57,19 @@ language.
 
 ## Helper skills
 
-`.claude/skills/` holds shared skills (`diagnosing-bugs`, `grill-me`,
-`handoff`, `wait-what`, `write-a-prd`). It is the one source; `.agents/skills` is a symlink to it so
+`.claude/skills/` holds shared skills (`bug-check`, `diagnosing-bugs`,
+`grill-me`, `handoff`, `measure-reference-app`, `merge-train`, `test-build`,
+`wait-what`, `write-a-prd`). It is the one source; `.agents/skills` is a symlink to it so
 Codex finds the same files (Claude: `/handoff`; Codex: `$handoff`). Edit
 only `.claude/skills`. They don't override anything above. On Windows, turn
 on `git config core.symlinks true` (developer mode) or the link shows up as
 a plain text file.
 
+- **`bug-check`, `merge-train`, `test-build`**: the steps and traps for the
+  requests in [COMMON_REQUESTS.md](COMMON_REQUESTS.md), which has the
+  commands. They give no permission to merge or publish.
+- **`measure-reference-app`**: how research measures a reference app. Build
+  agents use it only to write good questions, never to open the app.
 - **`grill-me`** (Claude: `/grill-me`; Codex: `$grill-me`): use it before
   scoping a new feature or when the idea is still half-formed. It
   interviews the maintainer in rounds, with a recommended answer for each
@@ -72,7 +78,7 @@ a plain text file.
   items; first trial One Schematic), after a grilling has settled the
   decisions. It writes a PRD and a proposed split into stages; it does not
   start building. Not for work one session can finish.
-- Both are manual: don't run them on your own initiative, and don't use
+- `grill-me` and `write-a-prd` are manual: don't run them on your own initiative, and don't use
   them for ordinary tool or bug work.
 
 ## Maintainer machine notes (optional)

@@ -4,7 +4,8 @@
 use super::*;
 
 impl Editor {
-    /// Sphere and Cylinder: the primitive is drawn in world space and appended to the active mesh.
+    /// Sphere and Cylinder: the primitive is built in the work plane's axes
+    /// (WPT-10), then appended to the active mesh.
     pub(super) fn preview_radial_primitive(
         &self,
         scene: &mut Scene,
@@ -28,13 +29,13 @@ impl Editor {
         }
         // #15: the tool falloff shapes the primitive as it's made.
         let weights = self.primitive_weights();
-        let weigh = weights
-            .as_ref()
-            .map(|w| w.weigher(scene.world_to_local(item.id).unwrap_or_default()));
+        let to_local = scene.world_to_local(item.id).unwrap_or_default();
+        let plane = scene.workplane_origin_frame();
+        let weigh = weights.as_ref().map(|w| w.weigher_from(plane, to_local));
         let weight = weigh.as_ref().map(|f| f as &dyn Fn(DVec3) -> f64);
-        let mesh = crate::user_defaults::primitive_symmetry(self.symmetry)
-            .doubled(radial_mesh(live.tool, p.position, radial, p, weight)?)?;
-        // Drawn in world space; the mesh is local.
+        let mesh = radial_mesh(live.tool, p.position, radial, p, weight)?;
+        let mesh = self.new_shape_in_world(scene, mesh)?;
+        // Now in world space; the item's mesh is local.
         let mesh = scene.mesh_world_to_local(item.id, mesh)?;
         crate::append_geometry(&mut scene.active_mut().ok_or("Select a mesh")?.mesh, mesh)?;
         Ok(())
@@ -50,18 +51,18 @@ impl Editor {
             .map(|i| scene.world_to_local(i.id).unwrap_or_default())
             .unwrap_or_default();
         let weights = self.primitive_weights();
-        let weigh = weights.as_ref().map(|w| w.weigher(to_local));
+        let plane = scene.workplane_origin_frame();
+        let weigh = weights.as_ref().map(|w| w.weigher_from(plane, to_local));
         let mesh = p
             .cube_shape()
             .mesh_weighted(weigh.as_ref().map(|f| f as &dyn Fn(DVec3) -> f64))?;
         // SYM-PR-01/02.
-        let mesh =
-            crate::user_defaults::primitive_symmetry(self.active_symmetry()).doubled(mesh)?;
+        let mesh = self.new_shape_in_world(scene, mesh)?;
         let item = scene.active().ok_or("Select an item")?;
-        if !scene.shows(item) {
+        if !scene.shows_to_add(item) {
             return Err("The selected mesh is hidden; show it before creating geometry".into());
         }
-        // Drawn in world space (UVs too); the mesh is local.
+        // Now in world space; the item's mesh is local.
         let mesh = scene.mesh_world_to_local(item.id, mesh)?;
         let item = scene.active_mut().ok_or("Select an item")?;
         crate::primitive::append_geometry(&mut item.mesh, mesh)?;

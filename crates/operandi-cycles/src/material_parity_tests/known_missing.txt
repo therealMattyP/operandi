@@ -1,0 +1,50 @@
+# What Cycles is sent and Hydra (Storm, Arnold, 3Delight) isn't yet, by reason.
+# material_parity_tests fails on a loss that isn't here, and on a line here
+# that Hydra gets by now: take that line out.
+
+# Hydra has no such thing to send it to: OpenPBR and the mesh have no place
+# for fog, rounded edges, a shadow catcher or a held-out alpha.
+Material, clear glass: Rounded Edge Width: rounded_edge isn't sent
+Material, glass: Rounded Edge Width: rounded_edge isn't sent
+Material, physically based: Rounded Edge Width: rounded_edge isn't sent
+Material: Rounded Edge Width: rounded_edge isn't sent
+Shader: Alpha Type Constant: alpha_held_out isn't sent
+Shader: Alpha Type Shadow Catcher: shadow_catcher isn't sent
+Shader: Control Fog: fog isn't sent
+Shader: Exponential fog: fog isn't sent
+Shader: Fog Color: fog isn't sent
+Shader: Fog Density: fog isn't sent
+Shader: Fog End Distance: fog isn't sent
+Shader: Fog Start Distance: fog isn't sent
+Shader: Layered fog: fog isn't sent
+Shader: Linear fog: fog isn't sent
+Shader: Underwater fog: fog isn't sent
+Shader: Use Environment Color: fog isn't sent
+
+# Nothing is lost: Cycles calls these plain numbers "data" by default and
+# "linear" when told, and reads them the same. Hydra gets one name for both.
+Picture, as a number: Colorspace Linear: roughness isn't sent
+
+# Glass: absorption, scattering, its own roughness and refractive index, and
+# the tint of a surface that is see-through without bending light.
+Material, clear glass: Transparent Color: see_through_color isn't sent
+Material, glass: Absorption Distance: absorption isn't sent
+Material, glass: Absorption Distance: scatter isn't sent
+Material, glass: Refraction Roughness: see_through_roughness isn't sent
+Material, glass: Scatter Anisotropy: scatter isn't sent
+Material, glass: Thin Walled: absorption isn't sent
+Material, glass: Thin Walled: scatter isn't sent
+Material, glass: Transmission Scatter: scatter isn't sent
+Material, glass: Use Refractive Index: ior isn't sent
+Picture on Refraction Roughness, at 50%: see_through_roughness isn't sent
+Picture on Refraction Roughness: see_through_roughness isn't sent
+
+# Occlusion: settings its picture does not take in.
+Occlusion Reflection: Distance: base_color isn't sent
+
+# Inputs a standard material cannot read: the camera, the screen, a particle.
+Gradient by Distance to Camera: base_color is sent as one flat value
+Gradient by Screen R: base_color is sent as one flat value
+Gradient by Screen X: base_color is sent as one flat value
+Gradient by Screen Y: base_color is sent as one flat value
+Variation by Particle: base_color is sent as one flat value

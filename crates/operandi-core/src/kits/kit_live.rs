@@ -29,6 +29,8 @@
 //! The helper is its own process: if it crashes the session says so
 //! ([`LiveState::Exited`]) and Operandi carries on; a new session starts
 //! it again.
+
+use super::helper_start::StartHelper;
 use crate::Result;
 use crate::kit_render::{KitRenderer, RENDERER_ENV};
 use crate::live_delta::{self, Edit};
@@ -193,7 +195,7 @@ impl LiveSession {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
-            .spawn()
+            .start_helper()
             .map_err(|e| format!("{who}: can't start its helper program: {e}"))?;
         let shared = Arc::new(Mutex::new(Shared::default()));
         if let Some(out) = child.stdout.take() {

@@ -253,7 +253,7 @@ fn ellipsoid_cage(parameters: &EllipsoidParameters) -> Result<Mesh> {
         mesh.faces.push(Face {
             vertices,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

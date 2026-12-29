@@ -50,6 +50,7 @@ fn drag_on_a(nav: &dyn CanvasNav) -> (Vec<CanvasEvent>, Vec2, f32) {
     let mut state = CanvasState::default();
     let mut view = CanvasView::default();
     let cx = StepInput {
+        pinned: None,
         fan: &super::gesture::NO_FAN,
         model: &model,
         style: &style,
@@ -220,6 +221,7 @@ fn painted(model: &CanvasModel, style: &CanvasStyle, zoom: f32) -> Vec<Shape> {
                 accepts: &accepts,
                 tool: None,
                 outside_wire: None,
+                pinned: None,
             };
             show(ui, &mut state, &mut view, &input);
         });

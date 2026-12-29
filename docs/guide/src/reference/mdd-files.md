@@ -56,3 +56,7 @@ In Layout 2025.0.5, use **MD Reader**, **Object Space**, **Y-up**, **Point Order
 
 - [Time settings](../animation/time-settings.md)
 - [Mesh Stack tool steps](../panels/mesh-stack-tool-steps.md)
+
+## Point caches kept in the scene
+
+Some imports bring point motion inside the file they read, such as an LXO scene saved after a soft-body simulation. Operandi keeps those points in the scene itself and plays them with a **Point Cache Playback** row in the mesh's **Mesh Stack**: no `.mdd` file is needed, and the points are saved and reopened with the scene. Playback works as for an MDD: points blend between stored times and hold the first and last poses beyond them, and **Time Offset (seconds)** shifts it. If the mesh below the row changes, the row reports a problem and passes the mesh through.

@@ -1,17 +1,18 @@
-//! Radial Align's handles (PF-11a, behaviour-only probe 2026-12-14): a
-//! click in the view places the centre handle; then a point at the centre
+//! Radial Align's handles (PF-11a, behaviour-only probe 2026-12-14; the
+//! first click as measured by hand 2026-12-28, RAC-01..13): the first click
+//! or drag in the view puts the centre handle on the average of the
+//! selection's border points, wherever it lands; then a point at the centre
 //! with a small three-axis move gizmo, and a point on the circle's edge at
 //! Start Angle, joined to the centre by a thin line. The edge point
-//! changes Radius only; the gizmo's arrows (and, provisionally, the centre
-//! point itself, in the circle's plane) move the centre handle. The
-//! centre steers only the handles: the result still circles each run's
-//! own middle (TX-07: typing Center changed nothing in the reference).
+//! changes Radius only; the gizmo's arrows and the centre point itself (in
+//! the circle's plane) move the centre, and in Circle mode the lead
+//! patch's circle goes along (RAC-07, RAC-17).
 //!
 //! The centre is kept in world space (`HandsOnOptions::radial_center`);
 //! the circle's plane and edge point come from the session's base mesh
 //! (`deform_finish::radial_edge_handle`) through the item's world matrix.
 use super::*;
-use operandi_core::deform_finish::radial_edge_handle;
+use operandi_core::deform_finish::{radial_edge_handle, radial_start_center};
 
 /// The centre point's handle id; clear of the plane (13..16), precision
 /// (40..50) and Vertex Slide (60..93) handles.
@@ -100,19 +101,28 @@ impl Operandi {
         out
     }
 
-    /// A still left click with Radial Align live: its centre handle goes
-    /// where the click lands (on the mesh, else on the work plane).
-    pub(super) fn radial_align_click(&mut self, pos: Pos2, r: Rect) {
-        let Some(point) = self.click_point(pos, r) else {
-            self.status = "The view is edge-on to the work plane; click on the mesh".into();
-            return;
-        };
+    /// A still left click with Radial Align live. The first one puts the
+    /// centre handle on the selection's own centre, wherever it lands
+    /// (RAC-02); later ones change nothing (RAC-05).
+    pub(super) fn radial_align_click(&mut self) {
         let Some(l) = self.editor.session.live.as_ref() else {
             return;
         };
         let mut params = l.params.clone();
-        params.hands_on.radial_center = Some(point);
-        self.publish_handle_params(Tool::RadialAlign, params);
+        if self.radial_start(&mut params) {
+            self.publish_handle_params(Tool::RadialAlign, params);
+        }
+    }
+
+    /// Put the handles on the selection's centre if they aren't placed yet
+    /// (RAC-02, RAC-06). Returns whether that changed `params`.
+    pub(super) fn radial_start(&self, params: &mut Parameters) -> bool {
+        if params.hands_on.radial_center.is_some() {
+            return false;
+        }
+        let base = self.editor.session.live.as_ref().map(|l| &l.base);
+        params.hands_on.radial_center = base.and_then(radial_start_center);
+        params.hands_on.radial_center.is_some()
     }
 
     /// One sample of a drag on Radial Align's handle `id`, from the values
@@ -156,7 +166,13 @@ impl Operandi {
 
     /// Where the pointer's ray at `p` meets the plane through `origin`
     /// with `normal`, or `None` when it runs along the plane.
-    fn ray_on_plane(&self, p: Pos2, r: Rect, origin: DVec3, normal: DVec3) -> Option<DVec3> {
+    pub(crate) fn ray_on_plane(
+        &self,
+        p: Pos2,
+        r: Rect,
+        origin: DVec3,
+        normal: DVec3,
+    ) -> Option<DVec3> {
         let (eye, direction) = self.camera.ray(p, r);
         let along = direction.dot(normal);
         if along.abs() < 1e-9 {

@@ -56,7 +56,10 @@ impl Operandi {
         let why = state.unavailable.clone();
         let response = ui
             .gated_ui(why.as_deref(), |ui| {
-                ui.add(icons::mode_bar_button(ui, toggle.icon, "").selected(state.on))
+                ui.add(crate::theme::lit::button(
+                    icons::mode_bar_button(ui, toggle.icon, ""),
+                    state.on,
+                ))
             })
             .inner;
         #[cfg(test)]
@@ -64,7 +67,9 @@ impl Operandi {
             .mode_bar_rects
             .insert(format!("toggle:{}", toggle.line), response.rect);
         let response = crate::unavailable::explain(response, why.as_deref());
-        if response.on_hover_text(toggle.tooltip).clicked() {
+        // UIC-04: the key follows the input map.
+        let tip = format!("{}{}", toggle.tooltip, self.shortcut(toggle.line));
+        if response.on_hover_text(tip).clicked() {
             self.execute(toggle.line);
         }
     }

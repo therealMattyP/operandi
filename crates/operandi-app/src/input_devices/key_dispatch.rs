@@ -25,6 +25,8 @@ const CHANNELS_LIST_RECTS: &str = "channels-list-key-rects";
 /// Where the Shader Tree was drawn (Shift+A over it shows the selection
 /// there, #1285).
 const SHADER_TREE_RECTS: &str = "shader-tree-key-rects";
+/// Where Properties was drawn: Esc's clears work there too (ESC-07).
+const PROPERTIES_RECTS: &str = "properties-key-rects";
 /// Schematic framing follows the pointer, including in a floating window.
 const SCHEMATIC_RECTS: &str = "schematic-key-rects";
 /// A Schematic panel at any level (One Schematic 5A): the go-out key.
@@ -32,6 +34,18 @@ const SCHEMATIC_PANEL_RECTS: &str = "schematic-panel-key-rects";
 /// UV clipboard shortcuts follow the pointer, including in a torn-off view.
 const UV_VIEW_RECTS: &str = "uv-view-key-rects";
 /// Where any tree list was drawn: its arrow keys walk its rows (#1473).
+/// Actions that run again on the system's key repeats while their key is
+/// held; every other shortcut runs once per press. Select More from #1851.
+/// Select Less mirrors it at the reporter's request (#2619), our own
+/// choice until a held key is measured. Tool keys must never be here:
+/// holding them is a key toggle (MN-02.6).
+const REPEATS_WHILE_HELD: [&str; 2] = ["Select More", "Select Less"];
+
+/// Whether holding `action`'s key keeps running it.
+pub(crate) fn repeats_while_held(action: &str) -> bool {
+    REPEATS_WHILE_HELD.contains(&action)
+}
+
 /// Notes that the Items list (docked or a popover copy) covers `rect` this
 /// pass.
 pub(crate) fn note_items_list_rect(ctx: &Context, rect: Rect) {
@@ -54,6 +68,11 @@ pub(crate) fn note_shader_tree_rect(ctx: &Context, rect: Rect) {
     note_rect(ctx, SHADER_TREE_RECTS, rect);
 }
 
+/// Notes that a Properties panel covers `rect` this pass.
+pub(crate) fn note_properties_rect(ctx: &Context, rect: Rect) {
+    note_rect(ctx, PROPERTIES_RECTS, rect);
+}
+
 pub(crate) fn note_uv_view_rect(ctx: &Context, rect: Rect) {
     note_rect(ctx, UV_VIEW_RECTS, rect);
 }
@@ -62,7 +81,33 @@ pub(crate) fn note_schematic_rect(ctx: &Context, rect: Rect) {
     note_rect(ctx, SCHEMATIC_RECTS, rect);
 }
 
+/// ESC-07: Esc clears its layers with the pointer over the Items list, the
+/// Shader Tree or Properties, as over a view. Other panels keep their own
+/// Esc.
+fn pointer_over_escape_panel(ctx: &Context) -> bool {
+    [ITEMS_LIST_RECTS, SHADER_TREE_RECTS, PROPERTIES_RECTS]
+        .iter()
+        .any(|which| pointer_over(ctx, which, 1))
+}
+
+/// Where the Items list, the Shader Tree and Properties were drawn last.
+#[cfg(test)]
+pub(crate) fn escape_panel_rects(ctx: &Context) -> [Vec<Rect>; 3] {
+    [ITEMS_LIST_RECTS, SHADER_TREE_RECTS, PROPERTIES_RECTS].map(|which| {
+        ctx.data(|d| d.get_temp::<(u64, Vec<Rect>)>(rect_id(ctx, which)))
+            .unwrap_or_default()
+            .1
+    })
+}
+
 impl Operandi {
+    /// Whether Esc's shared clears and drops act where the pointer is.
+    pub(crate) fn escape_acts_here(&self, ctx: &Context) -> bool {
+        ctx.pointer_hover_pos()
+            .is_some_and(|p| self.viewport_rect.contains(p))
+            || pointer_over_escape_panel(ctx)
+    }
+
     /// Notes that a Schematic panel (any level) covers `rect` this pass:
     /// its keys (the go-out key) work only with the pointer over it.
     pub(crate) fn note_schematic_panel_rect(&self, ctx: &Context, rect: Rect) {
@@ -118,6 +163,8 @@ pub(crate) struct KeyScope {
     /// Delete / Backspace act on the view under the pointer.
     pub(crate) viewport_delete: bool,
     pub(crate) pointer_over_view: bool,
+    /// The pointer is over a panel where Esc clears as over a view (ESC-07).
+    pub(crate) escape_panel: bool,
     pub(crate) pointer_over_uv: bool,
     schematic: bool,
     /// The pointer is over a Schematic panel at any level (5A).
@@ -176,6 +223,7 @@ impl Operandi {
             .then(|| ctx.pointer_hover_pos().and_then(|p| self.dock_panel_at(p)))
             .flatten();
         self.panel_target = hovered_panel;
+        self.tab_target = self.tab_group_under_pointer(ctx);
         let hovered_view = self.view_under_pointer(ctx);
         // View composition has already run. A UV pane replaced with a
         // 3D pane this pass must stop receiving UV clipboard shortcuts.
@@ -230,6 +278,7 @@ impl Operandi {
             scene_focused,
             viewport_delete,
             pointer_over_view,
+            escape_panel: pointer_over_escape_panel(ctx),
             pointer_over_uv: if ctx.viewport_id() == eframe::egui::ViewportId::ROOT {
                 pointer_over_view && self.is_uv_view(hovered_view)
             } else {
@@ -283,6 +332,7 @@ impl Operandi {
             } else if (scope.schematic && schematic_frame_line(command).is_some())
                 || scope.pointer_over_view
                 || scope.pointer_over_uv
+                || (scope.escape_panel && command == "Drop Selection")
                 || (scope.uv_clipboard && uv_clipboard_line(command).is_some())
             {
                 Panel::View
@@ -338,6 +388,13 @@ impl Operandi {
         let KeyPress { key, modifiers, .. } = press;
         let keymap = KeyMap::new(&self.bindings, &self.global_keys.extras);
         let mut winners = keymap.resolve(|b| self.key_binding_applies(scope, b, press));
+        if winners.is_empty() {
+            // Kits' keys come last: only a chord nothing else uses here.
+            winners.extend(
+                self.working_kit_keys()
+                    .find(|b| self.key_binding_applies(scope, b, press)),
+            );
+        }
         if winners.len() > 1 {
             let factory = KeyMap::factory();
             if winners.iter().any(|b| !factory.bindings.contains(b)) {
@@ -381,7 +438,7 @@ impl Operandi {
         if event_commands.is_empty()
             && key == Key::Escape
             && modifiers.is_none()
-            && scope.pointer_over_view
+            && (scope.pointer_over_view || scope.escape_panel)
             && scope.escape_drops_tool
         {
             event_commands.push("Drop".to_owned());

@@ -377,7 +377,7 @@ impl Operandi {
         match outcome {
             Ok(mesh) => {
                 let polygons = mesh.faces.len();
-                self.editor.remesh_prepared = Some(Box::new(RemeshPrepared {
+                self.editor.remesh_prepared = Some(Arc::new(RemeshPrepared {
                     revision: job.revision,
                     item: job.item,
                     op: job.op.clone(),

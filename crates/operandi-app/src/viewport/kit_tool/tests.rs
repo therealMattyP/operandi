@@ -184,6 +184,8 @@ fn loom_view_and_headless_rays_agree_on_transformed_instance_and_ignore_hidden()
     scene.sync_instances(None);
     let hidden = block(&mut scene, DVec3::new(1., 1., 0.));
     scene.item_mut(hidden).unwrap().visible = false;
+    // Selected it would show (#2764).
+    scene.selection.item = Some(source);
     let surface = Surface::new(&scene);
     let (camera, rect) = view();
     let clock = clock(&loom());
@@ -356,6 +358,7 @@ fn loom_overlay_paints_in_view_and_rejects_nonfinite_coordinates() {
             depth: Depth::Overlay,
             role: ThemeRole::Guide,
             handle: Some(HandleId(1)),
+            color: None,
             primitive: Primitive::Line {
                 start: [0., 50., 0.],
                 end: [220., 50., 0.],
@@ -366,6 +369,7 @@ fn loom_overlay_paints_in_view_and_rejects_nonfinite_coordinates() {
             depth: Depth::Overlay,
             role: ThemeRole::Handle,
             handle: Some(HandleId(2)),
+            color: None,
             primitive: Primitive::Point {
                 position: [55., 50., 0.],
             },
@@ -375,6 +379,7 @@ fn loom_overlay_paints_in_view_and_rejects_nonfinite_coordinates() {
             depth: Depth::Overlay,
             role: ThemeRole::Text,
             handle: None,
+            color: None,
             primitive: Primitive::Label {
                 position: [1., 0., 0.],
                 text: "Loom".into(),

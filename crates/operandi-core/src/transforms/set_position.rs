@@ -76,7 +76,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Set Position")?;
         let mesh = &item.mesh;
         let every_point = || -> Vec<u32> {

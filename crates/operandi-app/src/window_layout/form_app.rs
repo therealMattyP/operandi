@@ -76,8 +76,14 @@ impl Operandi {
     /// Keeps `dialog`'s values as its command's next starting values
     /// (UIC-95), across restarts.
     pub(crate) fn remember_form(&mut self, dialog: &form::Dialog) {
+        self.remember_form_as(&dialog.title, dialog);
+    }
+
+    /// As `remember_form`, under `name` instead of the dialog's title (a
+    /// kit's or script's dialog may share a command's title).
+    pub(crate) fn remember_form_as(&mut self, name: &str, dialog: &form::Dialog) {
         self.dialog_memory
-            .remember(&dialog.title, &dialog.rows, &dialog.values);
+            .remember(name, &dialog.rows, &dialog.values);
         if let Err(error) = self
             .dialog_memory
             .save(&self.environment.paths().dialog_values())

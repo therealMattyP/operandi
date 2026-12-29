@@ -1014,3 +1014,130 @@ fn soft_selection_connectivity_keeps_disconnected_parts_still() {
         }
     }
 }
+
+/// 4 x 4 polygons of 1 m with a raised middle, item moved and turned;
+/// `faces` selected, Radial Align live with `center`.
+fn centered(faces: &[u32], center: Option<DVec3>) -> (Vec<DVec3>, glam::DMat4) {
+    let points: Vec<[f64; 3]> = (0..25)
+        .map(|i| {
+            let (x, y) = (i % 5, i / 5);
+            let up = if (1..4).contains(&x) && (1..4).contains(&y) {
+                0.3
+            } else {
+                0.
+            };
+            [x as f64, y as f64, up]
+        })
+        .collect();
+    let quads: Vec<[u32; 4]> = (0..16)
+        .map(|f| {
+            let i = f / 4 * 5 + f % 4;
+            [i, i + 1, i + 6, i + 5]
+        })
+        .collect();
+    let quads: Vec<&[u32]> = quads.iter().map(|q| &q[..]).collect();
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    let item = e.scene.active_mut().unwrap();
+    item.mesh = mesh(&points, &quads).into();
+    item.transform.translation = DVec3::new(3., 0., -1.);
+    item.transform.rotation = DVec3::new(0., 0., 90.);
+    let id = item.id;
+    e.scene.selection.mode = Mode::Polygon;
+    e.scene.selection.faces = faces.to_vec().into();
+    e.dispatch(Command::Activate(Tool::RadialAlign)).unwrap();
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    p.hands_on.radial_center = center;
+    e.dispatch(Command::Preview(p)).unwrap();
+    let world = e.scene.world_matrix(id).unwrap();
+    let mesh = &e.scene.active().unwrap().mesh;
+    let out = mesh.vertices.iter().map(|&v| world.transform_point3(v));
+    (out.collect(), world)
+}
+
+/// RAC-07, RAC-17: a center moved by 0.5 m moves the whole circle, and what
+/// is inside it, by 0.5 m; the size stays. The selection's own center
+/// changes nothing.
+#[test]
+fn radial_align_center_moves_the_whole_circle() {
+    let faces: Vec<u32> = (0..16).collect();
+    let (plain, world) = centered(&faces, None);
+    let own = world.transform_point3(DVec3::new(2., 2., 0.));
+    let (same, _) = centered(&faces, Some(own));
+    assert_eq!(same, plain, "its own center is no change at all");
+    for by in [DVec3::new(0.5, 0., 0.), DVec3::new(0., 0., 0.5)] {
+        let (moved, _) = centered(&faces, Some(own + by));
+        for (i, (m, p)) in moved.iter().zip(&plain).enumerate() {
+            assert!(m.distance(*p + by) < 1e-9, "point {i}: {m} vs {p} + {by}");
+        }
+    }
+}
+
+/// RAC-14, RAC-15: with two patches only the one with the lowest polygon
+/// number moves.
+#[test]
+fn radial_align_center_moves_only_the_lead_patch() {
+    // Two corners of the grid that share no point.
+    let (plain, world) = centered(&[15, 0], None);
+    let own = world.transform_point3(DVec3::new(0.5, 0.5, 0.075));
+    let by = DVec3::new(0.4, 0.2, 0.);
+    let (moved, _) = centered(&[15, 0], Some(own + by));
+    for (i, (m, p)) in moved.iter().zip(&plain).enumerate() {
+        let want = if [0, 1, 5, 6].contains(&i) {
+            *p + by
+        } else {
+            *p
+        };
+        assert!(m.distance(want) < 1e-9, "point {i}: {m} vs {want}");
+    }
+}
+
+/// RAC-16, RAC-22: with two patches Radius belongs to the lead one, and the
+/// other circle changes by the same amount; it isn't made the same size.
+#[test]
+fn radial_align_radius_changes_every_circle_by_the_same_amount() {
+    // A 2 x 2 patch and, a column away, a 1 x 2 one.
+    let m = {
+        let points: Vec<[f64; 3]> = (0..15)
+            .map(|i| [(i % 5) as f64, (i / 5) as f64, 0.])
+            .collect();
+        let quads: Vec<[u32; 4]> = [0, 1, 5, 6, 3, 8]
+            .map(|i| [i, i + 1, i + 6, i + 5])
+            .to_vec();
+        let quads: Vec<&[u32]> = quads.iter().map(|q| &q[..]).collect();
+        mesh(&points, &quads)
+    };
+    // The right patch starts at x = 3, so it shares no point with the left.
+    let (left, right) = ([0, 1, 2, 5, 7, 10, 11, 12], [3, 4, 8, 9, 13, 14]);
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    e.scene.active_mut().unwrap().mesh = m.into();
+    e.scene.selection.mode = Mode::Polygon;
+    e.scene.selection.faces = vec![5, 4, 3, 2, 1, 0].into();
+    e.dispatch(Command::Activate(Tool::RadialAlign)).unwrap();
+    let sizes = |e: &mut Editor, radius: f64| {
+        let mut p = e.session.live.as_ref().unwrap().params.clone();
+        p.radial_align.radius = radius;
+        e.dispatch(Command::Preview(p)).unwrap();
+        let v = e.scene.active().unwrap().mesh.vertices.clone();
+        let size = |points: &[usize]| {
+            let c = points.iter().map(|&i| v[i]).sum::<DVec3>() / points.len() as f64;
+            let r = v[points[0]].distance(c);
+            for &i in points {
+                assert!((v[i].distance(c) - r).abs() < 1e-9, "point {i} is off");
+            }
+            r
+        };
+        (size(&left), size(&right))
+    };
+    let (lead, other) = sizes(&mut e, 0.);
+    assert!((lead - other).abs() > 0.01, "two sizes: {lead} {other}");
+    for change in [0., 0.3, -0.2] {
+        let (l, o) = sizes(&mut e, lead + change);
+        assert!((l - lead - change).abs() < 1e-9, "lead {l}");
+        assert!((o - other - change).abs() < 1e-9, "other {o}");
+    }
+    // Far below the other's own size it stays a tiny circle.
+    let (_, o) = sizes(&mut e, lead - other - 0.05);
+    assert!(o > 0. && o < 0.001, "{o}");
+}

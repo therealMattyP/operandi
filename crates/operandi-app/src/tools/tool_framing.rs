@@ -25,14 +25,14 @@ impl Operandi {
             (
                 &live.base,
                 std::borrow::Cow::Borrowed(&self.editor.scene),
-                Some(live.params.position),
+                Some(self.shape_to_world(live.params.position)),
             )
         } else {
             let preview = self.editor.tool_preview_display()?;
             (&self.editor.scene, std::borrow::Cow::Owned(preview), None)
         };
         let mut points = Vec::new();
-        for item in after.items.iter().filter(|i| after.shows(i)) {
+        for item in after.items.iter().filter(|i| after.shows_to_edit(i)) {
             let old = before.item(item.id).map_or(0, |b| b.mesh.vertices.len());
             points.extend(
                 item.mesh

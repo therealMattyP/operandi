@@ -534,12 +534,18 @@ fn changing_mode_drops_the_open_tool_first() {
             assert_eq!(e.session.active_task(), None, "{t:?} -> {mode:?}");
             assert!(!e.i2_active(), "{t:?} -> {mode:?}");
             assert_eq!(e.scene.selection.mode, mode, "{t:?} -> {mode:?}");
+            // A switch to another mode is a step of its own (UDM-01).
+            let switch = usize::from(mode != base.selection.mode);
             if matches!(t, T::Spike | T::Reduction) {
-                assert_eq!(e.history.undo.len(), steps, "{t:?} -> {mode:?}");
+                assert_eq!(e.history.undo.len(), steps + switch, "{t:?} -> {mode:?}");
             } else {
                 // The tool's work is kept as one undo step.
-                assert_eq!(e.history.undo.len(), steps + 1, "{t:?} -> {mode:?}");
-                let step = e.history.undo.last().unwrap();
+                assert_eq!(
+                    e.history.undo.len(),
+                    steps + 1 + switch,
+                    "{t:?} -> {mode:?}"
+                );
+                let step = &e.history.undo[steps];
                 assert_eq!(step.before.items, base.items, "{t:?} -> {mode:?}");
                 assert_ne!(step.after.items, base.items, "{t:?} -> {mode:?}");
             }

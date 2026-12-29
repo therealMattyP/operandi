@@ -146,6 +146,12 @@ impl Operandi {
             self.status = format!("{} dropped", preset.label());
             return;
         }
+        // They move whole pieces by the pick, which a falloff would bend.
+        let drags = matches!(preset, SnapPreset::DragSnap | SnapPreset::DragSnapRigid);
+        if drags && self.editor.spatial_falloff.is_some() {
+            self.status = operandi_core::tool_card::falloff_refusal();
+            return;
+        }
         // A different preset: the first one's tool goes, its centre returns.
         if self.snap_preset.is_some() {
             if self.editor.session.live.is_some() {
@@ -173,6 +179,8 @@ impl Operandi {
                 let mut p = self.editor.session.live.as_ref().unwrap().params.clone();
                 p.tweak_options.mode = TweakMode::Auto;
                 p.tweak_options.range = 0.;
+                p.tweak_options.always_raycast = true;
+                p.tweak_ignores_selection = true;
                 p.tweak_options.connect = if preset == SnapPreset::DragSnap {
                     TweakConnect::Connectivity
                 } else {
@@ -426,7 +434,7 @@ fn toggle_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, on: bool) -> e
         egui::Sense::click(),
     );
     let (fill, text) = if on {
-        (theme::orange(), theme::on_orange())
+        (theme::lit::fill(), theme::lit::ink())
     } else if response.hovered() && ui.is_enabled() {
         (theme::hover(), theme::text())
     } else {
@@ -440,6 +448,9 @@ fn toggle_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, on: bool) -> e
         )
     };
     ui.painter().rect_filled(rect, 3., fill);
+    if on {
+        theme::lit::paint_rim(ui, rect, 3.);
+    }
     let square =
         egui::Rect::from_min_size(rect.left_top() + egui::vec2(4., 3.), egui::vec2(24., 24.));
     if ui.is_enabled() {

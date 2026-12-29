@@ -115,7 +115,7 @@ fn line(a: u32, b: u32) -> Face {
     Face {
         vertices: vec![a, b],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

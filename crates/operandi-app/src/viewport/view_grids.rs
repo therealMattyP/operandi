@@ -6,7 +6,7 @@ use super::*;
 impl Operandi {
     /// The view's grid layers, in drawing order, and the grid's line for
     /// View Information ("Ground XZ: 0.1 m minor").
-    pub(super) fn view_grids(
+    pub(crate) fn view_grids(
         &self,
         ctx: &Context,
         r: Rect,
@@ -20,26 +20,29 @@ impl Operandi {
         }
         // Show Grid / Show Work Plane (Viewport Properties > Visibility):
         // the work plane counts as moved once it is fixed or centred
-        // off the origin. The work plane draws only while its own
-        // display is on (Show Work Plane, off by default); it is never
-        // folded into the ground grid.
+        // off the origin. Its grid draws only then, unless the view asks
+        // for it always; it is never folded into the ground grid.
         let drawing = self.display.settings.drawing;
         let work_plane_moved = {
             let w = &self.editor.scene.workplane;
             w.fixed || w.center != DVec3::ZERO
         };
-        let work_plane_grid = self.viewport_preferences.workplane_display
-            && drawing.work_plane_grid(work_plane_moved);
-        let floor_grid = drawing.floor_grid(work_plane_moved, work_plane_grid);
+        let work_plane_grid = drawing.work_plane_grid(work_plane_moved);
+        // WP-96: a flat view turned onto the work plane draws its grid only.
+        let turned = self.camera.turned();
+        let floor_grid = turned.is_none() && drawing.floor_grid(work_plane_moved, work_plane_grid);
         let ground_plane = crate::camera::ground_plane();
         let axis_plane = grid::axis_view_plane(&self.camera);
         // #1065: the ground is edge-on in the upright axis views. Put their
         // lattice on the same world plane as their center lines.
         let grid_plane = axis_plane.unwrap_or(ground_plane);
         // A plane aligned onto a slanted selection draws turned (WP-01).
-        let work_plane_turn = {
-            let w = &self.editor.scene.workplane;
-            w.rotation.filter(|_| w.fixed).map(|_| w.frame())
+        let work_plane_turn = match turned {
+            Some(turned) => Some(turned.grid_axes(plane)),
+            None => {
+                let w = &self.editor.scene.workplane;
+                w.rotation.filter(|_| w.fixed).map(|_| w.frame())
+            }
         };
         let grid_step = match (work_plane_grid, work_plane_turn) {
             (true, Some(frame)) => grid::spacing_along(&self.camera, r, frame.y_axis, plane_center),
@@ -70,7 +73,7 @@ impl Operandi {
                     plane: grid_plane,
                     turn: None,
                     center: DVec3::ZERO,
-                    axes: false,
+                    axes: grid::Axes::Hidden,
                     workplane: false,
                     visible: true,
                     opacity: 1.,
@@ -88,7 +91,11 @@ impl Operandi {
                     plane,
                     turn: work_plane_turn,
                     center: plane_center,
-                    axes: self.axes,
+                    axes: if self.axes {
+                        grid::Axes::Colored
+                    } else {
+                        grid::Axes::Hidden
+                    },
                     workplane: true,
                     visible: work_plane_grid,
                     opacity: f32::from(self.viewport_preferences.workplane_opacity) / 100.,
@@ -106,7 +113,15 @@ impl Operandi {
         // and replace them; their anti-aliased edges would otherwise let
         // the light tint show through the dark line.
         let zero_plane = axis_plane.filter(|_| floor_grid);
-        if self.ground_axes && drawing.grid_axes && zero_plane != Some(ground_plane) {
+        // Faded Grid Color Axes off, or Draw Faded Grid off, leaves them
+        // grey (GS-31/32). They belong to the ground grid and hide with it
+        // (GS-31a).
+        let ground_axes = if drawing.grid_axes && fade {
+            grid::Axes::Colored
+        } else {
+            grid::Axes::Grey
+        };
+        if drawing.ground_axes && floor_grid && zero_plane != Some(ground_plane) {
             grids.push(grid::PlaneGrid::new(
                 &self.camera,
                 r,
@@ -114,7 +129,7 @@ impl Operandi {
                     plane: ground_plane,
                     turn: None,
                     center: DVec3::ZERO,
-                    axes: true,
+                    axes: ground_axes,
                     workplane: false,
                     visible: false,
                     opacity: 1.,
@@ -124,18 +139,23 @@ impl Operandi {
                 ctx.pixels_per_point(),
             ));
         }
-        // Top/Front/Side: a dark line through world zero on each of the
-        // two axes the view shows, drawn last so it reads over the grid
-        // and the tinted axes. Follows the grid's visibility.
-        if let Some(plane) = zero_plane {
+        // Top/Front/Side: a dark line through zero on each of the two axes
+        // the view shows, drawn last so it reads over the grid and the
+        // tinted axes: the world's, or in a turned view the work plane's.
+        // Follows the grid's visibility.
+        let zero_lines = match turned {
+            Some(_) => work_plane_grid.then_some((plane, work_plane_turn, plane_center)),
+            None => zero_plane.map(|plane| (plane, None, DVec3::ZERO)),
+        };
+        if let Some((plane, turn, center)) = zero_lines {
             grids.push(grid::PlaneGrid::new(
                 &self.camera,
                 r,
                 grid::Display {
                     plane,
-                    turn: None,
-                    center: DVec3::ZERO,
-                    axes: false,
+                    turn,
+                    center,
+                    axes: grid::Axes::Hidden,
                     workplane: false,
                     visible: false,
                     opacity: 1.,

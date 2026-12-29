@@ -98,7 +98,7 @@ fn the_end_cap_faces_the_carried_normal() {
 fn the_tool_enum_lists_every_tool_tool_run_takes() {
     let tools = operandi_mcp::Bridge::tool_definitions();
     let run = tools.iter().find(|t| t["name"] == "tool_run").unwrap();
-    let listed: Vec<String> = run["inputSchema"]["properties"]["tool"]["enum"]
+    let listed: Vec<String> = run["inputSchema"]["properties"]["tool"]["anyOf"][0]["enum"]
         .as_array()
         .unwrap()
         .iter()

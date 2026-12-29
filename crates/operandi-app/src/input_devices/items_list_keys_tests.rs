@@ -105,3 +105,131 @@ fn the_panel_key_never_clashes_with_app_wide_keys() {
     let words = crate::settings::input_map_extra_keys::scope_words(&l.scope);
     assert_eq!(words, "Over the Items list · any mode · no active tool");
 }
+
+/// Presses Ctrl+D (the real Control key on every platform, #1990) with
+/// the pointer at `at`.
+fn press_ctrl_d_at(a: &mut Operandi, ctx: &Context, at: Pos2) {
+    let event = |pressed| Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::CTRL,
+    };
+    let _ = draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
+    let _ = draw(a, ctx, SIZE, vec![Event::PointerMoved(at), event(true)]);
+    let _ = draw(a, ctx, SIZE, vec![event(false)]);
+}
+
+/// #1990 (Jason, 2026-12-22): with no tool active, Ctrl+D duplicates the
+/// selected item over the Items list in every mode, and in Items mode
+/// anywhere; over the view in a component mode it does nothing.
+#[test]
+fn ctrl_d_duplicates_over_the_items_list_or_in_items_mode() {
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+        let (mut a, ctx) = drawn_app(mode);
+        let before = item_count(&a);
+        let view = a.viewport_rect.center();
+        press_ctrl_d_at(&mut a, &ctx, view);
+        let over_view = usize::from(mode == Mode::Item);
+        assert_eq!(item_count(&a), before + over_view, "{mode:?} over the view");
+        assert!(!a.status.contains("conflict"), "{mode:?}: {}", a.status);
+        let list = items_list_point(&ctx);
+        press_ctrl_d_at(&mut a, &ctx, list);
+        assert_eq!(
+            item_count(&a),
+            before + over_view + 1,
+            "{mode:?} over the list: {}",
+            a.status
+        );
+    }
+}
+
+#[test]
+fn ctrl_d_resets_a_live_tool_over_the_items_list_and_the_view() {
+    for over_list in [true, false] {
+        let (mut a, ctx) = drawn_app(Mode::Polygon);
+        a.editor.scene.selection.faces = vec![0].into();
+        a.activate(Tool::Move);
+        let moved = Parameters {
+            delta: DVec3::new(0., 1., 0.),
+            ..a.editor.session.live.as_ref().unwrap().params.clone()
+        };
+        a.run(Command::Preview(moved));
+        let before = item_count(&a);
+        let at = if over_list {
+            items_list_point(&ctx)
+        } else {
+            a.viewport_rect.center()
+        };
+        press_ctrl_d_at(&mut a, &ctx, at);
+        assert_eq!(item_count(&a), before, "{}", a.status);
+        let live = a.editor.session.live.as_ref().expect("the tool stays");
+        assert_eq!(
+            live.params.delta,
+            DVec3::ZERO,
+            "over list {over_list}: {}",
+            a.status
+        );
+    }
+}
+
+#[test]
+fn cmd_d_no_longer_resets_or_duplicates_on_a_mac() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let (mut a, ctx) = drawn_app(Mode::Item);
+    let before = item_count(&a);
+    let event = Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: crate::tests::PLATFORM_CMD,
+    };
+    let at = items_list_point(&ctx);
+    let _ = draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at), event]);
+    assert_eq!(item_count(&a), before, "{}", a.status);
+}
+
+/// Shift+1 to 9 and 0 over the Items list pick its first ten meshes
+/// (shortcut audit 2026-12-22); over the view they do nothing.
+#[test]
+fn shift_and_a_digit_over_the_items_list_picks_a_mesh() {
+    let (mut a, ctx) = drawn_app(Mode::Item);
+    a.run(Command::NewMesh);
+    let meshes: Vec<u64> = a
+        .editor
+        .scene
+        .tree_order()
+        .into_iter()
+        .filter(|&id| a.editor.scene.item(id).unwrap().is_mesh())
+        .collect();
+    let press = |a: &mut Operandi, digit: Key, at: Pos2| {
+        let _ = draw(a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+        // The main row's digit, as the window reports it.
+        a.native_numbers = vec![native::NumberKey {
+            digit: input::physical_digit(digit).unwrap(),
+            keypad: false,
+            pressed: true,
+        }];
+        let event = |pressed| Event::Key {
+            key: digit,
+            physical_key: Some(digit),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        };
+        let _ = draw(a, &ctx, SIZE, vec![event(true)]);
+        a.native_numbers.clear();
+        let _ = draw(a, &ctx, SIZE, vec![event(false)]);
+    };
+    let (list, view) = (items_list_point(&ctx), a.viewport_rect.center());
+    press(&mut a, Key::Num1, view);
+    assert_eq!(a.editor.scene.selected_items(), [meshes[1]]);
+    press(&mut a, Key::Num1, list);
+    assert_eq!(a.editor.scene.selected_items(), [meshes[0]], "{}", a.status);
+    press(&mut a, Key::Num2, list);
+    assert_eq!(a.editor.scene.selected_items(), [meshes[1]], "{}", a.status);
+}

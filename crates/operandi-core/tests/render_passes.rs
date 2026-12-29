@@ -627,13 +627,92 @@ fn csv_round_trips_as_a_patch() {
         (new.values[&px].as_str(), new.values[&vis].as_str()),
         ("4", "No")
     );
-    std::fs::write(&path, "channel;label;Left\n").unwrap();
-    let err = line(
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2009: a spreadsheet set to German saves semicolons and decimal
+/// commas; Export CSV can write that too, and both read back.
+#[test]
+fn csv_reads_and_writes_semicolons_and_decimal_commas() {
+    let (mut e, a, g) = scene();
+    let dir = std::env::temp_dir().join(format!("operandi-pass-csv-de-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("looks.csv");
+    ok(
+        &mut e,
+        &format!("operandi.pass.setValue pass:Plain channel:{a}:pos.X value:0.25"),
+    );
+    ok(
+        &mut e,
+        &format!(
+            "operandi.passGroup.exportCsv path:{{{}}} semicolon:true",
+            path.display()
+        ),
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.starts_with('\u{feff}'),
+        "a byte order mark for the spreadsheet"
+    );
+    assert!(text.contains("channel;label;Left;Hidden;Plain"), "{text}");
+    assert!(text.contains(";-5;;0,25"), "decimal commas: {text}");
+    // Typed in the spreadsheet: 0,5 for Left.
+    std::fs::write(
+        &path,
+        format!("\u{feff}channel;label;Left;Hidden;Plain\n{a}:pos.X;x;0,5;~;\n"),
+    )
+    .unwrap();
+    ok(
         &mut e,
         &format!("operandi.passGroup.importCsv path:{{{}}}", path.display()),
+    );
+    let px = ChannelAddr::item(a, "pos.X");
+    let group = e.scene.pass_group(g).unwrap();
+    assert_eq!(group.pass(pass(&e, g, "Left")).unwrap().values[&px], "0.5");
+    assert_eq!(
+        group.pass(pass(&e, g, "Plain")).unwrap().values[&px],
+        "0.25"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2009: a CSV from another copy of the scene names items whose ids
+/// differ; the label column (`Mesh › pos.X`) or `Mesh:pos.X` finds them
+/// by name.
+#[test]
+fn csv_finds_a_channel_by_its_item_name_when_the_id_is_unknown() {
+    let (mut e, a, g) = scene();
+    let name = e.scene.item(a).unwrap().name.clone();
+    let dir = std::env::temp_dir().join(format!("operandi-pass-csv-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("looks.csv");
+    std::fs::write(
+        &path,
+        format!("channel,label,Left,Plain\n9999:pos.X,{name} › pos.X,7,\n{name}:pos.Y,,,3\n"),
     )
-    .unwrap_err();
-    assert!(err.contains("semicolons"), "{err}");
+    .unwrap();
+    ok(
+        &mut e,
+        &format!("operandi.passGroup.importCsv path:{{{}}}", path.display()),
+    );
+    let group = e.scene.pass_group(g).unwrap();
+    let left = group.pass(pass(&e, g, "Left")).unwrap();
+    assert_eq!(left.values[&ChannelAddr::item(a, "pos.X")], "7");
+    let plain = group.pass(pass(&e, g, "Plain")).unwrap();
+    assert_eq!(plain.values[&ChannelAddr::item(a, "pos.Y")], "3");
+    assert!(
+        group.channels.contains(&ChannelAddr::item(a, "pos.Y")),
+        "pos.Y joined the group"
+    );
+    // An item that isn't there by id or by name is refused.
+    std::fs::write(&path, "channel,label,Left\n9999:pos.X,Nowhere › pos.X,1\n").unwrap();
+    assert!(
+        line(
+            &mut e,
+            &format!("operandi.passGroup.importCsv path:{{{}}}", path.display())
+        )
+        .is_err()
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

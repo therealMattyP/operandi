@@ -759,7 +759,7 @@ impl RichTextOp {
             let face = |v: Vec<u32>| Face {
                 vertices: v,
                 uv: None,
-                material: f.placed.material.clone(),
+                material: f.placed.material.as_str().into(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -824,7 +824,7 @@ impl RichTextOp {
                 mesh.faces.push(Face {
                     vertices: l.iter().map(|i| base + i).collect(),
                     uv: None,
-                    material: f.placed.material.clone(),
+                    material: f.placed.material.as_str().into(),
                     smooth: false,
                     part: None,
                     material_label: None,

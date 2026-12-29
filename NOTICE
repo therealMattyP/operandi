@@ -50,6 +50,11 @@ pyMop, Python Mesh Operator for Modo (version 2.7.2)
 Copyright (c) 2020 ShawnFrueh. MIT licence (LICENSES/MIT-pyMop.txt).
 The Python Mesh Op's sandbox
 (crates/operandi-python/src/meshop_runtime.py) follows its sandbox.py.
+The Python Mesh Op presets Detriangulate, Gradient Channel, Icosahedron,
+Particle to Vert, Plexus, Recaman's Sequence, ReOrient Mesh and Spin
+Edge (crates/operandi-core/src/meshops/python_presets/) are rewritten
+from its presets of those names for Operandi's mesh API, and the
+particles a script reads follow its particle_list.
 
 aisPhysics 0.23.9 (Modo kit, Python)
 Copyright (c) 2026 Leonard Billeke. MIT licence

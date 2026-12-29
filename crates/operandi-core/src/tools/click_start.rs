@@ -312,6 +312,17 @@ impl Editor {
         if tool == Tool::EdgeExtend {
             staged.session.extend_from_click = true;
         }
+        // RAC-02, RAC-13: Radial Align's handles start at the selection's
+        // own centre, not at the click; a Center or Radius set before is
+        // dropped for the selection's own values.
+        if tool == Tool::RadialAlign
+            && let Some(live) = staged.session.live.as_mut()
+            && live.params.uv.is_none()
+            && let Some(center) = crate::deform_finish::radial_start_center(&live.base)
+        {
+            live.params.hands_on.radial_center = Some(center);
+            live.params.radial_align.radius = 0.;
+        }
         // CS-13: Linear and Radial falloffs were fitted to the target when
         // the tool was picked (TP-17); the target hasn't changed since.
         // TP-19: a row whose falloff starts at the tool (Soft Move) puts

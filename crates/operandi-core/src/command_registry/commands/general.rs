@@ -20,6 +20,16 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
     .args(&[opt("filter", TEXT, N, None)])
     .query(),
+    script("operandi.command.query", Help, "Reads the commands as JSON: every name, those a filter: matches, or everything about one name:.")
+        .on_editor(
+            "Read the commands as JSON. With name, one command in full: name, area, help, usage, example, aliases, args (what a typed line takes: name, type, choices, unit, default, required), json_args (what it takes without a window: name, type, required, help), class (undoable, UI, side effect or quiet), query and headless. Otherwise a list of names; filter keeps the ones in that area or with that word in their name. Commands a kit writes as [[command]] are in it; its [[python.command]] ones are not.",
+            &[jopt("name", "string", "One command, by name or alias."), jopt("filter", "string", "An area (command.list shows them) or part of a name.")],
+            crate::command_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.command.query name:poly.flip"),
     // ---------------------------------------------------------- history
     // Command History (HIS-11, HIS-22, HIS-50, CMD-40). Argument names
     // are provisional (CH-Q03).
@@ -68,17 +78,58 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("tool", TEXT, N), arg("attr", TEXT, N), arg("value", TEXT, N)])
         .query()
         .example("tool.attr poly.spikey factor ?").undo(),
+    crate::commands::kit_event_command::ENTRY,
     script("tool.reset", Tools, "Resets the active tool's settings.")
         .args(&[opt("tool", TEXT, N, None)]).undo(),
     // MN-05: Edit > Reset Tool Attributes and its key (SC-083).
     action("Reset Tool Attributes", Tools, "Puts the active tool's values back to the factory ones; the tool stays active.")
         .modo("tool.reset").undo(),
+    script("operandi.tool.query", Tools, "Reads the open tool as JSON: its name, values, falloffs, Action Center and Symmetry; null with no tool.")
+        .on_editor(
+            "Read the open tool as JSON, or null with no tool: name (stays the same when the label is reworded), label, preset (the tool preset's id, or null), armed (waiting for its first click), error (why there is no preview, or null), values (as its Properties hold them; null for a tool with none), falloffs [{type, mix, values}], action_center and symmetry (as operandi.actionCenter.query and operandi.symmetry.query answer).",
+            &[],
+            crate::state_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.tool.query"),
+    script("operandi.actionCenter.query", Tools, "Reads the Action Center as JSON: its name, and the centre and axes it gives on this selection.")
+        .on_editor(
+            "Read the Action Center as JSON: name (the menu's name, or null for a mixed pair), center_mode, axis_mode, center [x, y, z] in world metres, axes (the X, Y and Z axes as world directions), and groups [{item, center, axes}], one per piece that moves about its own centre (Local) or per item in Items mode. With a transform tool open these are that tool's; otherwise the ones Move would start with. With nothing to act on, center and axes are null and reason says why.",
+            &[],
+            crate::state_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.actionCenter.query"),
+    script("operandi.falloff.weights", Tools, "Reads the active falloff's weight for every point of a mesh as JSON; null with no falloff.")
+        .on_editor(
+            "Read the whole falloff stack's weight for every point of a mesh, in point order, or null with no falloff.",
+            &[jopt("item", "integer", "The mesh; the active one when left out.")],
+            crate::state_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.falloff.weights"),
+    script("operandi.symmetry.query", Tools, "Reads the Symmetry setting as JSON.")
+        .on_editor(
+            "Read Symmetry as JSON: on, axis (x, y, z, arbitrary, or null when off), normal and offset (metres; the plane is normal . p = offset in the mesh's own space), work_plane (the plane runs through the work plane's centre) and topology.",
+            &[],
+            crate::state_query::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.symmetry.query"),
     script("tool.apply", Tools, "Applies the active tool and keeps it active.")
         .aliases(&["tool.doApply"])
         .undo(),
     script("tool.drop", Tools, "Drops the active tool, keeping its edit.").undo(),
     // MP-01: opens a form as a pop-over; Space runs it for Mini Properties.
-    script("attr.formPopover", View, "Opens a form as a pop-over at the pointer (form:MiniProps is Mini Properties); again closes it.")
+    script("attr.formPopover", View, "Shows a form in a floating panel (form:MiniProps is Mini Properties, the floating Tool Properties); again hides it.")
         .args(&[
             arg("form", TEXT, N),
             opt("proficiency", TEXT, N, None),

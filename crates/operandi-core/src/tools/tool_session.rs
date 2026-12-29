@@ -19,6 +19,9 @@ pub struct ToolSession {
     /// CS-01: the live tool is armed: picked, values editable, nothing
     /// drawn and the mesh as it was, until the first click or Apply.
     pub armed: Option<Tool>,
+    /// The live tool shows older falloff weights than its falloff asks for:
+    /// a kit still works on them (`editor/preview_falloff.rs`).
+    pub(crate) falloff_owed: crate::editor::preview_falloff::Owed,
     /// N25: Edge Extend was started by a click, so its rows exist even at
     /// zero offset (click_start.rs).
     pub extend_from_click: bool,
@@ -34,6 +37,9 @@ pub struct ToolSession {
     /// Set by the app while a drag or scrub is held, so its changes are one
     /// tweak; `end_tweak` clears it.
     pub tweak_held: bool,
+    /// The lines a kit's event tool wrote since the app last asked, for
+    /// its history (`Editor::take_kit_event_lines`).
+    pub(crate) kit_event_lines: Vec<crate::command_record::CommandRecord>,
     /// The tool Undo just closed, which Redo opens again.
     pub tool_reopen: Option<crate::ToolReopen>,
     /// The latest transform drag for falloff edits, Shift-continue (HM-02)

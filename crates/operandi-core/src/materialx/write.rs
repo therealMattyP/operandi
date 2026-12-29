@@ -13,7 +13,7 @@ use super::doc::{Document, Element, Port};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-fn esc(s: &str) -> String {
+pub(super) fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -89,8 +89,9 @@ fn reads(e: &Element, out: &mut Vec<String>) {
     }
 }
 
-/// Material `material` of `doc` as a standalone document.
-pub fn material(doc: &Document, material: &str) -> String {
+/// The names of the top-level elements material `material` reads, its own
+/// included. In a file of one material, the nodes that feed nothing too.
+pub(super) fn reached<'a>(doc: &'a Document, material: &str) -> BTreeSet<&'a str> {
     let mut keep: BTreeSet<&str> = BTreeSet::new();
     let mut todo = vec![material.to_string()];
     // A file of one material keeps its nodes that feed nothing too (node
@@ -117,6 +118,12 @@ pub fn material(doc: &Document, material: &str) -> String {
         }
         todo.extend(more);
     }
+    keep
+}
+
+/// Material `material` of `doc` as a standalone document.
+pub fn material(doc: &Document, material: &str) -> String {
+    let keep = reached(doc, material);
     let mut out = String::from("<?xml version=\"1.0\"?>\n<materialx");
     let version = if doc.version.is_empty() {
         "1.39"

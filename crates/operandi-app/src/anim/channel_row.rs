@@ -96,6 +96,13 @@ pub(crate) fn kind(scene: &operandi_core::Scene, key: &ChannelKey) -> Kind {
             _ => of(100., " %", 1.),
         };
     }
+    if let Some((row, _)) = operandi_core::rig::pivot_part(&key.channel) {
+        return if row.is_turn() {
+            of(DEG, "°", 1.)
+        } else {
+            of(1., " m", 0.02)
+        };
+    }
     if let Some(unit) = operandi_core::meshop_channels::unit(scene, key.item, &key.channel) {
         return op_kind(unit);
     }

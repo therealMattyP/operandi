@@ -15,6 +15,7 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Toggle Catmull-Clark** (**Tab**) · `Toggle Catmull-Clark`
   - **Freeze** · `Freeze`
 - **Polygon ▸**
+  - **Make Polygon...** · `poly.make`
   - **Smooth Shift** · `Smooth Shift`
   - **Thicken** · `Thicken`
   - **Shift** · `Shift`
@@ -68,8 +69,8 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Symmetrize** · `Symmetrize`
   - **Tack Tool** · `Tack Tool`
   - **Paste** · `Paste Tool`
-  - **Duplicate** · `Duplicate Item`
-  - **Duplicate Hierarchy** · `Duplicate Hierarchy`
+  - **Duplicate** (**Control+Alt+D**) · `Duplicate Item`
+  - **Duplicate Hierarchy** (**Control+D**) · `Duplicate Hierarchy`
 
 ## Related
 

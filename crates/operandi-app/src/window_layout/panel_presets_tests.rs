@@ -58,6 +58,21 @@ fn the_header_names_the_kind_and_draws_its_menus() {
     }
 }
 
+/// UIC-103: the three menus' names keep a clear gap between them.
+#[test]
+fn the_header_menus_do_not_run_together() {
+    let (mut a, ctx, _) = app();
+    crate::ui_inventory::take_rects();
+    frame(&mut a, &ctx);
+    let rects = crate::ui_inventory::take_rects();
+    let menu = |name: &str| rects[&format!("panel preset {name}")];
+    let row = [menu("Presets ⏷"), menu("One Tab ⏷"), menu("All Tabs ⏷")];
+    for pair in row.windows(2) {
+        let gap = pair[1].left() - pair[0].right();
+        assert!(gap >= crate::panel_presets::MENU_GAP - 0.5, "gap {gap}");
+    }
+}
+
 #[test]
 fn one_tab_saves_the_shown_rows_and_loads_onto_another_item() {
     let (mut a, ctx, first) = app();

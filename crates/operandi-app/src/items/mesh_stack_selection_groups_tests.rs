@@ -141,6 +141,7 @@ fn group_rows_toggle_reorder_and_remove() {
             key: OpKey::GroupSel(op.item, op.op, group, 0),
             column: 0,
             solo: false,
+            add: false,
         },
     );
     let SelKind::Group { rows, .. } = &a.editor.scene.selection_items.get(group).unwrap().kind

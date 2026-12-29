@@ -202,7 +202,7 @@ pub fn capture(scene: &Scene, rig: &CharacterRig, kind: Kind) -> Result<RigPrese
                     {
                         preset
                             .curves
-                            .insert(ident(&part.role, &channel), c.curve.clone());
+                            .insert(ident(&part.role, &channel), c.curve.for_export(&scene.time));
                     }
                 }
             }

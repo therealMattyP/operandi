@@ -2,7 +2,8 @@
 //! to add channels"; spec environments-2026-11-09 §2, §3, §5).
 //!
 //! - The Environment item (`item:<id>`): intensity, visCamera,
-//!   visIndirect, visReflection, visRefraction, lpeLabel.
+//!   visIndirect, visReflection, visRefraction, lpeLabel, mistStart,
+//!   mistDepth, mistFalloff.
 //! - Its Environment Material (`layer:<id>`): enable, invert, blend,
 //!   opacity, type, zenColor, skyColor, gndColor, nadColor, skyExp, gndExp,
 //!   discSize, haze, clampSky, skyGamma, albedo, discColor, discInScatter,
@@ -223,6 +224,28 @@ pub(crate) static ITEM: &[Channel] = &[
             ChannelValue::Text(text) => env_edit(s, t, EnvironmentEdit::LpeLabel(text)),
             _ => Err("Expected text".into()),
         },
+    },
+    // CP-37a..c: the Mist output's rows.
+    Channel {
+        name: "mistStart",
+        ty: ChannelType::Distance,
+        applies: is_env_item,
+        get: |s, t| item_env(s, t).map(|e| ChannelValue::Float(e.mist.start)),
+        set: |s, t, v| env_edit(s, t, EnvironmentEdit::MistStart(float(v)?)),
+    },
+    Channel {
+        name: "mistDepth",
+        ty: ChannelType::Distance,
+        applies: is_env_item,
+        get: |s, t| item_env(s, t).map(|e| ChannelValue::Float(e.mist.depth)),
+        set: |s, t, v| env_edit(s, t, EnvironmentEdit::MistDepth(float(v)?)),
+    },
+    Channel {
+        name: "mistFalloff",
+        ty: ChannelType::Float,
+        applies: is_env_item,
+        get: |s, t| item_env(s, t).map(|e| ChannelValue::Float(e.mist.falloff)),
+        set: |s, t, v| env_edit(s, t, EnvironmentEdit::MistFalloff(float(v)?)),
     },
 ];
 

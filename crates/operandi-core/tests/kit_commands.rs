@@ -599,3 +599,83 @@ fn the_tutorial_kit_imports_and_welds() {
     e.dispatch(Command::Undo).unwrap();
     assert_eq!(e.scene.items[0].mesh.vertices.len(), 6);
 }
+
+/// Kit API 4: a `[[command]]` a function in the kit's own program runs.
+fn callback(extra: &str) -> String {
+    format!("[[command]]\nname = \"cb_kit.go\"\nhelp = \"Goes.\"\n{extra}\n")
+}
+
+#[test]
+fn a_callback_command_says_what_it_does_and_not_how() {
+    let parse = |api, commands: &str| {
+        KitManifest::parse(&kit_text("cb_kit", "Callbacks", api, commands))
+            .map(|m| m.commands)
+            .unwrap_err()
+    };
+    let e = parse(2, &callback("callback = \"go\""));
+    assert!(e.contains("callback needs kit API 4"), "{e}");
+    let e = parse(2, &callback("run = [\"mesh.new\"]\nlabel = \"Go\""));
+    assert!(e.contains("belong to a command with a callback"), "{e}");
+}
+
+#[test]
+fn a_callback_gets_plain_values() {
+    use kit_commands::{ArgDecl, CommandDecl};
+    let arg = |name: &str, ty: &str, default: Option<&str>| ArgDecl {
+        name: name.into(),
+        ty: ty.into(),
+        default: default.map(Into::into),
+        choices: (ty == "choice").then(|| vec!["Soft".into(), "Hard".into()]),
+        label: None,
+    };
+    let kit = KitCommand {
+        kit_id: "cb_kit".into(),
+        kit_name: "Callbacks".into(),
+        kit_dir: PathBuf::new(),
+        entry: *operandi_core::command_registry::find("mesh.new").unwrap(),
+        decl: CommandDecl {
+            name: "cb_kit.go".into(),
+            help: "Goes.".into(),
+            example: None,
+            undo: true,
+            args: vec![
+                arg("count", "integer", None),
+                arg("ratio", "float", Some("0.5")),
+                arg("amount", "percent", Some("25%")),
+                arg("size", "distance", Some("10cm")),
+                arg("turn", "angle", Some("90deg")),
+                arg("both", "boolean", Some("off")),
+                arg("kind", "choice", Some("soft")),
+                arg("name", "text", Some("")),
+            ],
+            run: vec![],
+            callback: Some("go".into()),
+            effect: None,
+            label: None,
+            needs: Default::default(),
+        },
+    };
+    let values = |words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        kit.values(&kit.bind_words(&words)?).map(Value::Object)
+    };
+    let want = json!({"count": 3, "ratio": 0.5, "amount": 0.25, "size": 0.1,
+        "turn": 90.0, "both": false, "kind": "Soft", "name": ""});
+    assert_eq!(values(&["3"]).unwrap(), want);
+    let given = values(&["3", "size:2", "kind:HARD", "both:yes", "name:?"]).unwrap();
+    assert_eq!(given["size"], 2.0, "a plain number is metres");
+    assert_eq!(
+        (&given["kind"], &given["both"]),
+        (&json!("Hard"), &json!(true))
+    );
+    assert_eq!(given["name"], "?", "text is text, never a query");
+    for (words, says) in [
+        (&["size:2"][..], "Missing required argument count"),
+        (&["2.5"], "count"),
+        (&["3", "size:?"], "size can't be \"?\""),
+        (&["3", "kind:odd"], "kind"),
+    ] {
+        let e = values(words).unwrap_err();
+        assert!(e.contains(says), "{says}: {e}");
+    }
+}

@@ -467,8 +467,10 @@ fn mb_q8_primitives_carry_item_and_unit_variants() {
     for name in PRIMITIVES {
         let (label, tip) = a.form_button_for_test(toolbox_form::CREATE_FORM, name);
         assert_eq!(label, name);
+        // OPS Shift table: Ellipsoid's is a teapot.
+        let item = if name == "Ellipsoid" { "Teapot" } else { name };
         assert!(
-            tip.contains(&format!("Shift: {name} Item · Ctrl: Unit {name}")),
+            tip.contains(&format!("Shift: {item} Item · Ctrl: Unit {name}")),
             "{tip}"
         );
     }
@@ -558,12 +560,14 @@ fn mb_q8_primitive_keys_are_read_at_press_and_labels_swap_while_typing() {
     ctx.memory_mut(|m| m.request_focus(Id::new("command-entry")));
     frame(&mut a, &ctx, Modifiers::NONE, vec![]);
     assert!(a.text_editor_focused(&ctx));
-    // Every primitive cell gains an "Item" tag (other panels' "Item..."
-    // texts are there either way).
-    let plain = texts(&frame(&mut a, &ctx, Modifiers::NONE, vec![]), "Item");
+    // Every primitive cell gains the Item badge (the Items list draws the
+    // same mesh icon either way).
+    let badges =
+        |out: &FullOutput| crate::button_badge::icon_count(&ctx, out, icons::Icon::ListMesh);
+    let plain = badges(&frame(&mut a, &ctx, Modifiers::NONE, vec![]));
     let out = frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
-    // Eight since Text gained its Plane Item variant (missing-tools-g2).
-    assert_eq!(texts(&out, "Item") - plain, 8);
+    // Seven primitives (Ellipsoid's is the teapot) and Text's Plane Item.
+    assert_eq!(badges(&out) - plain, 8);
     let (label, tip) = a.form_button_for_test(toolbox_form::CREATE_FORM, "Cone");
     assert_eq!(label, "Cone Item");
     assert!(tip.starts_with("Cone Item"), "{tip}");
@@ -600,4 +604,48 @@ fn the_items_button_sits_after_polygons_and_switches_to_item_mode() {
     assert!(!a.action_active(button_variants::ButtonAction::Mode(Mode::Polygon)));
     // No Alt "Convert" variant: there is nothing to convert a selection to.
     assert!(button_variants::variants(ButtonId::Items).is_empty());
+}
+
+/// #2472 (MST-02): with a dragged Edge Bevel, Alt+3 and Alt+click on
+/// Polygons each keep the bevel, close the tool and select the strip.
+#[test]
+fn convert_by_key_or_button_closes_edge_bevel() {
+    for by_key in [true, false] {
+        let (mut a, ctx) = boxed();
+        a.run(Command::Mode(Mode::Edge));
+        let edge = a.editor.scene.active().unwrap().mesh.edges()[0];
+        a.editor.scene.selection.edges = vec![edge].into();
+        a.activate(Tool::EdgeBevel);
+        let mut p = a.editor.session.live.as_ref().unwrap().params.clone();
+        p.chamfer.offset = 0.2;
+        a.run(Command::Preview(p));
+        frame(&mut a, &ctx, Modifiers::NONE, vec![]);
+        if by_key {
+            a.native_numbers = vec![native::NumberKey {
+                digit: 3,
+                keypad: false,
+                pressed: true,
+            }];
+            let press = Event::Key {
+                key: Key::Num3,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            };
+            frame(&mut a, &ctx, Modifiers::ALT, vec![press]);
+        } else {
+            let p = a.button_variants.rects[&ButtonId::Polygons].center();
+            hover(&mut a, &ctx, p, Modifiers::NONE);
+            for down in [true, false] {
+                let event = pointer(p, down, Modifiers::ALT);
+                frame(&mut a, &ctx, Modifiers::ALT, vec![event]);
+            }
+        }
+        let scene = &a.editor.scene;
+        assert!(a.editor.session.live.is_none(), "{}", a.status);
+        assert_eq!(scene.selection.mode, Mode::Polygon);
+        assert_eq!(scene.active().unwrap().mesh.faces.len(), 7);
+        assert_eq!(scene.selection.faces, vec![6]);
+    }
 }

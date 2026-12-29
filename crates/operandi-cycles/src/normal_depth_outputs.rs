@@ -30,20 +30,27 @@ pub fn normal_in_space(n: [f32; 3], space: NormalSpace, axes: Option<[[f32; 3]; 
     }
 }
 
+/// Depths from here on (metres) are the background: the renderers store
+/// 10^10 m where nothing was hit, and an outline pixel can hold a mix.
+const BACKGROUND_DEPTH: f32 = 1e8;
+
 /// Depth with Normalize on (and Remap): white at the picture's nearest
-/// surface, black at its farthest and behind everything. `hit[i]` says
-/// whether pixel `i` shows a surface.
-pub fn normalized_depth(depth: &[f32], hit: &[bool]) -> Vec<f32> {
+/// surface, black at its farthest and behind everything. `shown[i]` says
+/// whether pixel `i` shows anything (its alpha isn't 0). That isn't enough
+/// to call it a surface: a visible environment is opaque too, and counting
+/// its depth would turn every surface white.
+pub fn normalized_depth(depth: &[f32], shown: &[bool]) -> Vec<f32> {
+    let surface = |d: f32, shown: bool| shown && d < BACKGROUND_DEPTH;
     let (mut near, mut far) = (f32::MAX, f32::MIN);
-    for (d, _) in depth.iter().zip(hit).filter(|(_, h)| **h) {
+    for (d, _) in depth.iter().zip(shown).filter(|(d, s)| surface(**d, **s)) {
         near = near.min(*d);
         far = far.max(*d);
     }
     let range = far - near;
     depth
         .iter()
-        .zip(hit)
-        .map(|(d, h)| match (h, range > 0.) {
+        .zip(shown)
+        .map(|(d, s)| match (surface(*d, *s), range > 0.) {
             (false, _) => 0.,
             (true, true) => 1. - (d - near) / range,
             (true, false) => 1.,
@@ -93,6 +100,15 @@ mod tests {
         assert_eq!(c, [0., 0., 1.]);
         let side = normal_in_space([0., 0., 1.], NormalSpace::Camera, axes);
         assert_eq!(side, [-1., 0., 0.]);
+    }
+
+    #[test]
+    fn a_visible_background_leaves_the_depth_range_alone() {
+        // An environment the camera sees is opaque, at the background's
+        // depth; pixel 2 is an outline that mixes both.
+        let d = normalized_depth(&[2., 6., 5e9, 4., 1e10], &[true; 5]);
+        assert_eq!(d, [1., 0., 0., 0.5, 0.]);
+        assert_eq!(normalized_depth(&[1e10], &[true]), [0.]);
     }
 
     #[test]

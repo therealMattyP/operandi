@@ -3,6 +3,7 @@
 //! rules). A circle lies flat in the plane of its two arrows, at their outer
 //! corner; dragging it moves (Scale: scales) along those two axes only.
 //! Scale also gets a larger circle at its center for uniform scale.
+use super::handle_drag::clamp_drag_scale;
 use super::*;
 use operandi_core::ExtendPlane;
 
@@ -29,7 +30,7 @@ pub(crate) const PLANE_HANDLE_PICK_SLACK: f32 = 2.;
 /// this close to along it (|plane normal · view direction| below this).
 pub(crate) const PLANE_HANDLE_EDGE_ON: f64 = 0.2;
 /// On-screen arrow length at Handle Scale 1, the same as the axis arrows.
-const ARROW_PIXELS: f32 = 72.;
+pub(super) const ARROW_PIXELS: f32 = 72.;
 /// Points per outline, enough for a smooth ellipse at these sizes.
 const RIM_SEGMENTS: usize = 32;
 
@@ -41,6 +42,10 @@ fn plane_axes_of(id: usize) -> (usize, usize, usize) {
     let n = id - PLANE_HANDLE_BASE;
     let (a, b) = ((n + 1) % 3, (n + 2) % 3);
     (n, a.min(b), a.max(b))
+}
+/// The axis circle `id` doesn't move along.
+pub(super) fn plane_normal_axis(id: usize) -> usize {
+    plane_axes_of(id).0
 }
 fn plane_name(id: usize) -> &'static str {
     ["YZ", "XZ", "XY"][id - PLANE_HANDLE_BASE]
@@ -111,6 +116,10 @@ impl Operandi {
             .is_some_and(|parts| !parts.translate)
         {
             return false;
+        }
+        // EMV-34: Element Move's show with its handle.
+        if tool == Tool::Tweak {
+            return self.element_handle_frame().is_some();
         }
         Self::tool_has_plane_handles(tool)
             || (tool == Tool::EdgeExtend && self.extend_plane() != ExtendPlane::None)
@@ -347,14 +356,15 @@ impl Operandi {
             let pixels = self.plane_scale_pixels(id, start, p, r);
             // #24: down to 0% (items 0.1%); an axis at 0 grows from 0.
             let floor = self.scale_floor();
-            let factor = (1. + pixels * 0.01).max(0.);
+            let factor = clamp_drag_scale(1. + pixels * 0.01, 0., params.negative_scale);
             for axis in [a, b] {
                 let v = params.delta[axis];
-                params.delta[axis] = if v.abs() <= 1e-9 {
-                    (pixels * 0.01).max(floor)
+                let scaled = if v.abs() <= 1e-9 {
+                    pixels * 0.01
                 } else {
-                    (v * factor).max(floor)
+                    v * factor
                 };
+                params.delta[axis] = clamp_drag_scale(scaled, floor, params.negative_scale);
             }
             self.publish_handle_params(tool, params);
             return;

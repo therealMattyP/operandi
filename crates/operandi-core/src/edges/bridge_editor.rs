@@ -6,7 +6,7 @@ impl Editor {
         let s = self.session.bridge.as_ref().ok_or("Arm Bridge first")?;
         self.scene
             .active()
-            .filter(|i| i.visible && i.id == s.target)
+            .filter(|i| self.scene.shows_to_edit(i) && i.id == s.target)
             .ok_or(
                 "Bridge needs its visible foreground mesh; empty item selection targets nothing",
             )?;
@@ -31,7 +31,7 @@ impl Editor {
         let target = self
             .scene
             .active()
-            .filter(|i| i.visible)
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Bridge")?
             .id;
         self.session.bridge = Some(NumericBridge::armed(

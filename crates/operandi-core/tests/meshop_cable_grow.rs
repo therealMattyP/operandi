@@ -1,5 +1,5 @@
 //! Cable Grow as a Mesh Stack op (`cable.grow`, from qkCableKit).
-use crate::mesh_stack_tools::{add, ok, with_base};
+use crate::mesh_stack_tools::{add, ok, picks_nothing, with_base};
 use glam::DVec3;
 use operandi_core::*;
 use serde_json::json;
@@ -57,6 +57,11 @@ fn picked(base: Mesh, values: serde_json::Value, name: &str) -> usize {
         edit: mesh_stack_editor::SelOpEdit::Add(pick),
     })
     .unwrap();
+    // A group nothing is in yet: the tag step says it had nothing to do.
+    let result = e.mesh_stack.current(&e.scene, e.scene.item(id).unwrap());
+    if picks_nothing(&result.unwrap().statuses[1]) {
+        return 0;
+    }
     let m = ok(&e, id);
     m.faces.iter().filter(|f| f.material == "Picked").count()
 }

@@ -186,8 +186,8 @@ fn select_item_modes_add_remove_and_toggle() {
     run(&mut e, "select.item", json!({"item": c, "mode": 1})).unwrap();
     assert_eq!(
         e.scene.selected_items(),
-        vec![c, b, a],
-        "the added item is primary"
+        vec![c, a, b],
+        "the added item is primary, the earlier ones oldest first, as with clicks"
     );
     run(&mut e, "select.item", json!({"item": b, "mode": "remove"})).unwrap();
     assert_eq!(e.scene.selected_items(), vec![c, a]);
@@ -249,4 +249,143 @@ fn scene_import_adds_a_file_as_one_step() {
     .unwrap_err();
     assert!(err.starts_with("No file at"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #1960: material tags written with the mesh get their Material Group
+/// and Material in the same undo step, as put_items and Set Material do.
+#[test]
+fn mesh_data_materials_get_their_shader_tree_materials() {
+    let (mut e, id) = one_mesh();
+    let undo = e.history.undo.len();
+    e.set_mesh_data_with(
+        Some(id),
+        vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+        Some(vec![vec![0, 1, 2], vec![0, 2, 3]]),
+        json!({"materials": ["Exposed Concrete", null]})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(e.history.undo.len(), undo + 1, "one step");
+    let tree = e.scene.render_shader_tree();
+    assert!(tree.material_for_tag("Exposed Concrete").is_some());
+    e.dispatch(Command::Undo).unwrap();
+    assert!(
+        e.scene
+            .render_shader_tree()
+            .material_for_tag("Exposed Concrete")
+            .is_none()
+    );
+}
+
+/// New polygons on a smoothed mesh stay smoothed unless kinds are given
+/// (they came out flat, with no word), and mesh_get's own spelling of a
+/// kind is taken back.
+#[test]
+fn set_mesh_data_keeps_a_smoothed_mesh_smoothed() {
+    use PolygonRepresentation::{CatmullClark, Face, Subdivs};
+    let points: Value = serde_json::from_str(QUAD_POINTS).unwrap();
+    let set = |e: &mut Editor, kinds: Option<Value>| {
+        let mut a = json!({"points": points.clone(), "polygons": quads()});
+        if let Some(kinds) = kinds {
+            a["kinds"] = kinds;
+        }
+        run(e, "operandi.mesh.setData", a)
+    };
+    let kinds = |e: &Editor, id: u64| {
+        let mesh = &e.scene.item(id).unwrap().mesh;
+        let have = &mesh.attributes.representations;
+        (0..mesh.faces.len())
+            .map(|f| have.get(f).copied().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let (mut e, id) = one_mesh();
+    set(&mut e, None).unwrap();
+    assert_eq!(kinds(&e, id), [Face, Face]);
+    set(&mut e, Some(json!(["catmullClark", "catmull_clark"]))).unwrap();
+    assert_eq!(kinds(&e, id), [CatmullClark, CatmullClark]);
+    set(&mut e, None).unwrap();
+    assert_eq!(kinds(&e, id), [CatmullClark, CatmullClark], "stays smooth");
+    // A mixed mesh has no one kind to keep.
+    set(&mut e, Some(json!(["face", "subdivision"]))).unwrap();
+    assert_eq!(kinds(&e, id), [Face, Subdivs]);
+    set(&mut e, None).unwrap();
+    assert_eq!(kinds(&e, id), [Face, Face]);
+    let why = set(&mut e, Some(json!(["face", "smoothish"]))).unwrap_err();
+    assert!(why.contains("catmull_clark"), "names the kinds: {why}");
+}
+
+/// JSON lists of texts, as a script's run() writes them on the line.
+#[test]
+fn a_typed_line_takes_json_lists_of_texts() {
+    let (mut e, id) = one_mesh();
+    let line = r#"operandi.mesh.setData points:[[0,0,0],[1,0,0],[1,1,0]] polygons:[[0,1,2]] kinds:{["line"]}"#;
+    command_line::run_line(&mut e, line)
+        .expect("headless")
+        .unwrap();
+    assert!(e.scene.item(id).unwrap().mesh.has_polylines());
+}
+
+/// `put_items` with a material and no mesh gives it to the polygons the item
+/// has; an item with none of its own says where they come from.
+#[test]
+fn put_items_gives_a_material_to_a_part_that_exists() {
+    use operandi_core::item_put::ItemPut;
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    let item = e.scene.active_mut().unwrap();
+    item.mesh =
+        operandi_core::primitive::segmented_cube(glam::DVec3::ZERO, glam::DVec3::ONE, [1; 3])
+            .unwrap()
+            .into();
+    let id = item.id;
+    let put = |item: u64| ItemPut {
+        item: Some(item),
+        material: Some("Brass".into()),
+        ..Default::default()
+    };
+    e.put_items("Put", vec![put(id)]).unwrap();
+    let mesh = &e.scene.item(id).unwrap().mesh;
+    assert!(mesh.faces.iter().all(|f| f.material == "Brass"));
+    assert!(e.scene.shader_tree.material_for_tag("Brass").is_some());
+    e.dispatch(Command::Undo).unwrap();
+    let mesh = &e.scene.item(id).unwrap().mesh;
+    assert!(mesh.faces.iter().all(|f| f.material != "Brass"));
+
+    e.dispatch(Command::NewMesh).unwrap();
+    let empty = e.scene.active().unwrap().id;
+    e.dispatch(Command::MeshOpCreate("prim.cube.item".into()))
+        .unwrap();
+    let before = e.scene.clone();
+    let why = e.put_items("Put", vec![put(empty)]).unwrap_err();
+    assert!(why.contains("Material Tag step"), "{why}");
+    assert_eq!(e.scene.items, before.items);
+}
+
+/// A rotation alone keeps the item's Rotation Order; copies found among
+/// existing items are placed by XYZ angles, so those set it.
+#[test]
+fn put_items_keeps_the_rotation_order_it_isnt_given() {
+    use operandi_core::RotationOrder;
+    use operandi_core::item_put::ItemPut;
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    let item = e.scene.active_mut().unwrap();
+    item.transform.set_rotation_order(RotationOrder::Zxy);
+    let id = item.id;
+    let mut put = ItemPut {
+        item: Some(id),
+        rotation: Some([0.3, -1.1, 0.7]),
+        ..Default::default()
+    };
+    e.put_items("Turn", vec![put.clone()]).unwrap();
+    let order = |e: &Editor, id| e.scene.item(id).unwrap().transform.rotation_order();
+    assert_eq!(order(&e, id), RotationOrder::Zxy);
+    put.rotation_order = Some(RotationOrder::Yxz);
+    e.put_items("Turn", vec![put.clone()]).unwrap();
+    assert_eq!(order(&e, id), RotationOrder::Yxz);
+    // A new item's angles are XYZ, as they always were.
+    (put.item, put.rotation_order) = (None, None);
+    let new = e.put_items("New", vec![put]).unwrap()[0];
+    assert_eq!(order(&e, new), RotationOrder::Xyz);
 }

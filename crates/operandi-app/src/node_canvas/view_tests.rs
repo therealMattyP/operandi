@@ -1,7 +1,7 @@
 //! Pan, zoom and Fit of the shared node canvas (SC-65, SC-66, SC-68).
 use super::style::{FitMargin, FitStyle, PanAnchor, ZoomLimits};
-use super::view::CanvasView;
-use eframe::egui::{Pos2, Rect, pos2, vec2};
+use super::view::{CanvasView, Transform};
+use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 const LIMITS: ZoomLimits = ZoomLimits { min: 0.1, max: 3. };
 const INSET: PanAnchor = PanAnchor::Panel { inset: [20., 20.] };
@@ -195,5 +195,32 @@ fn fit_in_a_panel_with_no_room_still_gives_a_finite_view() {
             assert!(v.zoom.is_finite() && v.pan.is_finite());
             assert_eq!(v.zoom, style.zoom.min);
         }
+    }
+}
+
+#[test]
+fn a_drawn_transform_scrolls_in_whole_points() {
+    // Sylvain's QA, 2026-12-21: shapes egui snaps to pixels and shapes it
+    // doesn't keep their places on each other while the page scrolls.
+    let t = |pan: Vec2| {
+        Transform {
+            origin: vec2(10.3, 20.6),
+            pan,
+            zoom: 1.37,
+        }
+        .snapped()
+    };
+    let p = pos2(12.34, 56.78);
+    let phase = |t: Transform| {
+        let s = t.to_screen(p);
+        (s.x - s.x.floor(), s.y - s.y.floor())
+    };
+    let first = phase(t(vec2(0.2, 0.7)));
+    for pan in [vec2(3.45, -1.2), vec2(-7.77, 9.31), vec2(100.49, 0.51)] {
+        let (x, y) = phase(t(pan));
+        assert!(
+            (x - first.0).abs() < 1e-3 && (y - first.1).abs() < 1e-3,
+            "{pan:?}"
+        );
     }
 }

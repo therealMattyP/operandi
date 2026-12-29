@@ -154,8 +154,8 @@ fn has_tag(summary: &FaceSummary, tag: &str) -> bool {
 
 fn rename_faces(mesh: &mut Mesh, old: &str, new: &str) {
     for face in mesh.faces.iter_mut().filter(|f| f.material == old) {
-        face.material = new.to_owned();
+        face.material = new.into();
         // Set Material and LXO export use the explicit polygon label.
-        face.material_label = Some(new.to_owned());
+        face.material_label = Some(new.into());
     }
 }

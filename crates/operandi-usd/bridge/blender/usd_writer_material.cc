@@ -26,6 +26,7 @@ namespace usdtokens {
 static const pxr::TfToken preview_surface("UsdPreviewSurface", pxr::TfToken::Immortal);
 static const pxr::TfToken preview_shader("previewShader", pxr::TfToken::Immortal);
 static const pxr::TfToken UsdTransform2d("UsdTransform2d", pxr::TfToken::Immortal);
+static const pxr::TfToken translation("translation", pxr::TfToken::Immortal);
 static const pxr::TfToken uv_texture("UsdUVTexture", pxr::TfToken::Immortal);
 static const pxr::TfToken primvar_float2("UsdPrimvarReader_float2", pxr::TfToken::Immortal);
 static const pxr::TfToken surface("surface", pxr::TfToken::Immortal);
@@ -143,6 +144,8 @@ static void create_uv_input(const pxr::UsdStageRefPtr &stage,
       .Set(pxr::GfVec2f(texture.uv_scale[0], texture.uv_scale[1]));
   transform2d.CreateInput(usdtokens::rotation, pxr::SdfValueTypeNames->Float)
       .Set(texture.uv_rotation);
+  transform2d.CreateInput(usdtokens::translation, pxr::SdfValueTypeNames->Float2)
+      .Set(pxr::GfVec2f(texture.uv_translation[0], texture.uv_translation[1]));
   transform2d.CreateOutput(usdtokens::result, pxr::SdfValueTypeNames->Float2);
   st_input.ConnectToSource(transform2d.ConnectableAPI(), usdtokens::result);
 }

@@ -8,8 +8,10 @@ use crate::*;
 
 // Jason, 2026-12-17: the mode bar now starts with the tool sets and ends
 // with the zone toggles, so a 1440-wide window sends Render and the
-// timeline button into "»"; 1800 still fits the whole bar.
-const WIDE: Vec2 = vec2(1800., 900.);
+// timeline button into "»". With the larger labels (#1810) and the gap
+// that keeps the centred buttons clear of the tool sets (2026-12-21),
+// 2000 fits the whole bar.
+const WIDE: Vec2 = vec2(2000., 900.);
 const NARROW: Vec2 = vec2(532., 700.);
 
 fn settle(a: &mut Operandi, ctx: &Context, size: Vec2) {
@@ -45,8 +47,13 @@ fn a_narrow_window_moves_the_mode_bars_last_parts_into_its_menu() {
     settle(&mut a, &ctx, NARROW);
     let hidden = a.layouts.mode_bar_hidden.clone();
     assert!(!hidden.is_empty(), "nothing moved into the menu");
-    // The parts leave from the end, in order.
-    let all = ModeBarPart::ALL;
+    // The parts leave from the end, in order. The timeline clock is
+    // pinned to the window's right edge with the zone toggles
+    // (2026-12-21), so it never goes into the menu.
+    let mut all = ModeBarPart::ALL.to_vec();
+    // Nothing is in the kits' slot here.
+    all.retain(|p| ![ModeBarPart::Kits, ModeBarPart::Timeline].contains(p));
+    assert!(!hidden.contains(&ModeBarPart::Timeline));
     assert_eq!(hidden, all[all.len() - hidden.len()..].to_vec());
     let button = a.layouts.mode_bar_overflow_rect.expect("the » button");
     let row = a.layouts.mode_bar_rect.unwrap();

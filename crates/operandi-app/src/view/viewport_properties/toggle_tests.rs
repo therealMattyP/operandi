@@ -142,11 +142,11 @@ fn toggle_flips_show_grid_between_always_and_never() {
     a.execute("view3d.showGrid {Inactive Work Plane}");
     assert_eq!(show(&a), (true, true));
     a.execute("operandi.view3d.toggle setting:showGrid");
-    assert_eq!(show(&a), (false, true));
+    assert_eq!(show(&a), (false, false));
     assert_eq!(a.status, "Show Grid: Never");
     a.execute("operandi.view3d.toggle setting:showGrid");
     assert_eq!(show(&a), (true, false));
     assert_eq!(a.status, "Show Grid: Always");
     a.execute("operandi.view3d.toggle setting:showGrid");
-    assert_eq!(show(&a), (false, true));
+    assert_eq!(show(&a), (false, false));
 }

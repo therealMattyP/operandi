@@ -340,19 +340,24 @@ fn advanced_source_modes_have_independent_direct_and_environment_pixels() {
     let env = draw("Environment");
     let scene_env = draw("{Scene + Environment}");
     let head_env = draw("{Default + Environment}");
-    let all = draw("{Default Viewport}");
+    let head = draw("{Default Viewport}");
     assert!(changed(&scene, &scene_env) > 500, "environment adds light");
     assert!(changed(&env, &scene_env) > 500, "scene adds light");
-    assert!(changed(&scene_env, &all) > 500, "built-in light adds light");
+    assert!(
+        changed(&scene, &head) > 500,
+        "the modeling light, not the scene's"
+    );
     assert!(
         changed(&env, &head_env) > 500,
         "built-in light works without scene lights"
     );
     assert!(
-        changed(&head_env, &all) > 500,
-        "scene lights add to the built-in light"
+        changed(&head, &head_env) > 500,
+        "the environment adds to the built-in light"
     );
     light(&mut app, blue).render = LightRender::On;
+    set(&mut app, "advancedLighting", "{Default Viewport}");
+    assert_eq!(picture(&mut app, &ctx), head, "scene lights stay out");
     set(&mut app, "advancedLighting", "Environment");
     assert_eq!(picture(&mut app, &ctx), env);
     set(&mut app, "advancedLighting", "{Default + Environment}");
@@ -395,3 +400,74 @@ fn advanced_point_and_spot_cast_perspective_shadows() {
         light(&mut app, id).shadow = ShadowType::RayTraced;
     }
 }
+
+#[test]
+fn advanced_photometric_light_follows_its_ies_file() {
+    let Some(state) = crate::performance_tests::headless_gpu() else {
+        return;
+    };
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut app = Operandi::empty();
+    app.viewport_gpu = Some(crate::gpu::ViewportGpu::new(state));
+    sample_scene(&mut app);
+    set_up(&mut app);
+    set(&mut app, "advancedLighting", "Scene");
+    // Shining straight down onto the floor in front of the spheres.
+    let id = add_light(
+        &mut app,
+        LightSettings {
+            intensity: 0.6,
+            shadow: ShadowType::None,
+            ..LightSettings::new(LightKind::Photometric)
+        },
+        DVec3::new(0., 0.8, 1.3),
+        -std::f64::consts::FRAC_PI_2,
+    );
+    let floor = |x: f64| DVec3::new(x, 0.02, 1.3);
+    let point = picture(&mut app, &ctx);
+    light(&mut app, id).photometry_file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/photometry/operandi-downlight.ies"
+    )
+    .into();
+    let shaped = picture(&mut app, &ctx);
+    capture("photometric_point", &point);
+    capture("photometric_ies", &shaped);
+    // Straight down is the file's peak, so it matches the point light; 67°
+    // out the file gives a little over half.
+    let under = [&point, &shaped].map(|p| patch_luminance(&app, p, floor(0.)));
+    let side = [&point, &shaped].map(|p| patch_luminance(&app, p, floor(1.9)));
+    assert!((under[0] - under[1]).abs() <= 4., "{under:?}");
+    assert!(side[1] < side[0] - 10., "{side:?}");
+    assert!(side[1] > 0.4 * side[0], "{side:?}");
+    // A file brightest at horizontal 270°, which Cycles puts along the
+    // light's local +X (here world +X), and dimmest at 90° (local −X).
+    let path = std::env::temp_dir().join(format!("operandi-ies-gpu-{}.ies", std::process::id()));
+    std::fs::write(&path, SKEWED_FILE).unwrap();
+    light(&mut app, id).photometry_file = path.to_str().unwrap().into();
+    let skewed = picture(&mut app, &ctx);
+    std::fs::remove_file(&path).unwrap();
+    capture("photometric_skewed", &skewed);
+    let share = |x: f64| {
+        let at = DVec3::new(x, 0.02, 1.3);
+        patch_luminance(&app, &skewed, at) / patch_luminance(&app, &point, at).max(1.)
+    };
+    let (plus, minus) = (share(1.2), share(-1.2));
+    assert!(plus > minus + 0.3, "local +X {plus}, local -X {minus}");
+}
+
+/// Made up for the test: 90° out, 0.9 of the peak at horizontal 270°, 0.1
+/// at 90° and 0.3 at 0° and 180°.
+const SKEWED_FILE: &str = "IESNA:LM-63-2002
+TILT=NONE
+1 1000 1 3 5 1 2 0 0 0
+1 1 100
+0 90 180
+0 90 180 270 360
+1000 300 0
+1000 100 0
+1000 300 0
+1000 900 0
+1000 300 0
+";

@@ -39,9 +39,9 @@ preferences; the ranges are 24 / 40 px). Code: `operandi-app/src/view/snapping.r
 
 ## Provisional (Operandi choices)
 
-- Vertex targets on other meshes count. Points hidden behind a surface (as
-  the drag began) are never targets, so a dense mesh never snaps through
-  itself to its far side (Jason's QA, 11-05). Operandi choice.
+- Vertex targets on other meshes count. In opaque views, points hidden
+  behind a surface (as the drag began) are excluded (Jason's QA, 11-05).
+  Wireframe, Ghost and X-Ray allow snapping through surfaces (#1927).
 - Grid Distance below 100 %: snaps only within that fraction of half a
   square of a crossing, on both axes.
 - With both targets on, the nearer on screen wins; the grid always snaps

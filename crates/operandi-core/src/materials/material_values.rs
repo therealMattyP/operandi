@@ -28,6 +28,7 @@
 //! | transparent_color           | transmission_color                          |
 //! | dpdu                        | geomprop `tangent` (world space)            |
 //! | dpdv                        | geomprop `bitangent` (world space)          |
+//! | driver_a .. driver_d        | none: Operandi's own Driver channels        |
 use crate::shader_eval::{Ch, Expr, Surface};
 
 /// A value a material-value Render Output writes.
@@ -46,11 +47,17 @@ pub enum MaterialValue {
     TransparentColor,
     Dpdu,
     Dpdv,
+    /// Driver A–D (#1192): what the texture layers with that effect fold
+    /// to, 0 where none does.
+    DriverA,
+    DriverB,
+    DriverC,
+    DriverD,
 }
 
 impl MaterialValue {
     /// How many there are (`OC_VALUE_COUNT` in the C bridge).
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 17;
     /// Every value, in `OC_VALUE_*` order.
     pub const ALL: [MaterialValue; Self::COUNT] = {
         use MaterialValue::*;
@@ -68,6 +75,10 @@ impl MaterialValue {
             TransparentColor,
             Dpdu,
             Dpdv,
+            DriverA,
+            DriverB,
+            DriverC,
+            DriverD,
         ]
     };
 
@@ -88,6 +99,10 @@ impl MaterialValue {
             TransparentColor => "transparent_color",
             Dpdu => "dpdu",
             Dpdv => "dpdv",
+            DriverA => "driver_a",
+            DriverB => "driver_b",
+            DriverC => "driver_c",
+            DriverD => "driver_d",
         }
     }
 
@@ -129,6 +144,9 @@ impl Surface {
     pub fn material_value(&self, v: MaterialValue) -> Option<Expr> {
         use MaterialValue::*;
         let c = |ch: Ch| self.get(ch).clone();
+        if let Some(baked) = self.baked.filter(|b| b.place() == v) {
+            return Some(c(baked.0));
+        }
         // MV-Q01: every shading model.
         let diffuse = || Expr::times(c(Ch::DiffuseColor), c(Ch::DiffuseAmount));
         // MV-Q03.
@@ -173,6 +191,10 @@ impl Surface {
             TransparentAmount => c(Ch::TransparentAmount),
             TransparentColor => c(Ch::TransparentColor),
             Dpdu | Dpdv => return None,
+            DriverA => c(Ch::DriverA),
+            DriverB => c(Ch::DriverB),
+            DriverC => c(Ch::DriverC),
+            DriverD => c(Ch::DriverD),
         })
     }
 
@@ -391,6 +413,34 @@ mod tests {
         }
         t.replace(node).unwrap();
         assert!(near(value(&t, MaterialValue::Roughness), [0.9; 3]));
+    }
+
+    /// #1192: the Driver outputs write what the layers with that effect
+    /// fold to, soft values included; a Driver nothing drives is 0.
+    #[test]
+    fn a_driver_layer_reaches_its_own_output_only() {
+        const MASK: f64 = 0.35;
+        let mut t = tree(|_| {});
+        let parent = t
+            .nodes
+            .iter()
+            .find(|n| matches!(n.kind, NodeKind::Material(_)))
+            .and_then(|n| n.parent);
+        let id = t.add(NewLayer::Constant, parent).unwrap();
+        let mut node = t.get(id).unwrap().clone();
+        if let NodeKind::Texture(tex) = &mut node.kind {
+            tex.effect = TextureEffect::DriverB;
+            tex.source = TextureSource::Constant {
+                color: [1.; 3],
+                value: MASK,
+            };
+        }
+        t.replace(node).unwrap();
+        use MaterialValue::*;
+        assert!(near(value(&t, DriverB), [MASK; 3]));
+        for other in [DriverA, DriverC, DriverD] {
+            assert!(near(value(&t, other), [0.; 3]), "{other:?}");
+        }
     }
 
     #[test]

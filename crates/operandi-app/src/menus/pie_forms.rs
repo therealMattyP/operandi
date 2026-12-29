@@ -104,7 +104,7 @@ pub(crate) fn pie_from_form(store: &FormStore, form: &Form) -> Pie {
 }
 
 /// A pie form's control as a slot: a command, a sub-pie, or empty.
-fn slot_entry(store: &FormStore, c: &Control) -> Option<Entry> {
+pub(crate) fn slot_entry(store: &FormStore, c: &Control) -> Option<Entry> {
     if let Some(line) = &c.command {
         let label = if c.label.is_empty() {
             line.clone()
@@ -210,7 +210,12 @@ impl Operandi {
             return Some(self.windows_pie());
         }
         let form = self.forms.get(&id)?;
-        (form.style == Style::Pie).then(|| pie_from_form(&self.forms, form))
+        (form.style == Style::Pie).then(|| {
+            let mut pie = pie_from_form(&self.forms, form);
+            // The Form Editor draws the pie without these: they are kits'.
+            self.add_kit_slots(&mut pie);
+            pie
+        })
     }
 
     /// Every pie id the Input Map can bind, sorted: the forms with style
@@ -230,14 +235,16 @@ impl Operandi {
     }
 
     /// What the Input Map calls an action: a pie's line reads "Pie: " and
-    /// its name, the rest their own names.
+    /// its name, a kit command's its label and kit, the rest their own names.
     pub(crate) fn action_label(&self, action: &str) -> String {
         if let Some(title) = pie_menu::shipped_title(action) {
             return title.to_owned();
         }
         match pie_menu::pie_id(action).and_then(|id| self.pie_named(&id)) {
             Some(pie) => format!("Pie: {}", pie.title),
-            None => action.to_owned(),
+            None => (self.input_map_ui.kit_lines.get(action))
+                .map_or(action, String::as_str)
+                .to_owned(),
         }
     }
 

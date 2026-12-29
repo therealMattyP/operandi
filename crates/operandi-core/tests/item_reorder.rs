@@ -198,3 +198,43 @@ fn the_order_survives_save_and_reopen() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(back.tree_order(), [d, a, b, c]);
 }
+
+/// The Items list's order, looked up the slow and plain way.
+fn plain_order(scene: &Scene) -> Vec<u64> {
+    fn walk(scene: &Scene, id: u64, out: &mut Vec<u64>) {
+        out.push(id);
+        for child in scene.items.iter().filter(|i| i.parent == Some(id)) {
+            walk(scene, child.id, out);
+        }
+    }
+    let mut out = Vec::new();
+    for item in &scene.items {
+        if item.parent.is_none_or(|p| scene.item(p).is_none()) {
+            walk(scene, item.id, &mut out);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_mixed_up_list_is_in_tree_order() {
+    let mut scene = Scene::default();
+    for k in 0..60 {
+        scene.new_mesh_named(Some(format!("Part {k}"))).unwrap();
+    }
+    let ids: Vec<u64> = scene.items.iter().map(|i| i.id).collect();
+    // Branches several deep, one item in seven at the top level.
+    for k in (1..ids.len()).filter(|k| k % 7 != 0) {
+        scene.items[k].parent = Some(ids[k * 5 % k.min(11)]);
+    }
+    // Children before their parents, and siblings apart from each other.
+    let mixed: Vec<Item> = (0..ids.len())
+        .map(|k| scene.items[(k * 37 + 5) % ids.len()].clone())
+        .collect();
+    scene.items = mixed.into();
+    // One whose parent isn't in the scene counts as top level.
+    scene.items[8].parent = Some(9_999);
+    let order = scene.tree_order();
+    assert_eq!(order.len(), ids.len());
+    assert_eq!(order, plain_order(&scene));
+}

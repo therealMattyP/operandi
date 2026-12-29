@@ -21,6 +21,7 @@
 //! ([`hidden`]). Global actions sharing the chord in other contexts (Edge
 //! Bevel's B beside Polygon Bevel, the Render window's keys) keep working.
 use crate::input_map_editor::same_chord;
+use crate::settings::input_map_kits::is_command_line;
 use crate::{Operandi, input};
 use std::collections::BTreeMap;
 
@@ -33,8 +34,9 @@ fn usable<'a>(
     layout: &'a Keys,
 ) -> impl Iterator<Item = (&'a String, &'a String)> + 'a {
     layout.iter().filter(|(action, chord)| {
-        // A user pie's line may have no global key at all (UIC-311).
-        (global.contains_key(*action) || crate::pie_menu::is_pie(action))
+        // A user pie's line may have no global key at all (UIC-311), nor
+        // may a kit's command.
+        (global.contains_key(*action) || crate::pie_menu::is_pie(action) || is_command_line(action))
             && (chord.is_empty() || input::chord(chord).is_some())
     })
 }
@@ -178,7 +180,8 @@ impl Operandi {
         key: Option<&str>,
         layout: &str,
     ) -> Result<(), String> {
-        // Any pie's line too (UIC-311), a user pie's included.
+        // Any pie's line too (UIC-311), a user pie's included, and a kit's
+        // command.
         let pie_line = crate::pie_menu::pie_id(action)
             .filter(|id| self.pie_named(id).is_some())
             .map(|id| crate::pie_menu::line(&id));
@@ -187,6 +190,7 @@ impl Operandi {
             .find(|(a, _)| a.eq_ignore_ascii_case(action.trim()))
             .map(|(a, _)| (*a).to_owned())
             .or(pie_line)
+            .or_else(|| self.kit_command_line(action.trim()))
         else {
             return Err(format!(
                 "operandi.layout.setKey: no Input Map action {action}"

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.fracture",
+  "label": "Shatter",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.shatter", "label": "Shatter" },
+    { "command": "operandi.physics.shatter impact:hit", "label": "Shatter (Impact)" },
+    { "command": "operandi.physics.shatter levels:2", "label": "Shatter (Secondary)" },
+    { "form": "menu.animate.dynamics.shatter" },
+    { "divider": "" },
+    { "command": "operandi.physics.constraint.strength factor:0.5", "label": "Weaken Bonds (Falloff)" },
+    { "command": "operandi.physics.constraint.strength factor:2", "label": "Strengthen Bonds (Falloff)" }
+  ]
+}

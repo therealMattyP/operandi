@@ -229,7 +229,7 @@ fn spin_polygon_vertex_indices_turns_a_quad_with_its_uvs() {
     m.faces.push(Face {
         vertices: vec![0, 1, 2, 3],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

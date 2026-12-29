@@ -10,6 +10,10 @@ Relax smooths UV islands to reduce stretching without moving the mesh in 3D.
 3. Drag right in the UV view or raise **Iterations** in Tool Properties.
 4. Drop the tool to keep the result. Undo restores the map as it was before you started Relax.
 
+## Spring
+
+**Spring** pulls the UVs together like a net of springs, so islands shrink as **Iterations** go up. Set **Boundary** to **Locked** to hold each island's outline and relax only the inside.
+
 ## Pins and symmetry
 
 | Property | What it does | Default |

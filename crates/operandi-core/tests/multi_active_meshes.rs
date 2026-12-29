@@ -53,8 +53,8 @@ fn active_meshes_are_selected_meshes_primary_first() {
     e.scene.selection.item = Some(c);
     e.scene.selection.also = vec![cam, a, 9_999, a, b].into();
     assert_eq!(e.scene.active_meshes(), vec![c, a, b]);
-    // A hidden mesh stays selected (keeping its components) but isn't
-    // active: it neither draws nor picks components.
+    // A hidden mesh stays selected (keeping its components) and active in
+    // the component modes (#2764); in Items mode it isn't.
     e.scene
         .items
         .iter_mut()
@@ -62,7 +62,10 @@ fn active_meshes_are_selected_meshes_primary_first() {
         .unwrap()
         .visible = false;
     assert_eq!(e.scene.selected_meshes(), vec![c, a, b]);
+    assert_eq!(e.scene.active_meshes(), vec![c, a, b]);
+    e.scene.selection.mode = Mode::Item;
     assert_eq!(e.scene.active_meshes(), vec![c, b]);
+    e.scene.selection.mode = Mode::Polygon;
     e.scene
         .items
         .iter_mut()
@@ -371,7 +374,7 @@ fn polygon_connected_double_click_on_another_mesh() {
 }
 
 #[test]
-fn replace_visible_pick_preserves_hidden_mesh_components() {
+fn a_plain_pick_clears_a_selected_hidden_mesh_like_a_visible_one() {
     for (mode, prior, replacement) in [
         (Mode::Vertex, Component::Vertex(0), Component::Vertex(1)),
         (Mode::Edge, Component::Edge(0, 1), Component::Edge(1, 2)),
@@ -381,18 +384,17 @@ fn replace_visible_pick_preserves_hidden_mesh_components() {
         e.dispatch(Command::Mode(mode)).unwrap();
         pick(&mut e, a, prior, true, false);
         pick(&mut e, b, replacement, false, false);
-        let remembered = e.scene.selection.others[&b].clone();
         e.dispatch(Command::Visibility(b)).unwrap();
         let before = e.scene.selection.clone();
         pick(&mut e, a, replacement, true, false);
         let after = e.scene.selection.clone();
-        assert_eq!(after.others.get(&b), Some(&remembered), "{mode:?}");
+        // #2764: b is hidden but still active, so the pick clears it too.
+        assert_eq!(after.others.get(&b), None, "{mode:?}");
         e.dispatch(Command::Undo).unwrap();
         assert_eq!(e.scene.selection, before);
         e.dispatch(Command::Redo).unwrap();
         assert_eq!(e.scene.selection, after);
         e.dispatch(Command::Visibility(b)).unwrap();
         assert_eq!(e.scene.active_meshes(), [a, b]);
-        assert_eq!(e.scene.selection.others[&b], remembered);
     }
 }

@@ -147,12 +147,13 @@ impl Node {
             .find(|p| p.direction == direction && p.name == name)
     }
 
-    /// The channel port overlapping `channel` (the same channel, or its
-    /// composed group or a component of it), if any (NG-17b, NG-17d).
-    pub fn port_on_channel(&self, channel: &str) -> Option<&Port> {
-        self.ports
-            .iter()
-            .find(|p| p.channel().is_some_and(|c| channels_overlap(c, channel)))
+    /// The channel port facing `direction` that overlaps `channel` (the
+    /// same channel, or its composed group or a component of it), if any
+    /// (NG-17b, NG-17d).
+    pub fn port_on_channel(&self, channel: &str, direction: Direction) -> Option<&Port> {
+        self.ports.iter().find(|p| {
+            p.direction == direction && p.channel().is_some_and(|c| channels_overlap(c, channel))
+        })
     }
 }
 
@@ -331,10 +332,10 @@ impl Graph {
 
     /// Checks mapping `channel` on a node as a new port facing `direction`
     /// (NG-17..17d, NG-14a). Refused when the node already maps it (or its
-    /// group, or one of its components), in either direction (NG-17b), and
-    /// when it would be an input while another node of the same target
-    /// already drives it (NG-14a). A channel can be an output on any number
-    /// of nodes.
+    /// group, or one of its components) in that direction, and when it
+    /// would be an input while another node of the same target already
+    /// drives it (NG-14a). A channel can be both an input and an output on
+    /// a node (NG-17b), and an output on any number of nodes.
     pub fn check_map(
         &self,
         key: &NodeKey,
@@ -342,16 +343,8 @@ impl Graph {
         direction: Direction,
     ) -> Result<(), Refusal> {
         let node = self.node(key).ok_or_else(|| no_node(key))?;
-        if let Some(port) = node.port_on_channel(channel) {
-            return Err(Refusal(if port.direction == direction {
-                format!("{} is already mapped here", port.name)
-            } else {
-                format!(
-                    "{} is already an {} here: reading it back would make a loop",
-                    port.name,
-                    port.direction.word()
-                )
-            }));
+        if let Some(port) = node.port_on_channel(channel, direction) {
+            return Err(Refusal(format!("{} is already mapped here", port.name)));
         }
         if direction == Direction::Input {
             self.check_single_driver(node, channel)?;
@@ -362,9 +355,8 @@ impl Graph {
     fn check_single_driver(&self, node: &Node, channel: &str) -> Result<(), Refusal> {
         let other = self.nodes_of(node.target()).into_iter().find_map(|n| {
             (n.key != node.key)
-                .then(|| n.port_on_channel(channel))
+                .then(|| n.port_on_channel(channel, Direction::Input))
                 .flatten()
-                .filter(|p| p.direction == Direction::Input)
                 .map(|p| (n, p))
         });
         match other {

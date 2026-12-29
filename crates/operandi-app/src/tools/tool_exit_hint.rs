@@ -68,13 +68,40 @@ impl Operandi {
                 && self.editor.session.shape.is_none())
     }
 
+    /// A tool that takes the next click in the view is on: an editor task,
+    /// or a click tool that waits for one.
+    fn tool_armed(&self) -> bool {
+        self.editor_tool_active() || self.edge_click.is_some() || self.vertex_weld
+    }
+
+    /// A tool that lives beside the editor's own tasks is on: a utility, a
+    /// sculpt brush or a drawing tool.
+    fn side_tool_on(&self) -> bool {
+        self.utility.is_some() || self.sculpt.brush.is_some() || self.draw.is_some()
+    }
+
+    /// Any tool is on, so a click in the view is the tool's, not a plain
+    /// selection click. That includes the paint and UV brushes, which have
+    /// their own way out.
+    pub(crate) fn any_tool_on(&self) -> bool {
+        self.tool_on_in_3d() || self.uv_brush.is_some()
+    }
+
+    /// Any tool that takes clicks in a 3D view is on; the UV brushes only
+    /// work in UV views.
+    pub(crate) fn tool_on_in_3d(&self) -> bool {
+        self.tool_armed()
+            || self.side_tool_on()
+            || self.i2_escape_owner()
+            || self.painting.brush.tool.is_some()
+    }
+
     /// How the active tool can be left now, by the same rules as
     /// `keyboard` (the input map's Drop, the viewport Escape owners).
     pub(crate) fn tool_exits(&self) -> Exits {
         let task = self.editor_tool_active();
-        let armed = task || self.edge_click.is_some() || self.vertex_weld;
-        let side_tool =
-            self.utility.is_some() || self.sculpt.brush.is_some() || self.draw.is_some();
+        let armed = self.tool_armed();
+        let side_tool = self.side_tool_on();
         let live_tool = self.editor.session.live.as_ref().map(|l| l.tool);
         let smooth_shift = live_tool.is_some_and(|t| t.is_smooth_shift());
         let bound = |action: &str| {
@@ -102,6 +129,7 @@ impl Operandi {
         } else if self.i2_escape_owner()
             || self.vertex_weld
             || side_tool
+            || self.dimensions_alone()
             || self.escape_drops_tool()
         {
             Some(Escape::Drops)

@@ -1,0 +1,3447 @@
+{
+  "about": "Written by crates/operandi-app/src/input_devices/real_key_sweep_tests.rs; don't edit by hand. Each press: a fresh scene with a 2 m cube, the selection mode (V, E, P, I), Select All, the Move tool when tool is true, then the keys; expect lists the command lines the press must record with source \"key\", in order (empty: nothing runs).",
+  "presses": [
+    {
+      "expect": [
+        "Key Scale"
+      ],
+      "keys": "shift+r",
+      "mode": "I",
+      "spec": "KD-Q1",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set QuickAlign on"
+      ],
+      "keys": "shift+r",
+      "mode": "V",
+      "spec": "KD-Q1",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set QuickAlign on"
+      ],
+      "keys": "shift+r",
+      "mode": "E",
+      "spec": "KD-Q1",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set QuickAlign on"
+      ],
+      "keys": "shift+r",
+      "mode": "P",
+      "spec": "KD-Q1",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Subdivision"
+      ],
+      "keys": "shift+tab",
+      "mode": "V",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Subdivision"
+      ],
+      "keys": "shift+tab",
+      "mode": "E",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Subdivision"
+      ],
+      "keys": "shift+tab",
+      "mode": "P",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Subdivision"
+      ],
+      "keys": "shift+tab",
+      "mode": "I",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Catmull-Clark"
+      ],
+      "keys": "tab",
+      "mode": "V",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Catmull-Clark"
+      ],
+      "keys": "tab",
+      "mode": "E",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Catmull-Clark"
+      ],
+      "keys": "tab",
+      "mode": "P",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Catmull-Clark"
+      ],
+      "keys": "tab",
+      "mode": "I",
+      "spec": "PF-10",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.undo"
+      ],
+      "keys": "cmd+z",
+      "mode": "V",
+      "spec": "SC-012",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.undo"
+      ],
+      "keys": "cmd+z",
+      "mode": "E",
+      "spec": "SC-012",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.undo"
+      ],
+      "keys": "cmd+z",
+      "mode": "P",
+      "spec": "SC-012",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.undo"
+      ],
+      "keys": "cmd+z",
+      "mode": "I",
+      "spec": "SC-012",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.redo"
+      ],
+      "keys": "cmd+shift+z",
+      "mode": "V",
+      "spec": "SC-013",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.redo"
+      ],
+      "keys": "cmd+shift+z",
+      "mode": "E",
+      "spec": "SC-013",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.redo"
+      ],
+      "keys": "cmd+shift+z",
+      "mode": "P",
+      "spec": "SC-013",
+      "tool": false
+    },
+    {
+      "expect": [
+        "app.redo"
+      ],
+      "keys": "cmd+shift+z",
+      "mode": "I",
+      "spec": "SC-013",
+      "tool": false
+    },
+    {
+      "expect": [
+        "copy"
+      ],
+      "keys": "cmd+c",
+      "mode": "V",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "copy"
+      ],
+      "keys": "cmd+c",
+      "mode": "E",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "copy"
+      ],
+      "keys": "cmd+c",
+      "mode": "P",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "paste"
+      ],
+      "keys": "cmd+v",
+      "mode": "V",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "paste"
+      ],
+      "keys": "cmd+v",
+      "mode": "E",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "paste"
+      ],
+      "keys": "cmd+v",
+      "mode": "P",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "cut"
+      ],
+      "keys": "cmd+x",
+      "mode": "V",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "cut"
+      ],
+      "keys": "cmd+x",
+      "mode": "E",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "cut"
+      ],
+      "keys": "cmd+x",
+      "mode": "P",
+      "spec": "SC-014",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Edit"
+      ],
+      "keys": "ctrl+r",
+      "mode": "V",
+      "spec": "SC-015",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Edit"
+      ],
+      "keys": "ctrl+r",
+      "mode": "E",
+      "spec": "SC-015",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Edit"
+      ],
+      "keys": "ctrl+r",
+      "mode": "P",
+      "spec": "SC-015",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Edit"
+      ],
+      "keys": "ctrl+r",
+      "mode": "I",
+      "spec": "SC-015",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Command"
+      ],
+      "keys": "alt+r",
+      "mode": "V",
+      "spec": "SC-016",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Command"
+      ],
+      "keys": "alt+r",
+      "mode": "E",
+      "spec": "SC-016",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Command"
+      ],
+      "keys": "alt+r",
+      "mode": "P",
+      "spec": "SC-016",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Repeat Last Command"
+      ],
+      "keys": "alt+r",
+      "mode": "I",
+      "spec": "SC-016",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "1",
+      "mode": "V",
+      "spec": "SC-021",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "1",
+      "mode": "E",
+      "spec": "SC-021",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "1",
+      "mode": "P",
+      "spec": "SC-021",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "1",
+      "mode": "I",
+      "spec": "SC-021",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "2",
+      "mode": "V",
+      "spec": "SC-022",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "2",
+      "mode": "E",
+      "spec": "SC-022",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "2",
+      "mode": "P",
+      "spec": "SC-022",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "2",
+      "mode": "I",
+      "spec": "SC-022",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "3",
+      "mode": "V",
+      "spec": "SC-023",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "3",
+      "mode": "E",
+      "spec": "SC-023",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "3",
+      "mode": "P",
+      "spec": "SC-023",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "3",
+      "mode": "I",
+      "spec": "SC-023",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "4",
+      "mode": "V",
+      "spec": "SC-024",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "4",
+      "mode": "E",
+      "spec": "SC-024",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "4",
+      "mode": "P",
+      "spec": "SC-024",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "4",
+      "mode": "I",
+      "spec": "SC-024",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "5",
+      "mode": "V",
+      "spec": "SC-025",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "5",
+      "mode": "E",
+      "spec": "SC-025",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "5",
+      "mode": "P",
+      "spec": "SC-025",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "5",
+      "mode": "I",
+      "spec": "SC-025",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "6",
+      "mode": "V",
+      "spec": "SC-026",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "6",
+      "mode": "E",
+      "spec": "SC-026",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "6",
+      "mode": "P",
+      "spec": "SC-026",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "6",
+      "mode": "I",
+      "spec": "SC-026",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "7",
+      "mode": "V",
+      "spec": "SC-027",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "7",
+      "mode": "E",
+      "spec": "SC-027",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "7",
+      "mode": "P",
+      "spec": "SC-027",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "7",
+      "mode": "I",
+      "spec": "SC-027",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Item Mode"
+      ],
+      "keys": "shift+space",
+      "mode": "V",
+      "spec": "SC-029",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Item Mode"
+      ],
+      "keys": "shift+space",
+      "mode": "E",
+      "spec": "SC-029",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Item Mode"
+      ],
+      "keys": "shift+space",
+      "mode": "P",
+      "spec": "SC-029",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Toggle Item Mode"
+      ],
+      "keys": "shift+space",
+      "mode": "I",
+      "spec": "SC-029",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.nextMode"
+      ],
+      "keys": "ctrl+shift+space",
+      "mode": "V",
+      "spec": "SC-030",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.nextMode"
+      ],
+      "keys": "ctrl+shift+space",
+      "mode": "E",
+      "spec": "SC-030",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.nextMode"
+      ],
+      "keys": "ctrl+shift+space",
+      "mode": "P",
+      "spec": "SC-030",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.nextMode"
+      ],
+      "keys": "ctrl+shift+space",
+      "mode": "I",
+      "spec": "SC-030",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+1",
+      "mode": "V",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+1",
+      "mode": "E",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+1",
+      "mode": "P",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+2",
+      "mode": "V",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+2",
+      "mode": "E",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+2",
+      "mode": "P",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+3",
+      "mode": "V",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+3",
+      "mode": "E",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+3",
+      "mode": "P",
+      "spec": "SC-031",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fit"
+      ],
+      "keys": "a",
+      "mode": "V",
+      "spec": "SC-047",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fit"
+      ],
+      "keys": "a",
+      "mode": "E",
+      "spec": "SC-047",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fit"
+      ],
+      "keys": "a",
+      "mode": "P",
+      "spec": "SC-047",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fit"
+      ],
+      "keys": "a",
+      "mode": "I",
+      "spec": "SC-047",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fitSelected"
+      ],
+      "keys": "shift+a",
+      "mode": "V",
+      "spec": "SC-048",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fitSelected"
+      ],
+      "keys": "shift+a",
+      "mode": "E",
+      "spec": "SC-048",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fitSelected"
+      ],
+      "keys": "shift+a",
+      "mode": "P",
+      "spec": "SC-048",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fitSelected"
+      ],
+      "keys": "shift+a",
+      "mode": "I",
+      "spec": "SC-048",
+      "tool": false
+    },
+    {
+      "expect": [
+        "viewport.fitSelected"
+      ],
+      "keys": "f",
+      "mode": "I",
+      "spec": "SC-049",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Align Selected"
+      ],
+      "keys": "cmd+a",
+      "mode": "V",
+      "spec": "SC-050",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Align Selected"
+      ],
+      "keys": "cmd+a",
+      "mode": "E",
+      "spec": "SC-050",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Align Selected"
+      ],
+      "keys": "cmd+a",
+      "mode": "P",
+      "spec": "SC-050",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Align Selected"
+      ],
+      "keys": "cmd+a",
+      "mode": "I",
+      "spec": "SC-050",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Fit and Align Selected"
+      ],
+      "keys": "cmd+shift+a",
+      "mode": "V",
+      "spec": "SC-051",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Fit and Align Selected"
+      ],
+      "keys": "cmd+shift+a",
+      "mode": "E",
+      "spec": "SC-051",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Fit and Align Selected"
+      ],
+      "keys": "cmd+shift+a",
+      "mode": "P",
+      "spec": "SC-051",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Fit and Align Selected"
+      ],
+      "keys": "cmd+shift+a",
+      "mode": "I",
+      "spec": "SC-051",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+0",
+      "mode": "V",
+      "spec": "SC-053",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+0",
+      "mode": "E",
+      "spec": "SC-053",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+0",
+      "mode": "P",
+      "spec": "SC-053",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "alt+0",
+      "mode": "I",
+      "spec": "SC-053",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.drop"
+      ],
+      "keys": "q",
+      "mode": "V",
+      "spec": "SC-078",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.drop"
+      ],
+      "keys": "q",
+      "mode": "E",
+      "spec": "SC-078",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.drop"
+      ],
+      "keys": "q",
+      "mode": "P",
+      "spec": "SC-078",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.drop"
+      ],
+      "keys": "q",
+      "mode": "I",
+      "spec": "SC-078",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.reset"
+      ],
+      "keys": "ctrl+d",
+      "mode": "V",
+      "spec": "SC-083",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.reset"
+      ],
+      "keys": "ctrl+d",
+      "mode": "E",
+      "spec": "SC-083",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.reset"
+      ],
+      "keys": "ctrl+d",
+      "mode": "P",
+      "spec": "SC-083",
+      "tool": true
+    },
+    {
+      "expect": [
+        "tool.reset"
+      ],
+      "keys": "ctrl+d",
+      "mode": "I",
+      "spec": "SC-083",
+      "tool": true
+    },
+    {
+      "expect": [],
+      "keys": "0",
+      "mode": "V",
+      "spec": "SC-085",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "0",
+      "mode": "E",
+      "spec": "SC-085",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "0",
+      "mode": "P",
+      "spec": "SC-085",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "0",
+      "mode": "I",
+      "spec": "SC-085",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+0",
+      "mode": "V",
+      "spec": "SC-086",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+0",
+      "mode": "E",
+      "spec": "SC-086",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+0",
+      "mode": "P",
+      "spec": "SC-086",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+0",
+      "mode": "I",
+      "spec": "SC-086",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Move"
+      ],
+      "keys": "w",
+      "mode": "V",
+      "spec": "SC-088",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Move"
+      ],
+      "keys": "w",
+      "mode": "E",
+      "spec": "SC-088",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Move"
+      ],
+      "keys": "w",
+      "mode": "P",
+      "spec": "SC-088",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Move"
+      ],
+      "keys": "w",
+      "mode": "I",
+      "spec": "SC-088",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Rotate"
+      ],
+      "keys": "e",
+      "mode": "V",
+      "spec": "SC-089",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Rotate"
+      ],
+      "keys": "e",
+      "mode": "E",
+      "spec": "SC-089",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Rotate"
+      ],
+      "keys": "e",
+      "mode": "P",
+      "spec": "SC-089",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Rotate"
+      ],
+      "keys": "e",
+      "mode": "I",
+      "spec": "SC-089",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Scale"
+      ],
+      "keys": "r",
+      "mode": "V",
+      "spec": "SC-090",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Scale"
+      ],
+      "keys": "r",
+      "mode": "E",
+      "spec": "SC-090",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Scale"
+      ],
+      "keys": "r",
+      "mode": "P",
+      "spec": "SC-090",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Scale"
+      ],
+      "keys": "r",
+      "mode": "I",
+      "spec": "SC-090",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Transform"
+      ],
+      "keys": "y",
+      "mode": "V",
+      "spec": "SC-092",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Transform"
+      ],
+      "keys": "y",
+      "mode": "E",
+      "spec": "SC-092",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Transform"
+      ],
+      "keys": "y",
+      "mode": "P",
+      "spec": "SC-092",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Transform"
+      ],
+      "keys": "y",
+      "mode": "I",
+      "spec": "SC-092",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Axis Rotate"
+      ],
+      "keys": "alt+shift+e",
+      "mode": "V",
+      "spec": "SC-093",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Axis Rotate"
+      ],
+      "keys": "alt+shift+e",
+      "mode": "E",
+      "spec": "SC-093",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Axis Rotate"
+      ],
+      "keys": "alt+shift+e",
+      "mode": "P",
+      "spec": "SC-093",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Axis Rotate"
+      ],
+      "keys": "alt+shift+e",
+      "mode": "I",
+      "spec": "SC-093",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set ElementMove on"
+      ],
+      "keys": "t",
+      "mode": "V",
+      "spec": "SC-094",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set ElementMove on"
+      ],
+      "keys": "t",
+      "mode": "E",
+      "spec": "SC-094",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set ElementMove on"
+      ],
+      "keys": "t",
+      "mode": "P",
+      "spec": "SC-094",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.softDrag on"
+      ],
+      "keys": "ctrl+t",
+      "mode": "V",
+      "spec": "SC-095",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.softDrag on"
+      ],
+      "keys": "ctrl+t",
+      "mode": "E",
+      "spec": "SC-095",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.softDrag on"
+      ],
+      "keys": "ctrl+t",
+      "mode": "P",
+      "spec": "SC-095",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.softDrag on"
+      ],
+      "keys": "ctrl+t",
+      "mode": "I",
+      "spec": "SC-095",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Bend on"
+      ],
+      "keys": "ctrl+e",
+      "mode": "V",
+      "spec": "SC-096",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Bend on"
+      ],
+      "keys": "ctrl+e",
+      "mode": "E",
+      "spec": "SC-096",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Bend on"
+      ],
+      "keys": "ctrl+e",
+      "mode": "P",
+      "spec": "SC-096",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Bend on"
+      ],
+      "keys": "ctrl+e",
+      "mode": "I",
+      "spec": "SC-096",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Flex on"
+      ],
+      "keys": "shift+y",
+      "mode": "V",
+      "spec": "SC-097",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Flex on"
+      ],
+      "keys": "shift+y",
+      "mode": "E",
+      "spec": "SC-097",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set Flex on"
+      ],
+      "keys": "shift+y",
+      "mode": "P",
+      "spec": "SC-097",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Key Transforms"
+      ],
+      "keys": "shift+y",
+      "mode": "I",
+      "spec": "SC-097",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.smooth on"
+      ],
+      "keys": "shift+s",
+      "mode": "V",
+      "spec": "SC-098",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.smooth on"
+      ],
+      "keys": "shift+s",
+      "mode": "E",
+      "spec": "SC-098",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set xfrm.smooth on"
+      ],
+      "keys": "shift+s",
+      "mode": "P",
+      "spec": "SC-098",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.extrude on"
+      ],
+      "keys": "shift+x",
+      "mode": "P",
+      "spec": "SC-099",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.extrude on"
+      ],
+      "keys": "shift+x",
+      "mode": "E",
+      "spec": "SC-099",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set vert.extrude on"
+      ],
+      "keys": "shift+x",
+      "mode": "V",
+      "spec": "SC-099",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set {Radial Sweep} on"
+      ],
+      "keys": "shift+l",
+      "mode": "V",
+      "spec": "SC-100",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set {Radial Sweep} on"
+      ],
+      "keys": "shift+l",
+      "mode": "E",
+      "spec": "SC-100",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set {Radial Sweep} on"
+      ],
+      "keys": "shift+l",
+      "mode": "P",
+      "spec": "SC-100",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set {Radial Sweep} on"
+      ],
+      "keys": "shift+l",
+      "mode": "I",
+      "spec": "SC-100",
+      "tool": false
+    },
+    {
+      "expect": [
+        "edge.growQuads auto:true"
+      ],
+      "keys": "shift+q",
+      "mode": "E",
+      "spec": "SC-101",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.extend on"
+      ],
+      "keys": "z",
+      "mode": "E",
+      "spec": "SC-102",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set *.mirror on"
+      ],
+      "keys": "shift+v",
+      "mode": "V",
+      "spec": "SC-103",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set *.mirror on"
+      ],
+      "keys": "shift+v",
+      "mode": "E",
+      "spec": "SC-103",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set *.mirror on"
+      ],
+      "keys": "shift+v",
+      "mode": "P",
+      "spec": "SC-103",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set *.mirror on"
+      ],
+      "keys": "shift+v",
+      "mode": "I",
+      "spec": "SC-103",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.bevel on"
+      ],
+      "keys": "b",
+      "mode": "P",
+      "spec": "SC-104",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.bevel on"
+      ],
+      "keys": "b",
+      "mode": "E",
+      "spec": "SC-104",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set vert.bevel on"
+      ],
+      "keys": "b",
+      "mode": "V",
+      "spec": "SC-104",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Polygon Bevel"
+      ],
+      "keys": "shift+b",
+      "mode": "V",
+      "spec": "SC-105",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Polygon Bevel"
+      ],
+      "keys": "shift+b",
+      "mode": "E",
+      "spec": "SC-105",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Polygon Bevel"
+      ],
+      "keys": "shift+b",
+      "mode": "P",
+      "spec": "SC-105",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Polygon Bevel"
+      ],
+      "keys": "shift+b",
+      "mode": "I",
+      "spec": "SC-105",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.sweep on"
+      ],
+      "keys": "alt+b",
+      "mode": "V",
+      "spec": "SC-106",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.sweep on"
+      ],
+      "keys": "alt+b",
+      "mode": "E",
+      "spec": "SC-106",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.sweep on"
+      ],
+      "keys": "alt+b",
+      "mode": "P",
+      "spec": "SC-106",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.sweep on"
+      ],
+      "keys": "alt+b",
+      "mode": "I",
+      "spec": "SC-106",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.knife on"
+      ],
+      "keys": "g",
+      "mode": "V",
+      "spec": "SC-108",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.knife on"
+      ],
+      "keys": "g",
+      "mode": "E",
+      "spec": "SC-108",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.knife on"
+      ],
+      "keys": "g",
+      "mode": "P",
+      "spec": "SC-108",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.knife on"
+      ],
+      "keys": "g",
+      "mode": "I",
+      "spec": "SC-108",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.knife on"
+      ],
+      "keys": "shift+c",
+      "mode": "V",
+      "spec": "SC-109",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.knife on"
+      ],
+      "keys": "shift+c",
+      "mode": "E",
+      "spec": "SC-109",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.knife on"
+      ],
+      "keys": "shift+c",
+      "mode": "P",
+      "spec": "SC-109",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.knife on"
+      ],
+      "keys": "shift+c",
+      "mode": "I",
+      "spec": "SC-109",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.loopSlice on"
+      ],
+      "keys": "alt+c",
+      "mode": "V",
+      "spec": "SC-110",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.loopSlice on"
+      ],
+      "keys": "alt+c",
+      "mode": "E",
+      "spec": "SC-110",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.loopSlice on"
+      ],
+      "keys": "alt+c",
+      "mode": "P",
+      "spec": "SC-110",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set poly.loopSlice on"
+      ],
+      "keys": "alt+c",
+      "mode": "I",
+      "spec": "SC-110",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set edge.slide on"
+      ],
+      "keys": "s",
+      "mode": "E",
+      "spec": "SC-111",
+      "tool": false
+    },
+    {
+      "expect": [
+        "tool.set vert.slide on"
+      ],
+      "keys": "s",
+      "mode": "V",
+      "spec": "SC-111",
+      "tool": false
+    },
+    {
+      "expect": [
+        "edge.subdivide"
+      ],
+      "keys": "d",
+      "mode": "E",
+      "spec": "SC-112",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.subdivide ccsds"
+      ],
+      "keys": "d",
+      "mode": "V",
+      "spec": "SC-112",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.subdivide ccsds"
+      ],
+      "keys": "d",
+      "mode": "P",
+      "spec": "SC-112",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.flip"
+      ],
+      "keys": "f",
+      "mode": "P",
+      "spec": "SC-114",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.split"
+      ],
+      "keys": "ctrl+l",
+      "mode": "V",
+      "spec": "SC-116",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.make auto"
+      ],
+      "keys": "p",
+      "mode": "V",
+      "spec": "SC-117",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.make auto"
+      ],
+      "keys": "p",
+      "mode": "E",
+      "spec": "SC-117",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "p",
+      "mode": "P",
+      "spec": "SC-117",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.triple"
+      ],
+      "keys": "shift+t",
+      "mode": "V",
+      "spec": "SC-118",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.triple"
+      ],
+      "keys": "shift+t",
+      "mode": "E",
+      "spec": "SC-118",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.triple"
+      ],
+      "keys": "shift+t",
+      "mode": "P",
+      "spec": "SC-118",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.triple"
+      ],
+      "keys": "shift+t",
+      "mode": "I",
+      "spec": "SC-118",
+      "tool": false
+    },
+    {
+      "expect": [
+        "edge.spinQuads"
+      ],
+      "keys": "v",
+      "mode": "E",
+      "spec": "SC-119",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.spinQuads"
+      ],
+      "keys": "alt+v",
+      "mode": "P",
+      "spec": "SC-120",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Open Curve"
+      ],
+      "keys": "shift+o",
+      "mode": "V",
+      "spec": "SC-121",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Open Curve"
+      ],
+      "keys": "shift+o",
+      "mode": "E",
+      "spec": "SC-121",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Open Curve"
+      ],
+      "keys": "shift+o",
+      "mode": "P",
+      "spec": "SC-121",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Closed Curve"
+      ],
+      "keys": "ctrl+p",
+      "mode": "V",
+      "spec": "SC-122",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Closed Curve"
+      ],
+      "keys": "ctrl+p",
+      "mode": "E",
+      "spec": "SC-122",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Make Closed Curve"
+      ],
+      "keys": "ctrl+p",
+      "mode": "P",
+      "spec": "SC-122",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Edge Weight"
+      ],
+      "keys": "shift+w",
+      "mode": "V",
+      "spec": "SC-123",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Edge Weight"
+      ],
+      "keys": "shift+w",
+      "mode": "E",
+      "spec": "SC-123",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Edge Weight"
+      ],
+      "keys": "shift+w",
+      "mode": "P",
+      "spec": "SC-123",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.remove"
+      ],
+      "keys": "shift+delete",
+      "mode": "P",
+      "spec": "SC-127",
+      "tool": false
+    },
+    {
+      "expect": [
+        "edge.remove"
+      ],
+      "keys": "shift+delete",
+      "mode": "E",
+      "spec": "SC-127",
+      "tool": false
+    },
+    {
+      "expect": [
+        "vert.remove"
+      ],
+      "keys": "shift+delete",
+      "mode": "V",
+      "spec": "SC-127",
+      "tool": false
+    },
+    {
+      "expect": [
+        "poly.collapse"
+      ],
+      "keys": "ctrl+delete",
+      "mode": "P",
+      "spec": "SC-128",
+      "tool": false
+    },
+    {
+      "expect": [
+        "edge.collapse"
+      ],
+      "keys": "ctrl+delete",
+      "mode": "E",
+      "spec": "SC-128",
+      "tool": false
+    },
+    {
+      "expect": [
+        "vert.collapse"
+      ],
+      "keys": "ctrl+delete",
+      "mode": "V",
+      "spec": "SC-128",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Origin"
+      ],
+      "keys": "alt+w",
+      "mode": "V",
+      "spec": "SC-136",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Origin"
+      ],
+      "keys": "alt+w",
+      "mode": "E",
+      "spec": "SC-136",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Origin"
+      ],
+      "keys": "alt+w",
+      "mode": "P",
+      "spec": "SC-136",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Origin"
+      ],
+      "keys": "alt+w",
+      "mode": "I",
+      "spec": "SC-136",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Pivot"
+      ],
+      "keys": "alt+e",
+      "mode": "V",
+      "spec": "SC-137",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Pivot"
+      ],
+      "keys": "alt+e",
+      "mode": "E",
+      "spec": "SC-137",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Pivot"
+      ],
+      "keys": "alt+e",
+      "mode": "P",
+      "spec": "SC-137",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Pivot"
+      ],
+      "keys": "alt+e",
+      "mode": "I",
+      "spec": "SC-137",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Automatic"
+      ],
+      "keys": "alt+a",
+      "mode": "V",
+      "spec": "SC-138",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Automatic"
+      ],
+      "keys": "alt+a",
+      "mode": "E",
+      "spec": "SC-138",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Automatic"
+      ],
+      "keys": "alt+a",
+      "mode": "P",
+      "spec": "SC-138",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Automatic"
+      ],
+      "keys": "alt+a",
+      "mode": "I",
+      "spec": "SC-138",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Selection"
+      ],
+      "keys": "alt+s",
+      "mode": "V",
+      "spec": "SC-139",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Selection"
+      ],
+      "keys": "alt+s",
+      "mode": "E",
+      "spec": "SC-139",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Selection"
+      ],
+      "keys": "alt+s",
+      "mode": "P",
+      "spec": "SC-139",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Selection"
+      ],
+      "keys": "alt+s",
+      "mode": "I",
+      "spec": "SC-139",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Selection Center Auto Axis"
+      ],
+      "keys": "alt+d",
+      "mode": "V",
+      "spec": "SC-140",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Selection Center Auto Axis"
+      ],
+      "keys": "alt+d",
+      "mode": "E",
+      "spec": "SC-140",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Selection Center Auto Axis"
+      ],
+      "keys": "alt+d",
+      "mode": "P",
+      "spec": "SC-140",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Selection Center Auto Axis"
+      ],
+      "keys": "alt+d",
+      "mode": "I",
+      "spec": "SC-140",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Screen"
+      ],
+      "keys": "alt+f",
+      "mode": "V",
+      "spec": "SC-141",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Screen"
+      ],
+      "keys": "alt+f",
+      "mode": "E",
+      "spec": "SC-141",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Screen"
+      ],
+      "keys": "alt+f",
+      "mode": "P",
+      "spec": "SC-141",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Screen"
+      ],
+      "keys": "alt+f",
+      "mode": "I",
+      "spec": "SC-141",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Element"
+      ],
+      "keys": "alt+z",
+      "mode": "V",
+      "spec": "SC-142",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Element"
+      ],
+      "keys": "alt+z",
+      "mode": "E",
+      "spec": "SC-142",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Element"
+      ],
+      "keys": "alt+z",
+      "mode": "P",
+      "spec": "SC-142",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Element"
+      ],
+      "keys": "alt+z",
+      "mode": "I",
+      "spec": "SC-142",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Local"
+      ],
+      "keys": "alt+x",
+      "mode": "V",
+      "spec": "SC-143",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Local"
+      ],
+      "keys": "alt+x",
+      "mode": "E",
+      "spec": "SC-143",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Local"
+      ],
+      "keys": "alt+x",
+      "mode": "P",
+      "spec": "SC-143",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center center:Local"
+      ],
+      "keys": "alt+x",
+      "mode": "I",
+      "spec": "SC-143",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Pivot Center Parent Axis"
+      ],
+      "keys": "alt+g",
+      "mode": "V",
+      "spec": "SC-144",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Pivot Center Parent Axis"
+      ],
+      "keys": "alt+g",
+      "mode": "E",
+      "spec": "SC-144",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Pivot Center Parent Axis"
+      ],
+      "keys": "alt+g",
+      "mode": "P",
+      "spec": "SC-144",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Action Center Pivot Center Parent Axis"
+      ],
+      "keys": "alt+g",
+      "mode": "I",
+      "spec": "SC-144",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.all"
+      ],
+      "keys": "alt+shift+a",
+      "mode": "V",
+      "spec": "SC-146",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.all"
+      ],
+      "keys": "alt+shift+a",
+      "mode": "E",
+      "spec": "SC-146",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.all"
+      ],
+      "keys": "alt+shift+a",
+      "mode": "P",
+      "spec": "SC-146",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.more"
+      ],
+      "keys": "up",
+      "mode": "V",
+      "spec": "SC-147",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.more"
+      ],
+      "keys": "up",
+      "mode": "E",
+      "spec": "SC-147",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.more"
+      ],
+      "keys": "up",
+      "mode": "P",
+      "spec": "SC-147",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.less"
+      ],
+      "keys": "down",
+      "mode": "V",
+      "spec": "SC-148",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.less"
+      ],
+      "keys": "down",
+      "mode": "E",
+      "spec": "SC-148",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.less"
+      ],
+      "keys": "down",
+      "mode": "P",
+      "spec": "SC-148",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.contract"
+      ],
+      "keys": "shift+down",
+      "mode": "V",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.contract"
+      ],
+      "keys": "shift+down",
+      "mode": "E",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.contract"
+      ],
+      "keys": "shift+down",
+      "mode": "P",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.expand"
+      ],
+      "keys": "shift+up",
+      "mode": "V",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.expand"
+      ],
+      "keys": "shift+up",
+      "mode": "E",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.expand"
+      ],
+      "keys": "shift+up",
+      "mode": "P",
+      "spec": "SC-149",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop prev"
+      ],
+      "keys": "left",
+      "mode": "V",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop prev"
+      ],
+      "keys": "left",
+      "mode": "E",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop prev"
+      ],
+      "keys": "left",
+      "mode": "P",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop next"
+      ],
+      "keys": "right",
+      "mode": "V",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop next"
+      ],
+      "keys": "right",
+      "mode": "E",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop next"
+      ],
+      "keys": "right",
+      "mode": "P",
+      "spec": "SC-150",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop prev additive:true"
+      ],
+      "keys": "shift+left",
+      "mode": "E",
+      "spec": "SC-151",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop prev additive:true"
+      ],
+      "keys": "shift+left",
+      "mode": "P",
+      "spec": "SC-151",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop next additive:true"
+      ],
+      "keys": "shift+right",
+      "mode": "E",
+      "spec": "SC-151",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop next additive:true"
+      ],
+      "keys": "shift+right",
+      "mode": "P",
+      "spec": "SC-151",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop"
+      ],
+      "keys": "l",
+      "mode": "V",
+      "spec": "SC-153",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop"
+      ],
+      "keys": "l",
+      "mode": "E",
+      "spec": "SC-153",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.loop"
+      ],
+      "keys": "l",
+      "mode": "P",
+      "spec": "SC-153",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.ring"
+      ],
+      "keys": "alt+l",
+      "mode": "V",
+      "spec": "SC-154",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.ring"
+      ],
+      "keys": "alt+l",
+      "mode": "E",
+      "spec": "SC-154",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.ring"
+      ],
+      "keys": "alt+l",
+      "mode": "P",
+      "spec": "SC-154",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.between"
+      ],
+      "keys": "shift+g",
+      "mode": "V",
+      "spec": "SC-159",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.between"
+      ],
+      "keys": "shift+g",
+      "mode": "E",
+      "spec": "SC-159",
+      "tool": false
+    },
+    {
+      "expect": [
+        "select.between"
+      ],
+      "keys": "shift+g",
+      "mode": "P",
+      "spec": "SC-159",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.sel"
+      ],
+      "keys": "h",
+      "mode": "V",
+      "spec": "SC-163",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.sel"
+      ],
+      "keys": "h",
+      "mode": "E",
+      "spec": "SC-163",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.sel"
+      ],
+      "keys": "h",
+      "mode": "P",
+      "spec": "SC-163",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.sel"
+      ],
+      "keys": "h",
+      "mode": "I",
+      "spec": "SC-163",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.unsel"
+      ],
+      "keys": "shift+h",
+      "mode": "V",
+      "spec": "SC-164",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.unsel"
+      ],
+      "keys": "shift+h",
+      "mode": "E",
+      "spec": "SC-164",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.unsel"
+      ],
+      "keys": "shift+h",
+      "mode": "P",
+      "spec": "SC-164",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.unsel"
+      ],
+      "keys": "shift+h",
+      "mode": "I",
+      "spec": "SC-164",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.invert"
+      ],
+      "keys": "ctrl+h",
+      "mode": "V",
+      "spec": "SC-165",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.invert"
+      ],
+      "keys": "ctrl+h",
+      "mode": "E",
+      "spec": "SC-165",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.invert"
+      ],
+      "keys": "ctrl+h",
+      "mode": "P",
+      "spec": "SC-165",
+      "tool": false
+    },
+    {
+      "expect": [
+        "hide.invert"
+      ],
+      "keys": "ctrl+h",
+      "mode": "I",
+      "spec": "SC-165",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "u",
+      "mode": "V",
+      "spec": "SC-166",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "u",
+      "mode": "E",
+      "spec": "SC-166",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "u",
+      "mode": "P",
+      "spec": "SC-166",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "u",
+      "mode": "I",
+      "spec": "SC-166",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.sel"
+      ],
+      "keys": "j",
+      "mode": "V",
+      "spec": "SC-168",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.sel"
+      ],
+      "keys": "j",
+      "mode": "E",
+      "spec": "SC-168",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.sel"
+      ],
+      "keys": "j",
+      "mode": "P",
+      "spec": "SC-168",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.sel"
+      ],
+      "keys": "j",
+      "mode": "I",
+      "spec": "SC-168",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.unsel"
+      ],
+      "keys": "shift+j",
+      "mode": "V",
+      "spec": "SC-169",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.unsel"
+      ],
+      "keys": "shift+j",
+      "mode": "E",
+      "spec": "SC-169",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.unsel"
+      ],
+      "keys": "shift+j",
+      "mode": "P",
+      "spec": "SC-169",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.unsel"
+      ],
+      "keys": "shift+j",
+      "mode": "I",
+      "spec": "SC-169",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.invert"
+      ],
+      "keys": "cmd+j",
+      "mode": "V",
+      "spec": "SC-170",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.invert"
+      ],
+      "keys": "cmd+j",
+      "mode": "E",
+      "spec": "SC-170",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.invert"
+      ],
+      "keys": "cmd+j",
+      "mode": "P",
+      "spec": "SC-170",
+      "tool": false
+    },
+    {
+      "expect": [
+        "lock.invert"
+      ],
+      "keys": "cmd+j",
+      "mode": "I",
+      "spec": "SC-170",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unlock"
+      ],
+      "keys": "i",
+      "mode": "V",
+      "spec": "SC-171",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unlock"
+      ],
+      "keys": "i",
+      "mode": "E",
+      "spec": "SC-171",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unlock"
+      ],
+      "keys": "i",
+      "mode": "P",
+      "spec": "SC-171",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unlock"
+      ],
+      "keys": "i",
+      "mode": "I",
+      "spec": "SC-171",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Snapping Toggle"
+      ],
+      "keys": "x",
+      "mode": "V",
+      "spec": "SC-180",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Snapping Toggle"
+      ],
+      "keys": "x",
+      "mode": "E",
+      "spec": "SC-180",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Snapping Toggle"
+      ],
+      "keys": "x",
+      "mode": "P",
+      "spec": "SC-180",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Snapping Toggle"
+      ],
+      "keys": "x",
+      "mode": "I",
+      "spec": "SC-180",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Element Snap"
+      ],
+      "keys": "ctrl+shift+t",
+      "mode": "V",
+      "spec": "SC-182",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Element Snap"
+      ],
+      "keys": "ctrl+shift+t",
+      "mode": "E",
+      "spec": "SC-182",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Element Snap"
+      ],
+      "keys": "ctrl+shift+t",
+      "mode": "P",
+      "spec": "SC-182",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Element Snap"
+      ],
+      "keys": "ctrl+shift+t",
+      "mode": "I",
+      "spec": "SC-182",
+      "tool": false
+    },
+    {
+      "expect": [
+        "New Mesh"
+      ],
+      "keys": "n",
+      "mode": "V",
+      "spec": "SC-205",
+      "tool": false
+    },
+    {
+      "expect": [
+        "New Mesh"
+      ],
+      "keys": "n",
+      "mode": "E",
+      "spec": "SC-205",
+      "tool": false
+    },
+    {
+      "expect": [
+        "New Mesh"
+      ],
+      "keys": "n",
+      "mode": "P",
+      "spec": "SC-205",
+      "tool": false
+    },
+    {
+      "expect": [
+        "New Mesh"
+      ],
+      "keys": "n",
+      "mode": "I",
+      "spec": "SC-205",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Add Locator"
+      ],
+      "keys": "l",
+      "mode": "I",
+      "spec": "SC-206",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Duplicate Hierarchy"
+      ],
+      "keys": "ctrl+d",
+      "mode": "I",
+      "spec": "SC-208",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Duplicate Item"
+      ],
+      "keys": "ctrl+alt+d",
+      "mode": "I",
+      "spec": "SC-209",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Instance"
+      ],
+      "keys": "shift+d",
+      "mode": "I",
+      "spec": "SC-210",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent to Group Locator"
+      ],
+      "keys": "ctrl+g",
+      "mode": "V",
+      "spec": "SC-216",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent to Group Locator"
+      ],
+      "keys": "ctrl+g",
+      "mode": "E",
+      "spec": "SC-216",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent to Group Locator"
+      ],
+      "keys": "ctrl+g",
+      "mode": "P",
+      "spec": "SC-216",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent to Group Locator"
+      ],
+      "keys": "ctrl+g",
+      "mode": "I",
+      "spec": "SC-216",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent"
+      ],
+      "keys": "ctrl+p",
+      "mode": "I",
+      "spec": "SC-223",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Parent in Place"
+      ],
+      "keys": "p",
+      "mode": "I",
+      "spec": "SC-223",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Unparent"
+      ],
+      "keys": "ctrl+shift+p",
+      "mode": "I",
+      "spec": "SC-224",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Unparent in Place"
+      ],
+      "keys": "shift+p",
+      "mode": "I",
+      "spec": "SC-224",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Last Frame"
+      ],
+      "keys": "shift+down",
+      "mode": "I",
+      "spec": "SC-241",
+      "tool": false
+    },
+    {
+      "expect": [
+        "First Frame"
+      ],
+      "keys": "shift+up",
+      "mode": "I",
+      "spec": "SC-241",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Back One Frame"
+      ],
+      "keys": "shift+left",
+      "mode": "I",
+      "spec": "SC-242",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Forward One Frame"
+      ],
+      "keys": "shift+right",
+      "mode": "I",
+      "spec": "SC-242",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Last Key"
+      ],
+      "keys": "ctrl+down",
+      "mode": "I",
+      "spec": "SC-244",
+      "tool": false
+    },
+    {
+      "expect": [
+        "First Key"
+      ],
+      "keys": "ctrl+up",
+      "mode": "I",
+      "spec": "SC-244",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Previous Key"
+      ],
+      "keys": "ctrl+left",
+      "mode": "I",
+      "spec": "SC-245",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Next Key"
+      ],
+      "keys": "ctrl+right",
+      "mode": "I",
+      "spec": "SC-245",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Key Selected Channels"
+      ],
+      "keys": "s",
+      "mode": "I",
+      "spec": "SC-247",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Key Rotation"
+      ],
+      "keys": "shift+e",
+      "mode": "I",
+      "spec": "SC-248",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Key Position"
+      ],
+      "keys": "shift+w",
+      "mode": "I",
+      "spec": "SC-248",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Key Selected Items"
+      ],
+      "keys": "shift+s",
+      "mode": "I",
+      "spec": "SC-249",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Select Animated Items"
+      ],
+      "keys": "shift+z",
+      "mode": "I",
+      "spec": "SC-250",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Select Item Channels"
+      ],
+      "keys": "z",
+      "mode": "I",
+      "spec": "SC-250",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Go to Command Line"
+      ],
+      "keys": "alt+return",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Go to Command Line"
+      ],
+      "keys": "alt+return",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Go to Command Line"
+      ],
+      "keys": "alt+return",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Go to Command Line"
+      ],
+      "keys": "alt+return",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "cmd+alt+2",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "cmd+alt+2",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "cmd+alt+2",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Find"
+      ],
+      "keys": "cmd+f",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Find"
+      ],
+      "keys": "cmd+f",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Find"
+      ],
+      "keys": "cmd+f",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Find"
+      ],
+      "keys": "cmd+f",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Load Image"
+      ],
+      "keys": "cmd+i",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Load Image"
+      ],
+      "keys": "cmd+i",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Load Image"
+      ],
+      "keys": "cmd+i",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Load Image"
+      ],
+      "keys": "cmd+i",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Instance Without Children"
+      ],
+      "keys": "shift+alt+d",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Add Item"
+      ],
+      "keys": "shift+n",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Add Item"
+      ],
+      "keys": "shift+n",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Add Item"
+      ],
+      "keys": "shift+n",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "Add Item"
+      ],
+      "keys": "shift+n",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "shift+u",
+      "mode": "V",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "shift+u",
+      "mode": "E",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "shift+u",
+      "mode": "P",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [
+        "unhide"
+      ],
+      "keys": "shift+u",
+      "mode": "I",
+      "spec": "SC-AUDIT-4",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+shift+tab",
+      "mode": "V",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+shift+tab",
+      "mode": "E",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+shift+tab",
+      "mode": "P",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+shift+tab",
+      "mode": "I",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+tab",
+      "mode": "V",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+tab",
+      "mode": "E",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+tab",
+      "mode": "P",
+      "spec": "UIC-18",
+      "tool": false
+    },
+    {
+      "expect": [],
+      "keys": "ctrl+tab",
+      "mode": "I",
+      "spec": "UIC-18",
+      "tool": false
+    }
+  ]
+}

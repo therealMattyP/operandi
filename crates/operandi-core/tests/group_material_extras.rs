@@ -106,6 +106,72 @@ fn group_scale_resizes_distances_and_nests() {
     assert!((distance(&tree) - base).abs() < 1e-12);
 }
 
+/// LTL-130, 132: Scale 2 on UVs makes a picture twice as big about the
+/// middle, and a pattern four times, unless the layer ignores it.
+#[test]
+fn group_scale_on_measured_uvs() {
+    use operandi_core::procedural::{Procedural, ProceduralKind};
+    use operandi_core::shader_eval::ShadingPoint;
+    use operandi_core::texture_locator::{LocatorFrame, TextureLocator};
+    let frames = [LocatorFrame {
+        size: [0.5, 0.5],
+        ..LocatorFrame::unplaced(
+            5,
+            TextureLocator::new(operandi_core::shader_tree::Projection::UvMap),
+        )
+    }];
+    let point = ShadingPoint {
+        position: [0.; 3],
+        uv: [0.9, 0.3],
+        normal: [0., 0., 1.],
+    };
+    let reads = |pattern: bool, scale: f64, ignore: bool| {
+        let mut tree = ShaderTree::default();
+        let outer = insert(&mut tree, None, group(scale));
+        let NodeKind::Texture(mut layer) = image() else {
+            unreachable!()
+        };
+        layer.locator = Some(5);
+        layer.ignore_scale_group = ignore;
+        if pattern {
+            let noise = Procedural::new(ProceduralKind::Noise);
+            layer.source = TextureSource::Procedural(Box::new(noise));
+        }
+        insert(&mut tree, Some(outer), NodeKind::Texture(layer));
+        let surface = tree.evaluate(&Context {
+            locators: &frames,
+            ..ctx("Default")
+        });
+        let color = surface.get(Ch::DiffuseColor);
+        let v = find_vector(color).expect("a texture");
+        let v = v.eval_at(&point, &|_, _| [0.; 4]);
+        [v[0], v[1]]
+    };
+    let near = |got: [f64; 2], want: [f64; 2]| {
+        assert!(
+            (0..2).all(|k| (got[k] - want[k]).abs() < 1e-9),
+            "{got:?}, not {want:?}"
+        );
+    };
+    near(reads(false, 2., false), [0.7, 0.4]);
+    near(reads(true, 1., false), [1.8, 0.6]);
+    near(reads(true, 2., false), [0.7, 0.4]);
+    near(reads(true, 2., true), [1.8, 0.6]);
+
+    /// The vector of the first picture or pattern in `e`.
+    fn find_vector(e: &Expr) -> Option<&Expr> {
+        match e {
+            Expr::ImageColor(l) | Expr::ImageAlpha(l) => Some(&l.vector),
+            Expr::Pattern(p) => Some(&p.vector),
+            Expr::Mix { fac, a, b, .. } => [fac, a, b].into_iter().find_map(|e| find_vector(e)),
+            Expr::BiasGain(of, ..) | Expr::Channel(of, _) | Expr::Luma(of) | Expr::Gamma(of, _) => {
+                find_vector(of)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[test]
 fn group_scale_resizes_textures_unless_ignored() {
     use operandi_core::shader_tree::Projection;

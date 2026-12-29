@@ -100,11 +100,11 @@ fn ctrl_keeps_the_uniform_drag() {
     }
 }
 
-/// Capsule height (Jason, 2026-11-06): the rounded ends grow first, then the
-/// straight sides. The drag used to clamp End Size to its value on the
-/// previous frame, so the first small step left the ends flat for good.
+/// Pulling out a Capsule's height never writes End Size (CES-01). The drag
+/// once clamped it to its value on the previous frame, so the first small
+/// step left the ends flat for good.
 #[test]
-fn capsule_height_drag_grows_rounded_ends_then_sides() {
+fn capsule_height_drag_keeps_end_size() {
     let mut a = armed(3);
     draw(&mut a, 3, false);
     let r = rect();
@@ -124,15 +124,18 @@ fn capsule_height_drag_grows_rounded_ends_then_sides() {
             .map(|i| c.radius[i])
             .fold(0., f64::max)
     };
-    // One pixel up: a squashed, fully rounded shape.
+    let set = capsule(&a).end_size;
+    // One pixel up: shorter than its ends, so fully rounded.
     a.session_height(base, axis, handle, handle - vec2(0., 1.), r);
     let c = capsule(&a);
     assert!(c.radius[axis] < across, "{c:?}");
-    assert_eq!(c.end_size, c.radius[axis], "ends fill the height");
-    // Keep pulling: full hemispheres plus straight sides.
+    assert!(c.radius[axis] < set, "{c:?}");
+    assert_eq!(c.end_size, set);
+    // Keep pulling: longer than its ends, so with straight sides.
     a.session_height(base, axis, handle, handle - vec2(0., 400.), r);
     let c = capsule(&a);
     assert!(c.radius[axis] > across, "{c:?}");
-    assert_eq!(c.end_size, across, "ends grew back to hemispheres");
+    assert!(c.radius[axis] > set, "{c:?}");
+    assert_eq!(c.end_size, set);
     assert!(a.editor.session.shape.as_ref().unwrap().preview.is_some());
 }

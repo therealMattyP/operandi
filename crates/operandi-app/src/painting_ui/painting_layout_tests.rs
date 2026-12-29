@@ -206,8 +206,9 @@ fn texture_menu_has_image_processing_and_file_has_the_image_entries() {
     for t in [
         "New Image…",
         "New Image Sequence…",
-        "Save Image",
-        "Save Image As…",
+        // Named after the image it saves, here called "Image".
+        "Save Image “Image”",
+        "Save Image “Image” As…",
         "Save All Images",
     ] {
         assert!(f.iter().any(|x| x == t), "File > {t}: {f:?}");

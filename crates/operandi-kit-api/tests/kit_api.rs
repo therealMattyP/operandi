@@ -65,8 +65,19 @@ fn api4_abi_short_prefix_never_reads_a_missing_slot() {
     assert_eq!(offset_of!(TableHeader, api_major), 4);
     assert_eq!(offset_of!(TableHeader, api_minor), 6);
     assert_eq!(offset_of!(HostV4, capability), 8);
-    assert_eq!(size_of::<HostV4>(), HostV4::CAPABILITY_END);
-    assert_eq!(size_of::<KitV4>(), size_of::<TableHeader>());
+    // 4.1 appended two slots; what 4.0 had stays where it was.
+    assert_eq!(offset_of!(HostV4, reserve_result), HostV4::CAPABILITY_END);
+    assert_eq!(
+        size_of::<HostV4>(),
+        offset_of!(HostV4, explain) + size_of::<Option<Explain>>()
+    );
+    assert_eq!(size_of::<Call>(), 8);
+    // 4.1 appended the evaluators' revision; a 4.0 kit knows the header only.
+    assert_eq!(
+        offset_of!(KitV4, mesh_evaluate_revision),
+        size_of::<TableHeader>()
+    );
+    assert_eq!(size_of::<KitV4>(), size_of::<TableHeader>() + 8);
     assert_eq!(size_of::<Status>(), 4);
     #[cfg(target_pointer_width = "64")]
     {
@@ -76,6 +87,14 @@ fn api4_abi_short_prefix_never_reads_a_missing_slot() {
         assert_eq!(size_of::<CapabilityInfo>(), 8);
         assert_eq!(offset_of!(TaggedValue, payload), 8);
         assert_eq!(size_of::<TaggedValue>(), 24);
+        assert_eq!(size_of::<NamedValue>(), 40);
+        assert_eq!(offset_of!(MeshCall, mesh), 16);
+        assert_eq!(offset_of!(MeshCall, values), 32);
+        assert_eq!(offset_of!(MeshCall, flags), 48);
+        assert_eq!(offset_of!(MeshCall, seconds), 56);
+        assert_eq!(offset_of!(MeshCall, action_center), 64);
+        assert_eq!(offset_of!(MeshCall, symmetry), 160);
+        assert_eq!(size_of::<MeshCall>(), 192);
     }
 
     let short = TableHeader {
@@ -91,6 +110,8 @@ fn api4_abi_short_prefix_never_reads_a_missing_slot() {
             ..short
         },
         capability: None,
+        reserve_result: None,
+        explain: None,
     };
     // SAFETY: each version advertises no more than the initialized host object.
     unsafe {

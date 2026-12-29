@@ -11,8 +11,6 @@ use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 const TAG: &str = "LWS.MORPH.v1";
-// MeshAttributes::validate_labels_and_morphs bounds the whole native map set.
-const MAX_MAPS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub(super) enum Control {
@@ -161,9 +159,6 @@ fn offsets(base: &Mesh, target: &Mesh) -> Result<BTreeMap<u32, DVec3>> {
             .any(|(a, b)| a.vertices != b.vertices)
     {
         return Err("point order or topology differs".into());
-    }
-    if base.attributes.relative_morphs.len() >= MAX_MAPS {
-        return Err("no room for another morph map".into());
     }
     let mut map = BTreeMap::new();
     for (index, (a, b)) in base.vertices.iter().zip(target.vertices.iter()).enumerate() {

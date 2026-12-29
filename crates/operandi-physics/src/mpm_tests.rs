@@ -18,9 +18,9 @@ use crate::*;
 pub(crate) const MPM: u64 = 400;
 pub(crate) const SECOND: i32 = 24;
 const SPACING: f32 = 0.05;
-/// The slab's domain: 2 m wide, ground at y = 0, 50 cm deep (5 cells).
-const DOMAIN_MIN: Vec3 = [-1.0, -0.3, -0.25];
-const DOMAIN_MAX: Vec3 = [1.0, 1.5, 0.25];
+/// The slab's domain: 2 m wide, ground at y = 0, 30 cm deep (3 cells).
+const DOMAIN_MIN: Vec3 = [-1.0, -0.3, -0.15];
+const DOMAIN_MAX: Vec3 = [1.0, 1.5, 0.15];
 
 pub(crate) fn run(setup: SimSetup, to: i32) -> Simulation {
     let mut sim = Simulation::new(setup).unwrap();
@@ -85,15 +85,20 @@ pub(crate) fn scene(desc: MpmDesc, frames: i32) -> SimSetup {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: vec![desc],
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -371,6 +376,7 @@ fn a_force_naming_the_material_pushes_it() {
     let mut setup = scene(slab(MpmMaterial::liquid(), column()), 6);
     let h = std::f32::consts::FRAC_1_SQRT_2;
     setup.forces.push(ForceDesc {
+        by_value: None,
         id: ForceId(9),
         kind: ForceKind::Directional,
         // Y turned to +x.
@@ -383,6 +389,7 @@ fn a_force_naming_the_material_pushes_it() {
         falloff: None,
         bodies: Some(vec![BodyId(MPM)]),
         track: None,
+        surface: None,
     });
     let pushed = run(setup.clone(), 6);
     let plain = run(scene(slab(MpmMaterial::liquid(), column()), 6), 6);

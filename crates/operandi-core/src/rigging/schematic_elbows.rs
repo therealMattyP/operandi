@@ -33,20 +33,16 @@ pub fn wire_key(from: &str, from_port: &str, to: &str, to_port: &str) -> String 
     format!("{from}|{from_port}>{to}|{to_port}")
 }
 
-/// The ends a [`wire_key`] names: `(from, from_port, to, to_port)`.
 /// `operandi.graph.wireElbows` setting wire `key`'s elbows to `points`
 /// (none clears them).
 pub fn elbows_line(ws: u64, key: &str, points: &[[f32; 2]]) -> String {
-    let points: Vec<String> = points
-        .iter()
-        .map(|p| format!("{}/{}", p[0].round(), p[1].round()))
-        .collect();
     format!(
         "operandi.graph.wireElbows workspace:{ws} wire:{{{key}}} points:{{{}}}",
-        points.join(",")
+        points_text(points)
     )
 }
 
+/// The ends a [`wire_key`] names: `(from, from_port, to, to_port)`.
 pub fn parse_wire_key(key: &str) -> Option<(&str, &str, &str, &str)> {
     let (from, to) = key.split_once('>')?;
     let (a, ap) = from.split_once('|')?;
@@ -93,20 +89,25 @@ fn points_arg(a: &Args) -> Result<Vec<[f32; 2]>, String> {
 /// Sets wire `key`'s elbows on `w` (none removes the entry); whether it
 /// changed.
 pub fn set(w: &mut schematic_pages::Workspace, key: &str, points: Vec<[f32; 2]>) -> bool {
-    let at = w.elbows.iter().position(|e| e.wire == key);
+    set_points(&mut w.elbows, key, points)
+}
+
+/// [`set`] on any list of elbows (a page's, a Mesh Stack's).
+pub fn set_points(list: &mut Vec<WireElbows>, key: &str, points: Vec<[f32; 2]>) -> bool {
+    let at = list.iter().position(|e| e.wire == key);
     match (at, points.is_empty()) {
         (None, true) => false,
         (Some(i), true) => {
-            w.elbows.remove(i);
+            list.remove(i);
             true
         }
         (Some(i), false) => {
-            let changed = w.elbows[i].points != points;
-            w.elbows[i].points = points;
+            let changed = list[i].points != points;
+            list[i].points = points;
             changed
         }
         (None, false) => {
-            w.elbows.push(WireElbows {
+            list.push(WireElbows {
                 wire: key.to_owned(),
                 points,
             });
@@ -115,9 +116,41 @@ pub fn set(w: &mut schematic_pages::Workspace, key: &str, points: Vec<[f32; 2]>)
     }
 }
 
+/// The Mesh Stack level the line names (`level:stack:<item>`), if any.
+fn stack_arg(a: &Args) -> Result<Option<u64>, String> {
+    let level = match a.get("level") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) => s.trim(),
+        Some(_) => return Err("level is stack:<item>".into()),
+    };
+    let item = level.strip_prefix("stack:").and_then(|i| i.parse().ok());
+    item.map(Some)
+        .ok_or_else(|| format!("level is stack:<item>, not {level}"))
+}
+
+/// The line setting wire `key`'s elbows on `item`'s Mesh Stack level.
+pub fn stack_elbows_line(item: u64, key: &str, points: &[[f32; 2]]) -> String {
+    format!(
+        "operandi.graph.wireElbows level:stack:{item} wire:{{{key}}} points:{{{}}}",
+        points_text(points)
+    )
+}
+
+fn points_text(points: &[[f32; 2]]) -> String {
+    let points: Vec<String> = points
+        .iter()
+        .map(|p| format!("{}/{}", p[0].round(), p[1].round()))
+        .collect();
+    points.join(",")
+}
+
 /// `operandi.graph.wireElbows`.
 pub fn run(e: &mut Editor, _: &str, a: &Args) -> Result<Option<crate::Command>, String> {
-    let ws = schematic_pages::workspace_arg(e, a)?;
+    let stack = stack_arg(a)?;
+    let ws = match stack {
+        Some(_) => 0,
+        None => schematic_pages::workspace_arg(e, a)?,
+    };
     let key = match a.get("wire") {
         Some(Value::String(s)) => s
             .trim()
@@ -130,6 +163,10 @@ pub fn run(e: &mut Editor, _: &str, a: &Args) -> Result<Option<crate::Command>, 
         return Err(format!("wire is from|port>to|port, not {key}"));
     }
     let points = points_arg(a)?;
+    if let Some(item) = stack {
+        e.mesh_stack_elbows(item, &key, points)?;
+        return Ok(None);
+    }
     let label = if points.is_empty() {
         "Clear Wire Elbows"
     } else {

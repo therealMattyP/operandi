@@ -73,9 +73,10 @@ impl Default for Transparency {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Preset {
-    /// The Lux built-in viewport preset: Quality, lit by the scene's own
-    /// lights plus the environment, so shadows follow the scene's lights
-    /// (Jason 2026-12-20). Not in CHOICES: the viewport preset carries it.
+    /// The Quality built-in viewport preset: Quality (AVP) plus screen-space
+    /// reflections, ambient occlusion and System surface anti-aliasing
+    /// (Jason 2026-12-22). The view's lighting stays as it is. Not in
+    /// CHOICES: the viewport preset carries it.
     Lux,
     Quality,
     Simple,
@@ -96,26 +97,25 @@ impl Detail {
     }
 }
 
+/// Default Viewport is the built-in modeling light alone: no scene lights
+/// and no environment (Jason 2026-12-28).
 impl Lighting {
     // Before this setting existed, Show Scene Lighting chose the key and
     // the environment contributed whenever a lighting image was present.
     pub fn legacy(scene_lighting: bool) -> Self {
         if scene_lighting {
-            Self::DefaultViewport
+            Self::SceneEnvironment
         } else {
             Self::DefaultEnvironment
         }
     }
 
     pub fn scene(self) -> bool {
-        matches!(
-            self,
-            Self::DefaultViewport | Self::Scene | Self::SceneEnvironment
-        )
+        matches!(self, Self::Scene | Self::SceneEnvironment)
     }
 
     pub fn environment(self) -> bool {
-        self != Self::Scene
+        !matches!(self, Self::DefaultViewport | Self::Scene)
     }
 }
 
@@ -303,6 +303,17 @@ pub(crate) const PROGRESSIVE_AA_OFF: u8 = 1;
 // reference's upper limit is known.
 pub(crate) const PROGRESSIVE_AA_MAX: u8 = u8::MAX;
 const MODELLING_AA_FRAMES: u8 = 16;
+/// The Quality viewport preset's AO Intensity, in percent (Jason 2026-12-22).
+const LUX_AO_INTENSITY: u8 = 100;
+/// The lighting a new view starts with. The Quality and Performance presets leave
+/// lighting alone, so it is the user's from then on (Jason 2026-12-22).
+/// Default + Environment leaves the scene's own lights out until the user
+/// picks another source: every new scene has a light, and it isn't wanted
+/// while modelling (Jason 2026-12-28).
+const STARTING_LIGHTING: Lighting = Lighting::DefaultEnvironment;
+/// A new view's Ambient Intensity, in percent: what Quality (AVP) sets. It shows
+/// only where no environment lights the view.
+const STARTING_AMBIENT_INTENSITY: u8 = 15;
 
 fn progressive_aa_off(frames: &u8) -> bool {
     *frames == PROGRESSIVE_AA_OFF
@@ -424,13 +435,25 @@ impl Options {
 }
 
 impl Preset {
+    /// The Lux Options presets. "(AVP)" keeps this Quality apart from the
+    /// viewport preset Quality (`Self::Lux`), whose settings differ.
     pub const CHOICES: &'static [(Self, &'static str)] = &[
-        (Self::Quality, "Quality"),
-        (Self::Simple, "Simple"),
+        (Self::Quality, "Quality (AVP)"),
+        (Self::Simple, super::view_display::PERFORMANCE),
         (Self::Simplified, "Simplified Modelling"),
         (Self::Topology, "Topology (AVP)"),
         (Self::TopologyIntersection, "Topology Intersection (AVP)"),
     ];
+
+    /// A Lux Options preset's name today, from the one it had before
+    /// 2026-12-22 (scripts and keys still say those).
+    pub fn current_label(name: &str) -> &str {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "quality" => "Quality (AVP)",
+            "simple" => super::view_display::PERFORMANCE,
+            _ => name,
+        }
+    }
 
     pub fn apply(self, settings: &mut Settings) {
         if matches!(self, Self::Topology | Self::TopologyIntersection) {
@@ -444,24 +467,38 @@ impl Preset {
         self.apply_shading(&mut settings.drawing);
     }
 
+    /// Leaves the background alone, and for Quality and Performance the
+    /// lighting too (Lighting Source, Ambient Intensity and Color): their
+    /// viewport presets take both from `start_lighting` and the new-view
+    /// defaults (view_display.rs `built_in`). The Lux Options presets
+    /// Quality (AVP) and Simplified set their own lighting.
     fn apply_shading(self, drawing: &mut Drawing) {
-        let mut options = Options::default();
+        // Show Scene Lighting clears the source and speaks for it.
+        let kept = drawing
+            .advanced
+            .lighting
+            .unwrap_or_else(|| Lighting::legacy(drawing.scene_lighting));
+        let mut options = Options {
+            lighting: Some(kept),
+            ..Options::default()
+        };
         drawing.shadows = matches!(self, Self::Quality | Self::Lux);
         match self {
             Self::Quality | Self::Lux => {
-                drawing.ambient_intensity = 15;
-                drawing.ambient_color = [255; 3];
-                options.lighting = Some(Lighting::DefaultEnvironment);
                 options.shadow_cascades = ShadowCascades::X2;
                 options.surface_aa = SurfaceAa::Off;
                 options.wireframe_aa = WireframeAa::Full;
                 // §11: the Quality preset views through OCIO.
                 options.color_space = ColorSpace::Ocio;
                 if self == Self::Lux {
-                    options.lighting = Some(Lighting::SceneEnvironment);
-                    // Lux shows the scene's HDRI behind everything, like a
-                    // quick Storm preview (Jason 2026-12-20).
-                    drawing.background = super::view_display::Background::Environment;
+                    options.screen_reflections = ScreenReflections::Fast;
+                    options.occlusion.mode = AmbientOcclusion::Hybrid;
+                    options.occlusion.intensity_percent = LUX_AO_INTENSITY;
+                    options.surface_aa = SurfaceAa::System;
+                } else {
+                    drawing.ambient_intensity = STARTING_AMBIENT_INTENSITY;
+                    drawing.ambient_color = [255; 3];
+                    options.lighting = Some(Lighting::DefaultEnvironment);
                 }
             }
             Self::Simplified => {
@@ -479,12 +516,6 @@ impl Preset {
                 // plus the view lamp, smoothed, image maps on, nothing
                 // costly (viewport-modes trial, 2026-12-19).
                 options.detail = Detail::Simple;
-                options.lighting = Some(Lighting::DefaultViewport);
-                // Quick keeps modeling uncluttered: no HDRI behind (a
-                // flat or gradient background the user chose stays).
-                if drawing.background == super::view_display::Background::Environment {
-                    drawing.background = super::view_display::Background::None;
-                }
                 options.normal_maps = false;
                 options.bump_maps = false;
                 options.simple = SimpleLevels {
@@ -498,6 +529,13 @@ impl Preset {
         drawing.scene_lighting = options.lighting.is_some_and(Lighting::scene);
         drawing.advanced = options;
     }
+}
+
+/// Give a new view its starting lighting.
+pub(crate) fn start_lighting(drawing: &mut Drawing) {
+    drawing.advanced.lighting = Some(STARTING_LIGHTING);
+    drawing.scene_lighting = STARTING_LIGHTING.scene();
+    drawing.ambient_intensity = STARTING_AMBIENT_INTENSITY;
 }
 
 impl crate::Operandi {
@@ -525,7 +563,7 @@ pub(crate) fn rough_reflections(settings: &crate::view_display::Settings) -> boo
 pub(crate) fn visible(settings: &Settings) -> bool {
     settings.active.style == Style::Advanced
         || (!settings.drawing.inactive_invisible
-            && !settings.drawing.inactive_same_as_active
+            && !settings.one_look()
             && settings.inactive.style == Style::Advanced)
 }
 

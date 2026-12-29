@@ -7,6 +7,8 @@ in the viewport. Geometry is in core's
 [`polygons/vertex_commands.rs`](../../../operandi-core/src/polygons/README.md).
 
 - `edge_panel.rs`, `vertex_panel.rs`, `bridge_panel.rs`.
+- `edge_subdivide_ui.rs`: Edge Subdivide's options dialog.
+- `quads_ui.rs`: the Grow Quads and Fill Quads dialogs.
 - Tests: `edge_tab_tests.rs`, `vertex_panel_tests.rs`,
   `edge_loop_delete_tests.rs`. Geometry oracles live in core's tests; the
   app tests check routing (panel, shortcut, click, command).

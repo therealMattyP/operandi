@@ -10,6 +10,8 @@ pub(crate) mod menu_forms;
 #[cfg(test)]
 pub(crate) mod menu_forms_tests;
 pub(crate) mod menu_shortcut_text;
+#[cfg(test)]
+mod menu_width_tests;
 pub(crate) mod modeling_menu;
 pub(crate) mod native_menu;
 #[cfg(test)]

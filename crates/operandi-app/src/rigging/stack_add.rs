@@ -92,7 +92,8 @@ pub(super) fn insert_args(
     let mut moved = Vec::new();
     if need > 0. {
         for (n, p) in g.nodes.iter().zip(at) {
-            if n.key != w.from && p.x >= b.x - 0.5 {
+            // An item that feeds a step isn't drawn (NG-467).
+            if n.role != "item" && n.key != w.from && p.x >= b.x - 0.5 {
                 moved.push(format!("{}@{}/{}", n.key, p.x + need, p.y));
             }
         }
@@ -103,9 +104,9 @@ pub(super) fn insert_args(
 impl StackLevel {
     /// Where Tab adds: into the selected chain wire, else at the pointer.
     pub(super) fn tab_target(&self, g: &StackGraph) -> AddTo {
-        match &self.selected_wire {
+        match self.selected_wire() {
             Some(id) if chain_wire(g, id) => AddTo::Into(id.clone()),
-            _ => AddTo::At(self.pointer_page),
+            _ => AddTo::At(self.shell.pointer_page),
         }
     }
 }
@@ -157,8 +158,7 @@ impl Operandi {
         let Some(kind) = picked else {
             return Vec::new();
         };
-        self.schematic.stack.selected.clear();
-        self.schematic.stack.selected_wire = None;
+        self.schematic.stack.shell.select_only(None, None);
         add_line(g, at, level, &kind, &to).into_iter().collect()
     }
 }
@@ -187,6 +187,22 @@ pub(super) fn add_line(
     })
 }
 
+/// The line putting each node of `moved` where it says, one undo step.
+pub(super) fn place_line(level: &str, moved: impl IntoIterator<Item = (String, Pos2)>) -> String {
+    let (mut keys, mut along, mut across) = (vec![], vec![], vec![]);
+    for (key, at) in moved {
+        keys.push(key);
+        along.push(at.x.to_string());
+        across.push(at.y.to_string());
+    }
+    format!(
+        "operandi.graph.place level:{level} nodes:{{{}}} along:{{{}}} across:{{{}}}",
+        keys.join(","),
+        along.join(","),
+        across.join(",")
+    )
+}
+
 /// The lines for box `key` let go at `to` (page): it stays there
 /// (NG-459); a step let go on chain wire `onto` also goes into the chain
 /// there (NG-461).
@@ -197,10 +213,7 @@ pub(super) fn drop_lines(
     to: Pos2,
     onto: Option<&str>,
 ) -> Vec<String> {
-    let mut lines = vec![format!(
-        "operandi.graph.place level:{level} nodes:{{{key}}} along:{{{}}} across:{{{}}}",
-        to.x, to.y
-    )];
+    let mut lines = vec![place_line(level, [(key.to_owned(), to)])];
     let into = onto
         .and_then(|id| wire(g, id))
         .filter(|w| w.from != key && w.to != key && w.to_port == MESH)

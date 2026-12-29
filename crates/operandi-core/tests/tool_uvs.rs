@@ -43,6 +43,12 @@ fn interior(mesh: &Mesh) -> ((u32, u32), u32) {
 }
 
 fn check(name: &str, before: &Mesh, after: &Mesh) {
+    check_within(name, before, after, 0.);
+}
+
+/// As [`check`], with new corners up to `past` outside the tile.
+fn check_within(name: &str, before: &Mesh, after: &Mesh, past: f64) {
+    let tile = -past..=1. + past;
     after.validate().unwrap();
     let old = &before.uv_maps[PRIMITIVE_UV_MAP];
     let new = &after.uv_maps[PRIMITIVE_UV_MAP];
@@ -54,10 +60,7 @@ fn check(name: &str, before: &Mesh, after: &Mesh) {
             "{name} face {fi} lost a UV"
         );
         for uv in uvs.iter().flatten() {
-            assert!(
-                (0. ..=1.).contains(&uv.x) && (0. ..=1.).contains(&uv.y),
-                "{name}: {uv}"
-            );
+            assert!(tile.contains(&uv.x) && tile.contains(&uv.y), "{name}: {uv}");
         }
         if let Some(src) = before.faces.get(fi) {
             if src.vertices == face.vertices {
@@ -78,7 +81,10 @@ fn edge_tools_carry_uvs() {
     // An edge ending on the cube's edge keeps its end points (N08); it
     // carries UVs too.
     let (out, _) = edge_bevel_geometry(&mesh, &[edge], 0.2, 1, 100., false).unwrap();
-    check("Edge Bevel ending at a fold", &mesh, &out);
+    // The edge is a seam, so the new polygons go on past it by the bevel's
+    // width, wherever that is (measured, UVF-Q04): here out of the tile.
+    let past = 0.2 / 6. + 1e-9;
+    check_within("Edge Bevel ending at a fold", &mesh, &out, past);
     // The bevels also run around the middle ring.
     let ring: Vec<(u32, u32)> = mesh
         .edges()
@@ -94,7 +100,7 @@ fn edge_tools_carry_uvs() {
         ("Edge Chamfer", true, 2),
     ] {
         let (out, _) = edge_bevel_geometry(&mesh, &ring, 0.2, rows, 100., parallel).unwrap();
-        check(name, &mesh, &out);
+        check_within(name, &mesh, &out, if parallel { 0. } else { past });
     }
     let (out, _) = edge_bevel_geometry(&mesh, &[edge], 0.2, 2, 100., true).unwrap();
     check("Edge Chamfer to an edge", &mesh, &out);

@@ -100,8 +100,14 @@ development build only on Windows/Linux; a Mac `.app` anywhere works.
 2. Help > Check for Updates on the Test channel against the real feed
    (no `OPERANDI_UPDATE_FEED`): **Update Available** ends "OK downloads
    it, then asks to restart Operandi to install it." Click OK.
-3. The status line counts up "Downloading the update… N%". Keep
-   modelling meanwhile: nothing stalls.
+3. A small **Downloading the Update** window near the bottom shows the
+   import window's bar with a percent and "N of N MB". Keep modelling
+   meanwhile: nothing stalls, and it drags out of the way. **Hide**: the
+   status line counts "Downloading the update… N%" instead; Help > Check
+   for Updates brings the window back. After the last byte it says
+   "Checking the download…", then "Unpacking the update…". Try **Cancel**
+   once: the status line says nothing changed, and Check for Updates
+   offers the update again.
 4. **Update Ready** opens (OK over Cancel, Ret/Esc shown; UIC-84/97).
    Make a change to the scene first, then click OK: the save question
    appears. Click Cancel there: Operandi keeps running and the status

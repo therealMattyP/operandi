@@ -76,6 +76,15 @@ fn reach() -> Vec<Reach> {
             ),
         ),
         r(
+            "Commands that run a function of an API 4 worker (`callback`)",
+            Yes,
+            "[[command]]",
+            (
+                "crates/operandi-app/src/kits/kit_command_run.rs",
+                "fn queue_kit_callback",
+            ),
+        ),
+        r(
             "A Python part: commands and timers",
             Yes,
             "[python]",
@@ -90,6 +99,15 @@ fn reach() -> Vec<Reach> {
             "[[meshop]]",
             (
                 "crates/operandi-core/src/meshops/meshop_types.rs",
+                "pub fn register(",
+            ),
+        ),
+        r(
+            "Selection rules for Mesh Stack steps",
+            Yes,
+            "[[selection_op]]",
+            (
+                "crates/operandi-core/src/kits/kit_selection_op.rs",
                 "pub fn register(",
             ),
         ),
@@ -168,6 +186,15 @@ fn reach() -> Vec<Reach> {
         include!("kit_reach/worker_runtime.rs"),
         include!("kit_reach/channel_driver.rs"),
         r(
+            "API 4 workers calling Operandi (`start`, `stop`, `post`, `every`)",
+            Yes,
+            "",
+            (
+                "crates/operandi-kit-host/src/jobs.rs",
+                "pub(crate) struct Leaving",
+            ),
+        ),
+        r(
             "API 4 worker callbacks",
             Planned,
             "",
@@ -187,47 +214,89 @@ fn reach() -> Vec<Reach> {
         ),
         r(
             "Entries in Operandi's own menus, pies and toolbars",
-            Planned,
-            "",
+            Yes,
+            "[[form]]",
             (
-                "crates/operandi-app/src/window_layout/form/command_form.rs",
-                "struct FormStore",
+                "crates/operandi-app/src/kits/kit_forms.rs",
+                "fn sync_kit_forms",
             ),
         ),
         r(
-            "Key bindings",
-            Planned,
-            "",
+            "Buttons at the end of the mode bar",
+            Yes,
+            "[[form]]",
             (
-                "crates/operandi-app/src/window_layout/layout_keys.rs",
-                "fn layered",
+                "crates/operandi-app/src/window_layout/mode_bar_kits.rs",
+                "const MODE_BAR_FORM",
+            ),
+        ),
+        r(
+            "Sections in item, tool and native Material Properties",
+            Yes,
+            "[[properties]]",
+            (
+                "crates/operandi-core/src/kits/kit_properties.rs",
+                "pub struct SectionDecl",
+            ),
+        ),
+        r(
+            "Pictures on the kit's own buttons and tools (`iconFile`, `icon`)",
+            Yes,
+            "",
+            ("crates/operandi-app/src/kits/kit_icons.rs", "fn picture("),
+        ),
+        r(
+            "Key bindings",
+            Yes,
+            "[[keymap]]",
+            (
+                "crates/operandi-app/src/kits/kit_keys.rs",
+                "fn sync_kit_keys",
             ),
         ),
         r(
             "Preferences of its own",
-            No,
-            "",
+            Yes,
+            "[[setting]]",
             (
-                "crates/operandi-app/src/settings/prefs_commands.rs",
-                "static PREFS",
+                "crates/operandi-core/src/kits/kit_setting_rows.rs",
+                "pub struct SettingDecl",
             ),
         ),
         r(
-            "Interactive tools",
-            No,
-            "",
+            "Modeling tools: a function with values, drags and handles",
+            Yes,
+            "[[tool]]",
             (
-                "crates/operandi-core/src/command_registry/tool_ids.rs",
-                "pub const TOOL_IDS",
+                "crates/operandi-core/src/kits/kit_tool_decl.rs",
+                "pub struct ToolDecl",
+            ),
+        ),
+        r(
+            "Tools that react to clicks, drags and keys",
+            Yes,
+            "[[tool]]",
+            (
+                "crates/operandi-core/src/editor/kit_event_tool.rs",
+                "pub fn kit_event(",
+            ),
+        ),
+        r(
+            "One recorded viewport tool per API 4 kit",
+            Yes,
+            "[interaction]",
+            (
+                "crates/operandi-app/src/viewport/kit_tool.rs",
+                "pub(crate) struct ToolInput",
             ),
         ),
         r(
             "Falloff kinds",
-            No,
-            "",
+            Yes,
+            "[[falloff]]",
             (
-                "crates/operandi-core/src/deformers/falloff.rs",
-                "pub enum Falloff ",
+                "crates/operandi-core/src/kits/kit_falloffs.rs",
+                "pub struct KitFalloff ",
             ),
         ),
         r(
@@ -255,6 +324,24 @@ fn reach() -> Vec<Reach> {
             (
                 "crates/operandi-core/src/sculpting/sculpt.rs",
                 "pub enum BrushKind",
+            ),
+        ),
+        r(
+            "Bake items",
+            No,
+            "",
+            (
+                "crates/operandi-core/src/render/bake_items/mod.rs",
+                "pub struct BakeItem",
+            ),
+        ),
+        r(
+            "Point operator kinds",
+            No,
+            "",
+            (
+                "crates/operandi-core/src/duplication/point_op.rs",
+                "pub enum OpKind",
             ),
         ),
     ]

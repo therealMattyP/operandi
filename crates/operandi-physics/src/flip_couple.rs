@@ -25,65 +25,24 @@
 //! taken, in voxel order: the same input gives the same bits.
 
 use parry3d::math::{Matrix, Vector};
-use rapier3d::math::Pose as RPose;
 use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
 
 use super::{FlipRun, FlipWorld, length};
+use crate::carry::Afloat;
 use crate::flip::FlipFrame;
 use crate::flip_level::{NO_BODY, SolidFaces, square_inside};
 use crate::flip_pressure::{Floater, Projected, face_impulse};
 use crate::flip_seed::PlacedCollider;
 use crate::mpm_world::Mover;
 use crate::mpm_world::couple::{Carried, wake_impulse};
-use crate::particle_world::blend;
 use crate::rapier_solver::rapier_pose;
-use crate::results::{BodyState, FrameState};
-use crate::setup::{Pose, Velocity};
+use crate::results::FrameState;
 use crate::smoke_advect::Dims;
-use crate::smoke_world::{Solids, array, cell_range, vector};
+use crate::smoke_world::{Solids, cell_range, vector};
 
-/// The bodies a liquid carries while it steps through a frame.
-#[derive(Default)]
-pub(crate) struct Afloat {
-    pub carried: Vec<Carried>,
-    /// Each one's centre of mass where the step in hand has it.
-    com: Vec<Vector>,
-    /// What the liquid had changed of each one's velocity when the step
-    /// in hand began (linear, angular).
-    changed: Vec<(Vector, Vector)>,
-}
-
-impl Afloat {
-    pub fn is_empty(&self) -> bool {
-        self.carried.is_empty()
-    }
-
-    /// Which carried body a placed collider belongs to.
-    fn of(&self, placed: &PlacedCollider) -> Option<usize> {
-        let body = placed.collider.body;
-        (self.carried.iter()).position(|c| c.mover().members.contains(&body))
-    }
-
-    /// The step of `dt` seconds is over: the bodies move on by what the
-    /// liquid has changed of their velocity, which grew over the step from
-    /// what it was to what it is. (Taking all of the new change for the
-    /// whole step leaves a floating body falling at half a frame of
-    /// gravity for good.)
-    pub fn move_on(&mut self, dt: f32) {
-        for (c, was) in self.carried.iter_mut().zip(&self.changed) {
-            let now = c.changed();
-            c.move_by(0.5 * (was.0 + now.0), 0.5 * (was.1 + now.1), dt);
-        }
-    }
-}
-
-/// A [`Pose`] from the solver's kind.
-fn our_pose(pose: &RPose) -> Pose {
-    let q = pose.rotation;
-    Pose {
-        position: array(pose.translation),
-        rotation: [q.x, q.y, q.z, q.w],
-    }
+/// Which carried body a placed collider belongs to.
+fn of(afloat: &Afloat, placed: &PlacedCollider) -> Option<usize> {
+    afloat.holding(placed.collider.body)
 }
 
 impl FlipWorld {
@@ -134,70 +93,17 @@ impl FlipWorld {
                 Carried::begin(m.clone(), (before, now), self.frame_seconds, wakes_at)
             })
             .collect();
-        Afloat {
-            com: vec![Vector::ZERO; carried.len()],
-            changed: vec![(Vector::ZERO, Vector::ZERO); carried.len()],
-            carried,
-        }
+        Afloat::new(carried)
     }
 
-    /// Every body where it is `t` through the frame: the carried ones
-    /// where the liquid has them, with the velocity they have there, the
-    /// others on their way from `before` to `now`. A step that takes this
-    /// for both ends of the frame meets every body in the right place.
+    /// Every body where it is `t` through the frame ([`Afloat::bodies_at`]).
     pub(super) fn bodies_at(
         &self,
         afloat: &mut Afloat,
-        (before, now): (&FrameState, &FrameState),
+        states: (&FrameState, &FrameState),
         t: f32,
     ) -> FrameState {
-        let seconds = self.frame_seconds;
-        let at: Vec<_> = (afloat.carried.iter_mut())
-            .map(|c| c.at(t, seconds))
-            .collect();
-        for (com, at) in afloat.com.iter_mut().zip(&at) {
-            *com = at.0;
-        }
-        afloat.changed = afloat.carried.iter().map(Carried::changed).collect();
-        let bodies = (now.bodies.iter())
-            .map(|b| {
-                let start = before.body(b.id);
-                let carried = (afloat.carried.iter())
-                    .position(|c| c.mover().members.contains(&b.id))
-                    .zip(start);
-                let Some((n, start)) = carried else {
-                    return BodyState {
-                        pose: our_pose(&blend(start.unwrap_or(b), b, t)),
-                        ..*b
-                    };
-                };
-                let (com, turn, linear, angular) = at[n];
-                let from = rapier_pose(start.pose);
-                let origin = com + turn * (from.translation - afloat.carried[n].start());
-                let pose = RPose::from_parts(origin, (turn * from.rotation).normalize());
-                BodyState {
-                    id: b.id,
-                    pose: our_pose(&pose),
-                    // Of the body's origin, which is what the liquid's
-                    // colliders turn about.
-                    velocity: Velocity {
-                        linear: array(linear + angular.cross(origin - com)),
-                        angular: array(angular),
-                    },
-                    asleep: false,
-                }
-            })
-            .collect();
-        FrameState {
-            frame: now.frame,
-            bodies,
-            broken: Vec::new(),
-            flips: Vec::new(),
-            particles: Vec::new(),
-            cloths: Vec::new(),
-            mpms: Vec::new(),
-            smokes: Vec::new(),
-        }
+        afloat.bodies_at(states, t, self.frame_seconds)
     }
 }
 
@@ -207,13 +113,14 @@ impl FlipWorld {
 pub(super) fn floaters(
     d: &Dims,
     afloat: &Afloat,
-    faces: &SolidFaces,
+    (faces, films): (&SolidFaces, &[FilmFace]),
     placed: &[PlacedCollider],
+    targets: &mut [f32],
 ) -> Vec<Floater> {
     if afloat.is_empty() {
         return Vec::new();
     }
-    let of: Vec<Option<usize>> = placed.iter().map(|p| afloat.of(p)).collect();
+    let of: Vec<Option<usize>> = placed.iter().map(|p| of(afloat, p)).collect();
     let mut rows: Vec<Vec<(u32, [f64; 6])>> = afloat.carried.iter().map(|_| Vec::new()).collect();
     for axis in 0..3 {
         let size = d.face_size(axis);
@@ -249,12 +156,131 @@ pub(super) fn floaters(
             }
         }
     }
+    for f in films {
+        let row = film_row(d, afloat, f);
+        // The film moves with the body: what the body's velocity takes
+        // through the face is part of the voxel's outflow already.
+        let (linear, angular) = afloat.carried[f.body].velocity();
+        let speed = [
+            linear.x, linear.y, linear.z, angular.x, angular.y, angular.z,
+        ];
+        let flow: f64 = row.iter().zip(speed).map(|(r, v)| r * f64::from(v)).sum();
+        targets[f.cell as usize] -= flow as f32;
+        rows[f.body].push((f.cell, row));
+    }
     (afloat.carried.iter().zip(rows))
         .map(|(c, rows)| Floater {
             rows: by_voxel(rows),
             light: lightness(c),
         })
         .collect()
+}
+
+/// A face where one of a carried body's voxels lies against a closed wall
+/// or another body's voxel, with no voxel of liquid between them. The
+/// liquid's film there ([`film`]) is taken to move with the body: lifting
+/// off draws it in instead of leaving a void the pressure would hold the
+/// body back by, as if it stuck to the floor.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FilmFace {
+    /// Which carried body.
+    pub body: usize,
+    /// The body's voxel.
+    pub cell: u32,
+    pub axis: usize,
+    /// Whether the face is the voxel's upper one along `axis`.
+    pub up: bool,
+    /// How much of the face the body covers.
+    pub share: f32,
+}
+
+/// The body's voxel `f` and the face, as a row of what the body's
+/// velocity adds to the voxel's outflow ([`floaters`]).
+fn film_row(d: &Dims, afloat: &Afloat, f: &FilmFace) -> [f64; 6] {
+    let n = d.n;
+    let c = f.cell as usize;
+    let mut ijk = [c % n[0], (c / n[0]) % n[1], c / (n[0] * n[1])];
+    if f.up {
+        ijk[f.axis] += 1;
+    }
+    let mut unit = Vector::ZERO;
+    unit[f.axis] = 1.0;
+    let centre = vector(d.world(Dims::node_offset(Some(f.axis)), ijk[0], ijk[1], ijk[2]));
+    let turn = (centre - afloat.com[f.body]).cross(unit);
+    let sign = if f.up { 1.0 } else { -1.0 };
+    [unit.x, unit.y, unit.z, turn.x, turn.y, turn.z]
+        .map(|v| sign * f64::from(f.share) * f64::from(v))
+}
+
+/// Every [`FilmFace`] of the carried bodies, body by body in voxel order.
+/// Faces a body owns already have their rows and are left out.
+pub(super) fn film_faces(
+    d: &Dims,
+    afloat: &Afloat,
+    placed: &[PlacedCollider],
+    (solid, closed): (&[bool], [bool; 6]),
+    faces: &SolidFaces,
+) -> Vec<FilmFace> {
+    let mut out = Vec::new();
+    for n in 0..afloat.carried.len() {
+        let own: Vec<&PlacedCollider> = (placed.iter())
+            .filter(|p| of(afloat, p) == Some(n))
+            .collect();
+        let Some(around) = (own.iter().map(|p| p.aabb)).reduce(|a, b| a.merged(&b)) else {
+            continue;
+        };
+        let Some(range) = cell_range(d, around.mins.to_array(), around.maxs.to_array()) else {
+            continue;
+        };
+        let ours = |[i, j, k]: [usize; 3]| {
+            solid[d.cell(i, j, k)] && own.iter().any(|b| b.contains(d.cell_centre(i, j, k)))
+        };
+        for k in range[2].0..=range[2].1 {
+            for j in range[1].0..=range[1].1 {
+                for i in range[0].0..=range[0].1 {
+                    let ijk = [i, j, k];
+                    if !ours(ijk) {
+                        continue;
+                    }
+                    for axis in 0..3 {
+                        for up in [false, true] {
+                            let shut =
+                                if (up && ijk[axis] + 1 >= d.n[axis]) || (!up && ijk[axis] == 0) {
+                                    closed[2 * axis + usize::from(up)]
+                                } else {
+                                    let mut m = ijk;
+                                    m[axis] = if up { m[axis] + 1 } else { m[axis] - 1 };
+                                    solid[d.cell(m[0], m[1], m[2])] && !ours(m)
+                                };
+                            if !shut {
+                                continue;
+                            }
+                            let mut at = ijk;
+                            at[axis] += usize::from(up);
+                            let size = d.face_size(axis);
+                            let face = at[0] + size[0] * (at[1] + size[1] * at[2]);
+                            let owner = faces.owner[axis][face];
+                            if owner != NO_BODY && of(afloat, &placed[owner as usize]) == Some(n) {
+                                continue;
+                            }
+                            let share = covered_by(d, &own, axis, ijk);
+                            if share > 0.0 {
+                                let cell = d.cell(i, j, k) as u32;
+                                out.push(FilmFace {
+                                    body: n,
+                                    cell,
+                                    axis,
+                                    up,
+                                    share,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One row per voxel, in voxel order: a voxel's faces added up in the
@@ -305,6 +331,13 @@ pub(super) struct Wet<'a> {
     /// What gravity adds to a velocity over the step, m/s: the folded
     /// pressure of still liquid rises by this much per metre.
     pub fall: Vector,
+    /// kg/m³: the liquid's density.
+    pub density: f64,
+    /// The faces whose film moves with the body ([`film_faces`]).
+    pub films: &'a [FilmFace],
+    /// What the rigid solver gives the bodies ahead through the frame
+    /// (`flip_lift.rs`), which the pressure gives them less.
+    pub lifts: &'a [super::lift::Lift],
 }
 
 /// The most layers of a body's voxels the film's pressure is carried
@@ -346,7 +379,7 @@ impl<'a> Footprint<'a> {
         wet: &'a Wet<'a>,
     ) -> Option<Footprint<'a>> {
         let own: Vec<&PlacedCollider> = (placed.iter())
-            .filter(|p| afloat.of(p) == Some(n))
+            .filter(|p| of(afloat, p) == Some(n))
             .collect();
         let around = (own.iter().map(|p| p.aabb)).reduce(|a, b| a.merged(&b))?;
         let range = cell_range(d, around.mins.to_array(), around.maxs.to_array())?;
@@ -457,28 +490,31 @@ impl<'a> Footprint<'a> {
         value
     }
 
-    /// The share of a face across `axis` the body covers where it goes
-    /// through the middle of its voxel `ijk` (at the face itself a body
-    /// that has lifted a little covers nothing).
     fn covered(&self, axis: usize, ijk: [usize; 3]) -> f32 {
-        let d = self.d;
-        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-        let corner = |du: usize, dv: usize| {
-            let mut c = ijk.map(|n| n as f32);
-            c[axis] += 0.5;
-            c[u] += du as f32;
-            c[v] += dv as f32;
-            let x = vector([0, 1, 2].map(|a| d.origin[a] + c[a] * d.dx));
-            (self.own.iter())
-                .map(|b| {
-                    let proj = b.collider.shape.project_point(&b.pose, x, false);
-                    let dist = (proj.point - x).length();
-                    if proj.is_inside { -dist } else { dist }
-                })
-                .fold(f32::INFINITY, f32::min)
-        };
-        square_inside([corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)])
+        covered_by(self.d, &self.own, axis, ijk)
     }
+}
+
+/// The share of a face across `axis` that the colliders `own` cover where
+/// it goes through the middle of voxel `ijk` (at the face itself a body
+/// that has lifted a little covers nothing).
+fn covered_by(d: &Dims, own: &[&PlacedCollider], axis: usize, ijk: [usize; 3]) -> f32 {
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let corner = |du: usize, dv: usize| {
+        let mut c = ijk.map(|n| n as f32);
+        c[axis] += 0.5;
+        c[u] += du as f32;
+        c[v] += dv as f32;
+        let x = vector([0, 1, 2].map(|a| d.origin[a] + c[a] * d.dx));
+        (own.iter())
+            .map(|b| {
+                let proj = b.collider.shape.project_point(&b.pose, x, false);
+                let dist = (proj.point - x).length();
+                if proj.is_inside { -dist } else { dist }
+            })
+            .fold(f32::INFINITY, f32::min)
+    };
+    square_inside([corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)])
 }
 
 /// The impulse (and its moment about the centre of mass) of the liquid's
@@ -487,13 +523,19 @@ impl<'a> Footprint<'a> {
 /// around the body ([`Footprint::pressures`]), at the face's own depth, on
 /// as much of the face as the body covers: in still water the film lifts
 /// as much as the liquid it stands for.
-fn film(d: &Dims, n: usize, afloat: &Afloat, placed: &[PlacedCollider], wet: &Wet) -> [f64; 6] {
+fn film(
+    d: &Dims,
+    n: usize,
+    afloat: &Afloat,
+    (faces, placed): (&SolidFaces, &[PlacedCollider]),
+    wet: &Wet,
+) -> [f64; 6] {
     let mut sum = [0.0f64; 6];
     let Some(all) = Footprint::new(d, n, afloat, placed, wet) else {
         return sum;
     };
     let value = all.pressures();
-    let area = face_impulse(d.dx);
+    let area = face_impulse(d.dx, wet.density);
     for (at, ijk) in all.cells().enumerate() {
         let Some(v) = value[at].filter(|_| all.inside[at]) else {
             continue;
@@ -505,18 +547,10 @@ fn film(d: &Dims, n: usize, afloat: &Afloat, placed: &[PlacedCollider], wet: &We
                 }
                 let way = if up { 0.5 * d.dx } else { -0.5 * d.dx };
                 let at_face = (v + f64::from(wet.fall[axis] * way)).max(0.0);
-                // A voxel the projection gave a pressure has pushed the
-                // body with it through its other faces already, as if
-                // this face were open: the film closes it.
-                let c = d.cell(ijk[0], ijk[1], ijk[2]);
-                let solved = if wet.done.unknown[c] {
-                    wet.done.pressure[c]
-                } else {
-                    0.0
-                };
-                let v = at_face - solved;
                 let mut face = ijk;
                 face[axis] += usize::from(up);
+                let v =
+                    at_face - pushed_already(d, n, afloat, (faces, placed), wet, (ijk, axis, up));
                 let share = f64::from(all.covered(axis, ijk));
                 if v == 0.0 || share <= 0.0 {
                     continue;
@@ -537,6 +571,49 @@ fn film(d: &Dims, n: usize, afloat: &Afloat, placed: &[PlacedCollider], wet: &We
     sum
 }
 
+/// What the projection has pushed body `n` with already, off what it lies
+/// against, through the face of its voxel `ijk` up or down `axis`. Where
+/// the body has no row for the voxel on that face, the voxel's pressure
+/// pushed the body through its other faces as if this one were open (the
+/// film closes it). Where it has (a face the body covers, or one whose
+/// film moves with it), the voxel's own pressure is balanced, and only
+/// what lies past the face pushed: the pressure of a voxel there that has
+/// one, through a face the body covers.
+fn pushed_already(
+    d: &Dims,
+    n: usize,
+    afloat: &Afloat,
+    (faces, placed): (&SolidFaces, &[PlacedCollider]),
+    wet: &Wet,
+    (ijk, axis, up): ([usize; 3], usize, bool),
+) -> f64 {
+    let c = d.cell(ijk[0], ijk[1], ijk[2]);
+    let mut at = ijk;
+    at[axis] += usize::from(up);
+    let size = d.face_size(axis);
+    let owner = faces.owner[axis][at[0] + size[0] * (at[1] + size[1] * at[2])];
+    let owned = owner != NO_BODY && of(afloat, &placed[owner as usize]) == Some(n);
+    let moves = (wet.films.iter())
+        .any(|f| f.body == n && f.cell as usize == c && f.axis == axis && f.up == up);
+    if !(owned || moves) {
+        return if wet.done.unknown[c] {
+            wet.done.pressure[c]
+        } else {
+            0.0
+        };
+    }
+    let stride = [1, d.n[0], d.n[0] * d.n[1]][axis];
+    let past = if up {
+        (ijk[axis] + 1 < d.n[axis]).then(|| c + stride)
+    } else {
+        (ijk[axis] > 0).then(|| c - stride)
+    };
+    match past {
+        Some(b) if owned && wet.done.unknown[b] => wet.done.pressure[b],
+        _ => 0.0,
+    }
+}
+
 /// Hands the carried bodies the impulses the pressure gave them over `dt`
 /// seconds (the film's too), and gives the faces and colliders they own
 /// the velocity the bodies have afterwards, which is the one the pressure
@@ -552,18 +629,27 @@ pub(super) fn take_pressure(
         return;
     }
     let films: Vec<[f64; 6]> = (0..afloat.carried.len())
-        .map(|n| film(d, n, afloat, placed, wet))
+        .map(|n| film(d, n, afloat, (faces, placed), wet))
         .collect();
     let impulses = (wet.done.impulses.iter().zip(&films))
         .map(|(i, f)| [0, 1, 2, 3, 4, 5].map(|k| i[k] + f[k]));
     for (c, i) in afloat.carried.iter_mut().zip(impulses) {
-        let i = i.map(|v| v as f32);
+        let mut i = i.map(|v| v as f32);
+        // What the rigid solver already gave the body ahead for this
+        // step (`flip_lift.rs`).
+        let body = c.mover().members[0];
+        if let Some(l) = wet.lifts.iter().find(|l| l.body == body) {
+            for a in 0..3 {
+                i[a] -= l.force[a] * dt;
+                i[3 + a] -= l.torque[a] * dt;
+            }
+        }
         let (push, spin) = (Vector::new(i[0], i[1], i[2]), Vector::new(i[3], i[4], i[5]));
         if push.is_finite() && spin.is_finite() && (push != Vector::ZERO || spin != Vector::ZERO) {
             c.take_push(push, spin, dt);
         }
     }
-    let of: Vec<Option<usize>> = placed.iter().map(|p| afloat.of(p)).collect();
+    let of: Vec<Option<usize>> = placed.iter().map(|p| of(afloat, p)).collect();
     for (p, n) in placed.iter_mut().zip(&of) {
         if let Some(n) = *n {
             let (linear, angular) = afloat.carried[n].velocity();

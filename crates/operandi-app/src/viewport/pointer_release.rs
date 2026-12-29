@@ -8,7 +8,7 @@ impl Operandi {
             self.modeling_menu_requested = true;
         }
         if button == PointerButton::Primary && self.drop_drag.is_some() {
-            self.drop_release(ui.ctx(), pos, r);
+            self.drop_release(pos, r);
             ui.ctx().request_repaint();
             return;
         }
@@ -126,8 +126,8 @@ impl Operandi {
             path.push(pos);
             if g.start.distance(pos) < 1. && path.iter().all(|p| p.distance(g.start) < 1.) {
                 self.run(Command::EndSelection { cancel: true });
-                if !*middle && !self.mouse_region_click(g.start, r) {
-                    self.selection_context_requested = true;
+                if !*middle {
+                    self.still_right_click(g.start, r, g.modifiers);
                 }
             } else {
                 self.finish_lasso(path, *middle, g.modifiers, r);
@@ -144,7 +144,7 @@ impl Operandi {
             self.gesture_move(&g, pos, r);
         }
         ui.ctx().request_repaint();
-        // PF-11a: a still left click with Radial Align sets its centre.
+        // RAC-02: a still left click with Radial Align places its handles.
         if let input::GestureKind::Handle(axis, _, Tool::RadialAlign) = g.kind
             && is_off_handle(axis)
             && button == PointerButton::Primary
@@ -152,7 +152,7 @@ impl Operandi {
             && g.start.distance(pos) < click_finish::CLICK_SLOP
             && g.start.distance(g.last) < click_finish::CLICK_SLOP
         {
-            self.radial_align_click(g.start, r);
+            self.radial_align_click();
         }
         // UIC-78: a plain click (no drag) finishes a numeric
         // session that waits for Apply.
@@ -189,6 +189,8 @@ impl Operandi {
             } else {
                 self.polygon_click_seeds = None;
             }
+            // Select Through's paint drag: the tool comes back on.
+            self.resume_select_through();
             // #55: an item press let go over the Items list
             // drops the selected items there. #82: only a
             // press that landed on an item; one on empty
@@ -215,7 +217,7 @@ impl Operandi {
                 // transform after the frame's initial history sample.
                 self.record_tool_values(true);
             }
-            if tool.transforms_items() {
+            if tool.transforms_items() || tool == Tool::Tweak {
                 self.run(Command::CommitViewportTransformStep);
             } else {
                 self.run(Command::CommitTransformStep);
@@ -234,10 +236,17 @@ impl Operandi {
         }
         // TWK-24: each Tweak drag is one undo step; a click
         // that didn't move records nothing.
-        if let input::GestureKind::Tweak { pick, .. } = g.kind {
+        if let input::GestureKind::Tweak { pick, .. } = &g.kind {
             // TP-30: a pen drag with a weld waiting is one
             // move-and-weld edit instead.
-            if !(self.topology_pen_open() && self.pen_tweak_release(pick)) {
+            let welded = self.topology_pen_open() && self.pen_tweak_release(pick);
+            // Nothing moved (a click, or an element outside the selection):
+            // the status line keeps saying why.
+            let live = self.editor.session.live.as_ref();
+            let moved = live.is_some_and(|l| l.params.tweak.is_some());
+            if !welded && self.element_move_live() {
+                self.release_element(pick, moved);
+            } else if !welded && moved {
                 self.run(Command::CommitTransformStep);
             }
         }

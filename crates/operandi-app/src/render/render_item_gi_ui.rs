@@ -19,10 +19,14 @@ pub(crate) fn global_illumination_tab(
 ) {
     ambient_section(ui, s, defaults, note);
     indirect_section(ui, s, defaults, note);
+    // CP-11..CP-14: right after the indirect rows it stands in for.
+    crate::render::render_item_fast_gi_ui::fast_gi_section(ui, s, defaults, note);
     caustics_section(ui, s, defaults, note);
     // RS-C list: Cycles-only sections, after the reference ones.
     crate::render::render_item_cycles_ui::lights_section(ui, s, defaults, note);
     crate::render::render_item_cycles_ui::path_guiding_section(ui, s, defaults, note);
+    // CP-15: debug switches, last.
+    crate::render::render_item_fast_gi_ui::light_paths_section(ui, s, defaults, note);
 }
 
 /// Ambient Light: an even light from every direction that the camera
@@ -102,7 +106,7 @@ fn indirect_section(
 }
 
 /// Caustics (Direct Caustics spec v1). Indirect Caustics moved here from
-/// Settings ▸ More (DC-Q05).
+/// Settings ▸ Advanced Sampling (was More) (DC-Q05).
 fn caustics_section(
     ui: &mut Ui,
     s: &mut RenderSettings,

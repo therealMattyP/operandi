@@ -31,7 +31,7 @@ fn cube() -> Mesh {
             .map(|r| Face {
                 vertices: r.to_vec(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -173,4 +173,32 @@ fn a_user_profile_works_like_a_built_in_one() {
     let r =
         bevel_geometry_with_profile(&cube(), &[1], 0.2, 0.1, false, &p, None, Some(&mine)).unwrap();
     assert_eq!(r.mesh.vertices.len(), 8 + 4 * 6);
+}
+
+/// #2748 on Edge Bevel: a lopsided profile runs the same way on every edge
+/// of a loop, also over the one whose point numbers run the other way.
+#[test]
+fn edge_bevel_keeps_a_lopsided_profile_even_round_a_loop() {
+    for reverse_direction in [false, true] {
+        let settings = EdgeBevelSettings {
+            width: 0.1,
+            rows: 1,
+            depth: 100.,
+            chamfer: false,
+            options: EdgeBevelOptions {
+                profile: ProfilePick {
+                    reverse_direction,
+                    ..pick(ProfileShape::SawNotch)
+                },
+                ..Default::default()
+            },
+        };
+        let rim = [(4, 5), (5, 6), (6, 7), (4, 7)];
+        let made = edge_bevel::edge_bevel_with(&cube(), &rim, &settings, None).unwrap();
+        let points = &made.mesh.vertices;
+        for p in points.iter() {
+            let turned = DVec3::new(-p.z, p.y, p.x);
+            assert!(points.iter().any(|q| q.distance(turned) < 1e-9), "{p}");
+        }
+    }
 }

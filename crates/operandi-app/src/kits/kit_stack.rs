@@ -664,14 +664,14 @@ fn stack_tabs(ui: &mut egui::Ui, stack: &Stack, cmd: &str, run: &mut Vec<String>
                 run.push(line(cmd, "tab", &t.id, &[]));
             }
             if !t.menu.is_empty() {
-                r.context_menu(|ui| menu_entries(ui, &t.menu, &t.id, cmd, run));
+                right_click_menu(&r, &t.menu, &t.id, cmd, run);
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for e in stack.menu.iter().rev().filter(|e| !e.items.is_empty()) {
-                ui.menu_button(format!("{} ▾", e.label), |ui| {
-                    menu_entries(ui, &e.items, "", cmd, run);
-                });
+                egui::containers::menu::MenuButton::new(format!("{} ▾", e.label))
+                    .config(menu_config())
+                    .ui(ui, |ui| menu_entries(ui, &e.items, "", cmd, run));
             }
         });
     });
@@ -807,7 +807,7 @@ fn stack_row(
         if response.secondary_clicked() && !row.selected {
             run.push(line(cmd, "select", &row.id, &[]));
         }
-        response.context_menu(|ui| menu_entries(ui, &row.menu, &row.id, cmd, run));
+        right_click_menu(&response, &row.menu, &row.id, cmd, run);
     }
     if let Some(m) = map {
         stack_track(ui, row, rect, m, cmd, state, run);
@@ -1004,8 +1004,32 @@ fn stack_space(ui: &mut egui::Ui, kit: &str, stack: &Stack, cmd: &str, run: &mut
         }
     }
     if !stack.menu.is_empty() {
-        response.context_menu(|ui| menu_entries(ui, &stack.menu, "", cmd, run));
+        right_click_menu(&response, &stack.menu, "", cmd, run);
     }
+}
+
+/// The stack's menus stay open on a click inside, so that a `field` can be
+/// edited there (#2858). A chosen command closes its menu itself.
+fn menu_config() -> egui::containers::menu::MenuConfig {
+    egui::containers::menu::MenuConfig::new()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+}
+
+/// The right-click menu of `response`, for row `id`.
+fn right_click_menu(
+    response: &egui::Response,
+    entries: &[MenuEntry],
+    id: &str,
+    cmd: &str,
+    run: &mut Vec<String>,
+) {
+    let config = menu_config();
+    // Submenus close as the menu they find in this tag does.
+    let tag = egui::containers::menu::MenuConfig::MENU_CONFIG_TAG;
+    egui::Popup::context_menu(response)
+        .close_behavior(config.close_behavior)
+        .info(egui::UiStackInfo::new(egui::UiKind::Menu).with_tag_value(tag, config))
+        .show(|ui| menu_entries(ui, entries, id, cmd, run));
 }
 
 /// A right-click menu's entries for row `id`.

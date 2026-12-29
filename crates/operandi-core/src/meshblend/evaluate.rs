@@ -472,6 +472,61 @@ fn rebuild(
     Ok((mesh, origin))
 }
 
+/// Two polygons turned further than this from each other (the cosine of
+/// about 145°) fold back over one another; a rounded strip never does.
+const FOLD_COS: f64 = -0.8;
+/// Polygons smaller than this share of a strip width squared are slivers: a
+/// fold that small can't be seen, and a plain cube and cylinder have one.
+const SLIVER_SHARE: f64 = 0.1;
+
+/// Whether a strip polygon folds back over a neighbour.
+fn folds_back(mesh: &Mesh, origin: &[(Origin, bool)], width: f64) -> bool {
+    let sliver = width * width * SLIVER_SHARE;
+    let facing: Vec<Option<DVec3>> = (mesh.faces.iter())
+        .map(|f| {
+            let points: Vec<DVec3> = (f.vertices.iter())
+                .map(|&v| mesh.vertices[v as usize])
+                .collect();
+            let sum = crate::geometry::polygon_maths::cross_sum(&points);
+            (sum.length() * 0.5 > sliver).then(|| sum.normalize())
+        })
+        .collect();
+    let mut sides: HashMap<(u32, u32), usize> = HashMap::new();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        for (i, &a) in f.vertices.iter().enumerate() {
+            let b = f.vertices[(i + 1) % f.vertices.len()];
+            let Some(&other) = sides.get(&(b, a)) else {
+                sides.insert((a, b), fi);
+                continue;
+            };
+            let strip = |f: usize| origin[f].0.polygon == u32::MAX;
+            if (strip(fi) || strip(other))
+                && let (Some(m), Some(n)) = (facing[fi], facing[other])
+                && m.dot(n) < FOLD_COS
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the shape crosses itself, by more than a sliver.
+fn crosses_itself(mesh: &Mesh, width: f64) -> bool {
+    let sliver = width * width * SLIVER_SHARE;
+    let mut all = triangles(mesh);
+    let pos = &all.pos;
+    all.tris.retain(|t| {
+        let [a, b, c] = t.map(|v| pos[v as usize]);
+        (b - a).cross(c - a).length() * 0.5 > sliver
+    });
+    self_intersection(&all).is_some()
+}
+
+/// What the result says when its strips cross other parts of it: closed and
+/// even enough for ST-10, but folded over itself.
+pub(crate) const FOLDED_STRIPS: &str = "The strips fold over the shape in places: make Strip Width smaller, or give the sources more polygons there";
+
 /// B2: rounded strips along every join (strips.rs), gated by ST-10. A
 /// width that doesn't fit is narrowed (halved, up to three times) and the
 /// note says so (ST-11, SB-72); if no width fits, the sharp result stays
@@ -597,6 +652,13 @@ fn with_strips(
                     crate::units::format_distance(width)
                 ),
                 problem: false,
+            });
+        }
+        if folds_back(&mesh, &origin, w) || crosses_itself(&mesh, w) {
+            notes.push(Note {
+                item: 0,
+                text: FOLDED_STRIPS.into(),
+                problem: true,
             });
         }
         let origin = origin.into_iter().map(|(o, _)| o).collect();
@@ -861,7 +923,7 @@ fn output_mode(
                 face.part = Some(if strip(&origin[f]) {
                     "Strips".into()
                 } else {
-                    format!("Patch {}", patch[f])
+                    format!("Patch {}", patch[f]).into()
                 });
             }
         }
@@ -873,7 +935,7 @@ fn output_mode(
                     prepared
                         .iter()
                         .find(|p| p.item == origin[f].item)
-                        .map_or_else(|| "Source".into(), |p| p.name.clone())
+                        .map_or_else(|| "Source".into(), |p| p.name.as_str().into())
                 });
             }
         }

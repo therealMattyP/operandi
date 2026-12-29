@@ -16,6 +16,9 @@
 //! join the pass group they are let go over (Items or Channels, whichever
 //! fits; anywhere on the group's rows).
 //!
+//! The Render Passes panel's List view shows the same rows
+//! (pass_list_ui.rs, #2009).
+//!
 //! Every change runs as an `operandi.passGroup.*` / `operandi.pass.*`
 //! command line, so it is one undo step and shows in the Command History.
 //! The rows sit below the item groups (UIC-153's tree list); provisional
@@ -192,17 +195,30 @@ impl Operandi {
         self.execute(&line);
     }
 
-    /// The pass group whose rows in the Groups list are under `pos`, while
-    /// the list shows.
+    /// The pass group whose rows are under `pos`, in the Groups list or
+    /// the Render Passes panel's List view (#2009), while it shows.
     pub(crate) fn pass_group_row_at(&self, pos: egui::Pos2) -> Option<u64> {
+        self.pass_group_target(pos).map(|(gid, _)| gid)
+    }
+
+    /// [`Self::pass_group_row_at`] with the group row's rect, for the
+    /// outline while something is dragged over it.
+    fn pass_group_target(&self, pos: egui::Pos2) -> Option<(u64, egui::Rect)> {
+        if let Some(hit) = self.pass_list_row_at(pos) {
+            return Some(hit);
+        }
         if !self.front_panel(crate::panel_registry::PanelKind::Groups) {
             return None;
         }
-        self.groups_tree
-            .rects
+        let rects = &self.groups_tree.rects;
+        let gid = rects
             .iter()
             .find(|(key, rect)| Self::is_pass_key(*key) && rect.contains(pos))
-            .map(|(key, _)| key.pass_group())
+            .map(|(key, _)| key.pass_group())?;
+        rects
+            .iter()
+            .find(|(k, _)| *k == GroupKey::PassGroup(gid))
+            .map(|(_, r)| (gid, *r))
     }
 
     /// Items join pass group `gid` (one undo step), with a status line.
@@ -242,22 +258,15 @@ impl Operandi {
         if !ui.clip_rect().contains(pos) {
             return;
         }
-        let Some(gid) = self.pass_group_row_at(pos) else {
+        let Some((gid, rect)) = self.pass_group_target(pos) else {
             return;
         };
-        if let Some((_, rect)) = self
-            .groups_tree
-            .rects
-            .iter()
-            .find(|(k, _)| *k == GroupKey::PassGroup(gid))
-        {
-            ui.painter().rect_stroke(
-                rect.expand(1.),
-                2.,
-                egui::Stroke::new(1.5_f32, crate::theme::orange()),
-                egui::StrokeKind::Inside,
-            );
-        }
+        ui.painter().rect_stroke(
+            rect.expand(1.),
+            2.,
+            egui::Stroke::new(1.5_f32, crate::theme::orange()),
+            egui::StrokeKind::Inside,
+        );
         if !ctx.input(|i| i.pointer.any_released()) {
             return;
         }
@@ -586,7 +595,7 @@ impl Operandi {
 
 impl GroupKey {
     /// The pass group a pass group row belongs to (0 for item group rows).
-    fn pass_group(self) -> u64 {
+    pub(crate) fn pass_group(self) -> u64 {
         match self {
             GroupKey::PassGroup(g)
             | GroupKey::PassPart(g, _)

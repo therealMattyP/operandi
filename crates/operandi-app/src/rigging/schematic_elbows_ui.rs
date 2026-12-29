@@ -6,14 +6,16 @@
 //! step by `operandi.graph.wireElbows`, layout only.
 
 use operandi_core::Scene;
+use operandi_core::rigging::graph_ports;
 use operandi_core::rigging::schematic_elbows::{self, wire_key};
 use operandi_core::schematic_pages::{PageId, PageView};
 
 use super::schematic_canvas::RigModel;
 use super::schematic_ui::WireSelection;
 use crate::Operandi;
+use crate::node_canvas::elbow_edit::{ElbowEdit, elbow_edit};
 use crate::node_canvas::events::CanvasEvent;
-use crate::node_canvas::model::Wire;
+use crate::node_canvas::model::{PortRef, Wire};
 use crate::node_canvas::view::Transform;
 
 /// How far apart two ends' moves may be and still count as one move,
@@ -21,8 +23,15 @@ use crate::node_canvas::view::Transform;
 const SAME_MOVE: f32 = 0.5;
 
 /// A canvas wire's [`wire_key`]: its output end and its input end.
-fn key_of(w: &Wire) -> String {
-    wire_key(&w.from.node.0, &w.from.port, &w.to.node.0, &w.to.port)
+/// On a closed composed port, by the part it ends on (`RigModel::landed`).
+pub(super) fn key_of(built: &RigModel, w: &Wire) -> String {
+    let landed = built.landed.get(&w.id).cloned();
+    landed.unwrap_or_else(|| key_between(&w.from, &w.to))
+}
+
+/// The [`wire_key`] of a wire between two canvas ports.
+pub(super) fn key_between(from: &PortRef, to: &PortRef) -> String {
+    wire_key(&from.node.0, &from.port, &to.node.0, &to.port)
 }
 
 pub(super) use operandi_core::rigging::schematic_elbows::elbows_line;
@@ -54,7 +63,7 @@ pub(super) fn cut_clears(built: &RigModel, ids: &[usize]) -> Vec<String> {
     ids.iter()
         .filter_map(|i| built.model.wires.get(*i))
         .filter(|w| !w.elbows.is_empty())
-        .map(|w| elbows_line(ws, &key_of(w), &[]))
+        .map(|w| elbows_line(ws, &key_of(built, w), &[]))
         .collect()
 }
 
@@ -73,7 +82,11 @@ pub(super) fn move_lines(
     };
     let delta = |key: &str| {
         let (_, to) = places.iter().find(|(k, _)| k == key)?;
-        let from = view.positions.get(key)?;
+        let from = view.positions.get(key).copied().or_else(|| {
+            let (id, n) = graph_ports::parse_key(key)?;
+            let p = graph_ports::ports(scene).iter().find(|p| p.id == id)?;
+            p.instances.get(n).map(|i| [i.x, i.y])
+        })?;
         Some([to[0] - from[0], to[1] - from[1]])
     };
     let mut out = vec![];
@@ -109,7 +122,11 @@ impl Operandi {
         let picked = self.schematic.selected_elbow.clone();
         let mut found = false;
         for w in &mut built.model.wires {
-            let key = key_of(w);
+            // An unfolded stack's own wires keep theirs with the stack.
+            if super::stack_elbows::is_stacks(&w.id) {
+                continue;
+            }
+            let key = key_between(&w.from, &w.to);
             w.elbows = schematic_elbows::elbows(scene, ws, &key).to_vec();
             if let Some((k, i)) = &picked
                 && *k == key
@@ -135,60 +152,21 @@ impl Operandi {
         let Some(ws) = built.elbow_ws else {
             return false;
         };
-        let wire = |id: &str| built.model.wires.iter().find(|w| w.id == id);
-        match event {
-            CanvasEvent::ElbowMoved {
-                wire: id,
-                index,
-                to,
-            } => {
-                if let Some(w) = wire(id) {
-                    let mut points = w.elbows.clone();
-                    if let Some(p) = points.get_mut(*index) {
-                        *p = *to;
-                        lines.push(elbows_line(ws, &key_of(w), &points));
-                    }
-                }
-                true
-            }
-            CanvasEvent::Clicked(hits) => {
-                let at = hits.wire.as_deref().and_then(wire).zip(hits.elbow);
-                self.schematic.selected_elbow = at.map(|(w, i)| (key_of(w), i));
-                at.is_some()
-            }
-            CanvasEvent::DoubleClicked(hits) if hits.node.is_none() && hits.port.is_none() => {
-                let Some(w) = hits.wire.as_deref().and_then(wire) else {
-                    return false;
-                };
-                let mut points = w.elbows.clone();
-                if let Some(i) = hits.elbow {
-                    // A double-click on an elbow takes it away.
-                    points.remove(i);
-                    self.schematic.selected_elbow = None;
-                } else if let (Some(i), Some(p)) = (hits.segment, pointer) {
-                    let at = t.to_page(p);
-                    points.insert(i.min(points.len()), [at.x, at.y]);
-                } else {
-                    return false;
-                }
-                lines.push(elbows_line(ws, &key_of(w), &points));
-                true
-            }
-            CanvasEvent::DeleteKey { .. } => {
-                let Some((key, i)) = self.schematic.selected_elbow.take() else {
-                    return false;
-                };
-                let Some(w) = built.model.wires.iter().find(|w| key_of(w) == key) else {
-                    return false;
-                };
-                let mut points = w.elbows.clone();
-                if i < points.len() {
-                    points.remove(i);
-                }
-                lines.push(elbows_line(ws, &key, &points));
-                true
-            }
-            _ => false,
+        let saved = |w: &Wire| (key_of(built, w), w.elbows.clone());
+        let wires = &built.model.wires;
+        let edit = elbow_edit(
+            event,
+            &mut self.schematic.selected_elbow,
+            pointer.map(|p| t.to_page(p)),
+            |id| wires.iter().find(|w| w.id == id).map(saved),
+            |key| {
+                let w = wires.iter().find(|w| key_of(built, w) == key)?;
+                Some(w.elbows.clone())
+            },
+        );
+        if let ElbowEdit::Set(key, points) = &edit {
+            lines.push(elbows_line(ws, key, points));
         }
+        edit != ElbowEdit::None
     }
 }

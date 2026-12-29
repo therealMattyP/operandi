@@ -360,47 +360,42 @@ fn faces_inwards(points: &[[f64; 3]], polys: &[Vec<u32>], rim: f64) -> bool {
 // Procedural head
 // --------------------------------------------------------------------------
 
-/// A procedural head from its catalog entry. `d`, `drive_ab` and `hole_r`
-/// in metres; `scale` is the head's size factor for this thread.
-#[allow(clippy::too_many_arguments)]
-pub fn build_head(
+/// Everything a procedural head's rays share: its outline from the shank
+/// fillet over the top, its drive, slot, knurl and serration.
+struct HeadFrame {
+    d: f64,
+    ds: f64,
+    /// The smoothed outer profile.
+    prof: Vec<P2>,
+    base: Outline,
+    drive: Drive,
+    y_floor: f64,
+    y_cone: f64,
+    slot: Option<[f64; 2]>,
+    y_slot: Option<f64>,
+    half_w: Option<f64>,
+    ch: f64,
+    knurl: Option<[f64; 4]>,
+    r_floor: f64,
+    serr_idx: HashMap<usize, f64>,
+    teeth: f64,
+    tooth_h: f64,
+    sd: f64,
+    subd: bool,
+    seat: f64,
+    k_r: f64,
+}
+
+/// The outline's underside: fillet at the shank, then the serration zone
+/// (with each point's tooth factor in `serr_idx`).
+fn head_underside(
     spec: &Procedural,
     d: f64,
-    drive_ab: (f64, f64),
+    ds: f64,
     hole_r: f64,
     serrated: bool,
-    rays: usize,
-    subd: bool,
-    scale: f64,
-) -> HeadMesh {
-    let teeth = 24.;
+) -> (Vec<P2>, HashMap<usize, f64>) {
     let fillet = 0.06;
-    let smooth = 3;
-    let ds = d * scale; // head dimensions (design scale per size)
-    let prof_raw: Vec<P2> = spec.profil.iter().map(|&[r, y]| (r * ds, y * ds)).collect();
-    let prof = smooth_profile(&prof_raw, smooth);
-    let y_floor = spec.boden * ds;
-    let y_cone = spec.kegel * ds;
-    let slot = spec.schlitz;
-    let y_slot = slot.map(|s| s[0] * ds);
-    let half_w = slot.map(|s| 0.5 * s[1] * ds);
-    let ch = spec.senkung.unwrap_or(0.03) * d; // rounding at the entry edges
-    let drive = match spec.antrieb.as_deref() {
-        Some("polydrive") => Drive::hexalobular(drive_ab.0 * 0.80, drive_ab.0 * 0.67, 0.16),
-        Some("sechskant") => Drive::hex(drive_ab.0),
-        Some("kreuz") => Drive::Cross {
-            ra: 0.5 * drive_ab.0,
-            w: drive_ab.1,
-        },
-        Some("keiner") => Drive::None { r: 0.06 * d },
-        _ => Drive::hexalobular(drive_ab.0, drive_ab.1, 0.05),
-    };
-    // Knurl: [y from, y to] (/d), tooth count, depth (/d), cut ray by ray
-    // into the head's outer wall as a triangle tooth.
-    let knurl = spec.raendel;
-    let r_floor = 0.92 * drive.rb();
-
-    // Underside: fillet at the shank → serration zone → start of profile.
     let rf = fillet * d;
     let mut under: Vec<P2> = (0..5)
         .map(|k| {
@@ -419,37 +414,100 @@ pub fn build_head(
             under.push((r0 + (r1 - r0) * i as f64 / n as f64, 0.));
         }
     }
-    let last_under = under[under.len() - 1];
-    let mut outline_pts: Vec<P2> = under.clone();
-    outline_pts.extend(
-        prof.iter()
-            .copied()
-            .filter(|p| p.0 > last_under.0 + 1e-12 || p.1 > 0.),
-    );
-    let sd = 0.012 * d; // distance of the SubD support edges
-    if subd {
-        let n_under = under.len();
-        let supported = support(&outline_pts[n_under - 1..], sd);
-        outline_pts = under.clone();
-        outline_pts.extend_from_slice(&supported[1..]);
-    }
-    let base = Outline::new(outline_pts);
-    let tooth_h = 0.045 * d;
-    let seat = if rz.is_some() { -tooth_h } else { 0. };
+    (under, serr_idx)
+}
 
-    // Ray angles: even, plus extra angles at the slot edges.
-    let mut angles: Vec<f64> = (0..rays)
-        .map(|j| 2. * PI * j as f64 / rays as f64)
-        .collect();
-    if let Some(hw) = half_w {
-        let rmax = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        for r_edge in [rmax, drive.ra()] {
+impl HeadFrame {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        spec: &Procedural,
+        d: f64,
+        drive_ab: (f64, f64),
+        hole_r: f64,
+        serrated: bool,
+        subd: bool,
+        scale: f64,
+    ) -> Self {
+        let smooth = 3;
+        let ds = d * scale; // head dimensions (design scale per size)
+        let prof_raw: Vec<P2> = spec.profil.iter().map(|&[r, y]| (r * ds, y * ds)).collect();
+        let prof = smooth_profile(&prof_raw, smooth);
+        let slot = spec.schlitz;
+        let drive = match spec.antrieb.as_deref() {
+            Some("polydrive") => Drive::hexalobular(drive_ab.0 * 0.80, drive_ab.0 * 0.67, 0.16),
+            Some("sechskant") => Drive::hex(drive_ab.0),
+            Some("kreuz") => Drive::Cross {
+                ra: 0.5 * drive_ab.0,
+                w: drive_ab.1,
+            },
+            Some("keiner") => Drive::None { r: 0.06 * d },
+            _ => Drive::hexalobular(drive_ab.0, drive_ab.1, 0.05),
+        };
+        let r_floor = 0.92 * drive.rb();
+        let (under, serr_idx) = head_underside(spec, d, ds, hole_r, serrated);
+        let last_under = under[under.len() - 1];
+        let mut outline_pts: Vec<P2> = under.clone();
+        outline_pts.extend(
+            prof.iter()
+                .copied()
+                .filter(|p| p.0 > last_under.0 + 1e-12 || p.1 > 0.),
+        );
+        let sd = 0.012 * d; // distance of the SubD support edges
+        if subd {
+            let n_under = under.len();
+            let supported = support(&outline_pts[n_under - 1..], sd);
+            outline_pts = under.clone();
+            outline_pts.extend_from_slice(&supported[1..]);
+        }
+        let tooth_h = 0.045 * d;
+        let serrated_seat = serrated && spec.riffel.is_some();
+        let k_r = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        HeadFrame {
+            d,
+            ds,
+            base: Outline::new(outline_pts),
+            drive,
+            y_floor: spec.boden * ds,
+            y_cone: spec.kegel * ds,
+            slot,
+            y_slot: slot.map(|s| s[0] * ds),
+            half_w: slot.map(|s| 0.5 * s[1] * ds),
+            ch: spec.senkung.unwrap_or(0.03) * d, // rounding at the entry edges
+            // Knurl: [y from, y to] (/d), tooth count, depth (/d), cut ray
+            // by ray into the head's outer wall as a triangle tooth.
+            knurl: spec.raendel,
+            r_floor,
+            serr_idx,
+            teeth: 24.,
+            tooth_h,
+            sd,
+            subd,
+            seat: if serrated_seat { -tooth_h } else { 0. },
+            k_r,
+            prof,
+        }
+    }
+
+    /// Ray angles: even, plus extra angles at the slot edges.
+    fn angles(&self, rays: usize) -> Vec<f64> {
+        let mut angles: Vec<f64> = (0..rays)
+            .map(|j| 2. * PI * j as f64 / rays as f64)
+            .collect();
+        let Some(hw) = self.half_w else {
+            return angles;
+        };
+        let rmax = self
+            .prof
+            .iter()
+            .map(|p| p.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        for r_edge in [rmax, self.drive.ra()] {
             if hw < r_edge {
                 let a0 = (hw / r_edge).asin();
                 for a in [a0, PI - a0, PI + a0, 2. * PI - a0] {
                     angles.push(a);
-                    if subd {
-                        let da = sd / r_edge;
+                    if self.subd {
+                        let da = self.sd / r_edge;
                         angles.extend([a - da, a + da]);
                     }
                 }
@@ -461,19 +519,52 @@ pub fn build_head(
             .collect();
         angles.sort_by(f64::total_cmp);
         angles.dedup();
+        angles
     }
 
-    let mut pts = Pts::default();
-    let mut grid: Vec<Vec<u32>> = Vec::with_capacity(angles.len());
-    let k_r = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    for &th in &angles {
-        let rt = drive.radius(th);
+    /// The outline up to the drive's entry (`s_c`), with knurl and
+    /// serration cut in for the ray at `th`.
+    fn outer_stations(&self, th: f64, s_c: f64) -> Vec<P2> {
+        let ds = self.ds;
+        let mut ray: Vec<P2> = Vec::with_capacity(self.base.s.len() + 16);
+        let ktri = self.knurl.map(|k| {
+            let kph = (th / (2. * PI) * k[2]).rem_euclid(1.);
+            1. - (2. * kph - 1.).abs()
+        });
+        for (i, &s) in self.base.s.iter().enumerate() {
+            let (mut r, mut y) = self.base.at(s.min(s_c));
+            if let (Some(k), Some(ktri)) = (self.knurl, ktri)
+                && r >= self.k_r - 1e-9
+                && k[0] * ds <= y
+                && y <= k[1] * ds
+            {
+                r -= k[3] * self.d * ktri;
+            }
+            if let Some(&f) = self.serr_idx.get(&i)
+                && s < s_c
+            {
+                let ph = (th / (2. * PI) * self.teeth).rem_euclid(1.);
+                let tri = 1. - (2. * ph - 1.).abs(); // triangle tooth
+                y -= self.tooth_h * tri * f;
+            }
+            ray.push((r, y));
+        }
+        ray
+    }
+
+    /// One ray's stations (r, y) at angle `th`: outline, rounded entry,
+    /// drive or slot walls, floor and drill cone.
+    fn ray(&self, th: f64) -> Vec<P2> {
+        let d = self.d;
+        let (ch, sd, y_floor) = (self.ch, self.sd, self.y_floor);
+        let rt = self.drive.radius(th);
         let s_th = th.sin().abs();
-        let rc = match half_w {
+        let rc = match self.half_w {
             Some(hw) if s_th > 1e-9 => hw / s_th,
             Some(_) => f64::INFINITY,
             None => 0.,
         };
+        let y_slot = self.y_slot;
         let inside = |p: P2| {
             let (r, y) = p;
             if r < rt && y > y_floor {
@@ -481,8 +572,8 @@ pub fn build_head(
             }
             matches!(y_slot, Some(ys) if r < rc && y > ys)
         };
-        let s_star = base.first_entry(inside);
-        let pp = base.at(s_star);
+        let s_star = self.base.first_entry(inside);
+        let pp = self.base.at(s_star);
         let ys = y_slot.unwrap_or(0.);
         #[derive(PartialEq)]
         enum Kind {
@@ -490,38 +581,16 @@ pub fn build_head(
             Slot,
             Drive,
         }
-        let kind = if slot.is_some() && pp.0 < rc - 1e-12 && (pp.1 - ys).abs() < 1e-6 * d {
+        let slot = self.slot.is_some();
+        let kind = if slot && pp.0 < rc - 1e-12 && (pp.1 - ys).abs() < 1e-6 * d {
             Kind::Floor // the slot cuts through the side wall
-        } else if slot.is_some() && rc > rt && pp.0 <= rc + 1e-12 && pp.1 > ys {
+        } else if slot && rc > rt && pp.0 <= rc + 1e-12 && pp.1 > ys {
             Kind::Slot
         } else {
             Kind::Drive
         };
         let s_c = (s_star - ch).max(0.);
-
-        let mut ray: Vec<P2> = Vec::with_capacity(base.s.len() + 16);
-        let ktri = knurl.map(|k| {
-            let kph = (th / (2. * PI) * k[2]).rem_euclid(1.);
-            1. - (2. * kph - 1.).abs()
-        });
-        for (i, &s) in base.s.iter().enumerate() {
-            let (mut r, mut y) = base.at(s.min(s_c));
-            if let (Some(k), Some(ktri)) = (knurl, ktri)
-                && r >= k_r - 1e-9
-                && k[0] * ds <= y
-                && y <= k[1] * ds
-            {
-                r -= k[3] * d * ktri;
-            }
-            if let Some(&f) = serr_idx.get(&i)
-                && s < s_c
-            {
-                let ph = (th / (2. * PI) * teeth).rem_euclid(1.);
-                let tri = 1. - (2. * ph - 1.).abs(); // triangle tooth
-                y -= tooth_h * tri * f;
-            }
-            ray.push((r, y));
-        }
+        let mut ray = self.outer_stations(th, s_c);
         let a = ray[ray.len() - 1];
 
         let (r_s, y_s) = pp;
@@ -558,7 +627,7 @@ pub fn build_head(
             bezier(a, corner, b, 2. / 3.),
             b,
         ]);
-        if subd {
+        if self.subd {
             // Support points at the slot floor edge (they fall on B
             // without a slot).
             if e3 != b {
@@ -570,24 +639,63 @@ pub fn build_head(
             ray.push(e3);
         }
         ray.extend([g1, bezier(g1, gc, g2, 0.5), g2]);
-        if subd {
+        if self.subd {
             ray.push((rt, g2.1.min(y_floor + sd)));
         }
         ray.push((rt, y_floor));
-        if subd {
-            ray.push((r_floor.max(rt - sd), y_floor));
+        if self.subd {
+            ray.push((self.r_floor.max(rt - sd), y_floor));
         }
         // Drill cone: starts at the wall and runs straight to the tip.
         for f in [1., 0.5, 0.] {
-            ray.push((r_floor * f, y_cone + (y_floor - y_cone) * f));
+            ray.push((self.r_floor * f, self.y_cone + (y_floor - self.y_cone) * f));
         }
-        let (cs, sn) = (th.cos(), th.sin());
-        grid.push(ray.iter().map(|&(r, y)| pts.add(r, y, cs, sn)).collect());
+        ray
     }
 
-    let ring: Vec<u32> = grid.iter().map(|g| g[0]).collect();
+    /// The top surface y(r) and the widest flat ring on it (slope under
+    /// 32°) outside the drive, for markings.
+    fn marking_band(&self) -> (Vec<P2>, Option<P2>) {
+        let (prof, d) = (&self.prof, self.d);
+        let rp = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let last = (0..prof.len())
+            .filter(|&i| (prof[i].0 - rp).abs() < 1e-12)
+            .max()
+            .unwrap_or(0);
+        let top: Vec<P2> = prof[last..].to_vec();
+        let r_min = self.drive.ra() + self.ch + 0.05 * d;
+        let step = 0.005 * d;
+        let lim = 32f64.to_radians().tan();
+        let (mut best, mut cur): (Option<P2>, Option<P2>) = (None, None);
+        let mut r = r_min;
+        while r + step < rp - 0.02 * d {
+            let (h0, h1) = (top_height(&top, r), top_height(&top, r + step));
+            let flat = matches!((h0, h1), (Some(a), Some(b)) if (b - a).abs() / step <= lim);
+            if flat {
+                let c = match cur {
+                    Some(c) => (c.0, r + step),
+                    None => (r, r + step),
+                };
+                cur = Some(c);
+                if best.is_none_or(|b| c.1 - c.0 > b.1 - b.0) {
+                    best = Some(c);
+                }
+            } else {
+                cur = None;
+            }
+            r += step;
+        }
+        let band = best.and_then(|b| {
+            let (r_in, r_out) = (b.0 + 0.02 * d, b.1 - 0.03 * d);
+            (r_out - r_in > 0.07 * d).then_some((r_in, r_out))
+        });
+        (top, band)
+    }
+}
 
-    // Polygons
+/// Quads between neighbouring rays of a head (UVs by angle and station),
+/// facing out.
+fn head_quads(grid: &[Vec<u32>], angles: &[f64], points: &[[f64; 3]]) -> Assembled {
     let m = angles.len();
     let l = grid[0].len();
     let mut polys: Vec<Vec<u32>> = Vec::new();
@@ -620,44 +728,42 @@ pub fn build_head(
         }
     }
     // Facing: a rim polygon's normal points outwards.
-    if faces_inwards(&pts.points, &polys, 0.98) {
+    if faces_inwards(points, &polys, 0.98) {
         polys.iter_mut().for_each(|p| p.reverse());
         puv.iter_mut().for_each(|t| t.reverse());
     }
-    // The top surface y(r) and a free ring on it for markings.
-    let rp = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    let last = (0..prof.len())
-        .filter(|&i| (prof[i].0 - rp).abs() < 1e-12)
-        .max()
-        .unwrap_or(0);
-    let top: Vec<P2> = prof[last..].to_vec();
-    // The widest flat ring (slope under 32°) outside the drive.
-    let r_min = drive.ra() + ch + 0.05 * d;
-    let step = 0.005 * d;
-    let lim = 32f64.to_radians().tan();
-    let (mut best, mut cur): (Option<P2>, Option<P2>) = (None, None);
-    let mut r = r_min;
-    while r + step < rp - 0.02 * d {
-        let (h0, h1) = (top_height(&top, r), top_height(&top, r + step));
-        let flat = matches!((h0, h1), (Some(a), Some(b)) if (b - a).abs() / step <= lim);
-        if flat {
-            let c = match cur {
-                Some(c) => (c.0, r + step),
-                None => (r, r + step),
-            };
-            cur = Some(c);
-            if best.is_none_or(|b| c.1 - c.0 > b.1 - b.0) {
-                best = Some(c);
-            }
-        } else {
-            cur = None;
-        }
-        r += step;
-    }
-    let band = best.and_then(|b| {
-        let (r_in, r_out) = (b.0 + 0.02 * d, b.1 - 0.03 * d);
-        (r_out - r_in > 0.07 * d).then_some((r_in, r_out))
-    });
+    (polys, uvs, puv)
+}
+
+/// A procedural head from its catalog entry. `d`, `drive_ab` and `hole_r`
+/// in metres; `scale` is the head's size factor for this thread.
+#[allow(clippy::too_many_arguments)]
+pub fn build_head(
+    spec: &Procedural,
+    d: f64,
+    drive_ab: (f64, f64),
+    hole_r: f64,
+    serrated: bool,
+    rays: usize,
+    subd: bool,
+    scale: f64,
+) -> HeadMesh {
+    let f = HeadFrame::new(spec, d, drive_ab, hole_r, serrated, subd, scale);
+    let angles = f.angles(rays);
+    let mut pts = Pts::default();
+    let grid: Vec<Vec<u32>> = angles
+        .iter()
+        .map(|&th| {
+            let (cs, sn) = (th.cos(), th.sin());
+            f.ray(th)
+                .iter()
+                .map(|&(r, y)| pts.add(r, y, cs, sn))
+                .collect()
+        })
+        .collect();
+    let ring: Vec<u32> = grid.iter().map(|g| g[0]).collect();
+    let (polys, uvs, puv) = head_quads(&grid, &angles, &pts.points);
+    let (top, band) = f.marking_band();
     let ring_y = ring
         .iter()
         .map(|&i| pts.points[i as usize][1])
@@ -666,11 +772,11 @@ pub fn build_head(
         part: Part::from_lists(pts.points, polys, uvs, puv, Piece::Head),
         ring,
         ring_angles: angles,
-        seat,
+        seat: f.seat,
         ring_y,
         top,
         band,
-        slot_half: half_w,
+        slot_half: f.half_w,
     }
 }
 

@@ -274,7 +274,7 @@ fn shrink_keeps_the_boundary_gate_open_when_exceptional_edges_balance_counts() {
                 .map(|v| Face {
                     vertices: v.into(),
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

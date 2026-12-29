@@ -60,6 +60,11 @@ fn ghost_opacity() -> u8 {
     GHOST_OPACITY
 }
 
+/// Work Plane Opacity, percent (Jason, 2026-12-25).
+const WORKPLANE_OPACITY: u8 = 50;
+/// The default that version 1 and 2 files saved.
+const OLD_WORKPLANE_OPACITY: u8 = 25;
+
 pub const PIXEL_SIZE_RANGE: std::ops::RangeInclusive<f64> = 1e-6..=1000.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,11 +72,12 @@ pub const PIXEL_SIZE_RANGE: std::ops::RangeInclusive<f64> = 1e-6..=1000.;
 pub struct ViewportPreferences {
     version: u8,
     pub workplane_opacity: u8,
-    /// Show Work Plane: draw the work plane's own grid, apart from the
-    /// ground grid (Jason, 2026-11-23). Off by default; each view's Show
-    /// Work Plane row (Viewport Properties > Visibility) then decides
-    /// when it draws there.
-    pub workplane_display: bool,
+    /// Retired app-wide Show Work Plane (GS-10, 2026-12-25): each view's
+    /// own row (Viewport Properties > Visibility) is the only switch.
+    /// Still read so older files load (the struct denies unknown fields);
+    /// never written.
+    #[serde(skip_serializing)]
+    workplane_display: bool,
     /// Grid Visibility: whether new 3D views show the ground grid.
     /// Measured: on.
     pub grid_visibility: bool,
@@ -141,9 +147,9 @@ fn shown() -> bool {
 impl Default for ViewportPreferences {
     fn default() -> Self {
         Self {
-            version: 2,
-            workplane_opacity: 25,
-            workplane_display: false,
+            version: 3,
+            workplane_opacity: WORKPLANE_OPACITY,
+            workplane_display: true,
             grid_visibility: true,
             flatness: 60,
             item_draw_size: 1.,
@@ -168,7 +174,7 @@ impl Default for ViewportPreferences {
 impl crate::prefs_file::PrefsFile for ViewportPreferences {
     const INVALID: &'static str = "Invalid viewport display preference";
     fn valid(&self) -> bool {
-        matches!(self.version, 1 | 2)
+        matches!(self.version, 1..=3)
             && self.workplane_opacity <= 100
             && FLATNESS_RANGE.contains(&self.flatness)
             && operandi_core::scene::ITEM_DRAW_SIZE_RANGE.contains(&self.item_draw_size)
@@ -184,6 +190,15 @@ impl crate::prefs_file::PrefsFile for ViewportPreferences {
             self.limit_card_memory_gb = self.limit_card_memory_gb.filter(|&gb| gb > 0);
             self.version = 2;
         }
+        if self.version == 2 {
+            // Saving any display setting wrote the old default too.
+            if self.workplane_opacity == OLD_WORKPLANE_OPACITY {
+                self.workplane_opacity = WORKPLANE_OPACITY;
+            }
+            self.version = 3;
+        }
+        // Retired: whatever a file holds, the value means nothing.
+        self.workplane_display = true;
         self
     }
 }
@@ -191,23 +206,36 @@ impl crate::prefs_file::PrefsFile for ViewportPreferences {
 impl crate::Operandi {
     /// A view that has no display settings yet starts from these: Grid
     /// Visibility decides its ground grid.
-    /// It draws with the built-in Quick preset (viewport-modes trial,
-    /// Jason 2026-12-19: new views start on Quick (was Simple), not Default). A saved
+    /// It draws with the built-in Performance preset (viewport-modes trial,
+    /// Jason 2026-12-19: new views start on it, not Default), with the
+    /// inactive meshes in Wireframe (Jason 2026-12-29). A saved
     /// "Default for 3D Viewport" (Viewport Properties > All Tabs) wins over
     /// all of it.
     pub(crate) fn new_view_display(&self) -> crate::view_display::ViewDisplay {
         let mut display = crate::view_display::ViewDisplay::default();
-        if let Some(simple) = crate::view_display::built_in()
+        if let Some(simple) = self
+            .viewport_presets()
             .into_iter()
             .find(|p| p.name == crate::view_display::STARTING_PRESET)
         {
             display.settings = simple.apply_to(display.settings);
         }
-        display.settings.drawing.grid = self.viewport_preferences.grid_visibility;
         if let Some(saved) = self.corner.properties.presets.default {
             display.settings = saved;
         }
         display
+    }
+    /// At launch, after the layout opened: every 3D view starts on the
+    /// new-view look (Performance, or the user's own "Default for 3D Viewport"),
+    /// whatever look its layout was saved with (Jason 2026-12-20: a heavy
+    /// scene must never open straight into Lux). Switching layouts later
+    /// in the session still brings their saved looks.
+    pub(crate) fn start_views_on_new_look(&mut self) {
+        let fresh = self.new_view_display();
+        self.display = fresh.clone();
+        for display in self.displays.values_mut() {
+            *display = fresh.clone();
+        }
     }
     /// Hand what core reads (new names, Backdrop sizing) and the new-view
     /// lens to their owners, at launch and whenever a preference changes.
@@ -261,18 +289,13 @@ impl crate::Operandi {
         let before = self.viewport_preferences;
         let draw_size_before = self.editor.scene.item_draw_size;
         let auto_limit = self.gpu_memory.auto_limit_bytes;
+        let units_before = self.units_preferences;
+        let units = &mut self.units_preferences;
         let v = &mut self.viewport_preferences;
         let d = ViewportPreferences::default();
         use crate::form::{Unit, rows};
         let scene_size = &mut self.editor.scene.item_draw_size;
         rows::section(ui, "Display", false, |ui| {
-            rows::check_d(
-                ui,
-                "Show Work Plane",
-                &mut v.workplane_display,
-                d.workplane_display,
-                "Draw the work plane's own grid, apart from the ground grid",
-            );
             rows::number_d(
                 ui,
                 "Work Plane Opacity",
@@ -289,6 +312,7 @@ impl crate::Operandi {
                 d.grid_visibility,
                 "Whether new 3D views show the ground grid",
             );
+            fit_factor_row(ui, units);
             rows::number_d(
                 ui,
                 "Flatness of Perspective",
@@ -391,6 +415,7 @@ impl crate::Operandi {
         if self.editor.scene.item_draw_size != draw_size_before {
             ui.ctx().request_repaint();
         }
+        self.save_units(units_before);
         if self.viewport_preferences == before {
             return;
         }
@@ -405,6 +430,23 @@ impl crate::Operandi {
             self.status = format!("Preference changed; could not save it: {error}");
         }
     }
+}
+
+/// Viewport Fit Factor: a display preference (GS-24), though it is saved
+/// with the units.
+fn fit_factor_row(
+    ui: &mut eframe::egui::Ui,
+    units: &mut crate::units_preferences::UnitsPreferences,
+) {
+    crate::form::rows::number_d(
+        ui,
+        "Viewport Fit Factor",
+        &mut units.fit_factor,
+        crate::units_preferences::UnitsPreferences::default().fit_factor,
+        crate::form::Unit::Scalar,
+        crate::units_preferences::FIT_RANGE,
+        "How much room Fit leaves around what it frames",
+    );
 }
 
 fn card_memory_rows(ui: &mut eframe::egui::Ui, v: &mut ViewportPreferences) {
@@ -510,26 +552,26 @@ mod tests {
         a.execute("pref.value display.show_asymmetries ?");
         assert_eq!(a.status, "false");
     }
+    /// GS-10: each view's Show Work Plane is the only switch. A file that
+    /// still holds the app-wide one loads, and saving drops it.
     #[test]
-    fn work_plane_display_is_off_by_default_and_saved() {
-        // Jason, 2026-11-23: the work plane has its own display switch,
-        // apart from the ground grid, and it starts off.
-        assert!(!ViewportPreferences::default().workplane_display);
+    fn the_retired_app_wide_work_plane_switch_loads_and_is_dropped() {
         let root =
             std::env::temp_dir().join(format!("operandi-workplane-display-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("viewport-display.json");
-        // A file saved before the switch existed loads with it off.
-        fs::write(&path, r#"{"version":1,"workplane_opacity":40}"#).unwrap();
-        let old = ViewportPreferences::load(&path);
-        assert_eq!(old.workplane_opacity, 40);
-        assert!(!old.workplane_display);
-        let on = ViewportPreferences {
-            workplane_display: true,
-            ..Default::default()
-        };
-        on.save(&path).unwrap();
-        assert!(ViewportPreferences::load(&path).workplane_display);
+        for version in 1..=3 {
+            let file = format!(
+                r#"{{"version":{version},"workplane_opacity":40,"workplane_display":false}}"#
+            );
+            fs::write(&path, file).unwrap();
+            let loaded = ViewportPreferences::load(&path);
+            assert_eq!(loaded.workplane_opacity, 40, "version {version}");
+            loaded.save(&path).unwrap();
+            let saved = fs::read_to_string(&path).unwrap();
+            assert!(!saved.contains("workplane_display"), "{saved}");
+            assert_eq!(ViewportPreferences::load(&path), loaded);
+        }
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -546,7 +588,7 @@ mod tests {
         fs::write(&path, r#"{"version":1,"limit_card_memory_gb":12}"#).unwrap();
         prefs = ViewportPreferences::load(&path);
         assert_eq!(prefs.limit_card_memory_gb, Some(12));
-        assert_eq!(prefs.version, 2);
+        assert_eq!(prefs.version, 3);
         prefs.items_over_card_memory = ItemsOverMemory::DontShow;
         for gb in [Some(12), Some(0), None] {
             prefs.limit_card_memory_gb = gb;
@@ -616,6 +658,29 @@ mod tests {
 
     use std::fs;
     #[test]
+    fn the_old_saved_work_plane_opacity_moves_to_the_new_default() {
+        let dir = std::env::temp_dir().join(format!("operandi-wp-opacity-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("viewport-display.json");
+        for (saved, loaded) in [(25, 50), (40, 40), (0, 0)] {
+            let file = format!(r#"{{"version":2,"workplane_opacity":{saved}}}"#);
+            fs::write(&path, file).unwrap();
+            assert_eq!(
+                ViewportPreferences::load(&path).workplane_opacity,
+                loaded,
+                "saved as {saved}"
+            );
+        }
+        // 25 picked from now on stays.
+        let picked = ViewportPreferences {
+            workplane_opacity: 25,
+            ..Default::default()
+        };
+        picked.save(&path).unwrap();
+        assert_eq!(ViewportPreferences::load(&path), picked);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn opacity_roundtrip_rejects_invalid_preferences_and_preserves_files_on_failure() {
         let root = std::env::temp_dir().join(format!(
             "operandi-opacity-{}-{}",
@@ -627,7 +692,7 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("viewport-display.json");
-        assert_eq!(ViewportPreferences::load(&path).workplane_opacity, 25);
+        assert_eq!(ViewportPreferences::load(&path).workplane_opacity, 50);
         for opacity in [0, 25, 50, 100] {
             let p = ViewportPreferences {
                 workplane_opacity: opacity,
@@ -652,7 +717,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read(&temp).unwrap(), b"preexisting");
         for invalid in [
-            r#"{"version":2,"workplane_opacity":25}"#,
+            r#"{"version":4,"workplane_opacity":25}"#,
             r#"{"version":1,"workplane_opacity":200}"#,
             "invalid",
         ] {

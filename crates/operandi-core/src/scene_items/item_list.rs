@@ -30,6 +30,8 @@ pub enum AddItemKind {
     Environment,
     /// A VDB Volume (volume.rs), with no file yet.
     Volume,
+    /// A Section Cut (section_cut.rs).
+    SectionCut,
     /// A Gaussian Splats item (splat_item.rs), with no file yet.
     Splats,
     /// MU-16: a mesh item with a Muscle step (muscle.rs), between the
@@ -44,11 +46,20 @@ pub enum AddItemKind {
     CurveGenerator,
     /// A Push Apart point operator (push_apart.rs) with no input yet.
     PushApart,
+    /// An Array Generator (generator.rs, array_generator.rs).
+    ArrayGenerator,
+    /// A Point Transform operator (point_op.rs) with no input yet.
+    PointTransform,
+    /// A Point Shade operator (point_op.rs) with no input yet.
+    PointShade,
+    /// A Stitch Generator with its Instancer (stitch_item.rs), nothing
+    /// picked yet.
+    StitchGenerator,
 }
 
 impl AddItemKind {
     /// Every kind, for scripts and tests.
-    pub const ALL: [AddItemKind; 22] = [
+    pub const ALL: [AddItemKind; 27] = [
         AddItemKind::Backdrop,
         AddItemKind::Camera,
         AddItemKind::Environment,
@@ -64,6 +75,7 @@ impl AddItemKind {
         AddItemKind::Light(LightKind::Point),
         AddItemKind::Light(LightKind::Portal),
         AddItemKind::Light(LightKind::Spot),
+        AddItemKind::SectionCut,
         AddItemKind::Splats,
         AddItemKind::Volume,
         AddItemKind::Muscle,
@@ -71,6 +83,10 @@ impl AddItemKind {
         AddItemKind::SurfaceGenerator,
         AddItemKind::CurveGenerator,
         AddItemKind::PushApart,
+        AddItemKind::ArrayGenerator,
+        AddItemKind::PointTransform,
+        AddItemKind::PointShade,
+        AddItemKind::StitchGenerator,
     ];
     /// The menu entry, which is also the new item's name (IL-03 point 2).
     pub fn label(self) -> &'static str {
@@ -83,6 +99,7 @@ impl AddItemKind {
             AddItemKind::Locator => crate::locator::LOCATOR_NAME,
             AddItemKind::Environment => crate::environment::ENVIRONMENT_NAME,
             AddItemKind::Volume => crate::volume::VOLUME_NAME,
+            AddItemKind::SectionCut => crate::scene_items::section_cut::SECTION_CUT_NAME,
             AddItemKind::Splats => crate::splat_item::SPLATS_NAME,
             AddItemKind::Muscle => "Muscle",
             AddItemKind::Replicator => crate::replicator::INSTANCER_NAME,
@@ -93,6 +110,14 @@ impl AddItemKind {
                 crate::duplication::generator::GeneratorKind::Curve.name()
             }
             AddItemKind::PushApart => crate::duplication::push_apart::PUSH_APART_NAME,
+            AddItemKind::ArrayGenerator => {
+                crate::duplication::generator::GeneratorKind::Array.name()
+            }
+            AddItemKind::PointTransform => crate::duplication::point_op::TRANSFORM_NAME,
+            AddItemKind::PointShade => crate::duplication::point_op::SHADE_NAME,
+            AddItemKind::StitchGenerator => {
+                crate::duplication::generator::GeneratorKind::Stitch.name()
+            }
         }
     }
     /// Script key (provisional, IL-CMD), e.g. "mesh", "light.spot".
@@ -117,6 +142,7 @@ impl AddItemKind {
             AddItemKind::Environment => "environment",
             // Provisional (VDB-Q1).
             AddItemKind::Volume => "volume.vdb",
+            AddItemKind::SectionCut => "section.cut",
             // Provisional (GS-Q1).
             AddItemKind::Splats => "splats.gaussian",
             AddItemKind::Muscle => "muscle",
@@ -127,6 +153,11 @@ impl AddItemKind {
             AddItemKind::CurveGenerator => "generator.curve",
             // Provisional (RP2-Q07).
             AddItemKind::PushApart => "operator.pushApart",
+            // Provisional (Particles & Replicator concept).
+            AddItemKind::ArrayGenerator => "generator.array",
+            AddItemKind::PointTransform => "operator.transform",
+            AddItemKind::PointShade => "operator.shade",
+            AddItemKind::StitchGenerator => "generator.stitch",
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {
@@ -400,10 +431,26 @@ impl Scene {
             .collect()
     }
 
-    /// IL-03 point 4: move the last item (just made) to directly after the
-    /// selected item, as its sibling. With nothing selected it stays at
-    /// the end of the root list. The render camera does not change.
+    /// Move the last item (just made) beside `anchor`, as its sibling:
+    /// directly before a child (NI-13), directly after a top-level item
+    /// and its children (IL-03 point 4, NI-14). Without an anchor it stays
+    /// at the end of the root list. The render camera does not change.
     pub(crate) fn place_new_item(&mut self, anchor: Option<u64>, render_camera: Option<u64>) {
+        let before = anchor
+            .and_then(|a| self.item(a))
+            .is_some_and(|a| a.parent.is_some());
+        self.place_last_item(anchor, before, render_camera);
+    }
+
+    /// Move the last item (just made) to directly before or after `anchor`
+    /// in the list, as its sibling; without an anchor it stays at the end
+    /// of the root list. The render camera does not change.
+    pub(crate) fn place_last_item(
+        &mut self,
+        anchor: Option<u64>,
+        before: bool,
+        render_camera: Option<u64>,
+    ) {
         let Some(new) = self.items.pop() else {
             return;
         };
@@ -411,7 +458,7 @@ impl Scene {
         match anchor.and_then(|a| self.item_index(a)) {
             Some(at) => {
                 new.parent = self.items[at].parent;
-                self.items.insert(at + 1, new);
+                self.items.insert(if before { at } else { at + 1 }, new);
             }
             None => {
                 new.parent = None;

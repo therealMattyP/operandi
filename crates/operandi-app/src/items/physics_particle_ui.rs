@@ -37,6 +37,10 @@ const COLLIDE_OFF: &str = "Switch Collide on first";
 const SURFACE_ONLY: &str = "Only a Surface emitter emits from a mesh";
 const EVENTS_ONLY: &str = "Only a Particle Hits or Deaths emitter follows another system";
 const IMPACTS_ONLY: &str = "Only a Body Impacts emitter has a minimum";
+const CRESTS_ONLY: &str = "Only a Water Crests emitter emits where the sea foams";
+const ELEMENTS_ONLY: &str = "Only an Element Values emitter emits from elements";
+/// Width of the Emit by Value field.
+const VALUE_NAME_WIDTH: f32 = 120.;
 const SIZE_OFF: &str = "A Point, Surface or event emitter has no size";
 
 /// The particle commands' answers (UIC-03): greyed, with the reason, in a
@@ -73,11 +77,22 @@ impl Operandi {
             )
             .collect();
         let mut next = old.clone();
+        // UIC-112: each row that is a channel shows its key light
+        // (physics/*_channels.rs).
+        let light = |names: &[&str], changed: bool| self.physics_row_light(names, changed);
         crate::form::rows::section(ui, "Particles", false, |ui| {
-            system_rows(ui, item.id, &mut next, &solvers);
+            system_rows(ui, item.id, &mut next, &solvers, &light);
         });
         crate::form::rows::section(ui, "Collisions", false, |ui| {
-            collision_rows(ui, &mut next);
+            collision_rows(ui, &mut next, &light);
+        });
+        crate::form::rows::section(ui, "Display", false, |ui| {
+            display_rows(ui, &mut next);
+            super::physics_color_by_ui::rows(
+                ui,
+                egui::Id::new(("particles color by", item.id)),
+                &mut next.color_by,
+            );
         });
         let shown = self
             .editor
@@ -140,8 +155,10 @@ impl Operandi {
         // UIC-112: each row but the links and the frame range is a
         // channel (physics_emitter_channels.rs).
         let light = |names: &[&str], changed: bool| self.physics_row_light(names, changed);
+        let sources = element_sources(scene);
         crate::form::rows::section(ui, "Emitter", false, |ui| {
             emitter_rows(ui, item.id, &mut next, (&systems, &meshes), &light);
+            element_rows(ui, item.id, &mut next, &sources);
         });
         crate::form::rows::section(ui, "Emission", false, |ui| {
             emission_rows(ui, &mut next, range, &light);
@@ -149,7 +166,19 @@ impl Operandi {
         crate::form::rows::section(ui, "New Particles", false, |ui| {
             birth_rows(ui, &mut next, &light);
         });
-        if let Some(edit) = emitter_change(&old, &next) {
+        let mut value = None;
+        crate::form::rows::section(ui, "Values", false, |ui| {
+            value = self.sim_value_rows(
+                ui,
+                item.id,
+                &old.values,
+                &operandi_core::physics_values::KNOWN,
+                None,
+            );
+        });
+        if let Some(edit) = (value.map(|(name, v)| EmitterEdit::Value(name, v)))
+            .or_else(|| emitter_change(&old, &next))
+        {
             self.run(Command::Physics(PhysicsCommand::Particles(
                 ParticleCommand::EditEmitter {
                     items: self.editor.scene.picked_items(),
@@ -193,7 +222,7 @@ impl Operandi {
         let glyph = glam::DMat4::from_rotation_translation(turn, at);
         let mut marks = emitter_glyph(glyph, e.shape, half);
         marks.extend(shape_marks(world, e));
-        if e.shape == EmitterShape::Surface
+        if matches!(e.shape, EmitterShape::Surface | EmitterShape::Crests)
             && let Some(mesh) = e.surface.and_then(|id| scene.world_matrix(id).ok())
         {
             marks.push(Mark::Dotted([at, mesh.transform_point3(DVec3::ZERO)]));
@@ -208,20 +237,27 @@ impl Operandi {
         let projector = self.camera.projector(r);
         for shown in shown_points(&self.editor.scene) {
             let data = &shown.data;
-            let mut balls: Vec<(Pos2, f64, f32)> = Vec::new();
+            let mut balls: Vec<(Pos2, f64, f32, usize)> = Vec::new();
             for (i, p) in data.positions.iter().enumerate().step_by(shown.step) {
                 if let Some((c, z)) = projector.project(*p)
                     && r.contains(c)
                 {
                     let size = data.sizes.get(i).copied().unwrap_or(1.0);
                     let px = (shown.radius * size * projector.pixels_per_metre(z)) as f32;
-                    balls.push((c, z, px.clamp(MIN_BALL, MAX_BALL)));
+                    let [lo, hi] = shown.screen;
+                    balls.push((c, z, px.clamp(lo, hi), i));
                 }
             }
             // Far ones first, so near balls cover them.
             balls.sort_by(|a, b| b.1.total_cmp(&a.1));
-            for (c, _, px) in balls {
-                shown.ball.draw(painter, c, px);
+            let own = shown.color_by.as_ref().and_then(|c| c.colors(data));
+            for (c, _, px, i) in balls {
+                match own.as_ref().and_then(|o| o.get(i)) {
+                    Some(&[r, g, b]) => {
+                        Ball::new(egui::Color32::from_rgb(r, g, b)).draw(painter, c, px)
+                    }
+                    None => shown.ball.draw(painter, c, px),
+                }
             }
         }
     }
@@ -233,9 +269,13 @@ struct ShownBalls {
     data: std::sync::Arc<operandi_core::physics_particles::PointData>,
     /// Every how manyth point draws.
     step: usize,
-    /// Metres, at size 1.
+    /// Metres, at size 1, times the item's Display Size.
     radius: f64,
+    /// The smallest and largest radius on screen, points.
+    screen: [f32; 2],
     ball: Ball,
+    /// Colours each point by a value instead of `ball`'s colour.
+    color_by: Option<operandi_core::physics_point_values::ColorByValue>,
 }
 
 /// The simulated points of every shown item, unless a Replicator already
@@ -264,18 +304,36 @@ fn shown_points(scene: &operandi_core::Scene) -> Vec<ShownBalls> {
             crate::item_extras_ui::draw_options_color(item).unwrap_or_else(theme::viewport::locator)
         };
         // A grain is about one cell across; a particle its radius at its
-        // size.
+        // size; whitewater a fifth of its liquid's cell, times its own
+        // size (the points' sizes).
         let radius = match (item.continuum(), item.particles()) {
             (Some(c), _) => c.resolution * 0.5,
-            (_, Some(p)) => p.radius,
-            _ => 0.0,
+            (_, Some(p)) => p.radius * p.display_size,
+            _ => (scene.whitewater_liquid(item).and_then(|l| l.continuum()))
+                .map_or(0.0, |c| c.resolution * WHITEWATER_BALL),
         };
+        // Display Size grows the largest ball on screen with it, so big
+        // particles up close still show the size asked for.
+        let display = item.particles().map_or(1.0, |p| p.display_size) as f32;
+        let screen = [MIN_BALL, (MAX_BALL * display).max(MIN_BALL)];
         out.push(ShownBalls {
             item: id,
             data: shown.data.clone(),
             step: shown.data.len().div_ceil(MAX_DOTS).max(1),
             radius,
+            screen,
             ball: Ball::new(color),
+            // A selected item shows the selection colour (UIC-01), not
+            // its values.
+            color_by: (!scene.selection.has_item(id))
+                .then(|| {
+                    (item.particles().map(|p| &p.color_by))
+                        .or(item.continuum().map(|c| &c.color_by))
+                        .or(item.whitewater().map(|w| &w.color_by))
+                        .filter(|c| c.is_on())
+                        .map(|c| (**c).clone())
+                })
+                .flatten(),
         });
     }
     out
@@ -298,8 +356,9 @@ pub(crate) fn point_draws(
                 data: shown.data,
                 step: shown.step,
                 radius: shown.radius,
-                screen_radius: [MIN_BALL, MAX_BALL],
+                screen_radius: shown.screen,
                 colors: [shown.ball.rim, shown.ball.body, shown.ball.light],
+                color_by: shown.color_by,
             }),
         })
 }
@@ -307,6 +366,8 @@ pub(crate) fn point_draws(
 /// Smallest and largest on-screen ball radius, points: far grains stay
 /// visible, near ones don't fill the view.
 pub(crate) const MIN_BALL: f32 = 1.5;
+/// A whitewater particle's ball radius at size 1, times its liquid's cell.
+const WHITEWATER_BALL: f64 = 0.2;
 const MAX_BALL: f32 = 24.0;
 /// Below this radius a ball is one flat dot. It was 2.5 points, which
 /// turned particles flat a short way from the camera; at 1.5 (the
@@ -403,7 +464,7 @@ fn shape_marks(world: glam::DMat4, e: &ParticleEmitter) -> Vec<Mark> {
             marks
         }
         EmitterShape::Disc => ring(flat, x, x, 0.0, n, true),
-        EmitterShape::Box => {
+        EmitterShape::Box | EmitterShape::Crests => {
             let c = |i: usize| {
                 world.transform_point3(DVec3::new(
                     if i & 1 == 0 { -x } else { x },
@@ -454,7 +515,15 @@ fn whole(ui: &mut Ui, label: &str, value: &mut u32, speed: f64, range: (u32, u32
 
 /// Enable, Solver, Radius, Mass, Drag, Gravity Scale, Max Particles,
 /// Prototypes, Seed.
-fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Option<u64>, String)]) {
+fn system_rows(
+    ui: &mut Ui,
+    id: u64,
+    next: &mut ParticleSystem,
+    solvers: &[(Option<u64>, String)],
+    light: RowLights,
+) {
+    let new = ParticleSystem::default();
+    light(&["particlesEnable"], next.enabled != new.enabled);
     crate::option_row::check(ui, "Enable", &mut next.enabled)
         .on_hover_text("Off leaves the particles in the scene without simulating them");
     let choices: Vec<(Option<u64>, &str)> = solvers.iter().map(|(i, n)| (*i, n.as_str())).collect();
@@ -467,6 +536,7 @@ fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Opti
     )
     .response
     .on_hover_text("The Dynamics Solver that simulates these particles");
+    light(&["particlesRadius"], next.radius != new.radius);
     crate::option_row::field_row(ui, "Radius", |ui| {
         ui.add(
             crate::numeric_tab::DragValue::new(&mut next.radius)
@@ -476,8 +546,20 @@ fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Opti
         )
         .on_hover_text("How big a particle of size 1 is when it collides");
     });
+    light(&["particlesMass"], next.mass != new.mass);
     number(ui, "Mass", &mut next.mass, 0.01, (1.0e-9, 1.0e9), " kg");
+    light(&["particlesDrag"], next.drag != new.drag);
     number(ui, "Drag", &mut next.drag, 0.01, (0.0, 1.0e4), " 1/s");
+    light(
+        &["particlesDragBySize"],
+        next.drag_by_size != new.drag_by_size,
+    );
+    crate::option_row::check(ui, "Drag by Size", &mut next.drag_by_size)
+        .on_hover_text("Drag is the rate at size 1: smaller particles slow more, bigger ones less");
+    light(
+        &["particlesGravityScale"],
+        next.gravity_scale != new.gravity_scale,
+    );
     number(
         ui,
         "Gravity Scale",
@@ -486,6 +568,10 @@ fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Opti
         (-1.0e3, 1.0e3),
         "",
     );
+    light(
+        &["particlesMaxCount"],
+        next.max_particles != new.max_particles,
+    );
     whole(
         ui,
         "Max Particles",
@@ -493,6 +579,7 @@ fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Opti
         100.0,
         (1, MAX_ALIVE),
     );
+    light(&["particlesPrototypes"], next.prototypes != new.prototypes);
     whole(
         ui,
         "Prototypes",
@@ -500,20 +587,55 @@ fn system_rows(ui: &mut Ui, id: u64, next: &mut ParticleSystem, solvers: &[(Opti
         0.05,
         (1, MAX_PROTOTYPES),
     );
+    light(&["particlesSeed"], next.seed != new.seed);
     whole(ui, "Seed", &mut next.seed, 1.0, (0, u32::MAX));
 }
 
-/// Collide, Bounce, Friction, Roll, Die on Hit.
-fn collision_rows(ui: &mut Ui, next: &mut ParticleSystem) {
+/// Collide, Bounce, Friction, Roll, Die on Hit, Push Bodies, Keep Apart.
+fn collision_rows(ui: &mut Ui, next: &mut ParticleSystem, light: RowLights) {
+    let new = ParticleSystem::default();
+    light(&["particlesCollide"], next.collide != new.collide);
     crate::option_row::check(ui, "Collide", &mut next.collide)
         .on_hover_text("Bounce off bodies; off, particles pass through them");
     ui.gated_ui((!next.collide).then_some(COLLIDE_OFF), |ui| {
+        light(&["particlesBounce"], next.bounce != new.bounce);
         number(ui, "Bounce", &mut next.bounce, 0.01, (0.0, 1.0), "");
+        light(&["particlesFriction"], next.friction != new.friction);
         number(ui, "Friction", &mut next.friction, 0.01, (0.0, 1.0e3), "");
+        light(&["particlesRoll"], next.roll != new.roll);
         crate::option_row::check(ui, "Roll", &mut next.roll)
             .on_hover_text("Friction turns particles so they roll instead of only sliding");
+        light(&["particlesDieOnHit"], next.die_on_hit != new.die_on_hit);
         crate::option_row::check(ui, "Die on Hit", &mut next.die_on_hit)
             .on_hover_text("A particle dies the moment it hits a body");
+        light(
+            &["particlesPushBodies"],
+            next.push_bodies != new.push_bodies,
+        );
+        crate::option_row::check(ui, "Push Bodies", &mut next.push_bodies).on_hover_text(
+            "Particles push the Dynamic bodies they hit: a hail of balls knocks a light box \
+             over, a stream of grit shoves a crate along",
+        );
+    });
+    light(&["particlesKeepApart"], next.keep_apart != new.keep_apart);
+    crate::option_row::check(ui, "Keep Apart", &mut next.keep_apart)
+        .on_hover_text("Particles push each other apart to their size instead of passing through");
+}
+
+/// Display Size: how big the viewport draws the particles, only.
+fn display_rows(ui: &mut Ui, next: &mut ParticleSystem) {
+    let (lo, hi) = operandi_core::physics_particles::DISPLAY_SIZE_RANGE;
+    crate::option_row::field_row(ui, "Display Size", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.display_size)
+                .speed(0.01)
+                .range(lo..=hi)
+                .suffix("x"),
+        )
+        .on_hover_text(
+            "How big the viewport draws the particles, times their own size. \
+             Only the drawing: the simulation and its cache stay as they are",
+        );
     });
 }
 
@@ -554,11 +676,13 @@ fn emitter_rows(
     .response
     .on_hover_text(
         "Point, Sphere, Box and Disc emit from the emitter; Surface from a mesh; \
-         Body Impacts, Particle Hits and Deaths, and Bond Breaks where those happen",
+         Body Impacts, Particle Hits and Deaths, and Bond Breaks where those happen; \
+         Element Values where particles, cloth points or bodies have a value; \
+         Water Crests where an Ocean's sea foams",
     );
     let sized = matches!(
         next.shape,
-        EmitterShape::Sphere | EmitterShape::Box | EmitterShape::Disc
+        EmitterShape::Sphere | EmitterShape::Box | EmitterShape::Disc | EmitterShape::Crests
     );
     ui.gated_ui((!sized).then_some(SIZE_OFF), |ui| {
         let mut size = next.extent;
@@ -570,7 +694,8 @@ fn emitter_rows(
             ui,
             "Size",
             &["X", "Y", "Z"],
-            "Radius in X; box half sizes in X, Y and Z (scaled with the item)",
+            "Radius in X; box half sizes in X, Y and Z; Water Crests: the sea's half sizes \
+             in X and Z (scaled with the item)",
             |ui, k| {
                 ui.add(
                     crate::numeric_tab::DragValue::new(&mut size[k])
@@ -582,22 +707,23 @@ fn emitter_rows(
         );
         next.extent = size;
     });
-    ui.gated_ui(
-        (next.shape != EmitterShape::Surface).then_some(SURFACE_ONLY),
-        |ui| {
-            let choices: Vec<(Option<u64>, &str)> =
-                meshes.iter().map(|(i, n)| (*i, n.as_str())).collect();
-            crate::option_row::choice(
-                ui,
-                &format!("emitter-surface-{id}"),
-                "Surface",
-                &mut next.surface,
-                &choices,
-            )
-            .response
-            .on_hover_text("The mesh whose polygons emit, along their normals");
-        },
-    );
+    let from_mesh = matches!(next.shape, EmitterShape::Surface | EmitterShape::Crests);
+    ui.gated_ui((!from_mesh).then_some(SURFACE_ONLY), |ui| {
+        let choices: Vec<(Option<u64>, &str)> =
+            meshes.iter().map(|(i, n)| (*i, n.as_str())).collect();
+        crate::option_row::choice(
+            ui,
+            &format!("emitter-surface-{id}"),
+            "Surface",
+            &mut next.surface,
+            &choices,
+        )
+        .response
+        .on_hover_text(
+            "The mesh whose polygons emit, along their normals; Water Crests: \
+                 the mesh with an Ocean op whose sea emits",
+        );
+    });
     let follows = matches!(next.shape, EmitterShape::Hits | EmitterShape::Deaths);
     ui.gated_ui((!follows).then_some(EVENTS_ONLY), |ui| {
         let choices: Vec<(Option<u64>, &str)> = std::iter::once((None, "Its Own"))
@@ -632,6 +758,106 @@ fn emitter_rows(
             );
         },
     );
+    crest_rows(ui, next, light);
+}
+
+/// Crest Foam, for a Water Crests emitter.
+fn crest_rows(ui: &mut Ui, next: &mut ParticleEmitter, light: RowLights) {
+    ui.gated_ui(
+        (next.shape != EmitterShape::Crests).then_some(CRESTS_ONLY),
+        |ui| {
+            light(
+                &["emitterCrestFoam"],
+                next.crest_foam != operandi_core::physics_particles::CREST_FOAM,
+            );
+            number(
+                ui,
+                "Crest Foam",
+                &mut next.crest_foam,
+                0.01,
+                (0.0, operandi_core::physics_particles::MAX_CREST_FOAM),
+                "",
+            );
+        },
+    );
+}
+
+/// What an Element Values emitter can emit from: Particles items, cloths,
+/// Material Bodies, Whitewaters, rigid bodies and Dynamics Solvers (all
+/// their bodies).
+fn element_sources(scene: &operandi_core::Scene) -> Vec<ItemChoice> {
+    let fits = |i: &&operandi_core::Item| {
+        i.is_particles()
+            || i.cloth().is_some()
+            || i.continuum().is_some()
+            || i.whitewater().is_some()
+            || i.physics_body().is_some()
+    };
+    let solvers = scene
+        .dynamics_solvers()
+        .map(|s| (Some(s.id), format!("All Bodies of {}", s.name)));
+    std::iter::once((None, "Its Own".into()))
+        .chain(
+            (scene.items.iter())
+                .filter(fits)
+                .map(|i| (Some(i.id), i.name.clone())),
+        )
+        .chain(solvers)
+        .collect()
+}
+
+/// Element Values: Elements From, Emit by Value, Inherit Values.
+fn element_rows(ui: &mut Ui, id: u64, next: &mut ParticleEmitter, sources: &[ItemChoice]) {
+    let off = (next.shape != EmitterShape::Elements).then_some(ELEMENTS_ONLY);
+    ui.gated_ui(off, |ui| {
+        let choices: Vec<(Option<u64>, &str)> =
+            sources.iter().map(|(i, n)| (*i, n.as_str())).collect();
+        crate::option_row::choice(
+            ui,
+            &format!("emitter-elements-{id}"),
+            "Elements From",
+            &mut next.events_from,
+            &choices,
+        )
+        .response
+        .on_hover_text(
+            "The particles, cloth points, material points, whitewater or bodies new particles are born at",
+        );
+        by_value_row(ui, id, next);
+        crate::option_row::check(ui, "Inherit Values", &mut next.inherit_values).on_hover_text(
+            "New particles take their element's values (not the one that made them emit)",
+        );
+    });
+}
+
+/// Emit by Value: a simulation value's name, committed with Enter.
+fn by_value_row(ui: &mut Ui, id: u64, next: &mut ParticleEmitter) {
+    let key = egui::Id::new(("emitter-by-value", id));
+    let shown = next.by_value.clone().unwrap_or_default();
+    let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or(shown));
+    crate::option_row::row(ui, "Emit by Value", |ui| {
+        let r = ui.add(
+            crate::controls::field_edit::singleline(&mut text)
+                .desired_width(VALUE_NAME_WIDTH)
+                .hint_text("a value"),
+        );
+        crate::numeric_tab::register(ui, &r, Some(&text));
+        if r.changed() {
+            ui.data_mut(|d| d.insert_temp(key, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(key));
+            if crate::numeric_tab::accepted(&r) {
+                let name = text.trim();
+                next.by_value = (!name.is_empty()).then(|| name.to_owned());
+            }
+        }
+    })
+    .response
+    .on_hover_text(
+        "A simulation value a rule sets: each element emits Rate particles per unit of it, \
+         for example burst set to 1 for one frame",
+    );
 }
 
 /// Rate, Burst, Start/End Frame (Auto follows the solver), Lifetime.
@@ -642,10 +868,10 @@ fn emission_rows(
     light: RowLights,
 ) {
     let new = ParticleEmitter::default();
-    let unit = if next.shape.is_event() {
-        " per event"
-    } else {
-        " /s"
+    let unit = match next.shape {
+        EmitterShape::Elements => " per element",
+        shape if shape.is_event() => " per event",
+        _ => " /s",
     };
     light(&["emitterRate"], next.rate != new.rate);
     number(
@@ -755,6 +981,7 @@ fn system_change(old: &ParticleSystem, new: &ParticleSystem) -> Option<SystemEdi
         (old.radius != new.radius).then_some(SystemEdit::Radius(new.radius)),
         (old.mass != new.mass).then_some(SystemEdit::Mass(new.mass)),
         (old.drag != new.drag).then_some(SystemEdit::Drag(new.drag)),
+        (old.drag_by_size != new.drag_by_size).then_some(SystemEdit::DragBySize(new.drag_by_size)),
         (old.gravity_scale != new.gravity_scale)
             .then_some(SystemEdit::GravityScale(new.gravity_scale)),
         (old.collide != new.collide).then_some(SystemEdit::Collide(new.collide)),
@@ -762,6 +989,10 @@ fn system_change(old: &ParticleSystem, new: &ParticleSystem) -> Option<SystemEdi
         (old.friction != new.friction).then_some(SystemEdit::Friction(new.friction)),
         (old.roll != new.roll).then_some(SystemEdit::Roll(new.roll)),
         (old.die_on_hit != new.die_on_hit).then_some(SystemEdit::DieOnHit(new.die_on_hit)),
+        (old.keep_apart != new.keep_apart).then_some(SystemEdit::KeepApart(new.keep_apart)),
+        (old.push_bodies != new.push_bodies).then_some(SystemEdit::PushBodies(new.push_bodies)),
+        (old.display_size != new.display_size).then_some(SystemEdit::DisplaySize(new.display_size)),
+        super::physics_color_by_ui::change(&old.color_by, &new.color_by).map(SystemEdit::Color),
         (old.max_particles != new.max_particles)
             .then_some(SystemEdit::MaxParticles(new.max_particles)),
         (old.prototypes != new.prototypes).then_some(SystemEdit::Prototypes(new.prototypes)),
@@ -779,7 +1010,11 @@ fn emitter_change(old: &ParticleEmitter, new: &ParticleEmitter) -> Option<Emitte
         (old.extent != new.extent).then_some(EmitterEdit::Extent(new.extent)),
         (old.surface != new.surface).then_some(EmitterEdit::Surface(new.surface)),
         (old.events_from != new.events_from).then_some(EmitterEdit::EventsFrom(new.events_from)),
+        (old.by_value != new.by_value).then_some(EmitterEdit::ByValue(new.by_value.clone())),
+        (old.inherit_values != new.inherit_values)
+            .then_some(EmitterEdit::InheritValues(new.inherit_values)),
         (old.min_impulse != new.min_impulse).then_some(EmitterEdit::MinImpulse(new.min_impulse)),
+        (old.crest_foam != new.crest_foam).then_some(EmitterEdit::CrestFoam(new.crest_foam)),
         (old.rate != new.rate).then_some(EmitterEdit::Rate(new.rate)),
         (old.burst != new.burst).then_some(EmitterEdit::Burst(new.burst)),
         (old.start != new.start).then_some(EmitterEdit::Start(new.start)),

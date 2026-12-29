@@ -25,7 +25,7 @@ fn mesh() -> Mesh {
             .map(|vertices| Face {
                 vertices,
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

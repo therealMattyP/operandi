@@ -561,8 +561,12 @@ impl MpmWorld {
                 // What can't give way has the last word.
                 after = lattice.walls(t.at, after, friction);
                 if !fixed.is_empty() {
-                    let at = lattice.position(t.at);
-                    after = lattice.collide_node(at, after, friction, fixed, &self.colliders);
+                    let hold = super::Hold {
+                        friction,
+                        grip: 0.0,
+                        dt,
+                    };
+                    after = lattice.collide_node(t.at, after, (hold, 0.0), fixed, &self.colliders);
                 }
                 let node = &mut nodes[t.index];
                 (node[0], node[1], node[2]) = (after.x, after.y, after.z);
@@ -573,6 +577,20 @@ impl MpmWorld {
     /// Puts points that ended up inside carried bodies back on their
     /// surface, the bodies taking the momentum, and moves the bodies on.
     pub(super) fn move_carried(
+        &self,
+        run: &MpmRun,
+        s: &mut State,
+        carried: &mut [Carried],
+        own: &[Vec<Posed>],
+        dt: f32,
+    ) {
+        self.push_out_of_carried(run, s, carried, own, dt);
+        advance_carried(carried, dt);
+    }
+
+    /// Puts points that ended up inside carried bodies back on their
+    /// surface, the bodies taking the momentum.
+    pub(super) fn push_out_of_carried(
         &self,
         run: &MpmRun,
         s: &mut State,
@@ -603,8 +621,6 @@ impl MpmWorld {
             for (t, v) in touches.iter().zip(after) {
                 s.v[t.index] = v;
             }
-            c.shift += c.dv * dt;
-            c.turn = turned(c.turn, c.dw * dt);
         }
     }
 
@@ -612,6 +628,15 @@ impl MpmWorld {
     /// movers they lean on.
     pub(super) fn pushes(&self, carried: &[Carried], movers: &[Mover]) -> Vec<Pushed> {
         pushes(carried, movers, |m| self.wakes_at(m))
+    }
+}
+
+/// Moves the carried bodies on by what the material gave them this
+/// substep.
+pub(super) fn advance_carried(carried: &mut [Carried], dt: f32) {
+    for c in carried {
+        c.shift += c.dv * dt;
+        c.turn = turned(c.turn, c.dw * dt);
     }
 }
 
@@ -817,7 +842,8 @@ impl Grid {
                     let at = lattice.on_lattice([i, j, k]);
                     let position = lattice.position(at);
                     let normal = (posed.iter())
-                        .find_map(|p| lattice.node_normal(position, p, &colliders[p.collider]));
+                        .find_map(|p| lattice.node_normal(position, p, &colliders[p.collider]))
+                        .map(|(normal, _)| normal);
                     if let Some(normal) = normal {
                         out.push(Touch {
                             index: node,

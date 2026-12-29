@@ -3,7 +3,28 @@
 use super::*;
 
 impl Editor {
+    /// Shows `p`. A preview doesn't wait for a falloff's kit; what `apply`
+    /// keeps does (`preview_falloff.rs`).
     pub(crate) fn preview(&mut self, p: Parameters, apply: bool) -> Result<()> {
+        self.preview_sparing(!apply, p, apply)
+    }
+    /// [`Self::preview`] with the weights it has.
+    pub(super) fn preview_now(&mut self, p: Parameters, apply: bool) -> Result<()> {
+        if let Some(Tool::Kit(tool)) = self.session.live.as_ref().map(|l| l.tool) {
+            return self.preview_kit(tool, p, apply);
+        }
+        self.preview_any(p, apply)
+    }
+    /// [`Self::preview`] once a kit's tool is ready for it.
+    pub(super) fn preview_any(&mut self, p: Parameters, apply: bool) -> Result<()> {
+        // MRF-14: with a morph picked, the tool edits the morph.
+        if let Some(result) = self.preview_through_morph(&p, apply) {
+            return result;
+        }
+        self.preview_plain(p, apply)
+    }
+    /// [`Self::preview`] on the live tool's start scene as it is.
+    pub(crate) fn preview_plain(&mut self, p: Parameters, apply: bool) -> Result<()> {
         // Bend's centre is the action centre: the frame follows `bend.base`
         // however it changed (panel fields, a click, undo inside the tool).
         let bend_center = (self
@@ -41,7 +62,11 @@ impl Editor {
             return;
         };
         let p = &live.params;
+        // EMV-30: Slip UVs steps aside while Element Move works on normals.
+        let on_normals = live.tool == Tool::Tweak
+            && p.hands_on.normal_maps != super::transform_options::NormalMaps::None;
         if !p.slip_uvs
+            || on_normals
             || p.uv.is_some()
             || self.scene.selection.mode.is_item_selection()
             || !crate::transforms::transform_options::slips_uvs(live.tool)
@@ -60,6 +85,15 @@ impl Editor {
         let live = self.session.live.as_ref().ok_or("No active tool")?;
         if live.tool == Tool::UvRelax {
             return self.preview_relax(p);
+        }
+        // SW-08a: Edge Weight's Additive, Show Weight and Fine Steps
+        // switches change nothing on the edges by themselves.
+        if !apply
+            && live.tool == Tool::EdgeCrease
+            && super::preview_edges::edge_weight_options_only(&live.params, &p)
+        {
+            self.session.live.as_mut().ok_or("No active tool")?.params = p;
+            return Ok(());
         }
         // Started from a UV view: the pipe runs on the map's UVs (UVT-130,
         // uv_pipe.rs).
@@ -88,8 +122,10 @@ impl Editor {
         if let Some(mode) = inferred {
             scene.selection.mode = mode;
         }
-        // Twist Bevel's note about a group across the symmetry plane.
+        // Twist Bevel's note about a group across the symmetry plane, or
+        // what a kit's tool says about its result.
         let mut twist_note: Option<String> = None;
+        let mut kit_waiting = None;
         match live.tool {
             Tool::Sphere | Tool::Cylinder => self.preview_radial_primitive(&mut scene, live, &p)?,
             Tool::Box => {
@@ -163,27 +199,12 @@ impl Editor {
             Tool::Jitter | Tool::Quantize | Tool::RadialAlign | Tool::LinearAlign => {
                 self.preview_point_arrange(&mut scene, live, &p)?
             }
+            Tool::VertexColor => self.preview_vertex_color(&mut scene, &p)?,
             Tool::SymmetryTool => {
                 self.symmetry_unpaired = self.preview_symmetry_fix(&mut scene, &p)?;
             }
             Tool::Bend => self.preview_bend(&mut scene, &p)?,
-            Tool::EdgeRelax => {
-                let edges = scene.selection.edges.clone();
-                let item = scene.active().ok_or("Select a mesh for Edge Relax")?;
-                let mut mesh =
-                    crate::edge_relax::edge_relax_with(&item.mesh, &edges, p.shift, &p.edge_relax)?;
-                // FOM-09: a falloff weighs only Offset, point by point: the
-                // relax without Offset, plus each point's weighted share of
-                // what Offset adds.
-                if let Some(w) = self.falloff_weights(&scene, item.id)? {
-                    let relaxed =
-                        crate::edge_relax::edge_relax_with(&item.mesh, &edges, 0., &p.edge_relax)?;
-                    for (v, q) in mesh.vertices.iter_mut().enumerate() {
-                        *q = relaxed.vertices[v] + (*q - relaxed.vertices[v]) * w[v];
-                    }
-                }
-                scene.active_mut().unwrap().mesh = mesh.into();
-            }
+            Tool::EdgeRelax => self.preview_edge_relax(&mut scene, &p)?,
             Tool::Chamfer => self.preview_chamfer(&mut scene, &p)?,
             Tool::Inset | Tool::Shift => self.preview_inset_or_shift(&mut scene, live, &p)?,
             Tool::SmartInset => self.preview_smart_inset(&mut scene, &p)?,
@@ -199,6 +220,13 @@ impl Editor {
             Tool::Transform | Tool::Move | Tool::Rotate | Tool::Scale => {
                 self.preview_transform(&mut scene, live, &mut p)?
             }
+            Tool::Kit(tool) => {
+                (kit_waiting, twist_note) =
+                    self.preview_kit_mesh(tool, &mut scene, live, &p, apply)?;
+            }
+        }
+        if let (Some(call), Some(live)) = (kit_waiting, self.session.live.as_mut()) {
+            live.kit_waiting.push(call);
         }
         self.finish_preview(scene, p, twist_note)
     }
@@ -256,7 +284,7 @@ impl Editor {
         let everything = scene.selection.faces.is_empty();
         let item = scene.active().ok_or("Select an item")?;
         let selected: Vec<u32> = if everything {
-            (0..item.mesh.faces.len() as u32).collect()
+            item.mesh.surface_faces()
         } else {
             scene.selection.faces.to_vec()
         };

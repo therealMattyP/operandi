@@ -9,9 +9,12 @@
 //!
 //! Factory presets are read only (their form is greyed, UIC-117) and
 //! **Duplicate** makes an editable copy; **Start** runs the preset as its
-//! button does; **Delete** removes a user preset. Every change runs an
-//! `operandi.toolPreset.*` line (UIC-01), and the user presets are written
-//! to `tool-presets.toml` in the data folder (core tool_preset_user.rs).
+//! button does; **Delete** removes a user preset; **Graph** shows it on
+//! the Schematic (plan 5.2, NG-295). Every change runs an
+//! `operandi.toolPreset.*` line (UIC-01) and is one undo step (NG-299:
+//! typing in one text field is one step), and the user presets are
+//! written to `tool-presets.toml` in the data folder (core
+//! tool_preset_user.rs).
 //!
 //! A user row's form edits a draft: a change is saved at once when the row
 //! still checks, and otherwise kept in the form with the reason under it,
@@ -39,8 +42,9 @@ pub(crate) struct ToolPresetsPanel {
     pub(crate) selected: Option<String>,
     /// The list's search text.
     filter: String,
-    /// A user row's edit that doesn't check yet, and why.
-    draft: Option<(String, operandi_core::tool_preset_user::Table, String)>,
+    /// A user row's edit that doesn't check yet, and why, made when the
+    /// user rows were at this generation (an undo since drops it).
+    draft: Option<(String, operandi_core::tool_preset_user::Table, String, u64)>,
     /// The user rows' generation last written to the data folder.
     saved: u64,
 }
@@ -170,6 +174,8 @@ impl Operandi {
             list(ui, group, rows, !filter.is_empty());
         }
         if let Some(id) = picked {
+            // NG-295: an open Schematic shows it in its unpinned preset tab.
+            self.schematics.preset_picked(&id);
             self.tool_presets.selected = Some(id);
             self.tool_presets.draft = None;
         }
@@ -211,6 +217,15 @@ impl Operandi {
             {
                 self.execute(&format!("operandi.toolPreset.duplicate preset:{id}"));
             }
+            if ui
+                .button("Graph")
+                .on_hover_text(format!(
+                    "Show the preset's graph on the Schematic\noperandi.graph.openLevel level:preset:{id}"
+                ))
+                .clicked()
+            {
+                self.tool_preset_open_graph(&id);
+            }
             if editable
                 && ui
                     .button("Delete")
@@ -220,15 +235,23 @@ impl Operandi {
                 self.execute(&format!("operandi.toolPreset.delete preset:{id}"));
             }
         });
+        if self
+            .tool_presets
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.3 != user::generation())
+        {
+            self.tool_presets.draft = None;
+        }
         let mut table = match &self.tool_presets.draft {
-            Some((d, t, _)) if *d == id => t.clone(),
+            Some((d, t, _, _)) if *d == id => t.clone(),
             _ => source,
         };
         let before = table.clone();
         ui.gated_ui((!editable).then_some(LOCKED), |ui| {
             crate::presets::tool_presets_form::form(ui, &mut table);
         });
-        if let Some((d, _, why)) = &self.tool_presets.draft
+        if let Some((d, _, why, _)) = &self.tool_presets.draft
             && *d == id
         {
             ui.colored_label(ui.visuals().error_fg_color, why);
@@ -238,17 +261,26 @@ impl Operandi {
         }
     }
 
-    /// Saves a form edit of user row `id`, or keeps it as a draft with the
-    /// reason it doesn't check yet.
+    /// Saves a form edit of user row `id` as one undo step, or keeps it
+    /// as a draft with the reason it doesn't check yet. Typing in one text
+    /// field joins one step (NG-299).
     fn tool_preset_edit(&mut self, id: &str, table: operandi_core::tool_preset_user::Table) {
+        let fold = user::source(id).and_then(|old| typed_field(&old, &table));
+        let before = user::placed(id);
         // The same function `operandi.toolPreset.save` runs (UIC-01).
         let json = serde_json::to_string(&table).unwrap_or_default();
         match self.tool_preset_save(id, &json) {
             Ok(new_id) => {
+                let after = user::placed(&new_id);
                 self.tool_presets.draft = None;
                 self.tool_presets.selected = Some(new_id);
+                let fold = fold.map(|f| format!("{id}:{f}"));
+                self.editor
+                    .record_tool_presets(EDIT_LABEL, before, after, fold.as_deref());
             }
-            Err(why) => self.tool_presets.draft = Some((id.to_owned(), table, why)),
+            Err(why) => {
+                self.tool_presets.draft = Some((id.to_owned(), table, why, user::generation()));
+            }
         }
     }
 
@@ -260,15 +292,26 @@ impl Operandi {
             self.status = format!("{command} needs preset:<id>");
             return;
         };
+        // NG-299: the one row the line changes, before and after.
+        let duplicating = command == "operandi.toolpreset.duplicate";
+        let before = (!duplicating).then(|| user::placed(&preset)).flatten();
+        let label = match command {
+            "operandi.toolpreset.duplicate" => "Duplicate Tool Preset",
+            "operandi.toolpreset.save" => EDIT_LABEL,
+            _ => "Delete Tool Preset",
+        };
+        let mut after = None;
         let result = match command {
             "operandi.toolpreset.duplicate" => user::duplicate(&preset).map(|new_id| {
                 self.status = format!("Duplicated {preset} as {new_id}");
+                after = user::placed(&new_id);
                 self.tool_presets.selected = Some(new_id);
             }),
             "operandi.toolpreset.save" => match row {
-                Some(json) => self
-                    .tool_preset_save(&preset, &json)
-                    .map(|new_id| self.tool_presets.selected = Some(new_id)),
+                Some(json) => self.tool_preset_save(&preset, &json).map(|new_id| {
+                    after = user::placed(&new_id);
+                    self.tool_presets.selected = Some(new_id);
+                }),
                 None => Err("operandi.toolPreset.save needs row:{…} (the whole preset)".into()),
             },
             _ => {
@@ -281,8 +324,12 @@ impl Operandi {
                 })
             }
         };
-        if let Err(e) = result {
-            self.status = e;
+        match result {
+            // NG-299: one undo step, whichever view made it.
+            Ok(()) => {
+                self.editor.record_tool_presets(label, before, after, None);
+            }
+            Err(e) => self.status = e,
         }
     }
 
@@ -322,6 +369,29 @@ impl Operandi {
         {
             self.run(Command::Drop);
         }
+    }
+}
+
+/// The undo step's name for a change of a preset's row.
+const EDIT_LABEL: &str = "Edit Tool Preset";
+
+/// The one text field (`label`, `tooltip`, …) an edit of `old` into `new`
+/// changed, when that is all it changed: typing joins one undo step.
+fn typed_field(
+    old: &operandi_core::tool_preset_user::Table,
+    new: &operandi_core::tool_preset_user::Table,
+) -> Option<&'static str> {
+    const TEXT: [&str; 5] = ["label", "id", "tooltip", "icon", "group"];
+    let changed: Vec<&String> = old
+        .keys()
+        .chain(new.keys())
+        .filter(|k| old.get(*k) != new.get(*k))
+        .collect();
+    match changed.as_slice() {
+        [k, ..] if changed.iter().all(|c| c == k) => {
+            TEXT.iter().find(|t| **t == k.as_str()).copied()
+        }
+        _ => None,
     }
 }
 

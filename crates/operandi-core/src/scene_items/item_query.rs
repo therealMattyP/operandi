@@ -12,7 +12,29 @@ pub fn run(
     Ok(None)
 }
 
-/// What kind of item it is, in the words `scene_info` uses.
+/// Every word [`kind`] gives.
+pub const KINDS: [&str; 16] = [
+    "backdrop",
+    "camera",
+    "environment",
+    "falloff",
+    "generator",
+    "groupLocator",
+    "kit",
+    "light",
+    "locator",
+    "mesh",
+    "push_apart",
+    "replicator",
+    "section_cut",
+    "splats",
+    "texture_locator",
+    "volume",
+];
+
+/// What kind of item it is: the one list of words `operandi.item.list`,
+/// `scene_info` and `item_get` share. "mesh" is only an item that holds a
+/// mesh ([`crate::ItemData::is_mesh`]).
 pub fn kind(i: &crate::Item) -> &'static str {
     if i.camera.is_some() {
         "camera"
@@ -28,6 +50,22 @@ pub fn kind(i: &crate::Item) -> &'static str {
         "groupLocator"
     } else if i.locator.is_some() {
         "locator"
+    } else if i.falloff.is_some() {
+        "falloff"
+    } else if i.replicator.is_some() {
+        "replicator"
+    } else if i.generator.is_some() {
+        "generator"
+    } else if i.push_apart.is_some() {
+        "push_apart"
+    } else if i.volume.is_some() {
+        "volume"
+    } else if i.section_cut.is_some() {
+        "section_cut"
+    } else if i.splats.is_some() {
+        "splats"
+    } else if i.texture.is_some() {
+        "texture_locator"
     } else {
         "mesh"
     }

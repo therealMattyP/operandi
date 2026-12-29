@@ -21,11 +21,16 @@
 //! *provisional* (PHYS-Q01), prefixed by the block so a later body or
 //! cloth channel on the same mesh can't clash with them.
 use crate::channels::{Channel, ChannelType, ChannelValue, Result, Target};
+use crate::physics::physics_surface_commands::SurfaceCommand;
+use crate::physics_cloth_commands::ClothCommand;
 use crate::physics_commands::PhysicsCommand;
+use crate::physics_constraint_commands::ConstraintCommand;
+use crate::physics_continua_commands::ContinuumCommand;
 use crate::physics_force_commands::ForceCommand;
 use crate::physics_forces::{FalloffCurve, FalloffKind, ForceEdit, ForceType, PhysicsForce};
 use crate::physics_items::{DynamicsSolver, SolverCompute, SolverEdit, SolverMethod};
 use crate::physics_particle_commands::ParticleCommand;
+use crate::physics_smoke_commands::SmokeCommand;
 use crate::{Command, Scene};
 
 /// The words of each choice, in the order of its `ALL` (checked by a test).
@@ -39,6 +44,9 @@ pub(crate) const FORCE_TYPE_WORDS: &[&str] = &[
     "drag",
     "vortex",
     "turbulence",
+    "surface",
+    "flow",
+    "water",
 ];
 pub(crate) const FALLOFF_WORDS: &[&str] = &["none", "sphere", "box", "cylinder", "linear"];
 pub(crate) const CURVE_WORDS: &[&str] = &["linear", "easeIn", "easeOut", "smooth"];
@@ -148,6 +156,12 @@ pub(crate) static SOLVER: &[Channel] = &[
         |v| pick(&SolverMethod::ALL, v).map(SolverEdit::Method)
     ),
     solver!(
+        "solverTimeScale",
+        ChannelType::Float,
+        |s| ChannelValue::Float(s.time_scale),
+        |v| float(v).map(SolverEdit::TimeScale)
+    ),
+    solver!(
         "solverCompute",
         ChannelType::Enum(COMPUTE_WORDS),
         |s| ChannelValue::Enum(index_of(&SolverCompute::ALL, s.compute)),
@@ -218,6 +232,18 @@ pub(crate) static FORCE: &[Channel] = &[
         |v| { whole(v).map(ForceEdit::Seed) }
     ),
     force!(
+        "forceWaterDensity",
+        ChannelType::Float,
+        |f| ChannelValue::Float(f.water_density),
+        |v| { float(v).map(ForceEdit::WaterDensity) }
+    ),
+    force!(
+        "forceWaterDrag",
+        ChannelType::Float,
+        |f| ChannelValue::Float(f.water_drag),
+        |v| { float(v).map(ForceEdit::WaterDrag) }
+    ),
+    force!(
         "forceFalloff",
         ChannelType::Enum(FALLOFF_WORDS),
         |f| ChannelValue::Enum(index_of(&FalloffKind::ALL, f.falloff)),
@@ -277,6 +303,27 @@ pub(crate) fn pose(scene: &mut Scene, command: PhysicsCommand) -> Result<()> {
         PhysicsCommand::Particles(ParticleCommand::EditEmitter { items, edit }) => {
             super::physics_emitter_channels::pose(scene, &items, &edit)
         }
+        PhysicsCommand::Particles(ParticleCommand::EditSystem { items, edit }) => {
+            super::physics_particles_channels::pose(scene, &items, &edit)
+        }
+        PhysicsCommand::Constraint(ConstraintCommand::Edit { items, edit }) => {
+            super::physics_constraint_channels::pose(scene, &items, &edit)
+        }
+        PhysicsCommand::Cloth(ClothCommand::Edit { items, edit }) => {
+            super::physics_cloth_channels::pose(scene, &items, &edit)
+        }
+        PhysicsCommand::Continuum(ContinuumCommand::Edit { items, edit }) => {
+            super::physics_continuum_channels::pose(scene, &items, &edit)
+        }
+        PhysicsCommand::Smoke(SmokeCommand::EditDomain { items, edit }) => {
+            super::physics_smoke_channels::pose(scene, &items, &edit)
+        }
+        PhysicsCommand::Smoke(SmokeCommand::EditSource { items, edit }) => {
+            super::physics_smoke_channels::pose_source(scene, &items, &edit)
+        }
+        PhysicsCommand::Surface(SurfaceCommand::Edit { items, edit }) => {
+            super::physics_surface_channels::pose(scene, &items, &edit)
+        }
         _ => Err("This channel can't hold keys yet".into()),
     }
 }
@@ -289,7 +336,16 @@ pub(crate) fn posable(command: &Command) -> bool {
             PhysicsCommand::EditSolver { .. }
                 | PhysicsCommand::Force(ForceCommand::Edit { .. })
                 | PhysicsCommand::EditBody { .. }
-                | PhysicsCommand::Particles(ParticleCommand::EditEmitter { .. })
+                | PhysicsCommand::Particles(
+                    ParticleCommand::EditEmitter { .. } | ParticleCommand::EditSystem { .. }
+                )
+                | PhysicsCommand::Constraint(ConstraintCommand::Edit { .. })
+                | PhysicsCommand::Cloth(ClothCommand::Edit { .. })
+                | PhysicsCommand::Continuum(ContinuumCommand::Edit { .. })
+                | PhysicsCommand::Smoke(
+                    SmokeCommand::EditDomain { .. } | SmokeCommand::EditSource { .. }
+                )
+                | PhysicsCommand::Surface(SurfaceCommand::Edit { .. })
         )
     )
 }

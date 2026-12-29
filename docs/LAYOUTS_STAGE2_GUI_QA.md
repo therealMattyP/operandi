@@ -49,7 +49,7 @@ anything odd next to it.
       layouts, most recent first, the next one outlined. Tab again moves
       the outline; releasing the keys switches to it.
 - [ ] Layout > Recent Layouts…: the same list; click one, or Esc closes.
-- [ ] Ctrl+`: the Layouts pie; pick a slot to switch.
+- [ ] Ctrl+Alt+` (was Ctrl+`): the Layouts pie; pick a slot to switch.
 
 ## Building from one empty panel (UIC-193, LAY-73, LAY-74)
 

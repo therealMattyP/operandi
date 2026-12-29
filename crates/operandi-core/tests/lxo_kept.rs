@@ -29,12 +29,12 @@ fn f32(out: &mut Vec<u8>, v: f64) {
 }
 
 #[derive(Default)]
-struct File {
+pub(crate) struct File {
     body: Vec<u8>,
 }
 
 impl File {
-    fn new(tags: &[&str], names: &[&str]) -> File {
+    pub(crate) fn new(tags: &[&str], names: &[&str]) -> File {
         let mut f = File::default();
         let mut d = Vec::new();
         u32(&mut d, 16);
@@ -64,7 +64,7 @@ impl File {
         f.chunk(b"CHNM", &d);
         f
     }
-    fn chunk(&mut self, id: &[u8; 4], data: &[u8]) {
+    pub(crate) fn chunk(&mut self, id: &[u8; 4], data: &[u8]) {
         self.body.extend_from_slice(id);
         u32(&mut self.body, data.len() as u32);
         self.body.extend_from_slice(data);
@@ -72,7 +72,7 @@ impl File {
             self.body.push(0);
         }
     }
-    fn layer(&mut self, name: &str, item: u32) {
+    pub(crate) fn layer(&mut self, name: &str, item: u32) {
         let mut d = Vec::new();
         u16(&mut d, 0);
         u16(&mut d, 0);
@@ -88,7 +88,7 @@ impl File {
         self.chunk(b"LAYR", &d);
     }
     /// A quad in XY tagged with material tag 0.
-    fn quad(&mut self) {
+    pub(crate) fn quad(&mut self) {
         let mut d = Vec::new();
         for p in [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]] {
             for c in p {
@@ -107,7 +107,7 @@ impl File {
         u16(&mut d, 0);
         self.chunk(b"PTAG", &d);
     }
-    fn item(&mut self, kind: &str, name: &str, id: u32, subs: &[([u8; 4], Vec<u8>)]) {
+    pub(crate) fn item(&mut self, kind: &str, name: &str, id: u32, subs: &[([u8; 4], Vec<u8>)]) {
         let mut d = Vec::new();
         text(&mut d, kind);
         text(&mut d, name);
@@ -158,7 +158,7 @@ impl File {
         self.chunk(b"ENVL", &d);
     }
     /// An ACTN layer `name` of `kind` with records for items.
-    fn action(&mut self, name: &str, kind: &str, id: u32, subs: &[([u8; 4], Vec<u8>)]) {
+    pub(crate) fn action(&mut self, name: &str, kind: &str, id: u32, subs: &[([u8; 4], Vec<u8>)]) {
         let mut d = Vec::new();
         text(&mut d, name);
         text(&mut d, kind);
@@ -173,7 +173,7 @@ impl File {
         }
         self.chunk(b"ACTN", &d);
     }
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut end = File::default();
         let mut d = Vec::new();
         text(&mut d, "setup");
@@ -189,14 +189,14 @@ impl File {
     }
 }
 
-fn link(graph: &str, target: u32, ordinal: u32) -> ([u8; 4], Vec<u8>) {
+pub(crate) fn link(graph: &str, target: u32, ordinal: u32) -> ([u8; 4], Vec<u8>) {
     let mut d = Vec::new();
     text(&mut d, graph);
     u32(&mut d, target);
     u32(&mut d, ordinal);
     (*b"LINK", d)
 }
-fn chan_link(from: &str, to: u32, to_channel: &str) -> ([u8; 4], Vec<u8>) {
+pub(crate) fn chan_link(from: &str, to: u32, to_channel: &str) -> ([u8; 4], Vec<u8>) {
     let mut d = Vec::new();
     text(&mut d, "chanLinks");
     text(&mut d, from);
@@ -204,7 +204,7 @@ fn chan_link(from: &str, to: u32, to_channel: &str) -> ([u8; 4], Vec<u8>) {
     text(&mut d, to_channel);
     (*b"CLNK", d)
 }
-fn float(index: u16, v: f64) -> ([u8; 4], Vec<u8>) {
+pub(crate) fn float(index: u16, v: f64) -> ([u8; 4], Vec<u8>) {
     let mut d = Vec::new();
     u16(&mut d, index);
     u16(&mut d, 2);
@@ -218,7 +218,7 @@ fn int(index: u16, v: i32) -> ([u8; 4], Vec<u8>) {
     d.extend_from_slice(&v.to_be_bytes());
     (*b"CHAN", d)
 }
-fn string(index: u16, v: &str) -> ([u8; 4], Vec<u8>) {
+pub(crate) fn string(index: u16, v: &str) -> ([u8; 4], Vec<u8>) {
     let mut d = Vec::new();
     u16(&mut d, index);
     u16(&mut d, 3);
@@ -299,7 +299,7 @@ fn plugin_scene() -> Vec<u8> {
     f.bytes()
 }
 
-fn import(bytes: &[u8]) -> lxo::Candidate {
+pub(crate) fn import(bytes: &[u8]) -> lxo::Candidate {
     let mut go = |_: &str| true;
     lxo::parse(bytes, &mut lxo::Control::new(&mut go)).expect("imports")
 }

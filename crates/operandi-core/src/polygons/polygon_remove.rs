@@ -176,7 +176,7 @@ impl Editor {
             return Err("Remove requires Polygon selection mode".into());
         }
         let item = self.scene.active().ok_or("Select a mesh before Remove")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Remove".into());
         }
         let faces = self.scene.selection.faces.clone();

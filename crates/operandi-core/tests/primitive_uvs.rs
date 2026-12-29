@@ -246,3 +246,74 @@ fn unit_insertion_follows_make_uvs() {
         );
     }
 }
+
+/// Runs `test` with the user's Default Texture Map set to `name`.
+fn with_texture_map(name: &str, test: impl FnOnce()) {
+    let defaults = user_defaults::UserDefaults {
+        texture_map: name.into(),
+        ..Default::default()
+    };
+    user_defaults::set_current(defaults);
+    test();
+    user_defaults::set_current(Default::default());
+}
+
+/// The active mesh has one UV map, `name`, and its record ids go by it.
+fn assert_map_named(e: &Editor, name: &str) {
+    let mesh = &e.scene.active().unwrap().mesh;
+    assert!(!mesh.faces.is_empty());
+    assert_eq!(mesh.uv_maps.keys().collect::<Vec<_>>(), [name]);
+    let records: Vec<_> = mesh.attributes.uv_records.keys().collect();
+    assert!(records.iter().all(|r| *r == name), "{records:?}");
+    e.scene.validate().unwrap();
+}
+
+#[test]
+fn cone_and_ellipsoid_take_a_texture_map_name_of_your_own() {
+    // #2668: "UV record map has no coordinate map".
+    const NAME: &str = "! Texture !";
+    with_texture_map(NAME, || {
+        for destination in [UnitDestination::ExistingMesh, UnitDestination::NewMesh] {
+            let mut e = editor();
+            e.dispatch(Command::InsertShapeUnit(UnitShape::Cone, destination))
+                .unwrap();
+            assert_map_named(&e, NAME);
+            let mut e = editor();
+            e.dispatch(Command::InsertEllipsoidUnit(destination))
+                .unwrap();
+            assert_map_named(&e, NAME);
+        }
+        let mut e = editor();
+        e.dispatch(Command::ArmCone).unwrap();
+        e.dispatch(Command::ConfigureCone(ConeParameters::default()))
+            .unwrap();
+        e.dispatch(Command::Drop).unwrap();
+        assert_map_named(&e, NAME);
+        let mut e = editor();
+        e.dispatch(Command::ArmEllipsoid).unwrap();
+        e.dispatch(Command::ConfigureEllipsoid(EllipsoidParameters::default()))
+            .unwrap();
+        e.dispatch(Command::Drop).unwrap();
+        assert_map_named(&e, NAME);
+    });
+}
+
+#[test]
+fn ellipsoid_opens_again_after_a_flat_one() {
+    // #2668: a flat base kept by Drop left the tool refusing to open.
+    let mut e = editor();
+    e.dispatch(Command::ArmEllipsoid).unwrap();
+    let flat = EllipsoidParameters {
+        radius: DVec3::new(1., 0., 1.),
+        ..Default::default()
+    };
+    e.dispatch(Command::ConfigureEllipsoid(flat)).unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    let kept = e.scene.clone();
+    e.dispatch(Command::ArmEllipsoid).unwrap();
+    assert_eq!(e.scene, kept, "opening it draws nothing");
+    e.dispatch(Command::ConfigureEllipsoid(EllipsoidParameters::default()))
+        .unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    assert_ne!(e.scene, kept);
+}

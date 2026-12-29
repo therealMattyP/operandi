@@ -52,6 +52,41 @@ pub fn edge_crease_geometry(
     Ok(out)
 }
 
+/// VW-01/02: `mesh` with each of `points` given SubD weight `weight` (a
+/// fraction, kept as typed), or `weight` added to its current one with
+/// `additive`. A result of 0 removes the point's weight. Edge weights are
+/// left alone.
+pub fn vertex_weight_geometry(
+    mesh: &Mesh,
+    points: &[u32],
+    weight: f64,
+    additive: bool,
+) -> Result<Mesh> {
+    mesh.validate()?;
+    if !weight.is_finite() {
+        return Err("Edge Weight must be a number".into());
+    }
+    if points.iter().any(|&v| v as usize >= mesh.vertices.len()) {
+        return Err("A selected point no longer exists".into());
+    }
+    let mut out = mesh.clone();
+    let weights = &mut out.attributes.vertex_weights;
+    for &v in points {
+        let w = if additive {
+            weights.get(&v).copied().unwrap_or(0.) + weight
+        } else {
+            weight
+        };
+        if w == 0. {
+            weights.remove(&v);
+        } else {
+            weights.insert(v, w);
+        }
+    }
+    out.validate()?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +121,20 @@ mod tests {
         // Back to zero removes the record.
         let back = edge_crease_geometry(&both, &[f], -0.25, true).unwrap();
         assert_eq!(back.attributes.creases.len(), 1);
+    }
+
+    #[test]
+    fn vertex_weights_are_stored_as_typed_added_and_zero_removes() {
+        let cube = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap();
+        let set = vertex_weight_geometry(&cube, &[0, 3], 2.0, false).unwrap();
+        assert_eq!(set.attributes.vertex_weights[&0], 2.0);
+        assert_eq!(set.attributes.vertex_weights[&3], 2.0);
+        assert!(set.attributes.creases.is_empty());
+        let added = vertex_weight_geometry(&set, &[0, 1], -0.5, true).unwrap();
+        assert_eq!(added.attributes.vertex_weights[&0], 1.5);
+        assert_eq!(added.attributes.vertex_weights[&1], -0.5);
+        let cleared = vertex_weight_geometry(&added, &[0, 1, 3], 0., false).unwrap();
+        assert!(cleared.attributes.vertex_weights.is_empty());
+        assert!(vertex_weight_geometry(&cube, &[99], 0.1, false).is_err());
     }
 }

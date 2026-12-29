@@ -99,13 +99,7 @@ fn a_cube_breaks_into_closed_glued_pieces_that_fill_it() {
         .items
         .iter()
         .filter(|i| i.parent.is_some())
-        .flat_map(|i| {
-            i.mesh
-                .faces
-                .iter()
-                .map(|f| f.material.clone())
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|i| i.mesh.faces.iter().map(|f| f.material).collect::<Vec<_>>())
         .filter(|m| m == physics_shatter::INSIDE_MATERIAL)
         .count();
     assert!(inside > 0, "cut faces get the inside material");

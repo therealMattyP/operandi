@@ -1,5 +1,4 @@
 //! Scoped workspace controls. UI layout/configuration never owns modeling data.
-use crate::prefs_file::PrefsFile;
 use crate::unavailable::Gate;
 use crate::*;
 use theme::workspace as palette;
@@ -55,6 +54,7 @@ impl Operandi {
         let enabled = self.action_enabled(shown.action);
         ui.painter()
             .rect_filled(rect, 2., theme::chrome::button_fill(&response, active));
+        theme::chrome::button_rim(ui, rect, 2., &response, active);
         let mode = match button.base() {
             button_variants::ButtonAction::Mode(mode) => mode,
             _ => Mode::Polygon,
@@ -80,7 +80,7 @@ impl Operandi {
             if !enabled {
                 theme::disabled_text()
             } else if active {
-                theme::chrome::active_text()
+                theme::lit::toolbox_ink()
             } else {
                 theme::text()
             },
@@ -285,12 +285,13 @@ impl Operandi {
                 .values()
                 .filter_map(|slot| layouts::kind_named(&slot.kind))
                 .collect();
+            let kits = self.kit_panel_kinds();
             let group = if lower {
                 &mut self.lower_frame
             } else {
                 &mut self.upper_frame
             };
-            let (tabs, mut action) = Operandi::group_tabs(group, ui, &other, &detached);
+            let (tabs, mut action) = Operandi::group_tabs(group, ui, &other, &detached, &kits);
             self.dock_panel_tab_row(ui, float, header);
             for (kind, tab) in tabs {
                 self.track_tab_drag(
@@ -319,7 +320,7 @@ impl Operandi {
                     } else {
                         self.status = format!(
                             "{} is the other group's only tab",
-                            panel_registry::panel_type(kind).name
+                            crate::window_layout::kit_panel_tab::label(kind)
                         );
                     }
                 }
@@ -360,8 +361,13 @@ impl Operandi {
     ) {
         use panel_registry::PanelKind;
         self.help_region(area, crate::help_mode::panel_help_id(kind));
+        if kind == PanelKind::Properties {
+            crate::input_devices::key_dispatch::note_properties_rect(ui.ctx(), area);
+        }
         // UIC-20 / D-12: only a drawn list may take scene-list focus.
-        if kind != PanelKind::Properties && !matches!(kind, PanelKind::Missing(_)) {
+        if kind != PanelKind::Properties
+            && !matches!(kind, PanelKind::Missing(_) | PanelKind::Kit(_))
+        {
             let first_list = self.visible_scene_lists.is_empty();
             self.visible_scene_lists.insert(kind, area);
             if first_list {
@@ -384,118 +390,10 @@ impl Operandi {
             || !self.docked_while_popped(ui, body, crate::panel_popover::PopPanel::Kind(kind))
         {
             let mut inner = ui.new_child(UiBuilder::new().max_rect(body));
-            (panel_registry::panel_type(kind).draw)(self, &mut inner, body);
+            kind.draw(self, &mut inner, body);
         }
     }
 
-    /// Selected-item Properties: category tabs down the right edge, one per
-    /// kind of property the selection has, and the rows beside them.
-    /// `tabs_id` keeps two copies (the panel and Mini Properties) apart.
-    pub(crate) fn properties_body(&mut self, ui: &mut Ui, body: Rect, tabs_id: &str) {
-        // A selected op adds one tab per falloff, named after it (MSF-04).
-        let owned: Vec<String> = if self.mesh_op_tab() {
-            self.mesh_op_tabs()
-        } else {
-            self.property_tabs()
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        };
-        let tabs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        // #140: a texture layer's Layer / Texture Locator choice is the
-        // Shader Tree's (its locator row opens the Texture Locator tab), so
-        // the strip shows and sets that.
-        // Tabs after those two (User Channels, Tags; RS-T10) are ordinary.
-        let locator_tabs = self.shader_properties_active()
-            && tabs.get(1) == Some(&crate::shading_panel::LOCATOR_TAB);
-        let later = tabs
-            .iter()
-            .skip(2)
-            .position(|t| *t == self.properties_tab)
-            .map(|k| k + 2);
-        let active = if locator_tabs {
-            later.unwrap_or(usize::from(
-                self.shading.layer_tab == crate::shading_panel::LayerTab::TextureLocator,
-            ))
-        } else {
-            tabs.iter()
-                .position(|t| *t == self.properties_tab)
-                .unwrap_or(0)
-        };
-        let tab = tabs.get(active).copied().unwrap_or("");
-        let content = if tabs.is_empty() {
-            self.properties_tab_rects.clear();
-            body
-        } else {
-            let strip = Rect::from_min_max(
-                pos2(body.right() - crate::side_tabs::WIDTH, body.top()),
-                body.max,
-            );
-            if let Some(index) = crate::side_tabs::show(
-                ui,
-                tabs_id,
-                strip,
-                &tabs,
-                active,
-                &mut self.properties_tab_rects,
-            ) {
-                self.properties_tab = tabs[index].to_owned();
-                if locator_tabs {
-                    self.shading.layer_tab = if index == 1 {
-                        crate::shading_panel::LayerTab::TextureLocator
-                    } else {
-                        crate::shading_panel::LayerTab::Layer
-                    };
-                }
-            }
-            Rect::from_min_max(body.min, pos2(strip.left() - 2., body.bottom()))
-        };
-        // Presets ⏷ / One Tab ⏷ / All Tabs ⏷ (panel_presets.rs) over the
-        // rows; what their menus asked for runs here, with the panel's rows.
-        let content = if tabs.is_empty() || self.panel_preset_kind().is_none() {
-            content
-        } else {
-            let header = Rect::from_min_size(
-                content.min,
-                vec2(content.width(), crate::panel_presets::HEADER),
-            );
-            // Its right edge lines up with the rows', which stop short of
-            // the scroll bar.
-            let room = crate::form::layout::scroll_bar_room(ui);
-            let menus =
-                Rect::from_min_max(header.min, pos2(header.right() - room, header.bottom()));
-            ui.scope_builder(UiBuilder::new().max_rect(menus), |ui| {
-                self.panel_preset_header(ui, tab, &owned);
-            });
-            self.run_panel_preset(ui, &owned);
-            Rect::from_min_max(pos2(content.left(), header.bottom()), content.max)
-        };
-        ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
-            ScrollArea::vertical()
-                .id_salt("item-properties")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    // Rows stop short of the scroll bar (it floats over
-                    // the content otherwise).
-                    let room = crate::form::layout::scroll_bar_room(ui);
-                    ui.set_max_width((ui.available_width() - room).max(0.));
-                    // One tab's rows share one label edge (UIC-111).
-                    crate::form::rows::scope(ui, &format!("properties/{tab}"), |ui| {
-                        self.properties_tab_rows(ui, tab);
-                    });
-                });
-        });
-    }
-    /// One Properties tab's rows.
-    pub(crate) fn properties_tab_rows(&mut self, ui: &mut Ui, tab: &str) {
-        if self.shader_properties_active() {
-            self.shading_properties(ui);
-        } else if self.mesh_op_tab() {
-            self.mesh_op_properties_panel(ui, tab);
-        } else {
-            self.item_properties(ui, tab);
-        }
-    }
     /// The Properties panel's categories for what is selected now.
     pub(crate) fn property_tabs(&self) -> Vec<&'static str> {
         use operandi_core::shader_tree::NodeKind;
@@ -599,7 +497,11 @@ impl Operandi {
             Some(i) if i.replicator.is_some() => vec![crate::replicator_ui::REPLICATOR_TAB],
             Some(i) if i.generator.is_some() => i.generator.iter().map(|g| g.kind.name()).collect(),
             Some(i) if i.push_apart.is_some() => vec![crate::items::push_apart_ui::PUSH_APART_TAB],
+            Some(i) if i.point_op.is_some() => i.point_op.iter().map(|o| o.kind.name()).collect(),
             Some(i) if i.volume.is_some() => vec![crate::volume_ui::VOLUME_TAB],
+            Some(i) if i.section_cut.is_some() => {
+                vec![crate::items::section_cut_ui::SECTION_CUT_TAB]
+            }
             Some(i) if i.splats.is_some() => vec![crate::splat_ui::SPLATS_TAB],
             Some(i) if i.kit.is_some() => vec![crate::items::kit_item_ui::KIT_ITEM_TAB],
             Some(i) if i.is_falloff() => vec![crate::mesh_stack_falloff_ui::FALLOFF_TAB],
@@ -640,6 +542,14 @@ impl Operandi {
         {
             tabs.push(crate::items::physics_surface_ui::SURFACE_TAB);
         }
+        if self
+            .editor
+            .scene
+            .active()
+            .is_some_and(|i| i.is_whitewater())
+        {
+            tabs.push(crate::items::physics_whitewater_ui::WHITEWATER_TAB);
+        }
         if let Some(i) = self.editor.scene.active() {
             if i.smoke_domain().is_some() {
                 tabs.push(crate::physics_smoke_ui::DOMAIN_TAB);
@@ -655,7 +565,11 @@ impl Operandi {
     /// tab holds smoothing, its Mesh tab everything else.
     /// UIC-104: item properties start with a Name row, the same on every
     /// tab. Enter renames (one undo step); Escape puts the name back.
-    fn item_name_row(&mut self, ui: &mut Ui) {
+    pub(crate) fn item_name_row(&mut self, ui: &mut Ui) {
+        // Several tabs on show: once, on the first of them.
+        if self.property_pages.shared_rows_elsewhere {
+            return;
+        }
         let Some(name) = self.editor.scene.active().map(|i| i.name.clone()) else {
             return;
         };
@@ -1118,7 +1032,7 @@ impl Operandi {
         response.ctx.data_mut(|d| d.insert_temp(id, key.to_owned()));
     }
 
-    fn item_properties(&mut self, ui: &mut Ui, tab: &str) {
+    pub(crate) fn item_properties(&mut self, ui: &mut Ui, tab: &str) {
         self.item_properties_view(ui, tab, false);
     }
 
@@ -1175,6 +1089,10 @@ impl Operandi {
         }
         if tab == crate::items::physics_surface_ui::SURFACE_TAB {
             self.particle_surface_tab(ui);
+            return;
+        }
+        if tab == crate::items::physics_whitewater_ui::WHITEWATER_TAB {
+            self.whitewater_tab(ui);
             return;
         }
         if tab == crate::physics_smoke_ui::DOMAIN_TAB {
@@ -1307,12 +1225,17 @@ impl Operandi {
             self.locator_shape_properties(ui, item);
         } else if item.replicator.is_some() {
             self.replicator_properties(ui, item);
+            self.instancer_operator_stack(ui, item);
         } else if item.generator.is_some() {
             self.generator_properties(ui, item);
         } else if item.push_apart.is_some() {
             self.push_apart_properties(ui, item);
+        } else if item.point_op.is_some() {
+            self.point_op_properties(ui, item);
         } else if item.volume.is_some() {
             self.volume_properties(ui, item);
+        } else if item.section_cut.is_some() {
+            self.section_cut_properties(ui, item);
         } else if item.splats.is_some() {
             self.splat_properties(ui, item);
         } else if item.kit.is_some() {
@@ -1324,6 +1247,8 @@ impl Operandi {
             self.muscle_item_properties(ui, item);
         } else {
             self.subdivision_properties(ui, item);
+            // CP-27, CP-28: the mesh's own render rows (camera_motion_ui.rs).
+            self.mesh_render_rows(ui, item);
         }
     }
 
@@ -1432,6 +1357,8 @@ impl Operandi {
                     });
                     crate::option_row::check(ui, "Crease by Smoothing Angle", &mut next.crease_by_angle)
                         .on_hover_text("Off: every connected polygon blends, except across smoothing groups");
+                    crate::option_row::check(ui, "Crease by Hard Edges", &mut next.crease_by_hard_edges)
+                        .on_hover_text("On: smoothing breaks at edges marked hard. Off: hard edges are ignored");
                     crate::option_row::choice(
                         ui,
                         "smoothing-groups",
@@ -1559,15 +1486,8 @@ impl Operandi {
     pub(crate) fn command_entry(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label("Command");
-            let response = ui.add(
-                crate::controls::field_edit::singleline(&mut self.command)
-                    .id(Id::new("command-entry"))
-                    .font(FontId::proportional(11.))
-                    .desired_width(ui.available_width())
-                    .hint_text("Tool, Undo, Redo, pen {…}…"),
-            );
+            let response = command_line_field(ui, &mut self.command);
             self.text_editors.insert(response.id);
-            crate::numeric_tab::register(ui, &response, Some(&self.command));
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 response.surrender_focus();
             }
@@ -1600,6 +1520,10 @@ impl Operandi {
                 self.execute_from(operandi_core::Source::Typed, &command);
                 response.surrender_focus();
             }
+            // After the Enter check, so Alt+Enter's own Enter runs nothing.
+            if std::mem::take(&mut self.focus_command_line) {
+                response.request_focus();
+            }
         });
     }
     pub(crate) fn action_context_choice(
@@ -1630,25 +1554,36 @@ impl Operandi {
     /// (mode_bar_overflow.rs).
     pub(crate) fn action_center_button(&mut self, ui: &mut Ui) {
         // N31 (Jason, 2026-11-17): the button names the action centre in use
-        // and is lit (UIC-01) whenever it isn't None. AC-RULES v6 section
-        // 3: the label is the centre, plus the axis when it isn't the
-        // centre's own; the menu is core's one table of modes
-        // (`action_center_menu.rs`).
+        // and is lit (UIC-01) whenever it isn't None. Jason 2026-12-20: one
+        // word, at a fixed width (UIC-330); the menu is core's one table of
+        // modes with the full names (`action_center_menu.rs`).
         let set = self.editor.action_context != ActionContext::default();
         let label = self.action_center_label();
-        egui::containers::menu::MenuButton::from_button(
-            icons::mode_bar_button(ui, icons::Icon::ActionCenter, &label).selected(set),
-        )
+        let words = crate::view::action_center_menu::action_center_words();
+        egui::containers::menu::MenuButton::from_button(theme::lit::rimmed(
+            icons::steady_mode_bar_button(ui, icons::Icon::ActionCenter, label, &words),
+            set,
+        ))
         .ui(ui, |ui| self.action_center_menu(ui));
     }
 
     /// The mode bar's Falloff button and menu.
     pub(crate) fn falloff_button(&mut self, ui: &mut Ui) {
-        let label = format!(
-            "Falloff: {}",
-            self.editor.spatial_falloff.map_or("None", |f| f.label())
-        );
-        let response = ui.add(icons::mode_bar_button(ui, icons::Icon::Falloff, &label));
+        use crate::deformers::falloff_panel::falloff_word;
+        // Jason 2026-12-20: one word for the type, "Falloff" when off, at a
+        // fixed width (UIC-330); the menu keeps the full names.
+        let label = falloff_word(self.editor.spatial_falloff);
+        let mut words: Vec<_> = self
+            .falloff_types()
+            .into_iter()
+            .map(|(kind, _)| falloff_word(Some(kind)))
+            .collect();
+        words.extend([falloff_word(None), "Invert"]);
+        // UIC-01 / UIC-23: lit while a falloff is on (Jason, 2026-12-21).
+        let response = ui.add(theme::lit::button(
+            icons::steady_mode_bar_button(ui, icons::Icon::Falloff, label, &words),
+            self.editor.spatial_falloff.is_some(),
+        ));
         #[cfg(test)]
         self.layouts
             .mode_bar_rects
@@ -1661,11 +1596,12 @@ impl Operandi {
         // SN-01: the snapping switch. Holding Option turns it into an
         // Options button for Snapping Options (Jason's QA); right-click
         // opens them too.
-        let options = ui.input(|i| i.modifiers.alt);
+        let options = self.option_shown();
         // Jason (2026-11-14): the label stays "Snapping" so the toolbar
         // doesn't grow; on/off is the button's accent colour (UIC-23), and
-        // Option swaps it to Options (UIC-27).
-        let label = if options { "Options" } else { "Snapping" };
+        // Option swaps it to Options (UIC-27), at the same width (UIC-330).
+        const SNAPPING_LABELS: [&str; 2] = ["Snapping", "Options"];
+        let label = SNAPPING_LABELS[usize::from(options)];
         // UIC-04: name and shortcut, the usage hint and the Option
         // alternate, then the active targets one per line.
         let active = self.snapping.active(self.editor.scene.selection.mode);
@@ -1691,13 +1627,14 @@ impl Operandi {
             self.shortcut("Snapping Options")
         );
         let snapping = ui
-            .add(
-                icons::mode_bar_button(ui, icons::Icon::Snapping, label)
-                    .selected(self.snapping.enabled && !options),
-            )
+            .add(theme::lit::button(
+                icons::steady_mode_bar_button(ui, icons::Icon::Snapping, label, &SNAPPING_LABELS),
+                self.snapping.enabled && !options,
+            ))
             .on_hover_text(tip);
-        if snapping.clicked() {
+        if let Some(options) = self.option_click(ui, "Snapping", &snapping) {
             if options {
+                self.close_unpinned_option_popovers();
                 // Below the button, like a popover.
                 self.snapping_options = Some(snapping.rect.left_bottom() + vec2(0., 4.));
                 self.snapping_entered = false;
@@ -1713,30 +1650,48 @@ impl Operandi {
 
     /// The mode bar's Work Plane button (WP-10..15): a two-state toggle,
     /// lit while the plane is fixed (UIC-23). A click aligns a grey plane
-    /// to the selection or resets a lit one, and shows the plane;
+    /// to the selection and shows its grid, or resets a lit one and hides it;
     /// Option-click or right-click opens Work Plane Settings.
     pub(crate) fn work_plane_button(&mut self, ui: &mut Ui) {
-        let settings = ui.input(|i| i.modifiers.alt);
+        // UIC-27: Option shows Options, at the same width (UIC-330).
+        // GS-40d: a star says Align to Screen is on; the button isn't lit.
+        const LABELS: [&str; 3] = ["Work Plane", "Options", "Work Plane*"];
+        let settings = self.option_shown();
+        let starred = self.units_preferences.align_to_screen;
+        let label = match (settings, starred) {
+            (true, _) => LABELS[1],
+            (false, true) => LABELS[2],
+            (false, false) => LABELS[0],
+        };
         let fixed = self.editor.scene.workplane.fixed;
-        let workplane = icons::mode_bar_button(ui, icons::Icon::Workplane, "Work Plane")
-            .selected(fixed && !settings);
+        let workplane = theme::lit::button(
+            icons::steady_mode_bar_button(ui, icons::Icon::Workplane, label, &LABELS),
+            fixed && !settings,
+        );
         let tip = if fixed {
-            "Work plane fixed · click: back to automatic (follows the view)"
+            "Work plane fixed · click: turn it off (back to automatic, grid hidden)"
         } else {
             "Work plane automatic · click: align it to the selection"
         };
         let workplane = ui.add(workplane).on_hover_text(format!(
-            "{tip}\nOption-click or right-click: Work Plane Settings"
+            "{tip}\nOption-click or right-click: Work Plane Settings{}",
+            if starred {
+                "\n* Align to Screen is on"
+            } else {
+                ""
+            }
         ));
-        if workplane.clicked() {
+        // Below the button, like the Snapping popover.
+        let below = workplane.rect.left_bottom() + vec2(0., 4.);
+        if let Some(settings) = self.option_click(ui, "Work Plane", &workplane) {
             if settings {
-                self.show_plane = true;
+                self.open_option_popover(OptionPopover::WorkPlane, Some(below));
             } else {
                 self.toggle_workplane();
             }
         }
         if workplane.secondary_clicked() {
-            self.show_plane = !self.show_plane;
+            self.open_option_popover(OptionPopover::WorkPlane, Some(below));
         }
     }
     /// SEL-IT-01..03: Parent To and Unparent, each with or without keeping
@@ -1847,250 +1802,45 @@ impl Operandi {
     /// Work Plane, Topology and UV symmetry are not built (SYM-Q05/06/11,
     /// SYM-SEL-06).
     pub(crate) fn symmetry_menu(&mut self, ui: &mut Ui) {
-        let current = self.editor.symmetry;
-        let label = format!("Symmetry: {}", current.label());
+        // Jason 2026-12-21: like Mesh Constraint, a click turns Symmetry on
+        // or off (Toggle Symmetry: back on with the last axis); holding
+        // Option shows "Options" and a click opens the options, as does a
+        // right-click. The width stays put while Option is held (UIC-330).
+        let options = self.option_shown();
+        let on = self.editor.symmetry.axis.is_some();
+        let label = format!("Symmetry: {}", self.editor.symmetry.label());
+        let shown = if options { "Options" } else { label.as_str() };
         // UIC-01/UIC-23: lit in the accent colour while Symmetry is on, like
         // the Snapping button (Jason, 2026-11-14).
-        egui::containers::menu::MenuButton::from_button(
-            icons::mode_bar_button(ui, icons::Icon::Symmetry, &label).selected(current.axis.is_some()),
-        )
-        .ui(ui, |ui| {
-            self.menu_owned_input = true;
-            ui.horizontal(|ui| {
-                for axis in [None, Some(0), Some(1), Some(2), Some(3)] {
-                    let choice = operandi_core::Symmetry { axis, ..current };
-                    if ui
-                        .selectable_label(current.axis == axis, choice.label())
-                        .clicked()
-                    {
-                        self.run(Command::Symmetry(choice));
-                    }
+        let response = ui
+            .add(theme::lit::button(
+                icons::steady_mode_bar_button(ui, icons::Icon::Symmetry, shown, &[&label]),
+                on && !options,
+            ))
+            .on_hover_text(format!(
+                "Symmetry{} · {}\nClick to turn Symmetry on or off · hold Option and click, or \
+                 right-click, for the Symmetry options",
+                self.shortcut("Toggle Symmetry"),
+                if on {
+                    self.editor.symmetry.label()
+                } else {
+                    "off"
                 }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Offset");
-                let mut offset = current.offset;
-                let response = ui
-                    .add(crate::numeric_tab::DragValue::new(&mut offset).speed(0.01).suffix(" m"))
-                    .on_hover_text(
-                        "Moves the mirror plane along its axis, in the mesh's own coordinates",
-                    );
-                if response.changed() && offset != current.offset {
-                    self.run(Command::Symmetry(operandi_core::Symmetry {
-                        offset,
-                        ..current
-                    }));
-                }
-            });
-            if current.axis == Some(3) {
-                ui.horizontal(|ui| {
-                    ui.label("Axis vector");
-                    let mut vector = current.vector;
-                    let mut changed = false;
-                    for k in 0..3 {
-                        changed |= ui.add(crate::numeric_tab::DragValue::new(&mut vector[k]).speed(0.01)).changed();
-                    }
-                    if changed && vector.length() > 1e-9 {
-                        self.run(Command::Symmetry(operandi_core::Symmetry { vector, ..current }));
-                    }
-                });
-            }
-            let mut work_plane = current.work_plane;
-            if ui
-                .checkbox(&mut work_plane, "Work Plane")
-                .on_hover_text("The mirror plane passes through the work plane centre")
-                .changed()
-            {
-                self.run(Command::Symmetry(operandi_core::Symmetry { work_plane, ..current }));
-            }
-            let mut topology = current.topology;
-            if ui
-                .checkbox(&mut topology, "Topology")
-                .on_hover_text("Find mirror partners through the mesh's connectivity, so slightly moved points still match")
-                .changed()
-            {
-                self.run(Command::Symmetry(operandi_core::Symmetry { topology, ..current }));
-            }
-            // N22: the unpaired-point markers on or off (a display
-            // preference, also on Preferences > Display).
-            let mut shown = self.viewport_preferences.show_asymmetries;
-            if ui
-                .checkbox(&mut shown, "Show Asymmetries")
-                .on_hover_text("Mark points with no mirror partner with small yellow squares")
-                .changed()
-            {
-                self.viewport_preferences.show_asymmetries = shown;
-                if let Err(error) = self
-                    .viewport_preferences
-                    .save(&self.environment.paths().viewport_display())
-                {
-                    self.status = format!("Preference changed; could not save it: {error}");
-                }
-            }
-            let toggle = format!("Toggle Symmetry{}", self.shortcut("Toggle Symmetry"));
-            if ui
-                .button(toggle)
-                .on_hover_text("Turn Symmetry off, or back on with the last axis")
-                .clicked()
-            {
-                self.run(Command::ToggleSymmetry);
-            }
-            ui.separator();
-            // The last entry of each row: whether it needs a component mode.
-            for (name, command, needs_components) in [
-                (
-                    "Select Symmetrical",
-                    Command::SelectSymmetrical,
-                    true,
-                ),
-                (
-                    "Symmetrize Positive",
-                    Command::Symmetrize(operandi_core::SymmetrizeSide::Positive),
-                    false,
-                ),
-                (
-                    "Symmetrize Negative",
-                    Command::Symmetrize(operandi_core::SymmetrizeSide::Negative),
-                    false,
-                ),
-                // Section 9: rebuild one half as the mirror of the other.
-                (
-                    "Symmetrize Polygons Positive",
-                    Command::SymmetrizePolygons {
-                        side: operandi_core::SymmetrizeSide::Positive,
-                        merge: true,
-                    },
-                    false,
-                ),
-                (
-                    "Symmetrize Polygons Negative",
-                    Command::SymmetrizePolygons {
-                        side: operandi_core::SymmetrizeSide::Negative,
-                        merge: true,
-                    },
-                    false,
-                ),
-                // Section 9: drag a Threshold to snap near pairs together.
-                (
-                    "Symmetry Tool",
-                    Command::Activate(Tool::SymmetryTool),
-                    true,
-                ),
-            ] {
-                let text = format!("{name}{}", self.shortcut(name));
-                let why = self.symmetry_row_why(needs_components);
-                let response = ui.gated(why, Button::new(text));
-                if response.clicked() {
-                    self.run(command);
-                    ui.close();
-                }
-            }
-        });
-    }
-    pub(crate) fn workspace_dialogs(&mut self, ctx: &Context) {
-        let mut open = self.show_plane;
-        if open {
-            let (still_open, _) = self.palette_window(ctx, "work-plane", "Work Plane Settings", [330., 420.], None, |app, ui| {
-                    use crate::form::{Unit, rows};
-                    ui.set_width(300.);
-                    rows::scope(ui, "work-plane-settings", |ui| {
-                        let mut plane = app.editor.scene.workplane.clone();
-                        rows::status(plane.fixed);
-                        rows::check(ui, "Fixed", &mut plane.fixed)
-                            .on_hover_text("Keep the work plane where it is instead of following the view");
-                        // UIC-113: a choice is a dropdown here; picking a
-                        // plane fixes it.
-                        let mut axis = if plane.fixed {
-                            plane.plane
-                        } else {
-                            app.actual_plane()
-                        };
-                        let shown = axis;
-                        rows::choice_d(
-                            ui,
-                            "Plane",
-                            &mut axis,
-                            &shown,
-                            &[(0, "XZ"), (1, "YZ"), (2, "XY")],
-                            "The major plane the work plane lies in",
-                        );
-                        if axis != shown {
-                            plane.plane = axis;
-                            plane.fixed = true;
-                            plane.rotation = None;
-                        }
-                        // UIC-04/160: the tooltips use the editable shortcuts,
-                        // and the buttons run the same commands as those keys.
-                        let align = rows::button(ui, "Align to Selection")
-                            .on_hover_text(format!(
-                                "Align to Selection{}\nFits the selection or visible polygons",
-                                app.shortcut("Align Work Plane to Selection"),
-                            ))
-                            .clicked();
-                        let reset = rows::button(ui, "Reset / Automatic")
-                            .on_hover_text(format!(
-                                "Reset / Automatic{}\nRestores the view-following plane",
-                                app.shortcut("Reset Work Plane"),
-                            ))
-                            .clicked();
-                        if reset || (!plane.fixed && app.editor.scene.workplane.fixed) {
-                            app.execute("operandi.workPlane.reset");
-                        } else if align {
-                            app.execute(operandi_core::workplane_fit::ALIGN_TO_SELECTION);
-                        } else if plane != app.editor.scene.workplane {
-                            app.set_workplane(plane, "Work plane set");
-                        }
-                        app.work_plane_settings_rows(ui);
-                        rows::section(ui, "Display", false, |ui| {
-                            rows::check(ui, "Ground Grid", &mut app.display.settings.drawing.grid)
-                                .on_hover_text("Draw the ground grid in this view");
-                            rows::check(ui, "Ground X/Z Axes", &mut app.ground_axes)
-                                .on_hover_text("World X and Z axes, fading toward the viewport edges. Independent of workplane opacity.");
-                            if rows::check(
-                                ui,
-                                "Show Work Plane",
-                                &mut app.viewport_preferences.workplane_display,
-                            )
-                            .on_hover_text("Draw the work plane's own grid, apart from the ground grid")
-                            .changed()
-                                && let Err(error) = app
-                                    .viewport_preferences
-                                    .save(&app.environment.paths().viewport_display())
-                            {
-                                app.status = format!(
-                                    "Work plane display changed; could not save display preference: {error}"
-                                );
-                            }
-                            let d = crate::viewport_preferences::ViewportPreferences::default();
-                            if rows::number_d(
-                                ui,
-                                "Work Plane Opacity",
-                                &mut app.viewport_preferences.workplane_opacity,
-                                d.workplane_opacity,
-                                Unit::Percent,
-                                0..=100,
-                                "Workplane grid opacity. Ground grid and tool handles are unaffected.",
-                            )
-                            .changed()
-                                && let Err(error) = app
-                                    .viewport_preferences
-                                    .save(&app.environment.paths().viewport_display())
-                            {
-                                app.status = format!(
-                                    "Opacity changed; could not save display preference: {error}"
-                                );
-                            }
-                            rows::check(ui, "Work Plane Axes", &mut app.axes)
-                                .on_hover_text("Draw the work plane's own axes");
-                            rows::check(ui, "Actual Plane Badge", &mut app.plane_widget)
-                                .on_hover_text("Show which plane the work plane is on");
-                        });
-                    });
-                });
-            open = open && still_open;
+            ));
+        let click = self.option_click(ui, "Symmetry", &response);
+        if click == Some(true) || response.secondary_clicked() {
+            // Below the button, like the Snapping popover.
+            let below = response.rect.left_bottom() + vec2(0., 4.);
+            self.open_option_popover(OptionPopover::Symmetry, Some(below));
+        } else if click == Some(false) {
+            self.run(Command::ToggleSymmetry);
         }
-        self.show_plane = open;
+    }
+
+    pub(crate) fn workspace_dialogs(&mut self, ctx: &Context) {
+        self.option_popovers_frame(ctx);
         self.diagnostics_window(ctx);
+        self.tips_frame(ctx);
     }
     pub(crate) fn load_layout(&mut self, ctx: &Context) {
         let path = self.environment.paths().layout();
@@ -2279,4 +2029,50 @@ fn channel_unit(prefix: &str) -> &'static str {
         "rotation" => "°",
         _ => "",
     }
+}
+
+fn command_line_field(ui: &mut Ui, command: &mut String) -> egui::Response {
+    let response = ui.add(
+        crate::controls::field_edit::singleline(command)
+            .id(Id::new("command-entry"))
+            .font(FontId::proportional(11.))
+            .desired_width(ui.available_width())
+            .hint_text("Tool, Undo, Redo, pen {…}…"),
+    );
+    crate::numeric_tab::register(ui, &response, Some(command));
+    if !command.is_empty() {
+        response.context_menu(|ui| {
+            if ui.button("Copy Command").clicked() {
+                ui.ctx().copy_text(command.clone());
+                ui.close();
+            }
+        });
+    }
+    response
+}
+
+#[test]
+fn command_entry_right_click_opens_copy_menu() {
+    let ctx = egui::Context::default();
+    let mut line = String::from("tool.set move on");
+    let mut pos = egui::Pos2::ZERO;
+    for pressed in [None, Some(true), Some(false)] {
+        let mut input = egui::RawInput::default();
+        if let Some(pressed) = pressed {
+            input.events.push(egui::Event::PointerMoved(pos));
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                pos = command_line_field(ui, &mut line).rect.center();
+            });
+        });
+    }
+    assert!(egui::Popup::is_any_open(&ctx));
+    assert_eq!(line, "tool.set move on");
 }

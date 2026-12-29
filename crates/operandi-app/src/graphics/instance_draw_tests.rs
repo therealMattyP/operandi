@@ -53,7 +53,11 @@ fn instancer(a: &mut Operandi, side: u32) -> u64 {
 
 /// The first view's picture after a few frames, with instancing on or
 /// off; and how many items the resident cache built.
-fn picture(side: u32, instancing: bool, setup: &dyn Fn(&mut Operandi)) -> Option<(Vec<u8>, usize)> {
+pub(crate) fn picture(
+    side: u32,
+    instancing: bool,
+    setup: &dyn Fn(&mut Operandi),
+) -> Option<(Vec<u8>, usize)> {
     let state = crate::performance_tests::headless_gpu()?;
     let ctx = Context::default();
     theme::install(&ctx);

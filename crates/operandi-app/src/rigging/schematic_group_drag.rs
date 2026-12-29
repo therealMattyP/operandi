@@ -137,7 +137,7 @@ pub(super) fn paint_drop(ui: &Ui, f: &BoxFrame, enter: bool) {
     let visuals = ui.visuals();
     let r = f.rect;
     let (colour, note) = if enter {
-        (visuals.selection.stroke.color, "drop to move in")
+        (crate::theme::on_orange(), "drop to move in")
     } else {
         (visuals.warn_fg_color, "drop to move out")
     };

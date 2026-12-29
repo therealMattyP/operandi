@@ -6,8 +6,9 @@
 #     every 15 minutes; this schedule stays as a fallback)
 #   - when a bug is opened on GitHub, it gets a forum post; when an issue with
 #     a forum post closes, the bot says so there (fixed / duplicate / no fix)
-#   - Mondays 15:00 UTC: the Bug Hunter leaderboard (posts only when the repo
-#     variable LEADERBOARD_POST is "on"; otherwise it's printed in the log).
+#   - Mondays 15:00 UTC: the Bug Hunter leaderboard, a new post each week
+#     with the newest pinned (posts only when the repo variable
+#     LEADERBOARD_POST is "on"; otherwise it's printed in the log).
 #     The maintainer's always-on machine starts it by hand ("leaderboard"
 #     mode); GitHub's own Monday timer ran up to a day late (2026-12-15)
 #   - each new report is sorted: Bug, Modo gap, or Idea (labels "bug",

@@ -1,9 +1,12 @@
 //! Physics settings as channels (the Dynamics Solver and Force,
 //! physics_channels.rs; bodies, physics_body_channels.rs; Particle
-//! Emitters, physics_emitter_channels.rs): read and set by name in one
+//! Emitters, physics_emitter_channels.rs; Particles, constraints, cloth,
+//! Material Bodies, smoke and Particle Surfaces, their own
+//! physics_*_channels.rs files): read and set by name in one
 //! undo step, typed for the Schematic's ports, keyable, and keyed values
 //! reach the simulation (most at the solver's start frame, a force's
-//! strength and an emitter's rate on every frame). Channel names are
+//! strength and an emitter's rate on every frame, a Particle Surface's
+//! settings on the shown frame). Channel names are
 //! Operandi's own provisional ones (PHYS-Q01, PHYS-Q24).
 #![cfg(feature = "physics")]
 use glam::{DVec3, dvec3};
@@ -171,8 +174,9 @@ fn channels_map_on_the_schematic_with_typed_ports() {
     let (mut e, _, solver) = floating(DVec3::ZERO);
     ok(&mut e, "operandi.physics.force.add type:wind");
     let force = e.scene.physics_forces().next().unwrap().id;
-    let ty =
-        |e: &Editor, item, name| rigging::rig_port_types::item_channel_type(&e.scene, item, name);
+    let ty = |e: &Editor, item, name| {
+        operandi_core::rigging::rig_port_types::item_channel_type(&e.scene, item, name)
+    };
     assert_eq!(ty(&e, force, "forceStrength"), PortType::Number);
     assert_eq!(ty(&e, force, "forceType"), PortType::Integer);
     assert_eq!(ty(&e, force, "forceEnable"), PortType::Boolean);
@@ -320,8 +324,9 @@ fn body_settings_are_channels() {
         &format!("item.channel item:{plain} name:bodyMass value:1"),
     );
     assert!(wrong.contains("bodyMass"), "{wrong}");
-    let ty =
-        |e: &Editor, item, name| rigging::rig_port_types::item_channel_type(&e.scene, item, name);
+    let ty = |e: &Editor, item, name| {
+        operandi_core::rigging::rig_port_types::item_channel_type(&e.scene, item, name)
+    };
     assert_eq!(ty(&e, b, "bodyFriction"), PortType::Number);
     assert_eq!(ty(&e, b, "bodyType"), PortType::Integer);
     assert_eq!(ty(&e, b, "bodyMaySleep"), PortType::Boolean);
@@ -368,8 +373,9 @@ fn emitter_settings_are_channels() {
         &format!("item.channel item:{m} name:emitterRate value:-1"),
     );
     assert!(refused.contains("Rate"), "{refused}");
-    let ty =
-        |e: &Editor, item, name| rigging::rig_port_types::item_channel_type(&e.scene, item, name);
+    let ty = |e: &Editor, item, name| {
+        operandi_core::rigging::rig_port_types::item_channel_type(&e.scene, item, name)
+    };
     assert_eq!(ty(&e, m, "emitterRate"), PortType::Number);
     assert_eq!(ty(&e, m, "emitterBurst"), PortType::Integer);
     assert_eq!(ty(&e, m, "emitterEnable"), PortType::Boolean);
@@ -415,4 +421,247 @@ fn a_keyed_emitter_rate_emits_on_every_frame() {
     assert_eq!(particle_count(&mut e, s, 10), 0, "silent while keyed to 0");
     let later = particle_count(&mut e, s, 24);
     assert!(later > 50, "emits once keyed on: {later}");
+}
+
+/// A 0.5 m mesh cube at `at`, selected; returns its id.
+fn cube(e: &mut Editor, at: DVec3) -> u64 {
+    e.dispatch(Command::NewMesh).unwrap();
+    let item = e.scene.active_mut().unwrap();
+    item.mesh = cube_geometry(DVec3::ZERO, DVec3::splat(0.5))
+        .unwrap()
+        .into();
+    item.transform.translation = at;
+    item.id
+}
+
+/// One item of every remaining physics kind: Particles, a constraint, a
+/// cloth, a Material Body, a Smoke Domain and source, a Particle Surface.
+struct Kinds {
+    e: Editor,
+    particles: u64,
+    constraint: u64,
+    cloth: u64,
+    continuum: u64,
+    domain: u64,
+    source: u64,
+    surface: u64,
+}
+
+fn every_kind() -> Kinds {
+    let (mut e, b, _) = floating(DVec3::ZERO);
+    let other = cube(&mut e, dvec3(2., 0., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.makeDynamic item:{other}"),
+    );
+    e.scene.select_item(None);
+    e.scene.toggle_item(b);
+    e.scene.toggle_item(other);
+    ok(&mut e, "operandi.physics.constraint.add type:hinge");
+    let constraint = e.scene.physics_constraints().next().unwrap().id;
+    let sheet = cube(&mut e, dvec3(0., 3., 0.));
+    ok(&mut e, &format!("operandi.physics.cloth.make item:{sheet}"));
+    let block = cube(&mut e, dvec3(4., 0., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block} type:sand"),
+    );
+    ok(&mut e, "operandi.physics.smoke.add position:[0,0,0]");
+    let source = cube(&mut e, dvec3(0., 0.5, 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.source item:{source}"),
+    );
+    ok(&mut e, "operandi.physics.particles.add position:[0,5,0]");
+    let particles = e.scene.particle_systems().next().unwrap().id;
+    ok(
+        &mut e,
+        &format!("operandi.physics.surface.add item:{particles}"),
+    );
+    let cloth = e.scene.cloths().next().unwrap().id;
+    let continuum = e.scene.continua().next().unwrap().id;
+    let domain = e.scene.smoke_domains().next().unwrap().id;
+    let surface = e.scene.particle_surfaces().next().unwrap().id;
+    Kinds {
+        particles,
+        constraint,
+        cloth,
+        continuum,
+        domain,
+        source,
+        surface,
+        e,
+    }
+}
+
+/// Every remaining physics kind's settings are channels: each set is one
+/// undo step that reads back, a value out of range is refused with the
+/// setting's name, and the ports are typed for the Schematic.
+#[test]
+fn every_physics_kind_has_channels() {
+    let mut k = every_kind();
+    let rows: [(u64, &str, &str, &str, &str, &str, PortType); 7] = [
+        (
+            k.particles,
+            "particlesDrag",
+            "0.5",
+            "0.5",
+            "-1",
+            "Drag",
+            PortType::Number,
+        ),
+        (
+            k.constraint,
+            "constraintMotorSpeed",
+            "2",
+            "2",
+            "nan",
+            "",
+            PortType::Number,
+        ),
+        (
+            k.cloth,
+            "clothDamping",
+            "3",
+            "3",
+            "-1",
+            "Damping",
+            PortType::Number,
+        ),
+        (
+            k.continuum,
+            "continuumFrictionAngle",
+            "40",
+            "40",
+            "95",
+            "Friction Angle",
+            PortType::Number,
+        ),
+        (
+            k.domain,
+            "smokeBuoyancy",
+            "2",
+            "2",
+            "nan",
+            "",
+            PortType::Number,
+        ),
+        (
+            k.source,
+            "smokeSourceTemperature",
+            "900",
+            "900",
+            "-5",
+            "Temperature",
+            PortType::Number,
+        ),
+        (
+            k.surface,
+            "surfaceReach",
+            "3",
+            "3",
+            "0",
+            "Reach",
+            PortType::Number,
+        ),
+    ];
+    for (item, name, set, back, bad, says, port) in rows {
+        let undo = k.e.history.undo.len();
+        ok(
+            &mut k.e,
+            &format!("item.channel item:{item} name:{name} value:{set}"),
+        );
+        assert_eq!(read(&mut k.e, item, name), back, "{name}");
+        assert_eq!(k.e.history.undo.len(), undo + 1, "{name}: one undo step");
+        if !says.is_empty() {
+            let refused = err(
+                &mut k.e,
+                &format!("item.channel item:{item} name:{name} value:{bad}"),
+            );
+            assert!(refused.contains(says), "{name}: {refused}");
+        }
+        let ty = operandi_core::rigging::rig_port_types::item_channel_type(&k.e.scene, item, name);
+        assert_eq!(ty, port, "{name}");
+    }
+    // Choices, switches and counts read as words, booleans and integers.
+    let (c, m, s) = (k.cloth, k.continuum, k.domain);
+    ok(
+        &mut k.e,
+        &format!("item.channel item:{c} name:clothMethod value:vbd"),
+    );
+    assert_eq!(read(&mut k.e, c, "clothMethod"), "vbd");
+    ok(
+        &mut k.e,
+        &format!("item.channel item:{m} name:continuumType value:snow"),
+    );
+    assert_eq!(read(&mut k.e, m, "continuumType"), "snow");
+    ok(
+        &mut k.e,
+        &format!("item.channel item:{s} name:smokeClosedFloor value:false"),
+    );
+    assert_eq!(read(&mut k.e, s, "smokeClosedFloor"), "false");
+    let ty = |e: &Editor, item, name| {
+        operandi_core::rigging::rig_port_types::item_channel_type(&e.scene, item, name)
+    };
+    assert_eq!(ty(&k.e, k.constraint, "constraintType"), PortType::Integer);
+    assert_eq!(
+        ty(&k.e, k.particles, "particlesMaxCount"),
+        PortType::Integer
+    );
+    assert_eq!(ty(&k.e, k.surface, "surfaceUseSizes"), PortType::Boolean);
+    // One kind's channels don't apply to another.
+    let wrong = err(
+        &mut k.e,
+        &format!("item.channel item:{c} name:smokeBuoyancy value:1"),
+    );
+    assert!(wrong.contains("smokeBuoyancy"), "{wrong}");
+}
+
+/// Keys on every remaining kind pose the setting with the time.
+#[test]
+fn keys_pose_every_physics_kind() {
+    let mut k = every_kind();
+    let keyed = [
+        (k.particles, "particlesDrag", 0.0, 1.0),
+        (k.constraint, "constraintStiffness", 10.0, 20.0),
+        (k.cloth, "clothDamping", 0.0, 1.0),
+        (k.continuum, "continuumCohesion", 0.0, 1000.0),
+        (k.domain, "smokeSwirl", 0.0, 1.0),
+        (k.source, "smokeSourceDensity", 0.0, 2.0),
+        (k.surface, "surfaceReach", 1.0, 3.0),
+    ];
+    for &(item, name, a, b) in &keyed {
+        key(&mut k.e, item, name, 0, a);
+        key(&mut k.e, item, name, 10, b);
+    }
+    go_to(&mut k.e, 5);
+    for (item, name, a, b) in keyed {
+        let mid: f64 = read(&mut k.e, item, name).parse().unwrap();
+        assert!(mid > a && mid < b, "{name}: {mid}");
+    }
+}
+
+/// A Particle Surface is built when its frame is shown, so a keyed
+/// radius grows the surface from frame to frame.
+#[test]
+fn a_keyed_surface_radius_follows_the_shown_frame() {
+    let mut e = Editor::default();
+    let block = cube(&mut e, DVec3::ZERO);
+    ok(
+        &mut e,
+        &format!("operandi.physics.surface.add item:{block}"),
+    );
+    let s = e.scene.particle_surfaces().next().unwrap().id;
+    key(&mut e, s, "surfaceRadius", 0, 0.1);
+    key(&mut e, s, "surfaceRadius", 10, 0.3);
+    let width = |e: &mut Editor, frame| {
+        go_to(e, frame);
+        let shown = e.evaluated(Purpose::Final);
+        let (lo, hi) = shown.item(s).unwrap().mesh.bounds().unwrap();
+        hi.x - lo.x
+    };
+    let (small, large) = (width(&mut e, 0), width(&mut e, 10));
+    // Corner balls around a 0.5 m cube: 0.5 m plus two radii.
+    assert!((small - 0.7).abs() < 0.05, "{small}");
+    assert!((large - 1.1).abs() < 0.05, "{large}");
 }

@@ -154,7 +154,7 @@ pub fn freeze(
     }
     // G7 PC-7: live patches freeze first, into cells x cells polygons
     // (the first in the patch's place), while their curves are still
-    // there to read. Broken ones stay (PC-Q5).
+    // there to read. Broken ones stay.
     let patched =
         crate::patch_live::tessellate(mesh, settings.patch_subdivisions, Some(&chosen), false)?;
     let froze_patches = patched.is_some();
@@ -331,7 +331,7 @@ impl crate::Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh to freeze")?;
         let selection = &self.scene.selection;
         let scope = match selection.mode {

@@ -621,27 +621,23 @@ fn uv07_copy_and_paste_a_whole_map() {
 #[test]
 fn map_list_names_delete_several_and_undo() {
     let mut e = editor_with(plane());
-    // Q1 (provisional): repeats of the default name count up.
+    // VML-21: repeats of a name count up.
     e.dispatch(Command::UvMap(UvMapEdit::New(None))).unwrap();
     e.dispatch(Command::UvMap(UvMapEdit::New(None))).unwrap();
     let names: Vec<String> = mesh(&e).uv_maps.keys().cloned().collect();
-    assert_eq!(names, ["Texture", "Texture 2", "Texture 3"]);
-    assert_eq!(current_map(mesh(&e)).as_deref(), Some("Texture 3"));
-    assert!(
-        e.dispatch(Command::UvMap(UvMapEdit::New(Some("Texture".into()))))
-            .is_err()
-    );
+    assert_eq!(names, ["Texture", "Texture (2)", "Texture (3)"]);
+    assert_eq!(current_map(mesh(&e)).as_deref(), Some("Texture (3)"));
     assert!(
         e.dispatch(Command::UvMap(UvMapEdit::Rename {
-            from: "Texture 2".into(),
+            from: "Texture (2)".into(),
             to: "Texture".into(),
         }))
         .is_err()
     );
     let steps = e.history.undo.len();
     e.dispatch(Command::UvMap(UvMapEdit::Delete(vec![
-        "Texture 2".into(),
-        "Texture 3".into(),
+        "Texture (2)".into(),
+        "Texture (3)".into(),
     ])))
     .unwrap();
     assert_eq!(e.history.undo.len(), steps + 1, "one step for several");

@@ -48,12 +48,8 @@ pub fn frozen_cloud(scene: &Scene, rep: u64) -> Result<(u64, Mesh, usize)> {
     let order = Transform::default();
     let mut moved = 0;
     for copy in replicator::copies(scene, rep, false) {
-        if copy.id > replicator::MAX_REPLICA_ID
-            || scene
-                .physics_poses
-                .get(replicator::copy_id(rep, copy.id as usize))
-                .is_none()
-        {
+        let body = replicator::copy_id(rep, copy.slot as usize);
+        if scene.physics_poses.get(body).is_none() {
             continue;
         }
         let Some(&v) = index.get(&copy.id) else {

@@ -6,7 +6,7 @@
 #
 #   scripts/nightly.sh
 #
-# It tests the newest local `main` in its own detached worktree,
+# It fetches GitHub's main and tests it in its own detached worktree,
 # ~/Developer/Operandi-nightly, so it never touches a checkout someone is
 # working in. Results go to ~/Developer/Operandi-Test-Results/:
 #
@@ -44,12 +44,19 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK"' EXIT
 
+# Test GitHub's main, not the main checkout's local branch, which only
+# moves when someone updates it (12-24: the night tested a day-old main).
+# A fetch changes refs only; the main checkout's files stay as they are.
+FETCH_NOTE=""
+if ! git -C "$REPO" fetch --quiet origin main >"$LOGS/fetch.log" 2>&1; then
+    FETCH_NOTE="Couldn't fetch main from GitHub (\`$LOGS/fetch.log\`), so this tested the copy fetched last."
+fi
 if [ ! -d "$TREE" ]; then
     # The first night builds from cold (a few minutes); later nights reuse
     # this worktree's build folder.
-    git -C "$REPO" worktree add --detach "$TREE" main
+    git -C "$REPO" worktree add --detach "$TREE" origin/main
 fi
-if ! git -C "$TREE" checkout --quiet --detach main || [ ! -f "$TREE/Cargo.toml" ]; then
+if ! git -C "$TREE" checkout --quiet --detach origin/main || [ ! -f "$TREE/Cargo.toml" ]; then
     echo "# Nightly $STAMP: could not set up $TREE" >"$OUT/latest.md"
     exit 1
 fi
@@ -102,7 +109,20 @@ run tests "$CARGO_BIN" test --locked --workspace --no-fail-fast
 TESTS_RESULT=$result
 # Monkey-user sessions (monkey_tests.rs): 2,000 random sessions, ~10 min.
 run monkey env OPERANDI_MONKEY_SEEDS=2000 "$CARGO_BIN" test --locked -p operandi-app monkey_sessions_long -- --ignored
-if [ -d development/cycles/install/lib ]; then
+# The Cycles library is built once in the main checkout. After main bumps
+# OC_ABI_VERSION it is stale until scripts/build-cycles.sh runs there, and
+# every Cycles test would fail on the mismatch: say so in one line instead.
+WANT_ABI=$(sed -n 's/^#define OC_ABI_VERSION \([0-9]*\).*/\1/p' crates/operandi-cycles/cycles/operandi_cycles.h)
+cycles_abi() {
+    lib=$(ls development/cycles/install/lib/liboperandi_cycles.* 2>/dev/null | head -1)
+    [ -n "$lib" ] || { echo 0; return; }
+    DYLD_LIBRARY_PATH="$(dirname "$lib")" LD_LIBRARY_PATH="$(dirname "$lib")" python3 -c \
+        'import ctypes,sys; print(ctypes.CDLL(sys.argv[1]).oc_abi_version())' "$lib" 2>/dev/null || echo 0
+}
+if [ -d development/cycles/install/lib ] && [ "$(cycles_abi)" != "$WANT_ABI" ]; then
+    skip cycles "the Cycles library is interface v$(cycles_abi) but main needs v$WANT_ABI: run scripts/build-cycles.sh in the main checkout"
+    FAILED=$((FAILED + 1))
+elif [ -d development/cycles/install/lib ]; then
     run cycles "$CARGO_BIN" test --locked --workspace --no-fail-fast --features operandi-app/cycles
 else
     skip cycles "Cycles library not built (scripts/build-cycles.sh)"
@@ -129,6 +149,7 @@ fi
     fi
     echo
     echo "main at \`$COMMIT\`. Logs: \`$LOGS\`."
+    [ -z "$FETCH_NOTE" ] || { echo; echo "$FETCH_NOTE"; }
     echo
     echo "| Step | Result | Time |"
     echo "|---|---|---|"
@@ -164,5 +185,13 @@ fi
 # OPERANDI_NIGHTLY_WIRING=0 leaves it out.
 if [ "${OPERANDI_NIGHTLY_WIRING:-1}" = 1 ]; then
     OPERANDI_NIGHTLY_OUT="$OUT" sh scripts/nightly-wiring-sweep.sh || true
+fi
+# The real-key test (a few minutes): opens the real app with a throwaway
+# data folder and presses real keys in it, which the headless sweeps can't
+# (the Mac menu bar, #1990). Writes latest-real-keys.md; it skips itself
+# when the Mac is in use and never fails the night.
+# OPERANDI_NIGHTLY_REAL_KEYS=0 leaves it out.
+if [ "${OPERANDI_NIGHTLY_REAL_KEYS:-1}" = 1 ] && [ "$(uname)" = Darwin ]; then
+    OPERANDI_NIGHTLY_OUT="$OUT" sh scripts/nightly-real-keys.sh || true
 fi
 [ "$FAILED" = 0 ]

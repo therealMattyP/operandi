@@ -19,10 +19,10 @@
 //! reads only the squares around the pointer, and there is no size cap:
 //! a million-point mesh snaps like a small one.
 //!
-//! Hidden targets never snap: mesh points, edges and centres behind a
-//! surface don't count. Snaps onto the scene as it is now use the picking
-//! surface, so a point snaps exactly when it could be picked (as Weld
-//! always did); tool handles use the cage of the scene before the drag.
+//! In opaque views, mesh points, edges and centres behind a surface don't
+//! count. Wireframe, Ghost and X-Ray views allow snapping through meshes.
+//! Snaps onto the scene as it is now use the picking surface; tool handles
+//! use the cage of the scene before the drag.
 //! Targets that aren't geometry (a Pen draft's own points, guide lines,
 //! pivots, boxes) always count. What each type means is in
 //! `snap_kinds.rs`; the grid-crossing target is `snapping::grid_crossing`
@@ -639,8 +639,9 @@ pub struct Query<'a> {
     /// Depth Limitation (SN2-20): targets farther from the camera along
     /// the view than this don't count.
     pub max_depth: Option<f64>,
-    /// The surface that hides targets behind it, and that Polygon and
-    /// Intersection land on.
+    /// Whether the view's drawing style hides targets behind surfaces.
+    pub cull_hidden: bool,
+    /// The surface for occlusion, Polygon and Intersection snapping.
     pub surface: &'a Surface,
     pub camera: &'a Camera,
     pub rect: Rect,
@@ -892,6 +893,7 @@ impl SnapService {
                 && !(query.skip)(owner)
                 && (*always
                     || !kind.occluded()
+                    || !query.cull_hidden
                     || query.surface.visible(query.camera, h.point, query.rect))
         };
         // The nearest that counts, then any within the tie distance of it
@@ -1023,9 +1025,15 @@ impl SnapService {
 }
 
 impl crate::Operandi {
+    /// #1927: like the view's wireframe selection rule, use the active
+    /// mesh style to decide whether snapping can reach through meshes.
+    pub(crate) fn snap_culls_hidden(&self) -> bool {
+        !self.wireframe_view() && !self.display.settings.active.transparency.on()
+    }
+
     /// The nearest mesh point of the scene as it is now within `role`'s
-    /// radius of `at` (screen), not left out by `skip` and not hidden
-    /// behind the surface: Draw's join-a-point with snapping off, the
+    /// radius of `at` (screen), filtered by `skip` and the view's shading:
+    /// Draw's join-a-point with snapping off, the
     /// Ruler's ends and Weld (they snap to points only).
     pub(crate) fn snap_scene_point(
         &self,
@@ -1048,6 +1056,7 @@ impl crate::Operandi {
                 skip,
                 extra: &[],
                 max_depth: None,
+                cull_hidden: self.snap_culls_hidden(),
                 surface: &surface,
                 camera: &self.camera,
                 rect: r,

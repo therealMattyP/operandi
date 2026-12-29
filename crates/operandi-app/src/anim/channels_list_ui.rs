@@ -38,6 +38,7 @@ use crate::*;
 use operandi_core::animation::{self, ChannelKey};
 use operandi_core::channel_state::{self, ChannelState};
 use operandi_core::channels::{self, ChannelType, Target};
+use operandi_core::transform_stack::StackSlot;
 use std::collections::{BTreeSet, HashMap};
 
 /// The columns after Name, in the reference's default order (CHL-170).
@@ -171,6 +172,14 @@ pub(crate) fn listed_channels(scene: &operandi_core::Scene, id: u64) -> Vec<Stri
     if scene.item(id).is_none() {
         return out;
     }
+    // A pivot's compensation lists once the pivot has been moved or turned.
+    let stack = scene.item(id).and_then(|i| i.transform_stack.as_ref());
+    out.retain(|n| match operandi_core::rig::pivot_part(n) {
+        Some((row, _)) if row.compensates() => {
+            stack.is_some_and(|s| s.slots.contains(&StackSlot::Pivot(row)))
+        }
+        _ => true,
+    });
     // Text and divider user channels hold no number, so they aren't keyable.
     for u in scene.animation.rig.user.iter().filter(|u| u.item == id) {
         if !u.ty.numeric() {
@@ -225,6 +234,9 @@ pub(crate) fn display_name(scene: &operandi_core::Scene, key: &ChannelKey) -> St
             .map_or(group, |(_, t)| t);
         return format!("{title} {}", ["X", "Y", "Z"][axis]);
     }
+    if let Some((row, axis)) = operandi_core::rig::pivot_part(&key.channel) {
+        return format!("{} {}", row.label(), ["X", "Y", "Z"][axis]);
+    }
     if let Some(u) = scene
         .animation
         .rig
@@ -235,14 +247,6 @@ pub(crate) fn display_name(scene: &operandi_core::Scene, key: &ChannelKey) -> St
         return format!("{}{}", u.display, part.replace('.', " "));
     }
     title_case(&key.channel)
-}
-
-/// An item row's name.
-pub(crate) fn item_name(scene: &operandi_core::Scene, id: u64) -> String {
-    let label = crate::anim::channel_panel_ui::row_label(scene, &ChannelKey::new(id, ""));
-    label
-        .split_once(" : ")
-        .map_or(label.clone(), |(i, _)| i.to_owned())
 }
 
 /// What a light click runs (CHL-61, 61a): select the row, then key the
@@ -511,7 +515,7 @@ fn options_menu(ui: &mut Ui, o: &mut ViewOptions) {
 
 impl Operandi {
     /// The items the panel lists now (CHL-10, 11, 138).
-    pub(crate) fn channels_list_items(&self, ctx: &egui::Context) -> Vec<u64> {
+    pub(crate) fn channels_list_items(&self) -> Vec<u64> {
         let s = &self.editor.scene;
         if let Some(ids) = &self.channels_list.locked {
             return ids
@@ -522,7 +526,7 @@ impl Operandi {
         }
         if self.channels_list.options.group_members
             && let Some(group) = self
-                .picked_group(ctx)
+                .picked_group()
                 .and_then(|g| s.groups.iter().find(|x| x.id == g))
         {
             return group
@@ -620,7 +624,7 @@ impl Operandi {
         self.channels_list_header(ui, &mut state);
         let columns = self.channels_list.options.columns.clone();
         let spec = spec_for(&columns);
-        let items = self.channels_list_items(ui.ctx());
+        let items = self.channels_list_items();
         let (rows, what) = rows_of::build_rows(&rows_of::Source {
             scene: &self.editor.scene,
             items: &items,

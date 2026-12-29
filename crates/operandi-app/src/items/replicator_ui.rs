@@ -66,11 +66,12 @@ impl Operandi {
         let geometry_names: Vec<_> = geometry.iter().map(|(id, n)| (*id, n.as_str())).collect();
         let mut edit_points = false;
         let mut detach = false;
-        let picked: Vec<u64> = picked_copies(ui.ctx(), self.scenes.active_tab().id)
-            .iter()
-            .filter(|p| p.0 == item.id)
-            .map(|p| p.1)
-            .collect();
+        let picked: Vec<u64> = scene
+            .selection
+            .picked_copies()
+            .filter(|p| p.instancer == item.id)
+            .map(|p| p.ids.clone())
+            .unwrap_or_default();
         let section = ui.scope(|ui| {
             crate::form::rows::section(ui, REPLICATOR_TAB, false, |ui| {
                 ui.gated_ui(None, |ui| {
@@ -102,7 +103,7 @@ impl Operandi {
                     if weighted || !next.lod.is_default() {
                         lod_rows(ui, &mut next.lod, &proxies);
                     }
-                    if weighted || !next.overrides.is_empty() {
+                    if weighted || !next.overrides.is_empty() || !picked.is_empty() {
                         let allowed = operandi_core::replicator::copy_variant_items(
                             &self.editor.scene,
                             &next,
@@ -158,6 +159,7 @@ impl Operandi {
                 });
             });
         });
+        self.only_where_rows(ui, item.id, &mut next.only, ONLY_WHERE_HINT);
         // UIC-301: the Properties rows open their command’s guide page.
         self.help_region(
             section.response.rect.intersect(ui.clip_rect()),
@@ -180,7 +182,7 @@ impl Operandi {
             self.editor.history.undo_fold = previous;
         }
         if detach {
-            self.detach_picked_copies(ui.ctx(), item.id, &picked);
+            self.detach_picked_copies(item.id, &picked);
         }
         if edit_points {
             let cloud = current.point_source;
@@ -195,19 +197,48 @@ impl Operandi {
         }
     }
 
-    fn detach_picked_copies(&mut self, ctx: &egui::Context, item: u64, picked: &[u64]) {
-        if !picked.is_empty()
-            && self
-                .execute_reporting(
-                    self.history.ui_source,
-                    &format!(
-                        "operandi.replicator.detach item:{} ids:{{{picked:?}}}",
-                        item
-                    ),
-                )
-                .is_ok()
-        {
-            remember_picked_copy(ctx, self.scenes.active_tab().id, None, false);
+    /// Only Where's rows on an Instancer's or Particle Surface's tab: a
+    /// typed value name, committed on Enter like a rule's text (empty
+    /// clears the filter), then From and To once there is one.
+    pub(crate) fn only_where_rows(
+        &mut self,
+        ui: &mut Ui,
+        id: u64,
+        only: &mut Option<operandi_core::point_filter::PointFilter>,
+        hint: &str,
+    ) {
+        let name = only.as_ref().map(|o| o.value.clone()).unwrap_or_default();
+        if let Some(t) = self.rule_text(ui, (id, 0, "Only Where"), &name, hint) {
+            let t = t.trim().to_string();
+            *only = (!t.is_empty()).then(|| operandi_core::point_filter::PointFilter {
+                value: t,
+                ..only.clone().unwrap_or_default()
+            });
+        }
+        if let Some(f) = only.as_mut() {
+            only_range_rows(ui, f);
+        }
+    }
+
+    /// Detach Picked Copies (Item menu, the view's right-click menu): the
+    /// copies picked in the view become real items.
+    pub(crate) fn detach_view_picked_copies(&mut self) {
+        match self.editor.scene.selection.picked_copies().cloned() {
+            Some(pick) => self.detach_picked_copies(pick.instancer, &pick.ids),
+            None => {
+                self.status = "Double-click an Instancer copy in the view to pick it first".into();
+            }
+        }
+    }
+
+    /// Detach Selected: the picked copies become real items, selected
+    /// (which ends the pick).
+    pub(crate) fn detach_picked_copies(&mut self, item: u64, picked: &[u64]) {
+        if !picked.is_empty() {
+            let _ = self.execute_reporting(
+                self.history.ui_source,
+                &format!("operandi.replicator.detach item:{item} ids:{{{picked:?}}}"),
+            );
         }
     }
 
@@ -257,10 +288,7 @@ impl Operandi {
     }
 }
 
-/// The Instancer copies a click in the view picked (Instancer, instance
-/// id), for single-copy overrides and Detach Selected
-/// (instance_override.rs). Kept in egui's memory, like the orbit throw's
-/// samples.
+/// The items the Instancer tab's choice rows offer.
 struct ReplicatorChoices {
     meshes: Vec<(u64, String)>,
     geometry: Vec<(u64, String)>,
@@ -425,41 +453,6 @@ fn source_rows(
     edit_points
 }
 
-fn picked_copies(ctx: &egui::Context, tab: u64) -> Vec<(u64, u64)> {
-    ctx.data(|d| d.get_temp::<(u64, Vec<(u64, u64)>)>(picked_copies_id()))
-        .filter(|(owner, _)| *owner == tab)
-        .map(|(_, copies)| copies)
-        .unwrap_or_default()
-}
-
-fn picked_copies_id() -> egui::Id {
-    egui::Id::new("operandi-picked-instancer-copies")
-}
-
-/// Keeps the copies a click picked (`copy`: Instancer and instance id):
-/// Shift adds to the copies of the same Instancer; any other click
-/// starts over.
-pub(crate) fn remember_picked_copy(
-    ctx: &egui::Context,
-    tab: u64,
-    copy: Option<(u64, u64)>,
-    add: bool,
-) {
-    let mut picked = picked_copies(ctx, tab);
-    match copy {
-        Some(c) if add && picked.first().is_some_and(|p| p.0 == c.0) => {
-            if let Some(at) = picked.iter().position(|p| *p == c) {
-                picked.remove(at);
-            } else {
-                picked.push(c);
-            }
-        }
-        Some(c) => picked = vec![c],
-        None => picked.clear(),
-    }
-    ctx.data_mut(|d| d.insert_temp(picked_copies_id(), (tab, picked)));
-}
-
 /// The random placement rows (Random Position, Rotation and Scale,
 /// Uniform Scale, Base Scale, Snap Rotation) and the two densities.
 fn random_rows(ui: &mut Ui, next: &mut operandi_core::duplication::replicator::Replicator) {
@@ -542,6 +535,38 @@ fn random_rows(ui: &mut Ui, next: &mut operandi_core::duplication::replicator::R
         0.0..=100.,
         "Share of the copies drawn in the viewport",
     );
+}
+
+/// Only Where's hint on an Instancer.
+const ONLY_WHERE_HINT: &str = "a weight map's name; empty copies on all";
+
+/// Only Where's From and To: the range of the value a point needs to be
+/// kept. Shared with the Particle Surface tab.
+pub(crate) fn only_range_rows(ui: &mut Ui, f: &mut operandi_core::point_filter::PointFilter) {
+    for (label, v, tip) in [
+        (
+            "Only Where From",
+            &mut f.from,
+            "The smallest value a point is kept with",
+        ),
+        (
+            "Only Where To",
+            &mut f.to,
+            "The largest value a point is kept with",
+        ),
+    ] {
+        crate::option_row::field_row(ui, label, |ui| {
+            ui.add(
+                crate::numeric_tab::DragValue::new(v)
+                    .speed(0.01)
+                    .max_decimals(3),
+            )
+            .on_hover_text(tip);
+        });
+    }
+    if f.from > f.to {
+        f.to = f.from;
+    }
 }
 
 /// Weighted variants (Replicators 2.0): the list of meshes with their
@@ -764,7 +789,7 @@ fn overrides_rows(
     let mut detach = false;
     ui.separator();
     if picked.is_empty() {
-        ui.weak("Click a copy in the viewport (Shift adds) to change it on its own");
+        ui.weak("Double-click a copy in the viewport (Shift adds) to move or change it on its own");
     } else {
         ui.weak(format!("Picked copies: {}", picked.len()));
     }
@@ -876,8 +901,13 @@ impl Operandi {
 }
 
 const EDIT_COMMANDS: &[&str] = &[
+    "operandi.generator.freeze",
     "operandi.generator.set",
+    "operandi.pointOp.move",
+    "operandi.pointOp.remove",
+    "operandi.pointOp.set",
     "operandi.pushApart.set",
+    "operandi.replicator.addOperator",
     "operandi.replicator.detach",
     "operandi.replicator.set",
 ];
@@ -938,16 +968,6 @@ mod tests {
                 assert!(ui.next_widget_position().y - start >= 3. * ui.spacing().interact_size.y);
             });
         });
-    }
-
-    #[test]
-    fn picked_copies_are_scoped_to_the_document_tab() {
-        let ctx = egui::Context::default();
-        remember_picked_copy(&ctx, 1, Some((4, 7)), false);
-        assert!(picked_copies(&ctx, 2).is_empty());
-        remember_picked_copy(&ctx, 2, Some((4, 5)), true);
-        assert_eq!(picked_copies(&ctx, 2), [(4, 5)]);
-        assert!(picked_copies(&ctx, 1).is_empty());
     }
 
     /// Spec test 6: Replicators None draws boxes; All draws shaded copies.
@@ -1155,14 +1175,10 @@ mod tests {
         let at = |a: &Operandi, w: glam::DVec3| a.camera.project(w, r).unwrap().0;
         a.run(Command::SelectItem(None));
         let p = at(&a, on_copy);
-        let ctx = egui::Context::default();
-        a.click_at(Some(&ctx), p, r, Modifiers::NONE);
+        a.select_at(p, r, Modifiers::NONE);
         assert_eq!(a.editor.scene.selection.item, Some(rep));
-        // The click also picked that copy, for the Picked Copies rows.
-        assert_eq!(
-            super::picked_copies(&ctx, a.scenes.active_tab().id),
-            [(rep, 0)]
-        );
+        // A single click picks the whole Instancer, no copy on its own.
+        assert!(a.editor.scene.selection.picked_copies().is_none());
         // Off the centre: the Instancer's group locator sits at the
         // origin, where the source's centre is, and takes that click.
         let p = at(&a, on_source + glam::DVec3::new(-0.4, 0.4, 0.));

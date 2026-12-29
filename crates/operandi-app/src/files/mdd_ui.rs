@@ -142,7 +142,10 @@ impl Operandi {
         if let Some(refusal) = self.mcp_refusal("command_run", &Value::Null) {
             return Err(refusal);
         }
-        let (folder, _) = split(&self.open_dialog_default());
+        // MDD caches belong in the project's cache folder.
+        let folder = self
+            .project_folder(crate::project_files::CACHE)
+            .unwrap_or_else(|| split(&self.open_dialog_default()).0);
         let name = matches!(action, Action::Export { .. }).then(|| "deformation.mdd".into());
         if !self.choose(
             Choose::MddFile {
@@ -218,7 +221,11 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir(&base).unwrap();
+        // A folder left by an earlier run whose process had the same id
+        // would make `create_dir` fail ("File exists"; the Mac merge check,
+        // 2026-12-20): start from an empty one.
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
         let mut app = Operandi::empty_at(base.join("data"));
         app.editor.scene.new_mesh().unwrap();
         let item = app.editor.scene.selection.item.unwrap();

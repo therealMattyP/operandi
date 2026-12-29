@@ -15,7 +15,11 @@ kept between sessions. On a Mac it is also in the application menu,
 | **Input** | **Remapping**, **Selection**, **Distance Units**, **Grid and Work Plane**, **3D Mouse** |
 | **Display** | **Colors**, **Tool Handles**, **3D Information Overlays** |
 | **Defaults** | **Application**, **Auto-Save**, **Mesh Items**, **UI**, **Tool Settings**, **Scene Save/Export**, **Default Tools** |
-| Others | **File I/O**, **Rendering**, **Images & Painting** |
+| Others | **File I/O**, **Node Graph**, **Rendering**, **Images & Painting** |
+| **Kits** | One page for each kit that is on and has settings of its own. The group is missing when no kit has any. |
+
+On the **File I/O** page, **Smooth Shape** decides how exports write smoothed
+meshes. See [Exporting a smoothed mesh](../edit/subdivide.md#exporting-a-smoothed-mesh).
 
 The **Input** page sets **Mouse Navigation** (which mouse gestures orbit,
 pan and zoom; the rows under it show the current ones), opens the **Input
@@ -26,8 +30,25 @@ meshes that exceed the viewport's memory budget appear as boxes or are
 hidden. Under **Advanced**, **Limit Card Memory** defaults to **Auto**.
 Hover over the setting to see the current Auto limit in GB when available.
 Choose **Manual** to enter a **Card Memory Limit** in GB. Use **0 GB** in
-Manual mode to use the driver's budget. See [Large scenes in the
-viewport](../interface/window.md) for how the budget works and when items return.
+Manual mode to use the driver's budget. See [Big scenes](../interface/big-scenes.md).
+
+**Viewport Fit Factor**, also on the **Display** page, sets how much room
+**Fit** leaves around what it frames: 1 is snug, 1.5 is where it starts.
+
+### Grid and Work Plane
+
+**Input > Grid and Work Plane** has two groups. **Grid and Work Plane
+Settings** in the [Work Plane panel](../interface/work-plane.md#settings) opens it too.
+
+| Setting | What it does |
+|---|---|
+| **Grid Type** | **Dynamic** changes the grid's spacing as you zoom. **Fixed** keeps one spacing. |
+| **Size** | The fixed grid's spacing, 0.1 m to start with. Greyed while the grid is **Dynamic**. |
+| **Preferred Plane** | The plane the automatic work plane leans toward or is locked to. Greyed while **Preferred Plane Bias** is 0% and **Lock Preferred Plane** is off. |
+| **Preferred Plane Bias** | How strongly it leans. At 0% only the view decides. |
+| **Lock Preferred Plane** | The automatic work plane stays on the preferred plane whatever the view. |
+| **Locked Plane Offset** | How far the locked plane sits from the origin. |
+| **Plane and Grid Increments** | The sizes a **Dynamic** grid steps through as you zoom, repeated for every power of ten. **10, 20, 50**, the one it starts on, gives 0.1, 0.2, 0.5, 1, 2, 5 m and so on. |
 
 ### Your own mouse navigation
 
@@ -81,8 +102,12 @@ selection looks in the views:
   material colour stays visible, which helps while you assign materials.
 - **Selection Fill Opacity**: how strongly the tint covers the selection.
   100% (the default) is the full selection colour; lower values mix it
-  with the polygons' own colour. While a polygon is selected, its image or
-  pattern shows as its base colour. Greyed with **Wires Only**.
+  with the polygons' own colour. In the UV view, 100% gives a translucent
+  tint with 40% opacity so the texture and tool handles stay visible.
+  While a polygon is selected in the 3D view, its image or
+  pattern shows as its base colour. Greyed with **Wires Only**. In a
+  **Wireframe** view, selected polygons fill with a fine pattern of dots
+  instead, in **Polygons** mode, so you can see the wires behind them.
 - **Item Highlight**: how a selected item shows in Item mode.
   **Outline** (the default) draws only the item's outer silhouette in the
   selection colour: no tint, and the edges inside it keep their usual
@@ -208,6 +233,28 @@ gives the views a lighter neutral grey background with the same classic
 interface. **Save to Scheme…**,
 **Export…** and **Import…** keep and share your own sets.
 
+In **Steel**, **Selection** and **Selection Fill** follow **Accent**, so
+selected parts are blue until you pick a color of your own for them.
+
+Two sections color the weights you see on a mesh:
+
+- **Falloff Range** is for falloffs. **Cool** is where the falloff has no
+  effect, **Warm** where it has full effect. Until you change them, **Cool**
+  leaves each mesh its own color (the swatch, and the dots in wireframe
+  views, show the **Solid** color) and **Warm** follows **Selection**.
+  **Hazy Gray** and **Pewter** set their own pair.
+- **Weight Maps** is for weight maps: **Zero**, **Positive** (a weight of
+  100%) and **Negative** (-100%). They start grey-green, red and blue.
+
+**Lit Button Transparency** sets how see-through the accent color is on
+buttons that are on, so their icons stand out. It starts at 25%. At 0% a lit
+button is filled with the solid accent; higher values let more of the normal
+button color through, up to 90%. The thin rim round a lit button always
+stays solid, and its text turns dark or light by itself when it would be
+hard to read. The setting applies to every color scheme and shows as you
+change it. If your own scheme has light buttons, a low value keeps lit ones
+easier to spot. **Reset Panel** puts it back to 25%.
+
 To find one color quickly, type in the **Filter colors** field above the
 list. The list keeps only the colors whose name or section has every word
 you typed, in any order and ignoring capitals: `curves` finds **Curves**,
@@ -275,6 +322,15 @@ one card free, for example the one driving your screens. It is greyed
 out while **Render Device** is **CPU**. The Render window's **Device**
 statistics then read like "2 x NVIDIA GeForce RTX 4090 (OptiX)".
 
+**Denoiser** picks what cleans up a render's noise when a Final Color
+output's **Denoising** is on. **Automatic** (the default) uses OptiX on
+a computer with an NVIDIA RTX card and Open Image Denoise everywhere
+else. **OptiX** is listed only on computers that have it.
+**Denoise on Graphics Card** (on by default) denoises on the render's
+graphics card, which is much faster; turn it off to denoise on the
+processor and keep graphics memory free for big scenes. It is greyed
+out while **Render Device** is **CPU**.
+
 If a graphics card fails partway (a driver too old, not enough memory),
 Cycles finishes on the CPU and stays there until you restart Operandi.
 The Render window's **Device** statistics show what rendered each
@@ -340,6 +396,25 @@ and picked its direction.
   adds Inset or a miter by accident; a real diagonal still changes both.
   Set both to 0 to turn it off.
 
+## Node Graph
+
+**Node Graph** holds what the [Schematic](../rigging/schematic.md) starts
+new graphs with:
+
+- **Default Flow > Rig Flow**: whether a new rig page runs left to right
+  (**→ Horizontal**, the default) or top to bottom (**↓ Vertical**).
+- **Default Nodes > Rig Nodes**: whether a new rig page draws its nodes
+  **Compact** (the default) or **Expanded**.
+- **Arrange > Safe Zone**: the smallest gap Arrange leaves between two
+  nodes (24 by default); the **Gap** field next to **Arrange** in the
+  Schematic's toolbar sets the same value.
+
+Each page keeps its own flow and node display once it is made: change
+them with the **Flow** and **Nodes** buttons of the Schematic's toolbar.
+Changing a default here never changes a page you already have. Mesh Stack
+graphs flow left to right for now. The Schematic's toolbar has a
+**Preferences…** button that opens this page.
+
 ## Forget the tools' settings
 
 Tools remember the settings you last used, across restarts (see [Tools
@@ -347,9 +422,13 @@ remember their settings](tool-properties.md#tools-remember-their-settings)).
 **Preferences > Defaults > Tool Settings > Reset All Tool Settings** makes
 every tool forget them and start from its starting values again. The
 button is grey while no tool remembers anything. To reset only the tool
-you have picked, press **Ctrl+D**.
+you have picked, press **Control+D**.
 
 ## Icon packs
+
+The built-in Gold & Ice icons use the same charcoal edges on light and dark
+panels. Some tools have a violet version for their Mesh Stack operation.
+Operandi chooses the artwork for the size of the control and your display.
 
 An icon pack swaps Operandi's icons for pictures of your own. You can
 replace every icon or just a few. Any icon the pack doesn't include

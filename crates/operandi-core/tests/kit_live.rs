@@ -33,6 +33,7 @@ fn renderer(dir: &Path, helper: PathBuf) -> KitRenderer {
         cache_dir: dir.join("cache"),
         env: Vec::new(),
         live: false,
+        renderer_displacement: false,
     }
 }
 

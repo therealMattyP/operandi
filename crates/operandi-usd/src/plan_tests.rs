@@ -282,6 +282,7 @@ pub(crate) fn add_image_layer(scene: &mut Scene, path: &str) {
         width: 4,
         height: 4,
         colorspace: Default::default(),
+        sequence: None,
     });
     let tex = scene.shader_tree.add(NewLayer::ImageMap, Some(4)).unwrap();
     let mut t = scene.shader_tree.get(tex).unwrap().clone();

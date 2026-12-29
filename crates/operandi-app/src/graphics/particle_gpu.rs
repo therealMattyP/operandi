@@ -17,8 +17,9 @@ use std::sync::Arc;
 /// The item kind name for [`KindDraw::kind`].
 pub const KIND: &str = "physics.points";
 
-/// Bytes per point on the graphics card (one `vec4<f32>`).
-const POINT_BYTES: u64 = 16;
+/// Bytes per point on the graphics card (two `vec4<f32>`: place and
+/// size, then its own colour with 1 in `w`, or 0 there for the item's).
+const POINT_BYTES: u64 = 32;
 
 /// What a Particles item or a material body draws.
 pub struct Payload {
@@ -32,6 +33,9 @@ pub struct Payload {
     pub screen_radius: [f32; 2],
     /// The ball's rim, body and highlight.
     pub colors: [egui::Color32; 3],
+    /// Colours each point by a value instead, when set
+    /// (`physics_point_values.rs` `ColorByValue`).
+    pub color_by: Option<operandi_core::physics_point_values::ColorByValue>,
 }
 
 /// One item's points on the graphics card.
@@ -39,6 +43,7 @@ struct Resident {
     /// Held, so a later frame's data can't take its address.
     data: Arc<PointData>,
     step: usize,
+    color_by: Option<operandi_core::physics_point_values::ColorByValue>,
     buffer: wgpu::Buffer,
     count: u32,
     used: u64,
@@ -72,7 +77,8 @@ struct Params {
 };
 @group(0) @binding(0) var<uniform> cam: Camera;
 @group(0) @binding(1) var<uniform> prm: Params;
-// World position, size.
+// Per point: world position and size, then its own colour (w 1) or
+// none (w 0: the item's colour).
 @group(0) @binding(2) var<storage, read> points: array<vec4<f32>>;
 
 const SAMPLES: u32 = //{samples}u;
@@ -89,13 +95,15 @@ struct Out {
   @location(0) uv: vec2<f32>,
   // (distance along the view, radius in metres)
   @location(1) @interpolate(flat) ball: vec2<f32>,
+  // The point's own colour, w 1; w 0 for the item's.
+  @location(2) @interpolate(flat) own: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Out {
   var corners = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-  let p = points[ii];
+  let p = points[2u * ii];
   let d = p.xyz - cam.eye.xyz;
   let z = dot(d, cam.forward.xyz);
   let perspective = cam.params.z > 0.5;
@@ -118,6 +126,7 @@ struct Out {
   out.uv = c;
   // A far ball drawn larger than it is doesn't reach further forward.
   out.ball = vec2<f32>(z, min(real, drawn));
+  out.own = points[2u * ii + 1u];
   return out;
 }
 
@@ -137,8 +146,17 @@ fn disc(uv: vec2<f32>, centre: vec2<f32>, radius: f32, pixel: f32) -> f32 {
   let covered = u32(round(disc(in.uv, vec2<f32>(0.0), 1.0, pixel) * f32(SAMPLES)));
   if (covered == 0u) { discard; }
   // A dark rim, the body shifted toward the light, a small highlight.
-  var c = mix(prm.rim.rgb, prm.body.rgb, disc(in.uv, vec2<f32>(-0.12, 0.12), 0.82, pixel));
-  c = mix(c, prm.light.rgb, disc(in.uv, vec2<f32>(-0.34, 0.34), 0.28, pixel));
+  // A point's own colour shades like the item's (Ball::new).
+  var rim = prm.rim.rgb;
+  var body = prm.body.rgb;
+  var light = prm.light.rgb;
+  if (in.own.w > 0.5) {
+    body = in.own.rgb;
+    rim = body * 0.45;
+    light = body + (vec3<f32>(1.0) - body) * 0.6;
+  }
+  var c = mix(rim, body, disc(in.uv, vec2<f32>(-0.12, 0.12), 0.82, pixel));
+  c = mix(c, light, disc(in.uv, vec2<f32>(-0.34, 0.34), 0.28, pixel));
   let front = in.ball.x - in.ball.y * sqrt(max(1.0 - dot(in.uv, in.uv), 0.0));
   var out: Pixel;
   out.color = vec4<f32>(c, 1.0);
@@ -153,13 +171,25 @@ fn source(samples: u32) -> String {
     SHADER.replace("//{samples}", &samples.to_string())
 }
 
-fn point_bytes(data: &PointData, step: usize, most: usize) -> Vec<u8> {
+fn point_bytes(data: &PointData, step: usize, most: usize, colors: Option<&[[u8; 3]]>) -> Vec<u8> {
     let mut out = Vec::new();
     let points = data.positions.iter().enumerate().step_by(step.max(1));
     for (i, p) in points.take(most) {
         let size = data.sizes.get(i).copied().unwrap_or(1.0);
         for v in [p.x, p.y, p.z, size] {
             out.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+        let own = match colors.and_then(|c| c.get(i)) {
+            Some(c) => [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0).to_vec(),
+            None => vec![0.0; 3],
+        };
+        let flag = if colors.is_some_and(|c| i < c.len()) {
+            1.0
+        } else {
+            0.0
+        };
+        for v in own.into_iter().chain([flag]) {
+            out.extend_from_slice(&f32::to_le_bytes(v));
         }
     }
     out
@@ -276,12 +306,19 @@ impl Renderer {
         if let Some(r) = self.resident.get_mut(&draw.item)
             && Arc::ptr_eq(&r.data, &p.data)
             && r.step == p.step
+            && r.color_by == p.color_by
         {
             r.used = now;
             return;
         }
         let limit = u64::from(device.limits().max_storage_buffer_binding_size);
-        let bytes = point_bytes(&p.data, p.step, (limit / POINT_BYTES) as usize);
+        let colors = p.color_by.as_ref().and_then(|c| c.colors(&p.data));
+        let bytes = point_bytes(
+            &p.data,
+            p.step,
+            (limit / POINT_BYTES) as usize,
+            colors.as_deref(),
+        );
         if bytes.is_empty() {
             self.resident.remove(&draw.item);
             return;
@@ -296,6 +333,7 @@ impl Renderer {
             Resident {
                 data: p.data.clone(),
                 step: p.step,
+                color_by: p.color_by.clone(),
                 buffer,
                 count: (bytes.len() as u64 / POINT_BYTES) as u32,
                 used: now,
@@ -417,14 +455,45 @@ mod tests {
             sizes: vec![1.0, 1.0, 2.0],
             ..Default::default()
         };
-        let floats: Vec<f32> = point_bytes(&data, 2, 10)
+        let floats: Vec<f32> = point_bytes(&data, 2, 10, None)
             .as_chunks::<4>()
             .0
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect();
-        // Points 0, 2 and 4; one without a size has size 1.
-        assert_eq!(floats, [0., 0., 0., 1., 2., 0., 0., 2., 4., 0., 0., 1.]);
-        assert_eq!(point_bytes(&data, 1, 2).len(), 2 * POINT_BYTES as usize);
+        // Points 0, 2 and 4; one without a size has size 1; none has its
+        // own colour.
+        let z = [0.0f32; 4];
+        let want: Vec<f32> = [
+            [0., 0., 0., 1.],
+            z,
+            [2., 0., 0., 2.],
+            z,
+            [4., 0., 0., 1.],
+            z,
+        ]
+        .concat();
+        assert_eq!(floats, want);
+        assert_eq!(
+            point_bytes(&data, 1, 2, None).len(),
+            2 * POINT_BYTES as usize
+        );
+    }
+
+    #[test]
+    fn points_carry_their_own_colour_when_coloured_by_a_value() {
+        let data = PointData {
+            positions: vec![glam::DVec3::ZERO; 2],
+            ..Default::default()
+        };
+        let colors = [[255u8, 0, 0], [0, 0, 255]];
+        let floats: Vec<f32> = point_bytes(&data, 1, 10, Some(&colors))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        assert_eq!(&floats[4..8], &[1., 0., 0., 1.]);
+        assert_eq!(&floats[12..16], &[0., 0., 1., 1.]);
     }
 }

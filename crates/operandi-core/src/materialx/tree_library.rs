@@ -3,12 +3,11 @@
 //! implementations where MaterialX's standard library can do the same
 //! sums.
 //!
-//! Nodes without an implementation here (procedural patterns and their
-//! cell randoms, gradient ramps and geometry inputs, occlusion, the
-//! general projection nodes for out-of-range numbers, the surface itself)
-//! are rendered by
-//! Operandi's Cycles bridge; other MaterialX readers see their definitions
-//! but can't draw them yet.
+//! Nodes without an implementation here are rendered by Operandi's Cycles
+//! bridge; other MaterialX readers see their definitions but can't draw
+//! them. Procedural patterns and their cell randoms, gradient ramps and
+//! geometry inputs depend on settings a nodegraph can't branch on, so
+//! `tree_patterns.rs` writes a definition for each use of one.
 //!
 //! Every implementation is checked two ways in `tree_tests.rs`: each
 //! standard node it uses matches a definition in the bundled MaterialX
@@ -59,6 +58,14 @@ const FIXED: &[(&str, &[(&str, &str)])] = &[
     ),
     ("operandi_constant", &[("value", "vector3")]),
     ("operandi_distance", &[("position", "vector3")]),
+    (
+        "operandi_dots",
+        &[
+            ("in", "color3"),
+            ("points", "floatarray"),
+            ("radius", "float"),
+        ],
+    ),
     (
         "operandi_face_weight",
         &[
@@ -291,7 +298,7 @@ fn num(v: f64) -> String {
 
 /// Where a nodegraph input comes from.
 #[derive(Clone)]
-enum S {
+pub(super) enum S {
     /// The node's own input (`interfacename`).
     I(&'static str),
     /// Another node in the graph.
@@ -299,20 +306,20 @@ enum S {
     /// A value, as written.
     V(String),
 }
-fn f(v: f64) -> S {
+pub(super) fn f(v: f64) -> S {
     S::V(num(v))
 }
 
 /// A nodegraph body under construction; every node is named after its
 /// category and a counter.
 #[derive(Default)]
-struct G {
+pub(super) struct G {
     body: String,
     n: usize,
 }
 
 impl G {
-    fn node(&mut self, category: &str, ty: &str, inputs: &[(&str, &str, S)]) -> S {
+    pub(super) fn node(&mut self, category: &str, ty: &str, inputs: &[(&str, &str, S)]) -> S {
         self.n += 1;
         let name = format!("{category}{}", self.n);
         let _ = writeln!(self.body, "    <{category} name=\"{name}\" type=\"{ty}\">");
@@ -342,43 +349,43 @@ impl G {
     }
 
     /// Component `k` of a `ty` value, as a float.
-    fn ext(&mut self, of: S, ty: &str, k: usize) -> S {
+    pub(super) fn ext(&mut self, of: S, ty: &str, k: usize) -> S {
         self.node(
             "extract",
             "float",
             &[("in", ty, of), ("index", "integer", S::V(k.to_string()))],
         )
     }
-    fn convert(&mut self, of: S, from: &str, to: &str) -> S {
+    pub(super) fn convert(&mut self, of: S, from: &str, to: &str) -> S {
         self.node("convert", to, &[("in", from, of)])
     }
-    fn grey(&mut self, of: S) -> S {
+    pub(super) fn grey(&mut self, of: S) -> S {
         self.convert(of, "float", "color3")
     }
     /// A two-input float maths node.
-    fn op(&mut self, category: &str, a: S, b: S) -> S {
+    pub(super) fn op(&mut self, category: &str, a: S, b: S) -> S {
         self.node(
             category,
             "float",
             &[("in1", "float", a), ("in2", "float", b)],
         )
     }
-    fn add(&mut self, a: S, b: S) -> S {
+    pub(super) fn add(&mut self, a: S, b: S) -> S {
         self.op("add", a, b)
     }
-    fn sub(&mut self, a: S, b: S) -> S {
+    pub(super) fn sub(&mut self, a: S, b: S) -> S {
         self.op("subtract", a, b)
     }
-    fn mul(&mut self, a: S, b: S) -> S {
+    pub(super) fn mul(&mut self, a: S, b: S) -> S {
         self.op("multiply", a, b)
     }
-    fn div(&mut self, a: S, b: S) -> S {
+    pub(super) fn div(&mut self, a: S, b: S) -> S {
         self.op("divide", a, b)
     }
-    fn unary(&mut self, category: &str, a: S) -> S {
+    pub(super) fn unary(&mut self, category: &str, a: S) -> S {
         self.node(category, "float", &[("in", "float", a)])
     }
-    fn clamp(&mut self, a: S, low: f64, high: f64) -> S {
+    pub(super) fn clamp(&mut self, a: S, low: f64, high: f64) -> S {
         self.node(
             "clamp",
             "float",
@@ -391,7 +398,7 @@ impl G {
     }
     /// `when` (ifgreater, ifgreatereq, ifequal): `then` if value1 compares
     /// to value2, else `otherwise`.
-    fn cond(&mut self, when: &str, ty: &str, v1: S, v2: S, then: S, otherwise: S) -> S {
+    pub(super) fn cond(&mut self, when: &str, ty: &str, v1: S, v2: S, then: S, otherwise: S) -> S {
         self.node(
             when,
             ty,
@@ -403,7 +410,7 @@ impl G {
             ],
         )
     }
-    fn combine3(&mut self, ty: &str, c: [S; 3]) -> S {
+    pub(super) fn combine3(&mut self, ty: &str, c: [S; 3]) -> S {
         let [a, b, d] = c;
         self.node(
             "combine3",
@@ -434,27 +441,39 @@ impl G {
         // t^e is 0 at t = 0 for every exponent here (e > 0).
         self.op("power", t, e)
     }
-    /// One component of a blend with a per-component formula.
-    fn per_component(&mut self, formula: impl Fn(&mut G, S, S, S) -> S) -> S {
-        let t = self.fac();
+    /// Colour `of` with `formula` run on each component.
+    fn per_component(&mut self, of: S, formula: impl Fn(&mut G, S) -> S) -> S {
         let parts = [0, 1, 2].map(|k| {
-            let a = self.ext(S::I("bg"), "color3", k);
-            let b = self.ext(S::I("fg"), "color3", k);
-            formula(self, a, b, t.clone())
+            let c = self.ext(of.clone(), "color3", k);
+            formula(self, c)
         });
         self.combine3("color3", parts)
     }
-    /// bg + (x − bg) × t for the colour node `x`.
-    fn lerp(&mut self, x: S) -> S {
-        let t = self.fac();
+    /// `bg` + (`fg` − `bg`) × `t`, for colours.
+    fn lerp(&mut self, bg: S, fg: S, t: S) -> S {
+        self.blend("mix", bg, fg, t)
+    }
+    /// (1 − `t`) × `bg` + `t` × |`bg` − `fg`|, in one node.
+    fn difference(&mut self, bg: S, fg: S, t: S) -> S {
+        self.blend("difference", bg, fg, t)
+    }
+    fn blend(&mut self, category: &str, bg: S, fg: S, t: S) -> S {
         self.node(
-            "mix",
+            category,
             "color3",
             &[
-                ("fg", "color3", x),
-                ("bg", "color3", S::I("bg")),
+                ("fg", "color3", fg),
+                ("bg", "color3", bg),
                 ("mix", "float", t),
             ],
+        )
+    }
+    /// Colour `a` times the number `k`.
+    fn scale(&mut self, a: S, k: S) -> S {
+        self.node(
+            "multiply",
+            "color3",
+            &[("in1", "color3", a), ("in2", "float", k)],
         )
     }
     fn colour_op(&mut self, category: &str, a: S, b: S) -> S {
@@ -465,14 +484,14 @@ impl G {
         )
     }
     /// The world shading position (`vector3`).
-    fn position(&mut self) -> S {
+    pub(super) fn position(&mut self) -> S {
         self.node(
             "position",
             "vector3",
             &[("space", "string", S::V("world".into()))],
         )
     }
-    fn normal(&mut self) -> S {
+    pub(super) fn normal(&mut self) -> S {
         self.node(
             "normal",
             "vector3",
@@ -501,108 +520,113 @@ fn tile_axis(g: &mut G, x: S, mode: Tiling) -> S {
     }
 }
 
-/// A Mix node, by blend mode.
+/// A Mix node, by blend mode: `Mix::apply`'s sums, arranged to read `bg`
+/// once where they can. OpenUSD walks a material's wires without noting
+/// the nodes it has been to (`_GatherUpstreamNodes`, hdMtlx.cpp), so two
+/// reads of the layers below double its work with every layer.
 fn mix(g: &mut G, mode: &str) -> Option<S> {
+    let (bg, fg) = (S::I("bg"), S::I("fg"));
+    let one = || S::V("1, 1, 1".into());
+    let t = g.fac();
     let out = match mode {
-        "blend" => {
-            let t = g.fac();
-            g.node(
-                "mix",
-                "color3",
-                &[
-                    ("fg", "color3", S::I("fg")),
-                    ("bg", "color3", S::I("bg")),
-                    ("mix", "float", t),
-                ],
-            )
-        }
+        "blend" => g.lerp(bg, fg, t),
         // bg ± t·fg.
         "add" | "subtract" => {
-            let t = g.fac();
-            let tf = g.node(
-                "multiply",
-                "color3",
-                &[("in1", "color3", S::I("fg")), ("in2", "float", t)],
-            );
-            g.colour_op(mode, S::I("bg"), tf)
+            let tf = g.scale(fg, t);
+            g.colour_op(mode, bg, tf)
         }
-        "multiply" | "darken" | "lighten" => {
-            let op = match mode {
-                "multiply" => "multiply",
-                "darken" => "min",
-                _ => "max",
-            };
-            let x = g.colour_op(op, S::I("bg"), S::I("fg"));
-            g.lerp(x)
+        "multiply" => {
+            let k = g.lerp(one(), fg, t);
+            g.colour_op("multiply", bg, k)
         }
-        "difference" => {
-            let d = g.colour_op("subtract", S::I("bg"), S::I("fg"));
-            let x = g.node("absval", "color3", &[("in", "color3", d)]);
-            g.lerp(x)
+        "difference" => g.difference(bg, fg, t),
+        // max(a, b) is (a + b + |a − b|) / 2, so the blend is
+        // (1 − t/2)·a + t/2·|a − b| + t/2·b.
+        "lighten" => {
+            let half = g.mul(t, f(0.5));
+            let d = g.difference(bg, fg.clone(), half.clone());
+            let b = g.scale(fg, half);
+            g.colour_op("add", d, b)
         }
-        // 1 − (1 − bg)(1 − fg).
+        // Lighten, upside down.
+        "darken" => {
+            let half = g.mul(t, f(0.5));
+            let ia = g.colour_op("subtract", one(), bg);
+            let ib = g.colour_op("subtract", one(), fg);
+            let d = g.difference(ia, ib.clone(), half.clone());
+            let b = g.scale(ib, half);
+            let sum = g.colour_op("add", d, b);
+            g.colour_op("subtract", one(), sum)
+        }
+        // 1 − (1 − bg)(1 − t·fg).
         "screen" => {
-            let one = S::V("1, 1, 1".into());
-            let ib = g.colour_op("subtract", one.clone(), S::I("bg"));
-            let inv_fg = g.colour_op("subtract", one.clone(), S::I("fg"));
-            let p = g.colour_op("multiply", ib, inv_fg);
-            let x = g.colour_op("subtract", one, p);
-            g.lerp(x)
+            let tf = g.scale(fg, t);
+            let k = g.colour_op("subtract", one(), tf);
+            let ia = g.colour_op("subtract", one(), bg);
+            let p = g.colour_op("multiply", ia, k);
+            g.colour_op("subtract", one(), p)
         }
-        // (1 − bg)·fg·bg + bg·screen.
+        // bg·(1 + t·(2·fg − 1)·(1 − bg)).
         "soft_light" => {
-            let one = S::V("1, 1, 1".into());
-            let ib = g.colour_op("subtract", one.clone(), S::I("bg"));
-            let inv_fg = g.colour_op("subtract", one.clone(), S::I("fg"));
-            let p = g.colour_op("multiply", inv_fg, ib.clone());
-            let screen = g.colour_op("subtract", one, p);
-            let ab = g.colour_op("multiply", ib, S::I("fg"));
-            let aba = g.colour_op("multiply", ab, S::I("bg"));
-            let as_ = g.colour_op("multiply", S::I("bg"), screen);
-            let x = g.colour_op("add", aba, as_);
-            g.lerp(x)
+            let two = g.scale(fg, f(2.));
+            let k = g.colour_op("subtract", two, one());
+            let k = g.scale(k, t);
+            let ia = g.colour_op("subtract", one(), bg.clone());
+            let p = g.colour_op("multiply", k, ia);
+            let k = g.colour_op("add", one(), p);
+            g.colour_op("multiply", bg, k)
         }
-        // a·(1 − t) + t·a / b, or a where b is 0.
-        "divide" => g.per_component(|g, a, b, t| {
-            let om = g.sub(f(1.), t.clone());
-            let p1 = g.mul(a.clone(), om);
-            let ta = g.mul(t, a.clone());
-            let p2 = g.div(ta, b.clone());
-            let s = g.add(p1, p2);
-            g.cond("ifequal", "float", b, f(0.), a, s)
-        }),
-        "overlay" => g.per_component(|g, a, b, t| {
-            let om = g.sub(f(1.), t.clone());
+        // bg·(1 − t + t / fg), or bg where fg is 0.
+        "divide" => {
+            let k = g.per_component(fg, |g, b| {
+                let om = g.sub(f(1.), t.clone());
+                let q = g.div(t.clone(), b.clone());
+                let s = g.add(om, q);
+                g.cond("ifequal", "float", b, f(0.), f(1.), s)
+            });
+            g.colour_op("multiply", bg, k)
+        }
+        // bg·(1 − t + 2t·fg) up to a half, 1 − (1 − t + 2t·(1 − fg))(1 − bg)
+        // above. They meet at a half, so it is the first with
+        // 2t·(1 − 2·fg) more slope above it.
+        "overlay" => {
+            let two = g.scale(fg.clone(), f(2.));
+            let k = g.lerp(one(), two.clone(), t.clone());
+            let low = g.colour_op("multiply", bg.clone(), k);
+            let slope = g.colour_op("subtract", one(), two);
             let tt = g.mul(f(2.), t);
-            let tb = g.mul(tt.clone(), b.clone());
-            let k = g.add(om.clone(), tb);
-            let lo = g.mul(a.clone(), k);
-            let ib = g.sub(f(1.), b);
-            let tib = g.mul(tt, ib);
-            let k2 = g.add(om, tib);
-            let ia = g.sub(f(1.), a.clone());
-            let p = g.mul(k2, ia);
-            let hi = g.sub(f(1.), p);
-            g.cond("ifgreatereq", "float", a, f(0.5), hi, lo)
-        }),
-        "dodge" => g.per_component(|g, a, b, t| {
-            let tb = g.mul(t, b);
-            let tmp = g.sub(f(1.), tb);
-            let q = g.div(a.clone(), tmp.clone());
-            let m = g.op("min", q, f(1.));
-            let inner = g.cond("ifgreater", "float", tmp, f(0.), m, f(1.));
-            g.cond("ifequal", "float", a.clone(), f(0.), a, inner)
-        }),
-        "burn" => g.per_component(|g, a, b, t| {
-            let om = g.sub(f(1.), t.clone());
-            let tb = g.mul(t, b);
-            let tmp = g.add(om, tb);
-            let ia = g.sub(f(1.), a);
-            let q = g.div(ia, tmp.clone());
-            let r = g.sub(f(1.), q);
-            let c = g.clamp(r, 0., 1.);
-            g.cond("ifgreater", "float", tmp, f(0.), c, f(0.))
-        }),
+            let slope = g.scale(slope, tt);
+            let over = g.colour_op("subtract", bg, S::V("0.5, 0.5, 0.5".into()));
+            let over = g.colour_op("max", over, S::V("0, 0, 0".into()));
+            let more = g.colour_op("multiply", over, slope);
+            g.colour_op("add", low, more)
+        }
+        // bg / (1 − t·fg) up to 1. Where the divisor is 0 or less any light
+        // goes to 1; a tiny divisor does that and leaves black black.
+        "dodge" => {
+            let tf = g.scale(fg, t);
+            let d = g.colour_op("subtract", one(), tf);
+            let d = g.colour_op("max", d, S::V("1e-06, 1e-06, 1e-06".into()));
+            let q = g.colour_op("divide", bg, d);
+            g.colour_op("min", q, one())
+        }
+        // 1 − (1 − bg) / (1 − t + t·fg) in 0..1, or 0 where the divisor
+        // is 0 or less.
+        "burn" => {
+            let d = g.lerp(one(), fg, t);
+            let safe = g.per_component(d.clone(), |g, d| {
+                g.cond("ifgreater", "float", d.clone(), f(0.), d, f(1.))
+            });
+            let on = g.per_component(d, |g, d| {
+                g.cond("ifgreater", "float", d, f(0.), f(1.), f(0.))
+            });
+            let ia = g.colour_op("subtract", one(), bg);
+            let q = g.colour_op("divide", ia, safe);
+            let r = g.colour_op("subtract", one(), q);
+            let r = g.colour_op("max", r, S::V("0, 0, 0".into()));
+            let r = g.colour_op("min", r, one());
+            g.colour_op("multiply", r, on)
+        }
         _ => return None,
     };
     Some(out)
@@ -1195,41 +1219,51 @@ pub fn library() -> String {
 /// MaterialX elements; `None` for a category the form never writes.
 pub fn definition(category: &str) -> Option<String> {
     let inputs = nodes().into_iter().find(|(c, _)| c == category)?.1;
+    Some(define(category, &inputs, implementation(category)))
+}
+
+/// The nodedef of a node `category` with `inputs` (name, type), and the
+/// nodegraph with `body` that implements it.
+fn define(category: &str, inputs: &[(&str, &str)], body: Option<String>) -> String {
     let mut out = String::new();
-    {
-        let ty = if category == SURFACE {
-            "surfaceshader"
+    let ty = if category == SURFACE {
+        "surfaceshader"
+    } else {
+        "color3"
+    };
+    let _ = writeln!(
+        out,
+        "  <nodedef name=\"ND_{category}\" node=\"{category}\" nodegroup=\"operandi\">"
+    );
+    for (name, t) in inputs {
+        let uniform = if *t == "color3" {
+            ""
         } else {
-            "color3"
+            " uniform=\"true\""
         };
         let _ = writeln!(
             out,
-            "  <nodedef name=\"ND_{category}\" node=\"{category}\" nodegroup=\"operandi\">"
+            "    <input name=\"{name}\" type=\"{t}\" value=\"{}\"{uniform} />",
+            default_of(t)
         );
-        for (name, t) in inputs {
-            let uniform = if t == "color3" {
-                ""
-            } else {
-                " uniform=\"true\""
-            };
-            let _ = writeln!(
-                out,
-                "    <input name=\"{name}\" type=\"{t}\" value=\"{}\"{uniform} />",
-                default_of(t)
-            );
-        }
-        let _ = writeln!(
-            out,
-            "    <output name=\"out\" type=\"{ty}\" />\n  </nodedef>"
-        );
-        if let Some(body) = implementation(category) {
-            let _ = write!(
-                out,
-                "  <nodegraph name=\"NG_{category}\" nodedef=\"ND_{category}\">\n{body}  </nodegraph>\n"
-            );
-        }
     }
-    Some(out)
+    let _ = writeln!(
+        out,
+        "    <output name=\"out\" type=\"{ty}\" />\n  </nodedef>"
+    );
+    if let Some(body) = body {
+        let _ = write!(
+            out,
+            "  <nodegraph name=\"NG_{category}\" nodedef=\"ND_{category}\">\n{body}  </nodegraph>\n"
+        );
+    }
+    out
+}
+
+/// The definition of a node made for one use (tree_patterns.rs): it reads
+/// the colour `in` and gives the colour `out` of graph `g`.
+pub(super) fn one_use(category: &str, g: G, out: S) -> String {
+    define(category, &[("in", "color3")], Some(g.finish(out, "color3")))
 }
 
 #[cfg(test)]

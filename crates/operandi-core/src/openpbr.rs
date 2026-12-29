@@ -20,7 +20,7 @@
 //! Units in [`Values`]: lengths in metres (OpenPBR's default unit is the
 //! centimetre; the MaterialX reader converts), the thin film in
 //! micrometres as OpenPBR has it, emission in nits.
-use crate::shader_eval::{Ch, Expr, Input};
+use crate::shader_eval::{Ch, Expr, Input, PRINCIPLED_F0, index_for_reflectance};
 use crate::shader_tree::{MaterialChannels, NodeId, NodeKind, ShadingModel, TextureEffect};
 use std::collections::BTreeMap;
 
@@ -695,6 +695,31 @@ fn see_through(m: &MaterialChannels) -> bool {
     m.transparent_amount > 0.
 }
 
+/// What the material reflects straight on, without Use Refractive Index:
+/// 0.08 × Specular Amount on Principled, else the amount (SPA-01).
+fn specular_reflectance(m: &MaterialChannels) -> f64 {
+    match m.shading_model {
+        ShadingModel::Principled => PRINCIPLED_F0 * m.specular_amount,
+        _ => m.specular_amount,
+    }
+}
+
+/// The specular_weight one unit of Specular Amount stands for, for a
+/// texture on it. `v` ([`from_material`]'s) gets an index the weight can
+/// scale: [`from_material`] puts a constant amount of the models other
+/// than Principled in the index alone.
+pub fn textured_specular_weight(m: &MaterialChannels, v: &mut Values) -> f64 {
+    if m.shading_model == ShadingModel::Principled || m.more.use_refractive_index {
+        return 2.;
+    }
+    if !see_through(m) || m.refractive_index <= 1. {
+        v.set(Param::SpecularIor, F(1.5));
+    }
+    let factor = 1. / f0(v.f(Param::SpecularIor));
+    v.set(Param::SpecularWeight, F(m.specular_amount * factor));
+    factor
+}
+
 /// A Material's channels as OpenPBR constants, with notes on what
 /// renders in Operandi but has no OpenPBR form (the export's losses).
 pub fn from_material(m: &MaterialChannels) -> (Values, Vec<String>) {
@@ -717,11 +742,14 @@ pub fn from_material(m: &MaterialChannels) -> (Values, Vec<String>) {
     let (ior, weight) = if m.more.use_refractive_index {
         (m.refractive_index, 1.)
     } else if see_through(m) && m.refractive_index > 1. {
-        // Same reflectance straight on: weight × F0(n) = 2 Amount × F0(1.5).
+        // Same reflectance straight on: weight × F0(n).
         (
             m.refractive_index,
-            2. * m.specular_amount * f0(1.5) / f0(m.refractive_index),
+            specular_reflectance(m) / f0(m.refractive_index),
         )
+    } else if m.shading_model != ShadingModel::Principled {
+        // The amount is the reflectance itself (SPA-01).
+        (index_for_reflectance(m.specular_amount), 1.)
     } else {
         (1.5, 2. * m.specular_amount)
     };

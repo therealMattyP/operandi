@@ -81,13 +81,13 @@ fn animated_native_pivot_rotation_preserves_child_placement_on_each_frame() {
 }
 
 #[test]
-fn animated_pivot_shear_refuses_before_companion_write() {
+fn a_lean_under_an_animated_pivot_refuses_before_companion_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rotated.lws");
     let object = path.with_extension("lwo");
     fs::write(&object, b"previous object").unwrap();
     let mut scene = native_rig();
-    scene.items[0].transform.scale.x = 2.;
+    scene.items[0].transform.shear.x = 0.5;
     scene.new_mesh_named(Some("Companion".into())).unwrap();
     scene.items.last_mut().unwrap().mesh =
         Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();

@@ -178,7 +178,7 @@ fn renaming_a_part_is_one_undo_step() {
         &mut e,
         "operandi.statistics.rename row:polygons.part:Wheel name:{Front Wheel}",
     );
-    let part = |e: &Editor| e.scene.active().unwrap().mesh.faces[0].part.clone();
+    let part = |e: &Editor| e.scene.active().unwrap().mesh.faces[0].part;
     assert_eq!(part(&e).as_deref(), Some("Front Wheel"));
     assert_eq!(e.history.undo.len(), undo + 1);
     e.dispatch(Command::Undo).unwrap();

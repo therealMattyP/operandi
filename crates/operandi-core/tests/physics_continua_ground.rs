@@ -64,6 +64,12 @@ fn lowest_grain(ground: f64, y: f64, frames: i64, grow: bool) -> f64 {
         &mut e,
         &format!("operandi.physics.continuum.set item:{block} attr:grow value:{grow}"),
     );
+    // Coarse: of finer sand this fast, a few grains in a hundred pass
+    // through a ground without any thickness.
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.set item:{block} attr:resolution value:0.05"),
+    );
     ok(&mut e, &format!("operandi.physics.simulate frame:{frames}"));
     let t = e.scene.time.rate.tick_of(frames);
     e.set_current_time(t, false).unwrap();
@@ -98,6 +104,43 @@ fn growing_sand_falls_to_a_ground_far_below() {
     // 6 m down at 12 m/s at the end; its first box reached 1 m.
     let low = lowest_grain(-5.0, 1.2, 40, true);
     assert!(low > -5.05 && low < -4.9, "on the ground: {low}");
+}
+
+/// Water poured on a one-polygon ground, facing up or down, lies on it
+/// (it fell through: the liquid's grid saw only bodies with an inside).
+#[test]
+fn water_lies_on_a_flat_ground() {
+    for turn in [0.0, std::f64::consts::PI] {
+        let mut e = Editor::default();
+        let ground = add_ground(&mut e, 0.0);
+        e.scene.item_mut(ground).unwrap().transform.rotation = dvec3(turn, 0., 0.);
+        e.dispatch(Command::NewMesh).unwrap();
+        let item = e.scene.active_mut().unwrap();
+        item.mesh = cube_geometry(DVec3::ZERO, DVec3::splat(0.4))
+            .unwrap()
+            .into();
+        item.transform.translation = dvec3(0., 0.5, 0.);
+        let block = item.id;
+        ok(
+            &mut e,
+            &format!("operandi.physics.continuum.make item:{block} type:liquid"),
+        );
+        ok(&mut e, "operandi.physics.simulate frame:30");
+        let t = e.scene.time.rate.tick_of(30);
+        e.set_current_time(t, false).unwrap();
+        let scene = e.evaluated(Purpose::Final);
+        let world = scene.world_matrix(block).unwrap();
+        // Some of the splash runs off the ground's edges, 3 m out.
+        let on: Vec<DVec3> = (scene.item(block).unwrap().mesh.vertices.iter())
+            .map(|p| world.transform_point3(*p))
+            .filter(|p| p.x.abs() < 2.9 && p.z.abs() < 2.9)
+            .collect();
+        let low = on.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let high = on.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!(on.len() > 4000, "on the ground: {}", on.len());
+        assert!(low > -0.001 && low < 0.02, "on the ground: {low}");
+        assert!(high < 0.4, "it spread: {high}");
+    }
 }
 
 /// How high a 0.3 m wooden box dropped on a block of sand lies after 40

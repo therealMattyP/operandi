@@ -2,21 +2,22 @@
 use super::Input;
 use crate::{form, theme};
 use eframe::egui::{self, Id, Pos2, Rect, Response, Sense, Ui};
+use operandi_core::kits::kit_draw_check::{self, Profile};
 use operandi_kit_api::fixture::{ChannelEdit, Reply};
-use operandi_kit_api::interaction::{
-    Depth, DrawPrimitive, FormControl, Primitive, Space, ThemeRole,
-};
+use operandi_kit_api::interaction::{DrawPrimitive, FormControl, Primitive, ThemeRole};
 use operandi_kit_api::value::Value;
 use std::collections::{BTreeMap, HashSet};
 
 // The first widget profile is a small flat form and a clipped 2D canvas.
 const MAX_CONTROLS: usize = 32;
-const MAX_PRIMITIVES: usize = 128;
 pub(super) const MAX_TEXT_BYTES: usize = 256;
 const MAX_COORDINATE: f64 = 16_384.;
 const CANVAS_HEIGHT: f32 = 240.;
 const STROKE_WIDTH: f32 = 1.;
 const POINT_RADIUS: f32 = 3.;
+/// A dashed polyline's dash and gap, in points.
+const DASH: f32 = 4.;
+const GAP: f32 = 3.;
 
 #[derive(Clone)]
 pub(super) struct Content {
@@ -65,25 +66,6 @@ fn control_ok(control: &FormControl, ids: &mut HashSet<u64>) -> bool {
     }
 }
 
-fn point_ok(point: &[f64; 3]) -> bool {
-    point.iter().copied().all(number_ok)
-}
-
-fn primitive_ok(primitive: &DrawPrimitive) -> bool {
-    primitive.space == Space::LogicalPoints
-        && primitive.depth == Depth::Overlay
-        && match &primitive.primitive {
-            Primitive::Line { start, end } => point_ok(start) && point_ok(end),
-            Primitive::Ring {
-                center,
-                normal,
-                radius,
-            } => point_ok(center) && point_ok(normal) && number_ok(*radius) && *radius > 0.,
-            Primitive::Point { position } => point_ok(position),
-            Primitive::Label { position, text } => point_ok(position) && text_ok(text),
-        }
-}
-
 impl Content {
     #[cfg(test)]
     pub(super) fn primitives(&self) -> &[DrawPrimitive] {
@@ -96,9 +78,8 @@ impl Content {
         };
         let mut ids = HashSet::new();
         if form.len() > MAX_CONTROLS
-            || draw.len() > MAX_PRIMITIVES
             || !form.iter().all(|control| control_ok(control, &mut ids))
-            || !draw.iter().all(primitive_ok)
+            || kit_draw_check::check(&draw, &Profile::widget()).is_err()
             || edit.as_ref().is_some_and(|edit| {
                 edit.channel.key.is_empty()
                     || !text_ok(&edit.channel.key)
@@ -116,7 +97,7 @@ impl Content {
 
     pub(super) fn draw(&self, ui: &mut Ui, id: Id) -> Canvas {
         let form_height = form_tab(&self.form).map_or(0., |tab| {
-            form::panel::content_height(&tab, &Default::default())
+            form::panel::content_height(&tab, &Default::default(), 0.)
         });
         let height = (ui.available_height() - form_height).clamp(0., CANVAS_HEIGHT);
         let (area, response) =
@@ -278,5 +259,22 @@ fn paint(painter: &egui::Painter, draw: &DrawPrimitive, origin: Pos2) {
                 color,
             );
         }
+        Primitive::Polyline {
+            points,
+            closed,
+            dashed,
+        } => {
+            let mut line: Vec<_> = points.iter().map(|p| point(*p)).collect();
+            if *closed && let Some(first) = line.first().copied() {
+                line.push(first);
+            }
+            if *dashed {
+                painter.extend(egui::Shape::dashed_line(&line, stroke, DASH, GAP));
+            } else {
+                painter.add(egui::Shape::line(line, stroke));
+            }
+        }
+        // Refused for widgets (kit_draw_check `MeshRefused`).
+        Primitive::Mesh { .. } => {}
     }
 }

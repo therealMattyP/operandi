@@ -12,7 +12,8 @@
 //! - Sweep (CX-10..16): the selected polygons are the first section; each
 //!   later section is a copy of their outline moved so its centre sits on
 //!   the path, joined to the one before by a ring of side quads. Cap Start
-//!   keeps the original as the start cap, Cap End adds an end cap.
+//!   keeps the original as the start cap, Cap End adds an end cap. With
+//!   only curves selected, the curves are swept instead (sweep_curve.rs).
 //! - Clone (CX-20..24): one copy of the source per later section, placed
 //!   with its Scale Pivot (bottom centre) on the section's point.
 //!
@@ -22,14 +23,20 @@
 //! solid; the source counts as the first Clone copy; a closed sweep path
 //! returns to its start with its caps as set.
 pub mod from_curve;
+mod point_values;
+mod shape;
 pub mod stretch;
+mod sweep_curve;
 
-use crate::curves::{self, CurveKind};
+use crate::curves::CurveKind;
 use crate::duplicate::{Copies, WeldAt, copy_faces, reverse_corners, source_faces};
+use crate::ring_shape::{Ring, RingShape, admit_flat_polygons};
 use crate::{Mesh, Mode, Result, Scene};
 use glam::{DMat4, DQuat, DVec2, DVec3};
+pub(crate) use shape::PathShape;
 use std::collections::{BTreeMap, BTreeSet};
 pub use stretch::{PathStretch, Piece};
+pub use sweep_curve::has_cage;
 
 /// More sections than this stops the preview (an allocation guard).
 pub const MAX_SECTIONS: u32 = 10_000;
@@ -115,8 +122,14 @@ pub struct PathCurve {
     pub by_length: bool,
     /// Leave the path behind as a curve polygon in the mesh.
     pub create_curve_polygon: bool,
-    /// Degrees of roll for every section.
+    /// Degrees of roll for every section, on top of `banks`.
     pub bank: f64,
+    /// Bank Angle, degrees: one per path point, changing evenly in between
+    /// (ESR-07). A point without one has 0; a Bezier path has none yet.
+    pub banks: Vec<f64>,
+    /// Weight, 0 = 0 %: one per B-Spline point, which pulls the path with
+    /// strength 1 + Weight (ESR-09). A point without one has 0.
+    pub weights: Vec<f64>,
     /// Degrees of roll spread from the first section (0) to the last.
     pub twist: f64,
     /// Start, End and Slide: the stretch of the path used (EC-21).
@@ -141,7 +154,7 @@ impl PathCurve {
     }
     /// The path drawn as a line, for the viewport overlay (world space).
     pub fn drawn(&self) -> Vec<DVec3> {
-        let mut out = curves::sample(&self.points, self.curve_kind(), self.closed, 24);
+        let mut out = PathShape::of(self).sample(24);
         if self.closed && out.len() > 2 {
             out.push(out[0]);
         }
@@ -170,6 +183,9 @@ pub struct SweepEffector {
     /// The live op's Angle, degrees: the profile turns about the path's
     /// direction, right-hand rule (measured, research path_curveextrude_*).
     pub angle: f64,
+    /// Curve Cage: a swept B-Spline or Bezier sweeps the straight lines
+    /// between its points instead of the smooth curve (ESR-04, ESR-08).
+    pub cage: bool,
 }
 impl Default for SweepEffector {
     fn default() -> Self {
@@ -181,6 +197,7 @@ impl Default for SweepEffector {
             facing_free: false,
             uvs: SweepUvs::None,
             angle: 0.,
+            cage: false,
         }
     }
 }
@@ -198,7 +215,7 @@ pub enum SweepUvs {
     V,
 }
 /// The UV map a sweep writes.
-const SWEEP_UV_MAP: &str = "Texture";
+pub(crate) const SWEEP_UV_MAP: &str = "Texture";
 
 /// Where a Clone copy is held when it is placed and turned (CX-21).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -300,7 +317,7 @@ impl PathTool {
     /// not the drawn path.
     pub fn options_only(&self) -> Self {
         let mut out = self.clone();
-        out.curve.points.clear();
+        out.curve.clear_points();
         out
     }
     /// Whether the path has enough points for a result.
@@ -332,7 +349,7 @@ impl PathPreset {
     /// The row's values over `base` (TP-04).
     pub fn apply(&self, base: &mut PathTool) {
         if base.curve.kind != self.kind {
-            base.curve.points.clear();
+            base.curve.clear_points();
         }
         base.curve.kind = self.kind;
         if let Some(v) = self.start_at_source {
@@ -353,6 +370,8 @@ pub struct Section {
     pub position: DVec3,
     /// Unit direction of the path there.
     pub tangent: DVec3,
+    /// Where that is on the path, counted in spans from its start.
+    pub along: f64,
 }
 
 pub(crate) fn unit_or(v: DVec3, fallback: DVec3) -> DVec3 {
@@ -367,6 +386,7 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
     if c.points.iter().any(|p| !p.is_finite()) {
         return Err("The path has a point that isn't a number".into());
     }
+    c.check_point_values()?;
     if !tool.has_path() {
         return Err(format!(
             "Draw the path: click at least {} points",
@@ -395,8 +415,8 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
         }
         return Ok(out);
     }
-    let kind = c.curve_kind();
-    let spans = curves::span_count(&c.points, kind, c.closed);
+    let shape = PathShape::of(c);
+    let spans = shape.spans();
     if spans == 0 {
         return Err("The path needs more points".into());
     }
@@ -405,15 +425,14 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
         if !(s.smoothing_angle.is_finite() && s.smoothing_angle > 0.) {
             return Err("Smoothing Angle must be above 0°".into());
         }
-        let counts =
-            curves::adaptive_counts(&c.points, kind, c.closed, s.smoothing_angle.to_radians());
+        let counts = shape.adaptive_counts(s.smoothing_angle.to_radians());
         let mut u = vec![0.];
         for (i, &n) in counts.iter().enumerate() {
             let n = n.max(1);
             u.extend((1..=n).map(|k| i as f64 + k as f64 / n as f64));
         }
         if piece != Piece::Whole {
-            u = stretch::automatic(&c.points, kind, c.closed, spans, piece.ends(), &u);
+            u = stretch::automatic(&shape, piece.ends(), &u);
         }
         let round = matches!(piece, Piece::Whole | Piece::Loop { .. });
         if !sweep && c.closed && round {
@@ -445,9 +464,9 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
             })
             .collect();
         if piece != Piece::Whole {
-            stretch::params(&c.points, kind, c.closed, spans, piece.ends(), &fractions)
+            stretch::params(&shape, piece.ends(), &fractions)
         } else if c.by_length {
-            by_length(&c.points, kind, c.closed, spans, &fractions)
+            by_length(&shape, &fractions)
         } else {
             fractions.iter().map(|f| f * spans as f64).collect()
         }
@@ -455,7 +474,7 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
     Ok(params
         .iter()
         .map(|&u| {
-            let at = |u: f64| curves::point_at(&c.points, kind, c.closed, u).unwrap_or_default();
+            let at = |u: f64| shape.point_at(u);
             let h = 1e-5;
             let (lo, hi) = if c.closed {
                 (u - h, u + h)
@@ -472,26 +491,18 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
             Section {
                 position: at(if c.closed { wrap(u) } else { u }),
                 tangent: unit_or(b - a, DVec3::Y),
+                along: if c.closed { wrap(u) } else { u },
             }
         })
         .collect())
 }
 
 /// Parameters for even length fractions along the curve (By Length).
-pub(crate) fn by_length(
-    points: &[DVec3],
-    kind: CurveKind,
-    closed: bool,
-    spans: usize,
-    fractions: &[f64],
-) -> Vec<f64> {
+pub(crate) fn by_length(shape: &PathShape, fractions: &[f64]) -> Vec<f64> {
     const FINE: usize = 64;
-    let total = spans * FINE;
+    let total = shape.spans() * FINE;
     let us: Vec<f64> = (0..=total).map(|k| k as f64 / FINE as f64).collect();
-    let ps: Vec<DVec3> = us
-        .iter()
-        .map(|&u| curves::point_at(points, kind, closed, u).unwrap_or_default())
-        .collect();
+    let ps: Vec<DVec3> = us.iter().map(|&u| shape.point_at(u)).collect();
     let mut lengths = vec![0.];
     for w in ps.windows(2) {
         lengths.push(lengths.last().unwrap() + w[0].distance(w[1]));
@@ -528,6 +539,7 @@ fn pen_sections(points: &[DVec3], closed: bool) -> Vec<Section> {
             Section {
                 position: points[i],
                 tangent,
+                along: i as f64,
             }
         })
         .collect()
@@ -561,7 +573,7 @@ fn turns(tool: &PathTool, sections: &[Section], start: DVec3) -> Vec<DQuat> {
         .iter()
         .enumerate()
         .map(|(k, s)| {
-            let roll_deg = tool.curve.bank + tool.curve.twist * k as f64 / last;
+            let roll_deg = tool.curve.bank_at(s.along) + tool.curve.twist * k as f64 / last;
             if !aligned {
                 return DQuat::from_axis_angle(start, roll_deg.to_radians());
             }
@@ -660,11 +672,24 @@ fn regions(mesh: &Mesh, faces: &[u32]) -> Vec<Vec<u32>> {
 pub struct SweepResult {
     pub mesh: Mesh,
     pub end_caps: Vec<u32>,
+    /// The first polygon the sweep made; the ones before it were there.
+    pub first_new: u32,
 }
 
 /// Sweep the polygons `selected` of `mesh` along `path` (both local
 /// space): CX-10..16.
 pub fn sweep_geometry(mesh: &Mesh, selected: &[u32], tool: &PathTool) -> Result<SweepResult> {
+    sweep_shaped(mesh, selected, tool, None)
+}
+
+/// [`sweep_geometry`] with the profile's size and turn changing along the
+/// path by `shape`'s keys (Curve Sweep's Scale and Twist, CSW-70..88).
+pub fn sweep_shaped(
+    mesh: &Mesh,
+    selected: &[u32],
+    tool: &PathTool,
+    shape: Option<&RingShape>,
+) -> Result<SweepResult> {
     let mut picked: Vec<u32> = selected
         .iter()
         .copied()
@@ -672,8 +697,15 @@ pub fn sweep_geometry(mesh: &Mesh, selected: &[u32], tool: &PathTool) -> Result<
         .collect();
     picked.sort_unstable();
     picked.dedup();
-    if picked.is_empty() {
-        return Err("Curve Extrude: select the polygons to extrude".into());
+    // A curve selected with polygons is their path (EC-01); on its own it
+    // is the shape to sweep (ESR-08).
+    let swept_curves = if picked.is_empty() {
+        sweep_curve::curves_to_sweep(mesh, selected)
+    } else {
+        Vec::new()
+    };
+    if picked.is_empty() && swept_curves.is_empty() {
+        return Err("Curve Extrude: select the polygons or curves to extrude".into());
     }
     let size = tool.sweep.size;
     if !(size.is_finite() && size > 0.) {
@@ -688,7 +720,16 @@ pub fn sweep_geometry(mesh: &Mesh, selected: &[u32], tool: &PathTool) -> Result<
         end_caps: Vec::new(),
         reversed: Vec::new(),
         removed: BTreeSet::new(),
-        all_centre: centre_of(mesh, &picked),
+        used_up: BTreeSet::new(),
+        rings: shape.map_or_else(Vec::new, |s| s.rings(tool, &path)),
+        all_centre: centre_of(
+            mesh,
+            if picked.is_empty() {
+                &swept_curves
+            } else {
+                &picked
+            },
+        ),
         // EC-27: the whole of a closed path closes into a ring, no caps.
         ring: tool.curve.closed
             && matches!(
@@ -699,11 +740,17 @@ pub fn sweep_geometry(mesh: &Mesh, selected: &[u32], tool: &PathTool) -> Result<
     for group in &regions(mesh, &picked) {
         sweep_group(mesh, group, &path, tool, &mut b)?;
     }
+    for &f in &swept_curves {
+        let placement = Placement::new(mesh, &[f], &path, tool, &b);
+        sweep_curve::sweep_curve(mesh, f, &placement, &mut b)?;
+    }
+    let first_new = (mesh.faces.len() - b.removed.len()) as u32;
     let SweepBuild {
         mut out,
         mut end_caps,
         reversed,
         removed,
+        used_up,
         ..
     } = b;
     for &f in &reversed {
@@ -717,10 +764,17 @@ pub fn sweep_geometry(mesh: &Mesh, selected: &[u32], tool: &PathTool) -> Result<
         let shift = |f: u32| f - removed.iter().filter(|&&p| p < f as usize).count() as u32;
         end_caps = end_caps.into_iter().map(shift).collect();
     }
+    if !used_up.is_empty() {
+        out = crate::mesh_cleanup::remove_unreferenced(&out, Some(&used_up))?.mesh;
+    }
+    if shape.is_some() {
+        admit_flat_polygons(&mut out);
+    }
     out.validate()?;
     Ok(SweepResult {
         mesh: out,
         end_caps,
+        first_new,
     })
 }
 
@@ -730,8 +784,12 @@ struct SweepBuild {
     end_caps: Vec<u32>,
     reversed: Vec<usize>,
     removed: BTreeSet<usize>,
+    /// Points of the swept curves, which go unless something else uses them.
+    used_up: BTreeSet<u32>,
     /// The centre of all the swept polygons.
     all_centre: DVec3,
+    /// Each section's own size and turn; empty when they don't change.
+    rings: Vec<Ring>,
     /// The last section joins back onto the first (EC-27).
     ring: bool,
 }
@@ -760,6 +818,77 @@ fn boundary_of(mesh: &Mesh, group: &[u32]) -> Vec<(u32, u32, u32)> {
     boundary
 }
 
+/// Where one swept shape's points go at each section.
+struct Placement<'a> {
+    path: &'a [Section],
+    tool: &'a PathTool,
+    turns: Vec<DQuat>,
+    /// The shape's centre, which follows the path.
+    centre: DVec3,
+    offset: DVec3,
+    /// The shape's facing; the path's start direction when it has none.
+    normal: DVec3,
+    /// [`SweepBuild::rings`].
+    rings: Vec<Ring>,
+}
+impl<'a> Placement<'a> {
+    /// The placement of `group`'s polygons (or a curve), out of a selection
+    /// centred on `build`'s `all_centre`.
+    fn new(
+        mesh: &Mesh,
+        group: &[u32],
+        path: &'a [Section],
+        tool: &'a PathTool,
+        build: &SweepBuild,
+    ) -> Self {
+        let centre = centre_of(mesh, group);
+        let normal = group
+            .iter()
+            .map(|&f| mesh.normal(f as usize))
+            .sum::<DVec3>()
+            .try_normalize()
+            .unwrap_or(path[0].tangent);
+        // The path's start sits on this group (Start at Source), or the path
+        // keeps its place and each group keeps its offset from the
+        // selection's centre.
+        let offset = if tool.steps.start_at_source {
+            centre - path[0].position
+        } else {
+            centre - build.all_centre
+        };
+        // The polygons' facing, pointing along the path (the side the sweep
+        // leaves from); the turns carry it from the start.
+        let start = if normal.dot(path[0].tangent) < 0. {
+            -normal
+        } else {
+            normal
+        };
+        Self {
+            path,
+            tool,
+            turns: turns(tool, path, start),
+            centre,
+            offset,
+            normal,
+            rings: build.rings.clone(),
+        }
+    }
+    /// Where the shape's point `q` sits at section `k`.
+    fn place(&self, k: usize, q: DVec3) -> DVec3 {
+        let Section {
+            position, tangent, ..
+        } = self.path[k];
+        let sweep = &self.tool.sweep;
+        let widen = corner_widening(self.tool, self.path, k);
+        let ring = self.rings.get(k).copied().unwrap_or(Ring::PLAIN);
+        let spin = DQuat::from_axis_angle(tangent, sweep.angle.to_radians() + ring.twist);
+        let scale = scale_at(sweep.size, k, self.path.len()) * ring.scale;
+        let r = spin * (self.turns[k] * ((q - self.centre) * scale));
+        let r = widen.map_or(r, |(w, f)| r + w * (r.dot(w) * (f - 1.)));
+        position + self.offset + r
+    }
+}
+
 /// Sweep one group of joined polygons along `path` into `b`.
 fn sweep_group(
     mesh: &Mesh,
@@ -768,30 +897,8 @@ fn sweep_group(
     tool: &PathTool,
     b: &mut SweepBuild,
 ) -> Result<()> {
-    let size = tool.sweep.size;
-    let c0 = centre_of(mesh, group);
-    let normal = group
-        .iter()
-        .map(|&f| mesh.normal(f as usize))
-        .sum::<DVec3>()
-        .try_normalize()
-        .unwrap_or(path[0].tangent);
-    // The path's start sits on this group (Start at Source), or the path
-    // keeps its place and each group keeps its offset from the
-    // selection's centre.
-    let offset = if tool.steps.start_at_source {
-        c0 - path[0].position
-    } else {
-        c0 - b.all_centre
-    };
-    // The polygons' facing, pointing along the path (the side the sweep
-    // leaves from); the turns carry it from the start.
-    let start = if normal.dot(path[0].tangent) < 0. {
-        -normal
-    } else {
-        normal
-    };
-    let turns = turns(tool, path, start);
+    let placement = Placement::new(mesh, group, path, tool, b);
+    let normal = placement.normal;
     let boundary = boundary_of(mesh, group);
     // A group joined to other polygons keeps the mesh's winding and has
     // no start cap: its walls start from the hole it leaves.
@@ -810,13 +917,7 @@ fn sweep_group(
     points.dedup();
     let on_boundary: BTreeSet<u32> = boundary.iter().flat_map(|&(a, b, _)| [a, b]).collect();
     let last = path.len() - 1;
-    let place = |k: usize, q: DVec3| {
-        let widen = corner_widening(tool, path, k);
-        let spin = DQuat::from_axis_angle(path[k].tangent, tool.sweep.angle.to_radians());
-        let r = spin * (turns[k] * ((q - c0) * scale_at(size, k, path.len())));
-        let r = widen.map_or(r, |(w, f)| r + w * (r.dot(w) * (f - 1.)));
-        path[k].position + offset + r
-    };
+    let place = |k: usize, q: DVec3| placement.place(k, q);
     // EC-20: Start at Source off moves the polygons onto the first
     // section (nothing is left behind or bridged); Align to Normal turns
     // them there (EC-24). A group joined to other polygons stays put.
@@ -926,7 +1027,7 @@ struct SweepCaps {
 }
 
 /// Sweep UVs (measured, research path_curveextrude_*, ce_rect_*) into the
-/// "Texture" map, made if missing. Walls `first_new..` (k = 1..=last,
+/// Default Texture Map, made if missing. Walls `first_new..` (k = 1..=last,
 /// then one per boundary edge): U = step / steps, by step not distance;
 /// V = edge / edges round the outline, equal per side whatever its
 /// length, from the polygon's first point in winding order. Caps collapse
@@ -958,7 +1059,7 @@ fn sweep_uvs(
     let corner_counts: Vec<usize> = out.faces.iter().map(|f| f.vertices.len()).collect();
     let map = out
         .uv_maps
-        .entry(SWEEP_UV_MAP.into())
+        .entry(crate::user_defaults::texture_map())
         .or_insert_with(|| corner_counts.iter().map(|&n| vec![None; n]).collect());
     for k in 1..=last {
         let (u0, u1) = ((k - 1) as f64 / last as f64, k as f64 / last as f64);
@@ -1124,6 +1225,9 @@ pub(crate) fn local_tool(
         let q = local.transform_point3(*p);
         *p = mirror.map_or(q, |s| s.mirror(q));
     }
+    if mirror.is_some() {
+        t.curve.reverse_rolls();
+    }
     t
 }
 
@@ -1149,7 +1253,7 @@ pub(crate) fn preview(
     let local = world.inverse();
     if sweep {
         if scene.selection.mode != Mode::Polygon || scene.selection.faces.is_empty() {
-            return Err("Curve Extrude: select polygons in Polygon mode".into());
+            return Err("Curve Extrude: select polygons or curves in Polygon mode".into());
         }
         // SYM3-12: the other side's polygons follow the mirrored path.
         let mut made_curve = false;

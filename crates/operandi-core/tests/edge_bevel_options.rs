@@ -33,7 +33,7 @@ fn cube() -> Mesh {
             .map(|r| Face {
                 vertices: r.to_vec(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -99,7 +99,7 @@ fn input_mesh(o: &Value) -> Mesh {
                     .map(|x| x.as_u64().unwrap() as u32)
                     .collect(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -412,37 +412,29 @@ fn parallel_off_moves_the_offset_along_the_sides() {
 fn stop_at_edge_and_auto_weld() {
     // A box whose front face is a trapezoid (side edges 1 m at +X, 2 m at
     // −X) and whose top is 3 m deep. An Offset of 1.25 passes the short side
-    // edge: with Stop At Edge alone that's refused (the polygons would
-    // fold); with Auto Weld the point stops on the far corner and merges
-    // with it; with Stop At Edge off it runs past.
+    // edge: the point stops on the far corner and merges with it, with Auto
+    // Weld on or off and with Stop At Edge on or off, as it slides alone
+    // (CSE-06, CSE-09).
     let mut m = cube();
     m.vertices[3].y = -1.5;
     m.vertices[4].z = -2.5;
     m.vertices[5].z = -2.5;
     m.validate().unwrap();
     let edge = [(6, 7)];
-    let err = edge_bevel_with(
-        &m,
-        &edge,
-        &settings(1.25, 1, true, Default::default()),
-        None,
-    )
-    .unwrap_err();
-    assert!(err.contains("Auto Weld"), "{err}");
-    let past = EdgeBevelOptions {
-        stop_at_edge: false,
-        ..Default::default()
-    };
-    let off = edge_bevel_with(&m, &edge, &settings(1.25, 1, true, past), None).unwrap();
-    assert!(has_point(&off.mesh, [0.5, -0.75, 0.5]));
     let weld = EdgeBevelOptions {
         auto_weld: true,
         ..Default::default()
     };
-    let welded = edge_bevel_with(&m, &edge, &settings(1.25, 1, true, weld.clone()), None).unwrap();
-    assert_eq!(welded.mesh.vertices.len(), 9);
-    assert!(has_point(&welded.mesh, [0.5, -0.5, 0.5]));
-    welded.mesh.validate().unwrap();
+    let past = EdgeBevelOptions {
+        stop_at_edge: false,
+        ..Default::default()
+    };
+    for options in [Default::default(), weld.clone(), past] {
+        let made = edge_bevel_with(&m, &edge, &settings(1.25, 1, true, options), None).unwrap();
+        assert_eq!(made.mesh.vertices.len(), 9);
+        assert!(has_point(&made.mesh, [0.5, -0.5, 0.5]));
+        made.mesh.validate().unwrap();
+    }
     // EBC-P-05: nothing to weld at a normal Offset.
     let plain = edge_bevel_with(&cube(), &edge, &settings(0.1, 1, true, weld), None).unwrap();
     assert_eq!(plain.mesh.vertices.len(), 10);
@@ -539,26 +531,20 @@ fn invalid_requests_change_nothing() {
 }
 
 #[test]
-fn auto_weld_heals_a_collapsed_side() {
-    // Offset past both 1 m side edges: without Auto Weld the two sides
-    // collapse to nothing and it's refused; with it, they're removed.
+fn a_collapsed_side_is_removed() {
+    // Offset past both 1 m side edges: the two sides collapse to nothing and
+    // are removed, with Auto Weld on or off (CSE-06; it used to be refused
+    // when off).
     let edge = [(6, 7)];
-    assert!(
-        edge_bevel_with(
-            &cube(),
-            &edge,
-            &settings(1.2, 1, true, Default::default()),
-            None
-        )
-        .is_err()
-    );
-    let weld = EdgeBevelOptions {
-        auto_weld: true,
-        ..Default::default()
-    };
-    let r = edge_bevel_with(&cube(), &edge, &settings(1.2, 1, true, weld), None).unwrap();
-    r.mesh.validate().unwrap();
-    assert_eq!(r.mesh.vertices.len(), 6);
+    for auto_weld in [false, true] {
+        let options = EdgeBevelOptions {
+            auto_weld,
+            ..Default::default()
+        };
+        let r = edge_bevel_with(&cube(), &edge, &settings(1.2, 1, true, options), None).unwrap();
+        r.mesh.validate().unwrap();
+        assert_eq!(r.mesh.vertices.len(), 6);
+    }
 }
 
 #[test]
@@ -572,7 +558,7 @@ fn an_end_at_a_bend_keeps_its_point() {
     let face = |v: [u32; 4]| Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -672,7 +658,7 @@ fn a_strip_between_two_sharp_folds_bevels() {
             mesh.faces.push(Face {
                 vertices: vec![i, i + 1, i + 5, i + 4],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

@@ -402,6 +402,10 @@ fn nodes_arg(e: &Editor, a: &Args) -> Result<(Vec<String>, Option<u64>), String>
 
 /// `operandi.graph.group`, `ungroup`, `groupRename`, `groupOpen`.
 pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command>, String> {
+    // A Node Material's graph keeps its groups as MaterialX node graphs.
+    if let Some(done) = crate::nodes::graph_layer_commands::run(e, name, a) {
+        return done.map(|()| None);
+    }
     match name {
         "operandi.graph.group" => make(e, a)?,
         "operandi.graph.ungroup" => {

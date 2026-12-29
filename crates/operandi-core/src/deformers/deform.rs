@@ -7,6 +7,10 @@
 //! falloff fitted to the selection, and turns that falloff off again when
 //! the tool is dropped, giving back whatever falloff the user had before
 //! (DEFORM §2, DF-Q2). Topology never changes.
+use crate::deformers::{
+    smooth_preserve::{StartSurface, first_corner_normal},
+    smooth_step,
+};
 use crate::{Falloff, Mesh, Result, Scene, Tool};
 use glam::DVec3;
 use std::collections::BTreeSet;
@@ -99,7 +103,8 @@ pub enum PushNormals {
 /// How Smooth moves a point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SmoothMethod {
-    /// Toward the plain average of the points it shares an edge with.
+    /// The Smooth tool's measured step (`smooth_step.rs`): bumps go, shapes
+    /// stay. The name is what saved settings hold.
     #[default]
     Average,
     /// Implicit curvature flow with cotangent weights (beyond Modo, after
@@ -114,16 +119,16 @@ pub enum SmoothMethod {
 pub struct SmoothOptions {
     /// Average (Modo's) or Curvature Flow (beyond Modo).
     pub method: SmoothMethod,
-    /// Share of the way to the neighbours' average per pass. Above 1 the
-    /// pass is split into more, smaller passes (provisional, SM-Q1).
+    /// How far each iteration goes (STP-01). High values are split into
+    /// more, smaller passes.
     pub strength: f64,
     pub iterations: u32,
     /// Points on open borders stay put.
     pub lock_boundary: bool,
     /// Border points used by only one polygon stay put.
     pub lock_corner: bool,
-    /// Each pass is followed by a slight inflate pass so the shape doesn't
-    /// shrink (Taubin; provisional, SM-Q1).
+    /// Smoothed points go back onto the surface the mesh had at the start
+    /// (SPV-01..12, `smooth_preserve.rs`).
     pub preserve_volume: bool,
     /// Points on an edge whose polygons meet at more than `sharp_angle`
     /// stay put.
@@ -248,8 +253,10 @@ pub fn push_along(
     Ok(out)
 }
 
-/// Smooth `points`: each pass pulls every free point toward the average of
-/// the points it shares an edge with, by Strength × its weight.
+/// Smooth `points` with the tool's own step (`smooth_step.rs`) or Curvature
+/// Flow. The weights are one blend at the end, between where a point was and
+/// where the iterations took it (SMF-01); points without weight stay put, as
+/// if not chosen (SMF-02).
 pub fn smooth_geometry(
     mesh: &Mesh,
     points: &BTreeSet<u32>,
@@ -257,11 +264,39 @@ pub fn smooth_geometry(
     weights: Option<&[f64]>,
 ) -> Result<Mesh> {
     options.validate()?;
+    let weight = |v: usize| weights.map_or(1., |w| w.get(v).copied().unwrap_or(0.).clamp(0., 1.));
+    let mut free = unlocked_points(mesh, points, options);
+    free.retain(|&v| weight(v) > 0.);
+    if options.method == SmoothMethod::CurvatureFlow {
+        return crate::laplacian_smooth::curvature_flow(mesh, &free, options, &weight);
+    }
+    let start = options
+        .preserve_volume
+        .then(|| StartSurface::new(mesh, &free));
+    let (strength, iterations) = (options.strength, options.iterations);
+    let mut out = smooth_step::smooth(mesh, &free, strength, iterations, |i, points| {
+        if let Some(start) = &start
+            && StartSurface::corrects_after(i, iterations)
+        {
+            start.correct(points);
+        }
+    });
+    if weights.is_some() {
+        for &v in &free {
+            let from = mesh.vertices[v];
+            out.vertices[v] = from + (out.vertices[v] - from) * weight(v);
+        }
+    }
+    Ok(out)
+}
+
+/// The `points` joined to others that no Lock option holds.
+fn unlocked_points(mesh: &Mesh, points: &BTreeSet<u32>, options: &SmoothOptions) -> Vec<usize> {
     let n = mesh.vertices.len();
-    let mut neighbours: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut joined = vec![false; n];
     for (a, b) in mesh.edges() {
-        neighbours[a as usize].push(b);
-        neighbours[b as usize].push(a);
+        joined[a as usize] = true;
+        joined[b as usize] = true;
     }
     // Edge use counts and the polygons on each edge (for borders and sharp
     // edges).
@@ -288,7 +323,9 @@ pub fn smooth_geometry(
             }
         }
         if options.lock_sharp && faces.len() == 2 {
-            let (n0, n1) = (mesh.normal(faces[0]), mesh.normal(faces[1]));
+            // The normals at the first corners, as measured (SPV-11).
+            let [n0, n1] =
+                [faces[0], faces[1]].map(|f| first_corner_normal(mesh, &mesh.faces[f].vertices));
             // The angle between the normals is how far the faces bend away
             // from flat.
             if n0 != DVec3::ZERO && n1 != DVec3::ZERO && n0.dot(n1) < sharp_cos {
@@ -300,36 +337,11 @@ pub fn smooth_geometry(
             locked[b as usize] = true;
         }
     }
-    let free: Vec<usize> = points
+    points
         .iter()
         .map(|&v| v as usize)
-        .filter(|&v| v < n && !locked[v] && !neighbours[v].is_empty())
-        .collect();
-    let weight = |v: usize| weights.map_or(1., |w| w.get(v).copied().unwrap_or(0.));
-    if options.method == SmoothMethod::CurvatureFlow {
-        return crate::laplacian_smooth::curvature_flow(mesh, &free, options, &weight);
-    }
-    let splits = options.strength.ceil().max(1.);
-    let factor = options.strength / splits;
-    let passes = options.iterations as usize * splits as usize;
-    let mut out = mesh.clone();
-    let step = |out: &mut Mesh, amount: f64| {
-        let before = out.vertices.clone();
-        for &v in &free {
-            let ring = &neighbours[v];
-            let average =
-                ring.iter().map(|&u| before[u as usize]).sum::<DVec3>() / ring.len() as f64;
-            out.vertices[v] = before[v] + (average - before[v]) * amount * weight(v);
-        }
-    };
-    for _ in 0..passes {
-        step(&mut out, factor);
-        if options.preserve_volume && factor > 0. {
-            // Taubin's inflate step: mu = -(lambda / (1 - 0.1·lambda)).
-            step(&mut out, -factor / (1. - 0.1 * factor));
-        }
-    }
-    Ok(out)
+        .filter(|&v| v < n && !locked[v] && joined[v])
+        .collect()
 }
 
 #[cfg(test)]
@@ -432,6 +444,54 @@ mod tests {
         let weights = vec![0.; 9];
         let held = smooth_geometry(&mesh, &all, &SmoothOptions::default(), Some(&weights)).unwrap();
         assert_eq!(held.vertices, mesh.vertices);
+    }
+
+    /// SMF-01, SMF-04: at half weight a point goes half the way, whatever
+    /// the passes and Strength.
+    #[test]
+    fn the_weight_blends_once_after_all_passes() {
+        let mut mesh = grid(8);
+        for (v, p) in mesh.vertices.iter_mut().enumerate() {
+            p.y = ((v * 7) % 5) as f64 * 0.1;
+        }
+        let all: BTreeSet<u32> = (0..81).collect();
+        for (iterations, strength) in [(1, 1.), (5, 1.), (20, 0.5), (80, 1.)] {
+            let options = SmoothOptions {
+                iterations,
+                strength,
+                ..Default::default()
+            };
+            let whole = smooth_geometry(&mesh, &all, &options, None).unwrap();
+            let half = smooth_geometry(&mesh, &all, &options, Some(&[0.5; 81])).unwrap();
+            for ((from, to), at) in mesh
+                .vertices
+                .iter()
+                .zip(&whole.vertices)
+                .zip(&half.vertices)
+            {
+                assert!(((*from + *to) / 2. - *at).length() < 1e-12);
+            }
+        }
+    }
+
+    /// SMF-02: points without weight act as if they weren't chosen.
+    #[test]
+    fn points_without_weight_are_left_out() {
+        let mut mesh = grid(8);
+        for (v, p) in mesh.vertices.iter_mut().enumerate() {
+            p.y = ((v * 7) % 5) as f64 * 0.1;
+        }
+        let all: BTreeSet<u32> = (0..81).collect();
+        let some: BTreeSet<u32> = (0..40).collect();
+        let weights: Vec<f64> = (0..81).map(|v| f64::from(v < 40)).collect();
+        let options = SmoothOptions {
+            iterations: 5,
+            ..Default::default()
+        };
+        assert_eq!(
+            smooth_geometry(&mesh, &all, &options, Some(&weights)).unwrap(),
+            smooth_geometry(&mesh, &some, &options, None).unwrap()
+        );
     }
 
     #[test]

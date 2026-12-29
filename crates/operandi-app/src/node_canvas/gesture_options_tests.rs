@@ -27,6 +27,7 @@ fn drag(
     let mut state = CanvasState::default();
     let mut view = CanvasView::default();
     let cx = StepInput {
+        pinned: None,
         fan: &super::gesture::NO_FAN,
         model,
         style,
@@ -179,6 +180,7 @@ fn picky_drag(model: &CanvasModel, from: Pos2, to: Pos2) -> Vec<CanvasEvent> {
     let mut view = CanvasView::default();
     let style = CanvasStyle::default();
     let cx = StepInput {
+        pinned: None,
         fan: &super::gesture::NO_FAN,
         model,
         style: &style,
@@ -301,6 +303,7 @@ fn off_area_focus_takes_keys_only_off_windows() {
     let key = |over_area: bool| {
         let mut state = CanvasState::default();
         let cx = StepInput {
+            pinned: None,
             fan: &super::gesture::NO_FAN,
             model: &model,
             style: &style,
@@ -369,8 +372,39 @@ fn a_drop_passes_over_an_output_that_ignores_drops() {
     let geo = ScreenGeometry::new(&model, &style, &t);
     let p = B_IN + vec2(1., 0.);
     assert_eq!(geo.port_at(p), Some(PortRef::new("a", "out", Side::Output)));
+    let from = PortRef::new("c", "out", Side::Output);
     assert_eq!(
-        geo.drop_port_at(p),
+        geo.drop_port_at(p, &from),
         Some(PortRef::new("b", "in", Side::Input))
     );
+}
+
+/// With `drops_other_side` (the board, NG-180), a wire lands only on a
+/// port on the other side than the one it was drawn from, so a wire from
+/// an output passes over an output that takes drops.
+#[test]
+fn a_drop_lands_only_on_the_other_side_when_asked() {
+    use super::geometry::ScreenGeometry;
+    let mut model = editable();
+    model.boxes[0].rect = [204., 100., 100., 60.];
+    let mut style = CanvasStyle {
+        port_pick: PortPick::OutputsFirst,
+        ..CanvasStyle::default()
+    };
+    let t = CanvasView::default().transform(Rect::ZERO, PanAnchor::Screen);
+    let p = B_IN + vec2(1., 0.);
+    let from = PortRef::new("c", "out", Side::Output);
+    let a_out = Some(PortRef::new("a", "out", Side::Output));
+    assert_eq!(
+        ScreenGeometry::new(&model, &style, &t).drop_port_at(p, &from),
+        a_out
+    );
+    style.drops_other_side = true;
+    let geo = ScreenGeometry::new(&model, &style, &t);
+    assert_eq!(
+        geo.drop_port_at(p, &from),
+        Some(PortRef::new("b", "in", Side::Input))
+    );
+    let from_input = PortRef::new("c", "in", Side::Input);
+    assert_eq!(geo.drop_port_at(p, &from_input), a_out);
 }

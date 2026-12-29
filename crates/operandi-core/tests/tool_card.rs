@@ -44,6 +44,10 @@ fn old_supports_falloff(tool: Tool) -> bool {
             | EdgeExtrude
             | EdgeRelax
             | VertexSlide
+            | Chamfer // added 2026-12-22 (SSF-06)
+            | VertexMerge // added 2026-12-22 (SSF-06)
+            | VertexColor // added 2026-12-22
+            | Tweak // added 2026-12-26 (EMV-41)
     )
 }
 
@@ -72,6 +76,7 @@ fn old_symmetry(tool: Tool) -> symmetry_support::SymmetrySupport {
         | Tool::EdgeChamfer
         | Tool::EdgeRelax
         | Tool::VertexBevel
+        | Tool::VertexColor // added 2026-12-22
         | Tool::VertexMerge => ViaSelection,
         Tool::Extrude | Tool::EdgeExtend | Tool::EdgeSlide | Tool::VertexSlide => Built,
         Tool::Bend | Tool::VertexTear | Tool::SketchExtrude | Tool::PolyHaul => Built,
@@ -95,6 +100,8 @@ fn old_symmetry(tool: Tool) -> symmetry_support::SymmetrySupport {
         | Tool::UvPelt
         | Tool::UvPeeler
         | Tool::UvBoxTransform => ViaSelection,
+        // Not in `Tool::ALL`: a kit's table fills its card (kit_tools.rs).
+        Tool::Kit(_) => unreachable!(),
     }
 }
 
@@ -116,6 +123,7 @@ fn old_multi_mesh(tool: Tool) -> bool {
             | Tool::Quantize
             | Tool::RadialAlign
             | Tool::LinearAlign
+            | Tool::VertexColor
             | Tool::Bend
             | Tool::EdgeExtend
             | Tool::EdgeExtrude
@@ -227,6 +235,7 @@ fn old_family(tool: Tool) -> Option<Family> {
             | Tool::Quantize
             | Tool::RadialAlign
             | Tool::LinearAlign
+            | Tool::VertexColor
     ) {
         return Some(Family::Deform);
     }
@@ -339,10 +348,10 @@ fn the_falloff_refusal_names_the_falloff_tools() {
     assert_eq!(
         tool_card::falloff_refusal(),
         "This tool doesn't work with a falloff yet; set Falloff to None, or use \
-         Cube, Sphere, Cylinder, Bevel, Twist Bevel, Extrude, Smooth Shift, Thicken, Transform, \
+         Cube, Sphere, Cylinder, Bevel, Twist Bevel, Chamfer Edit, Extrude, Smooth Shift, Thicken, Transform, \
          Move, Rotate, Scale, Extend, Edge Extrude, Slide, Edge Bevel, Edge Chamfer, Edge Relax, \
-         Vertex Bevel, Vertex Extrude, Vertex Slide, Push, Smooth, Jitter, Quantize, Radial Align, \
-         Linear Align, Bend, Inset, Shift, UV Relax, Unwrap & Relax or Box Transform"
+         Vertex Bevel, Vertex Extrude, Merge Tool, Vertex Slide, Element Move, Push, Smooth, Jitter, Quantize, Radial Align, \
+         Linear Align, Bend, Inset, Shift, UV Relax, Unwrap & Relax, Box Transform or Vertex Color"
     );
 }
 
@@ -406,6 +415,8 @@ fn component_tools_start_in_their_card_modes() {
                 // Need a run of points to align (tests/deform_finish.rs).
                 | Tool::RadialAlign
                 | Tool::LinearAlign
+                // Needs a picked colour map (tests/color_maps.rs).
+                | Tool::VertexColor
         ) || card.modes == Modes::ALL
         {
             continue;

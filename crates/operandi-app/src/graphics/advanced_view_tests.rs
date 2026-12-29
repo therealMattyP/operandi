@@ -222,7 +222,7 @@ fn advanced_lighting_sources_choose_the_requested_light_and_ibl() {
     assert!(!direct[0].casts);
     assert!(direct[1].casts);
     for (mode, count, environment) in [
-        (Lighting::DefaultViewport, 3, true),
+        (Lighting::DefaultViewport, 1, false),
         (Lighting::Scene, 2, false),
         (Lighting::Environment, 0, true),
         (Lighting::SceneEnvironment, 2, true),
@@ -429,6 +429,7 @@ fn add_test_maps(app: &mut Operandi) {
         width: 64,
         height: 64,
         colorspace: Default::default(),
+        sequence: None,
     });
     let tree = &mut scene.shader_tree;
     let base = tree.material_for_tag("Default").unwrap();

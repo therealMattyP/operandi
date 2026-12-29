@@ -190,7 +190,7 @@ pub(super) const COMMANDS: &[Entry] = &[
     .args(&[arg("name", TEXT, N)])
     .operandi()
     .ui()
-    .example("operandi.view3d.advancedPreset Quality"),
+    .example("operandi.view3d.advancedPreset {Quality (AVP)}"),
     script(
         "operandi.view3d.advancedProgressiveAa",
         ViewportOptions,

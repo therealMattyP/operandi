@@ -112,7 +112,7 @@ fn paint(ui: &Ui, rect: Rect, plot: Rect, curve: FalloffCurve) {
             screen(plot, [t, curve.weight(f64::from(t)) as f32])
         })
         .collect();
-    let accent = style.selection.stroke.color;
+    let accent = crate::theme::on_orange();
     let line_colour = curve_line_colour(style.extreme_bg_color);
     painter.add(egui::Shape::line(
         points,

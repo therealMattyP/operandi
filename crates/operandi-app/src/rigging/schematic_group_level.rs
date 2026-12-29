@@ -11,7 +11,7 @@ use crate::*;
 use operandi_core::rigging::graph_groups;
 
 /// The inside bars' distance from the canvas's edges, in points.
-const BAR_INSET: f32 = 4.;
+pub(super) const BAR_INSET: f32 = 4.;
 
 impl Operandi {
     /// The breadcrumb's parts below Scene while inside a group: the
@@ -71,6 +71,7 @@ impl Operandi {
         self.schematic.inside = target;
         self.schematic.selected_nodes.clear();
         self.schematic.selected_wires.clear();
+        self.schematic.selected_port_wires.clear();
     }
 
     /// The group gone into was ungrouped or undone away: back to the top.
@@ -82,6 +83,16 @@ impl Operandi {
             self.schematic.outer_views.clear();
         }
     }
+}
+
+/// The inside bars' box, held to the visible canvas a little in from its
+/// edges (`CanvasInput::pinned`).
+pub(super) fn inside_pin(id: u64, panel: Rect) -> (crate::node_canvas::model::BoxId, Rect) {
+    let key = graph_groups::group_key(id);
+    (
+        crate::node_canvas::model::BoxId::new(key),
+        panel.shrink(BAR_INSET),
+    )
 }
 
 /// The page area the inside bars frame: the visible canvas, a little in

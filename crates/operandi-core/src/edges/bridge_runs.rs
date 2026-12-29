@@ -11,7 +11,10 @@
 //! three are ignored here and greyed in the panel (BRI-Q08, provisional).
 //! When two sides face opposite ways the only valid bridge would cross
 //! itself, so it is refused with a reason instead.
-use crate::bridge::{Facing, chain_spans, derivatives, hermite_point, pair_ends, span_corners};
+use crate::bridge::{
+    Facing, bridged_kind, chain_spans, derivatives, hermite_point, pair_ends, set_new_kind,
+    span_corners,
+};
 use crate::edge_commands::{CornerBlend, OutFace, corner_among, edge_uses, finish, rebuild};
 use crate::topology::edge_key;
 use crate::{BridgeMode, BridgeParameters, Mesh, Result};
@@ -534,11 +537,10 @@ pub(crate) fn bridge_edge_runs(
         orient_line_bridge(mesh, &runs, plan, &vertices, &mut faces[first..], p.flip);
     }
     let mut out = rebuild(mesh, vertices, faces, &[], "Bridge")?;
-    // A bridge from a line (#1475) copies the line's tags, never its being
-    // a line: the bridge's own elements are polygons.
-    for r in out.attributes.representations.iter_mut().skip(kept) {
-        *r = crate::PolygonRepresentation::Face;
-    }
+    // The bridge is subdivision only when all the polygons it joins are. One
+    // from a line (#1475) copies the line's tags, never its being a line.
+    let kind = bridged_kind(mesh, runs.iter().flat_map(|r| r.faces.iter().copied()));
+    set_new_kind(&mut out, kept, kind);
     // A run bridged twice (the middle of a chain) gives its edges three
     // polygons, as the reference does (BRP-e-three-runs); record them in
     // the exact-incidence ledger.

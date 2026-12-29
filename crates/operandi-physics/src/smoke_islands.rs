@@ -24,8 +24,10 @@ use crate::smoke_advect::Dims;
 use crate::smoke_window::{Window, copy_grid};
 use crate::smoke_world::SmokeGrid;
 
-/// Voxels along a tile's side.
+/// Voxels along a tile's side: a frame's tiles too
+/// (`smoke_frame_tiles.rs`).
 const TILE: usize = 8;
+const _: () = assert!(TILE == crate::smoke::FRAME_TILE as usize);
 
 /// Voxel ranges `lo..hi` (exclusive), in the domain's voxels.
 type Range = ([usize; 3], [usize; 3]);
@@ -81,6 +83,13 @@ impl Busy {
         self.tiles.values().copied().reduce(join)
     }
 
+    /// The busy tiles, each by its place on the tile lattice (its near
+    /// voxel over [`TILE`]).
+    pub fn tiles(&mut self) -> impl Iterator<Item = [usize; 3]> + '_ {
+        self.keep_last();
+        self.tiles.keys().copied()
+    }
+
     /// One box per island, grown by `grow` voxels each way and cut to the
     /// domain. No two overlap or touch.
     pub fn windows(&mut self, d: &Dims, grow: usize) -> Vec<Window> {
@@ -108,15 +117,11 @@ fn add_island(islands: &mut Vec<(Range, Window)>, d: &Dims, mut range: Range, gr
     }
 }
 
-/// Voxels in the box around all of `windows`: what a frame keeps.
-pub(crate) fn hull(windows: &[Window]) -> usize {
-    let ranges = windows
-        .iter()
-        .map(|w| (w.lo, [0, 1, 2].map(|a| w.lo[a] + w.n[a])));
-    let Some((lo, hi)) = ranges.reduce(join) else {
-        return 0;
-    };
-    (0..3).map(|a| hi[a] - lo[a]).product()
+/// Voxels the boxes `windows` hold together: what the solver works on
+/// (a frame too wide for one box is kept in tiles,
+/// `smoke_frame_tiles.rs`).
+pub(crate) fn together(windows: &[Window]) -> usize {
+    windows.iter().map(Window::cells).sum()
 }
 
 fn join(a: Range, b: Range) -> Range {

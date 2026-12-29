@@ -37,11 +37,13 @@ pub(crate) struct InnerPoint {
     pub at: DVec3,
 }
 
-/// A point a chord starts or ends at: an existing point or one of the cuts.
+/// A point a chord starts or ends at: an existing point, one of the cuts, or
+/// an inner point an earlier chord of the same polygon passed through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Node {
     Point(u32),
     Cut(usize),
+    Inner(usize),
 }
 
 /// Split polygon `face` from boundary node `from` to `to`, passing through
@@ -322,10 +324,14 @@ impl Cutting<'_> {
     ) -> Result<(Vec<Vec<Ref>>, bool)> {
         let (cut_points, inner_points) = (self.cut_points, self.inner_points);
         let (ext, node_at, cut_at) = (&x.ext, &x.node_at, &x.cut_at);
-        let resolve = |node: Node| -> Result<usize> {
+        let resolve = |node: Node| -> Result<Ref> {
             match node {
-                Node::Point(_) => node_at.get(&node).copied(),
-                Node::Cut(c) => cut_points.get(c).and_then(|p| cut_at.get(p).copied()),
+                Node::Point(_) => node_at.get(&node).copied().map(Ref::Ext),
+                Node::Cut(c) => cut_points
+                    .get(c)
+                    .and_then(|p| cut_at.get(p).copied())
+                    .map(Ref::Ext),
+                Node::Inner(i) => (i < inner_points.len()).then_some(Ref::Inner(i)),
             }
             .ok_or_else(|| "A slice chord doesn't touch its polygon".to_string())
         };
@@ -338,15 +344,15 @@ impl Cutting<'_> {
             }
             let Some(pi) = pieces
                 .iter()
-                .position(|p| p.contains(&Ref::Ext(e1)) && p.contains(&Ref::Ext(e2)))
+                .position(|p| p.contains(&e1) && p.contains(&e2))
             else {
                 // The chord crosses an earlier one: not a simple split.
                 return Err("Slices can't cross inside one polygon".into());
             };
             let piece = &pieces[pi];
             let m = piece.len();
-            let k1 = piece.iter().position(|r| *r == Ref::Ext(e1)).unwrap_or(0);
-            let k2 = piece.iter().position(|r| *r == Ref::Ext(e2)).unwrap_or(0);
+            let k1 = piece.iter().position(|r| *r == e1).unwrap_or(0);
+            let k2 = piece.iter().position(|r| *r == e2).unwrap_or(0);
             let adjacent = (k1 + 1) % m == k2 || (k2 + 1) % m == k1;
             if adjacent && chord.through.is_empty() {
                 // Along an existing side: nothing to split.
@@ -376,9 +382,9 @@ impl Cutting<'_> {
                 Ref::Ext(e) => ext[e].1,
                 Ref::Inner(i) => inner_points[i],
             };
-            let mut path = vec![Ref::Ext(e1)];
+            let mut path = vec![e1];
             path.extend(chord.through.iter().map(|&i| Ref::Inner(i)));
-            path.push(Ref::Ext(e2));
+            path.push(e2);
             for w in path.windows(2) {
                 new_edges.push(edge_key(point_of(w[0]), point_of(w[1])));
             }

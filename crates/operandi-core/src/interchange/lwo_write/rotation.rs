@@ -2,15 +2,15 @@
 //! UV transform commutes with corner interpolation. Keep the original map,
 //! bake the transformed coordinates to a second map and sample it directly.
 use super::{BTreeMap, BTreeSet, DVec2, Input, Principled, Result, Scene, image, surface_name};
-use crate::shader_eval::Expr;
+use crate::shader_eval::{Expr, UvRead};
 
 type Rows = Vec<Vec<Option<DVec2>>>;
 
 #[derive(Clone, PartialEq)]
 struct Transform {
     source: String,
-    repeat: [f64; 2],
-    degrees: f64,
+    /// Its map is `source`, whatever the shader calls it.
+    read: UvRead,
 }
 
 struct Derived {
@@ -25,26 +25,30 @@ pub(super) struct Plan(BTreeMap<String, Derived>);
 // the same map. A mixed lookup cannot use one derived map.
 fn rewrite(expr: &mut Expr, source: &str, dest: &str, found: &mut Option<Transform>) -> Option<()> {
     match expr {
-        Expr::MeshUv {
-            map,
-            repeat,
-            rotation,
-        } => {
-            if *rotation == 0. || !rotation.is_finite() || !repeat.iter().all(|r| r.is_finite()) {
+        // Tiling isn't part of the transform: it is looked into below.
+        e if !matches!(e, Expr::Tile(..)) && e.uv_read().is_some() => {
+            let mut read = e.uv_read()?;
+            // Layout has its own place for a plain repeat about (0, 0).
+            let own = UvRead {
+                map: read.map.clone(),
+                repeat: read.repeat,
+                ..UvRead::default()
+            };
+            if read == own
+                || !read.apply([1.; 2]).iter().all(|v| v.is_finite())
+                || !read.rotation.is_finite()
+            {
                 return None;
             }
             let t = Transform {
-                source: map.clone().unwrap_or_else(|| source.to_owned()),
-                repeat: *repeat,
-                degrees: *rotation,
+                source: read.map.take().unwrap_or_else(|| source.to_owned()),
+                read,
             };
             if t.source.is_empty() || found.as_ref().is_some_and(|prev| prev != &t) {
                 return None;
             }
             *found = Some(t);
-            *rotation = 0.;
-            *repeat = [1.; 2];
-            *map = Some(dest.into());
+            *e = Expr::mesh_uv(Some(dest.into()), [1.; 2], 0.);
         }
         Expr::ImageColor(l) | Expr::ImageAlpha(l) => rewrite(&mut l.vector, source, dest, found)?,
         Expr::Facing(e, _)
@@ -181,8 +185,7 @@ impl Plan {
             let t = &d.transform;
             let mut rows = item.mesh.uv_maps[&t.source].clone();
             for value in rows.iter_mut().flatten().flatten() {
-                let uv =
-                    crate::texture_locator::uv_transform(value.to_array(), t.repeat, t.degrees);
+                let uv = t.read.apply(value.to_array());
                 if !uv.iter().all(|v| (*v as f32).is_finite()) {
                     return Err("Rotated UV exceeds the LWO3 coordinate range".into());
                 }

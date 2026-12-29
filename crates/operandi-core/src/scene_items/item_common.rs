@@ -158,6 +158,17 @@ pub struct ItemCommon {
     /// constructor stays as it is. Native version 136.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effector: Option<Box<crate::meshops::meshop_effector::Effector>>,
+    /// A mesh's own motion blur rows (CP-27, CP-28, motion_blur.rs);
+    /// `None` is every default. Kept here so every item kind's constructor
+    /// stays as it is. Native version 166.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<Box<crate::motion_blur::ItemMotion>>,
+    /// A mesh's points per sample time, played by a Point Cache Playback
+    /// row in its Mesh Stack (meshop_point_cache.rs). Kept here so every
+    /// item kind's constructor stays as it is. Scene feature
+    /// `embedded_point_cache`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_cache: Option<crate::meshops::meshop_point_cache::EmbeddedPointCache>,
 }
 
 fn is_default_extras(x: &crate::item_extras::ItemExtras) -> bool {
@@ -198,6 +209,8 @@ pub enum ItemCommonEdit {
     /// Change Type (static_mesh.rs, HS-14): to a Static Mesh, or back to
     /// an editable mesh.
     StaticMesh(bool),
+    /// A mesh's Render section motion blur rows (CP-27, CP-28).
+    Motion(crate::motion_blur::ItemMotionEdit),
 }
 
 impl ItemCommonEdit {
@@ -219,6 +232,7 @@ impl ItemCommonEdit {
             ItemCommonEdit::EditorColor(_) => "Editor Color",
             ItemCommonEdit::StaticMesh(true) => "Change Type to Static Mesh",
             ItemCommonEdit::StaticMesh(false) => "Change Type to Mesh",
+            ItemCommonEdit::Motion(e) => e.label(),
         }
     }
 
@@ -284,6 +298,7 @@ impl ItemCommon {
                 self.target.as_mut().ok_or("Set a target first")?.roll = *v
             }
             ItemCommonEdit::Extra(e) => self.apply_extra(e)?,
+            ItemCommonEdit::Motion(e) => self.motion = e.applied(self.motion.as_deref())?,
         }
         Ok(())
     }
@@ -298,6 +313,9 @@ impl ItemCommon {
                 .all(|v| v.is_finite() && v.abs() <= MAX_LABEL_OFFSET)
         {
             return Err("Invalid item display settings".into());
+        }
+        if let Some(m) = &self.motion {
+            m.validate()?;
         }
         self.extras.validate()
     }
@@ -364,6 +382,31 @@ impl Scene {
         out
     }
 
+    /// Whether the Items list's isolate hides `item` in 3D views: one is on
+    /// and neither the item nor any of its ancestors is in it (an isolated
+    /// item shows its subtree, GV-06). Its eye is left as it is. Items the
+    /// list doesn't show (environments) keep showing.
+    pub fn isolated_out(&self, item: &Item) -> bool {
+        let Some(isolated) = self.isolated.items() else {
+            return false;
+        };
+        if !item.in_item_list() {
+            return false;
+        }
+        let mut at = Some(item);
+        // Acyclic (Scene::validate); the bound only guards a corrupt scene.
+        for _ in 0..=self.items.len() {
+            let Some(i) = at else {
+                return true;
+            };
+            if isolated.contains(&i.id) {
+                return false;
+            }
+            at = i.parent.and_then(|p| self.item(p));
+        }
+        true
+    }
+
     /// Whether an ancestor's eye is off with `hides_children` (GV-01).
     pub fn hidden_by_parent_eye(&self, item: &Item) -> bool {
         let mut parent = item.parent;
@@ -412,11 +455,13 @@ impl Scene {
                 DisplayVisible::No | DisplayVisible::NoHideChildren
             ) || self.hidden_by_ancestor(i)
                 || self.hidden_by_parent_eye(i)
+                || self.isolated_out(i)
         })
     }
     pub fn display_hidden(&self) -> std::collections::BTreeSet<u64> {
         let eyes = self.items.iter().any(|i| !i.visible && i.hides_children);
-        if !eyes && self.items.iter().all(|i| i.common.is_default()) {
+        let isolated = self.isolated.items().is_some();
+        if !eyes && !isolated && self.items.iter().all(|i| i.common.is_default()) {
             return Default::default();
         }
         self.items
@@ -427,6 +472,7 @@ impl Scene {
                     DisplayVisible::No | DisplayVisible::NoHideChildren
                 ) || self.hidden_by_ancestor(i)
                     || (eyes && self.hidden_by_parent_eye(i))
+                    || (isolated && self.isolated_out(i))
             })
             .map(|i| i.id)
             .collect()
@@ -465,6 +511,9 @@ impl Scene {
             ) && !self.items[index].has_locator_shape()
             {
                 return Err("Select a Locator or Group Locator".into());
+            }
+            if matches!(edit, ItemCommonEdit::Motion(_)) && !self.items[index].is_mesh() {
+                return Err("Select a mesh item".into());
             }
             let mut common = self.items[index].common.clone();
             common.apply(edit)?;
@@ -505,5 +554,27 @@ impl Scene {
             Some(item) => Err(format!("{} is locked (Assembly > Lock)", item.name)),
             None => Ok(()),
         }
+    }
+}
+
+/// The Items list's isolate (UIC-138, `Scene::isolated`): the items shown
+/// while one is on, each with its subtree; `None` when off. Shared, never
+/// saved, and equal to any other, as it isn't document state.
+#[derive(Clone, Debug, Default)]
+pub struct Isolated(Option<std::sync::Arc<std::collections::BTreeSet<u64>>>);
+
+impl Isolated {
+    pub fn new(items: Option<&std::collections::BTreeSet<u64>>) -> Self {
+        Self(items.map(|i| std::sync::Arc::new(i.clone())))
+    }
+    /// The isolated items, or `None` with no isolate on.
+    pub fn items(&self) -> Option<&std::collections::BTreeSet<u64>> {
+        self.0.as_deref()
+    }
+}
+
+impl PartialEq for Isolated {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
 }

@@ -51,6 +51,7 @@ impl Operandi {
         if open {
             ui.painter()
                 .rect_filled(rect, 3., ui.visuals().selection.bg_fill);
+            theme::lit::paint_rim(ui, rect, 3.);
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 3., theme::hover());
         }

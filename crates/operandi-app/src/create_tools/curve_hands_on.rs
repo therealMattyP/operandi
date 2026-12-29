@@ -19,6 +19,14 @@ pub(crate) enum CurveDialog {
     Offset(OffsetKind, form::Dialog),
     Tangent(form::Dialog),
     Boolean(form::Dialog),
+    /// Edges To Curves (edges/edges_to_curves_ui.rs).
+    EdgesToCurves(form::Dialog),
+    /// Edge Subdivide's options (edges/edge_subdivide_ui.rs).
+    EdgeSubdivide(form::Dialog),
+    /// Grow Quads and Fill Quads (edges/quads_ui.rs).
+    Quads(edges::quads_ui::QuadsKind, form::Dialog),
+    /// Stitch Mesh Setup (items/stitch_setup.rs).
+    StitchSetup(items::stitch_setup::StitchSetup),
 }
 
 fn named<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
@@ -177,6 +185,10 @@ impl Operandi {
                     .tip("Keep only the selected curves' own pieces, left open"),
                 Row::check("merge", "Merge Curves", true)
                     .tip("Join the pieces into closed outlines; off leaves them separate"),
+                Row::check("trim", "Trim Open Curves", false)
+                    .tip("Cut off the loose ends of open curves; needs Merge Curves off"),
+                Row::check("self_intersection", "Self Intersection", false)
+                    .tip("Slice also adds a point where a selected curve crosses itself"),
             ];
             let dialog = self.form_dialog("Curve Boolean", rows);
             self.curve_dialog = Some(CurveDialog::Boolean(dialog));
@@ -204,6 +216,8 @@ impl Operandi {
             axis,
             clip: truthy(named(rest, "clip"), false),
             merge: truthy(named(rest, "merge"), true),
+            trim: truthy(named(rest, "trim"), false),
+            self_intersection: truthy(named(rest, "selfInt"), false),
         }));
     }
 
@@ -234,6 +248,24 @@ impl Operandi {
             return;
         };
         match dialog {
+            CurveDialog::EdgesToCurves(mut form) => match self.show_form(ctx, &mut form) {
+                form::Outcome::Cancel => {
+                    self.history.dialog_source = None;
+                    self.status = "Edges To Curves canceled; nothing changed".into();
+                }
+                form::Outcome::Ok => self.edges_to_curves_ok(form),
+                _ => self.curve_dialog = Some(CurveDialog::EdgesToCurves(form)),
+            },
+            CurveDialog::EdgeSubdivide(form) => self.edge_subdivide_frame(ctx, form),
+            CurveDialog::StitchSetup(setup) => self.stitch_setup_frame(ctx, setup),
+            CurveDialog::Quads(kind, mut form) => match self.show_form(ctx, &mut form) {
+                form::Outcome::Cancel => {
+                    self.history.dialog_source = None;
+                    self.status = format!("{} canceled; nothing changed", kind.label());
+                }
+                form::Outcome::Ok => self.quads_ok(kind, form),
+                _ => self.curve_dialog = Some(CurveDialog::Quads(kind, form)),
+            },
             CurveDialog::Offset(kind, mut form) => match self.show_form(ctx, &mut form) {
                 form::Outcome::Cancel => self.status = "Curve Offset canceled".into(),
                 form::Outcome::Ok => {
@@ -259,6 +291,8 @@ impl Operandi {
                         axis: v.choice("axis") as u8,
                         clip: v.bool("clip"),
                         merge: v.bool("merge"),
+                        trim: v.bool("trim"),
+                        self_intersection: v.bool("self_intersection"),
                     };
                     let rows = form.rows.clone();
                     self.dialog_memory

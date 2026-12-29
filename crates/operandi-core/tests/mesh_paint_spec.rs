@@ -8,7 +8,7 @@ use operandi_core::mesh_paint::*;
 use operandi_core::*;
 
 /// A unit cube as the background (a new item), then a Plane Item as the
-/// target, selected.
+/// target, selected. The plane goes just before the cube in the list.
 fn editor() -> Editor {
     let mut e = Editor::default();
     e.dispatch(Command::InsertUnit {
@@ -84,7 +84,7 @@ fn mp_14_a_click_adds_the_source_as_geometry_at_the_point_one_undo_step() {
     e.dispatch(Command::Undo).unwrap();
     assert!(target(&e) == &before);
     // The background is untouched.
-    assert_eq!(e.scene.items[0].mesh.faces.len(), 6);
+    assert_eq!(e.scene.items[1].mesh.faces.len(), 6);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn mp_14_random_and_all_background_layers() {
 fn mp_15_instances_are_new_items_placed_and_parented() {
     for (parent, expect_parent) in [(ParentMode::Off, false), (ParentMode::Root, true)] {
         let mut e = editor();
-        let cube = e.scene.items[0].id;
+        let cube = e.scene.items[1].id;
         let settings = MeshPaintSettings {
             instances: true,
             parent,

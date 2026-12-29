@@ -10,8 +10,10 @@ use serde_json::{Map, Value, json};
 
 use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text, vector};
 use crate::physics_items::PhysicsData;
-use crate::physics_smoke::{DomainEdit, SmokeSource, SourceEdit, SourceKind};
-use crate::{Command, Editor, Result};
+use crate::physics_smoke::{
+    BurnMode, DomainEdit, SmokeDomain, SmokeSource, SourceEdit, SourceKind,
+};
+use crate::{Command, Editor, Result, physics_start_size};
 
 type Args = Map<String, Value>;
 
@@ -77,13 +79,24 @@ impl Editor {
                     self.scene.add_dynamics_solver()?;
                 }
                 if self.scene.smoke_domains().next().is_none() {
-                    // The domain's floor a little below the source.
+                    // As big as the source is (physics_start_size.rs), its
+                    // floor a little below it.
+                    let size = (self.scene.item(first)).and_then(|i| self.scene.mesh_world_size(i));
+                    let domain = physics_start_size::domain(size);
                     let at = self
                         .scene
                         .world_matrix(first)?
                         .transform_point3(DVec3::ZERO);
-                    self.scene.add_smoke_domain(at - DVec3::Y * 0.5)?;
+                    let below = domain.size.y / 6.0;
+                    self.scene
+                        .add_smoke_domain_of(domain, at - DVec3::Y * below)?;
                 }
+                // A new source goes into every domain; the first one's
+                // voxels say how thick it must be to fill some.
+                let voxel_size = (self.scene.smoke_domains().next())
+                    .and_then(|i| i.smoke_domain())
+                    .map_or(SmokeDomain::default().voxel_size, |d| d.voxel_size);
+                let (thickness, radius) = physics_start_size::source(voxel_size);
                 for id in items {
                     if let Some(item) = self.scene.item_mut(id) {
                         let source = match item.smoke_source() {
@@ -95,9 +108,15 @@ impl Editor {
                                 thickness: old.thickness,
                                 start: old.start,
                                 end: old.end,
+                                emit_from: old.emit_from,
+                                inherit: old.inherit,
                                 ..SmokeSource::of(kind)
                             },
-                            None => SmokeSource::of(kind),
+                            None => SmokeSource {
+                                thickness,
+                                radius,
+                                ..SmokeSource::of(kind)
+                            },
                         };
                         item.common.physics = Some(Box::new(PhysicsData::SmokeSource(source)));
                     }
@@ -159,6 +178,17 @@ impl Editor {
                     return Err("That item isn't a Smoke Domain".into());
                 }
                 let items = self.smoke_items(items, |i| i.smoke_source().is_some())?;
+                if let SourceEdit::EmitFrom(Some(id)) = edit {
+                    if items.contains(&id) {
+                        return Err("A source can't emit from itself".into());
+                    }
+                    if !self.scene.item(id).is_some_and(|i| i.can_emit_smoke()) {
+                        return Err(
+                            "Emit From takes a Particles item, a Material Body, a cloth, a Whitewater or a rigid body"
+                                .into(),
+                        );
+                    }
+                }
                 let before = self.scene.clone();
                 for id in items {
                     if let Some(s) = self.scene.item_mut(id).and_then(|i| i.smoke_source_mut()) {
@@ -238,6 +268,17 @@ fn domain_edit(a: &Args) -> Result<DomainEdit> {
         "burnRate" => DomainEdit::BurnRate(number(a)?),
         "flameHeat" => DomainEdit::FlameHeat(number(a)?),
         "flameSmoke" => DomainEdit::FlameSmoke(number(a)?),
+        "expansion" => DomainEdit::Expansion(number(a)?),
+        "burnMode" => {
+            let word = text(a)?;
+            DomainEdit::BurnMode(
+                BurnMode::from_word(&word)
+                    .ok_or_else(|| format!("Unknown burn mode '{word}': fixed or proportional"))?,
+            )
+        }
+        "richLimit" => DomainEdit::RichLimit(number(a)?),
+        "flameLife" => DomainEdit::FlameLife(number(a)?),
+        "flameSpeed" => DomainEdit::FlameSpeed(number(a)?),
         "substeps" => {
             let v = number(a)?;
             if v.fract() != 0.0 || !(1.0..=64.0).contains(&v) {
@@ -270,6 +311,12 @@ fn source_edit(a: &Args) -> Result<SourceEdit> {
         "thickness" => SourceEdit::Thickness(number(a)?),
         "start" => SourceEdit::Start(optional_frame(a)?),
         "end" => SourceEdit::End(optional_frame(a)?),
+        "emitFrom" => SourceEdit::EmitFrom(optional_id(a)?),
+        "inherit" => SourceEdit::Inherit(number(a)?),
+        "byValue" => SourceEdit::ByValue(match text(a)?.trim() {
+            "" | "none" => None,
+            name => Some(name.to_string()),
+        }),
         other => return Err(format!("Unknown smoke source setting {other}")),
     })
 }
@@ -367,6 +414,11 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "burnRate": d.burn_rate,
                 "flameHeat": d.flame_heat,
                 "flameSmoke": d.flame_smoke,
+                "expansion": d.expansion,
+                "burnMode": d.burn_mode.word(),
+                "richLimit": d.rich_limit,
+                "flameLife": d.flame_life,
+                "flameSpeed": d.flame_speed,
                 "substeps": d.substeps,
                 "cfl": d.cfl,
                 "maxSubsteps": d.max_substeps,
@@ -392,6 +444,8 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "thickness": s.thickness,
                 "start": s.start,
                 "end": s.end,
+                "emitFrom": s.emit_from,
+                "inherit": s.inherit,
             })
         })
         .collect();

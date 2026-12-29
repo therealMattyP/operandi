@@ -18,6 +18,8 @@ pub(crate) const SOURCE_IMAGES: &str = "sourceimages";
 pub(crate) const RENDERS: &str = "renders";
 pub(crate) const EXPORTS: &str = "exports";
 pub(crate) const MATERIALS: &str = "materials";
+pub(crate) const CACHE: &str = "cache";
+pub(crate) const SCRIPTS: &str = "scripts";
 
 impl crate::Operandi {
     /// The path the scene should use for `path`, a file being added to it:
@@ -84,7 +86,9 @@ impl crate::Operandi {
             let kind = match role {
                 PathRole::Image(id) if referenced.contains(&id) => REFERENCES,
                 PathRole::Image(_) | PathRole::Input => SOURCE_IMAGES,
-                PathRole::Output | PathRole::Directory => return,
+                PathRole::Cache | PathRole::Linked | PathRole::Output | PathRole::Directory => {
+                    return;
+                }
             };
             if !path.is_empty() {
                 *path = self
@@ -120,6 +124,63 @@ impl crate::Operandi {
             .unwrap_or_else(|| project.root().join(kind));
         std::fs::create_dir_all(&folder).ok()?;
         Some(folder)
+    }
+
+    /// Where a file panel for an added file starts: `near` (the last
+    /// file's folder) when no project is set or it is already inside the
+    /// project, else the project's `kind` folder, so a picked file lands
+    /// where Copy into Project would put it anyway.
+    pub(crate) fn picker_folder(&self, kind: &str, near: PathBuf) -> PathBuf {
+        let Some(project) = &self.project else {
+            return near;
+        };
+        if near.is_dir() && near.starts_with(project.root()) {
+            return near;
+        }
+        self.project_folder(kind).unwrap_or(near)
+    }
+
+    /// `request` starting in the project folder a file picked for
+    /// `purpose` is copied to (see `chosen`), per [`Self::picker_folder`];
+    /// other requests unchanged.
+    pub(crate) fn start_in_project(
+        &self,
+        request: crate::file_chooser::Choose,
+        purpose: &crate::file_chooser::Purpose,
+    ) -> crate::file_chooser::Choose {
+        use crate::file_chooser::{Choose, Purpose};
+        let kind = match purpose {
+            Purpose::BackdropImage(_) | Purpose::CameraBackground(_) => REFERENCES,
+            Purpose::ShaderImage(_)
+            | Purpose::ClipLoad
+            | Purpose::ClipReplace(_)
+            | Purpose::ClipSequence
+            | Purpose::EnvironmentImage(_)
+            | Purpose::LightLayerImage(_)
+            | Purpose::Photometry(_) => SOURCE_IMAGES,
+            _ => return request,
+        };
+        match request {
+            Choose::Image { folder } => Choose::Image {
+                folder: self.picker_folder(kind, folder),
+            },
+            Choose::EnvironmentImage { folder } => Choose::EnvironmentImage {
+                folder: self.picker_folder(kind, folder),
+            },
+            Choose::Photometry { folder } => Choose::Photometry {
+                folder: self.picker_folder(kind, folder),
+            },
+            other => other,
+        }
+    }
+
+    /// Where renders are saved without a folder of their own: the active
+    /// project's renders folder, else ~/Pictures/Operandi Renders.
+    pub(crate) fn renders_folder(&self) -> Result<PathBuf, String> {
+        match self.project_folder(RENDERS) {
+            Some(folder) => Ok(folder),
+            None => crate::render_ui::render_folder(),
+        }
     }
 
     /// Put this frame's copy notes after the status line the action wrote.
@@ -356,6 +417,31 @@ mod tests {
             Path::new(&scene.images[0].path),
             root.join("references/ref.png")
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Caches and captures are saved project-relative but never copied:
+    /// they are often gigabytes.
+    #[test]
+    fn adopting_a_scene_leaves_caches_where_they_are() {
+        let base = scratch("adopt-cache");
+        let vdb = base.join("Elsewhere/smoke.vdb");
+        std::fs::create_dir_all(vdb.parent().unwrap()).unwrap();
+        std::fs::write(&vdb, b"voxels").unwrap();
+        let mut a = app();
+        let root = base.join("Project");
+        a.project = Some(operandi_core::Project::create(&root, "Project").unwrap());
+        a.file_io_preferences.copy_into_project = true;
+        let mut scene = a.editor.scene.clone();
+        scene.new_mesh().unwrap();
+        scene.items.last_mut().unwrap().volume = Some(Box::new(operandi_core::volume::Volume {
+            file: vdb.to_string_lossy().into_owned(),
+            ..Default::default()
+        }));
+        a.adopt_scene_files(&mut scene);
+        let item = scene.items.last().unwrap();
+        assert_eq!(item.volume.as_ref().unwrap().file, vdb.to_string_lossy());
+        assert!(!root.join("sourceimages/smoke.vdb").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

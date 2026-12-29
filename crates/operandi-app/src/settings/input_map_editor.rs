@@ -80,6 +80,8 @@ pub struct State {
     pub layout_keys_draft: BTreeMap<String, String>,
     /// The draft of the extra keys (IM-32; global only).
     pub extra_keys_draft: Vec<Binding>,
+    /// The commands of the kits that are on (input_map_kits.rs).
+    pub(crate) kit_lines: crate::settings::input_map_kits::KitLines,
     /// The Add Key form, while open.
     pub adding: Option<crate::settings::input_map_extra_keys::NewKey>,
     /// The last key map import's report (KF-42), until the editor closes.
@@ -127,6 +129,8 @@ pub enum Captured {
 /// (`[`, `,`), arrows keep the `Arrow` prefix used by the factory map.
 pub fn key_text(key: Key) -> String {
     match key {
+        input::KEYPAD_MULTIPLY => "NumpadMultiply".into(),
+        input::KEYPAD_EQUALS => "NumpadEquals".into(),
         Key::ArrowUp => "ArrowUp".into(),
         Key::ArrowDown => "ArrowDown".into(),
         Key::ArrowLeft => "ArrowLeft".into(),
@@ -163,6 +167,9 @@ pub fn chord_text(mods: Modifiers, key: Key, keypad: bool) -> String {
     parts.push(match (keypad, key) {
         (true, Key::Period) => "NumpadDecimal".into(),
         (true, Key::Slash) => "NumpadDivide".into(),
+        (true, Key::Minus) => "NumpadMinus".into(),
+        // Shift turns the keypad's + into its twin.
+        (true, Key::Plus | Key::Equals) => "NumpadPlus".into(),
         (true, _) if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => {
             format!("Numpad{name}")
         }
@@ -552,7 +559,8 @@ impl Operandi {
                 .collect()
         };
         // UIC-311: every pie can be bound, a user's own too; its row is
-        // the line that opens it, named "Pie: <name>".
+        // the line that opens it, named "Pie: <name>". A kit command's row
+        // is its line too, so a search finds either.
         let all = self.input_map_actions();
         let rows: Vec<String> = all
             .iter()
@@ -562,7 +570,7 @@ impl Operandi {
                     || extra_chords(name)
                         .into_iter()
                         .any(|chord| visible(state, name, chord))
-                    || (crate::pie_menu::is_pie(name)
+                    || (**name != self.action_label(name)
                         && visible(state, &self.action_label(name), binding)))
                     && (!only_layout || self.input_map_ui.layout_keys_draft.contains_key(*name))
             })
@@ -609,6 +617,7 @@ impl Operandi {
                         }
                         if global {
                             self.input_map_line_rows(ui, &all);
+                            self.input_map_kit_rows(ui);
                         }
                     });
                 if rows.is_empty() {
@@ -880,7 +889,13 @@ impl Operandi {
             Scope::Global => binding != default,
             Scope::Layout => self.input_map_ui.layout_keys_draft.contains_key(name),
         };
-        let mut label = RichText::new(self.action_label(name));
+        let title = self.action_label(name);
+        // A kit command's hover also gives the line it runs.
+        let runs = match self.input_map_ui.kit_lines.contains_key(name) {
+            true => format!("\nRuns {name}"),
+            false => String::new(),
+        };
+        let mut label = RichText::new(title);
         if modified {
             label = label.color(theme::orange());
         }
@@ -891,7 +906,7 @@ impl Operandi {
             name,
         );
         ui.horizontal(|ui| {
-            ui.label(label).on_hover_text(match (scope, modified) {
+            let from = match (scope, modified) {
                 (Scope::Global, true) => format!(
                     "Changed. Default: {}",
                     if default.is_empty() { "none" } else { &default }
@@ -899,7 +914,13 @@ impl Operandi {
                 (Scope::Global, false) => "Default shortcut".into(),
                 (Scope::Layout, true) => format!("Set for the {layout} layout"),
                 (Scope::Layout, false) => "Uses the global key".into(),
-            });
+            };
+            ui.label(label).on_hover_text(from + &runs);
+            // A kit button's name can say little without its tab ("1 cm"),
+            // so one with arguments shows its line.
+            if !runs.is_empty() && name.contains(' ') {
+                ui.label(RichText::new(name).small().color(theme::weak_text()));
+            }
             // UIC-201: a key the current layout sets or hides is marked,
             // and the tooltip names the layout.
             match &mark {
@@ -922,7 +943,7 @@ impl Operandi {
             }
         });
         ui.label(
-            RichText::new(context(name))
+            RichText::new(self.input_map_works_in(name))
                 .small()
                 .color(theme::weak_text()),
         );
@@ -1031,7 +1052,8 @@ impl Operandi {
     }
 
     /// Every row the Input Map lists: the factory actions, then any pie
-    /// they don't already open (a user's pies, UIC-311).
+    /// they don't already open (a user's pies, UIC-311), then the kits'
+    /// commands and any other line with a key (input_map_kits.rs).
     pub(crate) fn input_map_actions(&self) -> Vec<String> {
         let mut rows: Vec<String> = input::ACTIONS
             .iter()
@@ -1043,6 +1065,7 @@ impl Operandi {
                 rows.push(line);
             }
         }
+        self.add_input_map_lines(&mut rows);
         rows
     }
 
@@ -1053,6 +1076,7 @@ impl Operandi {
         self.input_map_ui.layout_keys_draft = self.current_layout_keys();
         self.input_map_ui.extra_keys_draft = self.global_keys.extras.clone();
         self.input_map_ui.modifiers_draft = self.global_keys.modifiers.clone();
+        self.note_input_map_kits();
         self.show_bindings = true;
     }
 

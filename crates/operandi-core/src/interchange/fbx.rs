@@ -5,11 +5,16 @@
 //! readers), polygons kept as n-gons, UV sets in file order (one set
 //! becomes Texture; two or more keep their names and order, VMO-02), FBX
 //! materials as polygon tags with their diffuse colour, and smoothing
-//! groups as smooth flags. Skinning, blend shapes, animation, cameras and
-//! lights are not imported.
+//! groups as smooth flags, and blend shapes as relative morph maps
+//! (morph_io.rs, FXM-10), each with a Morph Influence at its channel's
+//! DeformPercent, keys from a DeformPercent curve (FXM-11). Skinning,
+//! other animation, cameras and lights are not imported.
+use super::morph_io::{KeyShape, RawInfluence, keys_from};
 use super::{RawFace, RawMesh};
 use crate::Result;
+use crate::anim_curve::Key;
 use glam::{DVec2, DVec3};
+use std::collections::BTreeMap;
 
 pub(super) fn read(bytes: &[u8], stem: &str, notes: &mut Vec<String>) -> Result<Vec<RawMesh>> {
     let opts = ufbx::LoadOpts {
@@ -36,8 +41,8 @@ pub(super) fn read(bytes: &[u8], stem: &str, notes: &mut Vec<String>) -> Result<
         let Some(mesh) = node.mesh.as_ref() else {
             continue;
         };
-        if !mesh.skin_deformers.is_empty() || !mesh.blend_deformers.is_empty() {
-            skipped.push("deformer");
+        if !mesh.skin_deformers.is_empty() {
+            skipped.push("skin deformer");
         }
         let matrix = &node.geometry_to_world;
         let mirrored = ufbx::matrix_determinant(matrix) < 0.0;
@@ -67,6 +72,7 @@ pub(super) fn read(bytes: &[u8], stem: &str, notes: &mut Vec<String>) -> Result<
             uv_names: if sets.len() > 1 { sets } else { Vec::new() },
             ..Default::default()
         };
+        (raw.morphs, raw.influences) = blend_shapes(&scene, mesh, matrix, &raw.name, notes);
         for (f, face) in mesh.faces.iter().enumerate() {
             let corners = face.index_begin as usize..(face.index_begin + face.num_indices) as usize;
             let mut vertices: Vec<u32> = corners.clone().map(|i| mesh.vertex_indices[i]).collect();
@@ -122,6 +128,91 @@ pub(super) fn read(bytes: &[u8], stem: &str, notes: &mut Vec<String>) -> Result<
         ));
     }
     Ok(meshes)
+}
+
+/// A morph read from the file: its name and offsets by point index.
+type FileMorph = (String, BTreeMap<u32, DVec3>);
+
+/// FXM-10: each blend shape channel of `mesh` as a morph: its name and
+/// its full (100 %) shape's offsets, taken through the node's transform
+/// like the points. A channel with in-between shapes keeps only the full
+/// shape and is named in the notes (FXM-12). Each channel also gets a
+/// Morph Influence (FXM-11).
+fn blend_shapes(
+    scene: &ufbx::Scene,
+    mesh: &ufbx::Mesh,
+    matrix: &ufbx::Matrix,
+    mesh_name: &str,
+    notes: &mut Vec<String>,
+) -> (Vec<FileMorph>, Vec<RawInfluence>) {
+    let mut out = Vec::new();
+    let mut influences = Vec::new();
+    for deformer in mesh.blend_deformers.iter() {
+        for channel in deformer.channels.iter() {
+            let Some(shape) = channel.target_shape.as_ref() else {
+                continue;
+            };
+            let name = channel.element.name.to_string();
+            if channel.keyframes.len() > 1 {
+                notes.push(format!(
+                    "{mesh_name}: blend shape '{name}' has in-between shapes; only its full shape was imported"
+                ));
+            }
+            let offsets = (shape.offset_vertices.iter())
+                .zip(shape.position_offsets.iter())
+                .map(|(&v, &d)| {
+                    let d = ufbx::transform_direction(matrix, d);
+                    (v, DVec3::new(d.x, d.y, d.z))
+                })
+                .collect();
+            // FXM-11: a Morph Influence per channel, DeformPercent ÷ 100.
+            influences.push(RawInfluence {
+                morph: out.len(),
+                label: Some(format!("{mesh_name}_{name}")),
+                strength: channel.weight,
+                keys: deform_percent_keys(scene, &channel.element, mesh_name, &name, notes),
+            });
+            out.push((name, offsets));
+        }
+    }
+    (out, influences)
+}
+
+/// A blend shape channel's DeformPercent curve as Strength keys (÷ 100),
+/// from the file's first animation layer that animates it (FXM-11).
+fn deform_percent_keys(
+    scene: &ufbx::Scene,
+    channel: &ufbx::Element,
+    mesh_name: &str,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> Vec<Key> {
+    let Some(curve) = (scene.anim.layers.iter())
+        .filter_map(|layer| ufbx::find_anim_prop(layer, channel, "DeformPercent"))
+        .find_map(|prop| prop.anim_value.curves[0].as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut smooth = false;
+    let points: Vec<(f64, f64, KeyShape)> = (curve.keyframes.iter())
+        .map(|k| {
+            let shape = match k.interpolation {
+                ufbx::Interpolation::Linear => KeyShape::Linear,
+                ufbx::Interpolation::ConstantPrev => KeyShape::Stepped,
+                _ => {
+                    smooth = true;
+                    KeyShape::Smooth
+                }
+            };
+            (k.time, k.value / 100.0, shape)
+        })
+        .collect();
+    if smooth {
+        notes.push(format!(
+            "{mesh_name}: blend shape '{name}' key handles not read; its curved keys came in as Smooth Flat"
+        ));
+    }
+    keys_from(&points)
 }
 
 /// The mesh's UV set names in file order; a set with no name, or one

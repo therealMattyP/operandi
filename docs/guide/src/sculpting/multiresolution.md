@@ -7,7 +7,7 @@ where a stroke moves a few hundred points; fine detail goes at a high
 level. When you step back down and reshape the mesh, the fine detail you
 sculpted above follows the new shape.
 
-The controls are in the **Multiresolution** section of the **Sculpt** tab
+The controls are in the **Multiresolution** section of the **Sculpt Tools** tab
 (in the Brush tool set). The line under the heading shows where you are,
 for example *Level 2 of 3 · 98,304 polygons*.
 
@@ -72,4 +72,4 @@ than the active one.
 
 ## Related
 
-- [Getting started](../getting-started.md)
+- [Sculpting basics](basics.md)

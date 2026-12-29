@@ -414,7 +414,7 @@ impl crate::Operandi {
             Err(e) => {
                 self.status = e.clone();
                 if !std::mem::replace(&mut self.autosave_error_shown, true) {
-                    self.report_file_error(
+                    self.show_file_notice(
                         "Auto-save",
                         format!(
                             "The auto-save backup couldn't be written.\n\n{e}\n\n\

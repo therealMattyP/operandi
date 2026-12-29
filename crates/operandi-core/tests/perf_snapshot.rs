@@ -46,7 +46,7 @@ fn big_sphere(sides: u32, segments: u32) -> Mesh {
     let face = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

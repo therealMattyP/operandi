@@ -350,12 +350,15 @@ fn switching_with_the_held_switcher_leaves_no_stuck_modifier() {
 
 #[test]
 fn model_and_uv_are_identical_with_an_empty_layout_context() {
-    // The shipped files have no keys and write none, but Animate, whose
-    // keys make the animation chords live (UIC-201, TL-61).
+    // The shipped files have no keys and write none, but Animate, whose key
+    // opens its pie (UIC-201); the animation chords are Items-mode keys.
     for (_, text) in SHIPPED {
         let doc = WindowLayout::from_json(text).unwrap();
         if doc.name == "Animate" {
-            assert!(doc.keys.contains_key("Play/Stop"));
+            assert_eq!(
+                doc.keys,
+                keys(&[("operandi.pie.open pie.animate", "Alt+Space")])
+            );
             continue;
         }
         assert!(doc.keys.is_empty(), "{}", doc.name);

@@ -269,6 +269,83 @@ fn typed_slice_fields_reach_the_tool() {
     assert_eq!(faces(&a), 4);
 }
 
+fn form_notes(a: &Operandi, tool: Tool) -> Vec<String> {
+    let mut f = crate::tool_form::ToolForm::new();
+    a.path_slice_form(tool, &live_params(a), &mut f);
+    f.items
+        .iter()
+        .filter_map(|item| match item {
+            crate::tool_form::Item::Note(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// SSF-01..03: the solid operations' fields reach the tool, a curve can be
+/// clicked out under Subtract, and the panel says why nothing is cut.
+#[test]
+fn solid_operations_take_depths_and_say_why_nothing_is_cut() {
+    use operandi_core::SliceOperation;
+    use operandi_core::slice_solid::{ENCLOSES_NOTHING, NOTHING_LEFT};
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::CurveSlice);
+    let mut p = live_params(&a);
+    p.slice.curve_slice.cutter.operation = SliceOperation::Subtract;
+    a.run(Command::Preview(p));
+    a.fields
+        .insert("curve_slice_negative_depth".into(), "0.3".into());
+    a.fields
+        .insert("curve_slice_positive_depth".into(), "-0.1".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    let cutter = live_params(&a).slice.curve_slice.cutter;
+    assert_eq!((cutter.negative_depth, cutter.positive_depth), (0.3, -0.1));
+    a.fields
+        .insert("curve_slice_positive_depth".into(), "0.6".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    draw(&mut a, &ctx, size, vec![]);
+    let nothing = ENCLOSES_NOTHING.to_string();
+    for (k, (x, z)) in [(0.5, 0.5), (1.5, 0.6), (1.2, 1.5)].into_iter().enumerate() {
+        let at = screen(&a, DVec3::new(x, 0., z));
+        click(&mut a, &ctx, size, at);
+        assert_eq!(live_params(&a).slice.curve_slice.points.len(), k + 1);
+        let notes = form_notes(&a, Tool::CurveSlice);
+        assert_eq!(notes.contains(&nothing), k == 1, "{notes:?}");
+    }
+    let hole = a.editor.scene.active().unwrap().mesh.clone();
+    assert!(hole.vertices.iter().all(|v| v.y.abs() < 1e-9), "no walls");
+    assert!(hole.vertices.len() > 9);
+    // Intersect far above the grid leaves nothing, and says so.
+    let mut p = live_params(&a);
+    p.slice.curve_slice.cutter.operation = SliceOperation::Intersect;
+    p.slice.curve_slice.cutter.negative_depth = 3.;
+    p.slice.curve_slice.cutter.positive_depth = -2.;
+    a.run(Command::Preview(p));
+    assert_eq!(faces(&a), 0, "{}", a.status);
+    assert!(form_notes(&a, Tool::CurveSlice).contains(&NOTHING_LEFT.to_string()));
+}
+
+/// SSF-03: Exponent is typed, and never below 0.
+#[test]
+fn primitive_slice_takes_an_exponent() {
+    let ctx = Context::default();
+    let mut a = grid_app(&ctx);
+    a.activate(Tool::PrimitiveSlice);
+    a.fields
+        .insert("primitive_slice_corner_radius".into(), "0.2".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    a.fields
+        .insert("primitive_slice_exponent".into(), "2".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    assert_eq!(live_params(&a).slice.primitive_slice.exponent, 2.);
+    a.fields
+        .insert("primitive_slice_exponent".into(), "-1".into());
+    assert!(!a.confirm_fields());
+    assert_eq!(live_params(&a).slice.primitive_slice.exponent, 2.);
+}
+
 /// Press at `from`, move to `to` (if different) and release.
 fn press_drag(a: &mut Operandi, ctx: &Context, size: egui::Vec2, from: Pos2, to: Pos2) {
     draw(a, ctx, size, vec![Event::PointerMoved(from)]);

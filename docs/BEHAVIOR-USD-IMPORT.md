@@ -2,7 +2,7 @@
 
 Approved by Jason 2026-11-18 ("sure"). Saved as given. Provisional
 readings are USD-IQ01..IQ14 in `docs/SPECIFICATION_QUESTIONS.md`; the GUI
-check is `docs/USD_IMPORT_GUI_QA.md`.
+check is `docs/qa/USD_IMPORT_GUI_QA.md`.
 
 **Route:** USD import, using the OpenUSD library the USD export already
 links. **Licence:** OpenUSD is Apache-2.0 with a trademark clause, checked

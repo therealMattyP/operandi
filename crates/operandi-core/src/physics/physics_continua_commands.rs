@@ -10,10 +10,11 @@ use serde_json::{Map, Value, json};
 use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text, vector};
 use crate::physics_continua::{
     CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumMethod, ContinuumPreset,
-    ContinuumSettings, continuum_preset,
+    ContinuumSettings, MeltingEdit, continuum_preset,
 };
 use crate::physics_items::PhysicsData;
-use crate::{Command, Editor, Result};
+use crate::physics_values::SLEEP;
+use crate::{Command, Editor, Result, physics_start_size};
 
 type Args = Map<String, Value>;
 
@@ -66,15 +67,34 @@ impl Editor {
                     self.scene.add_dynamics_solver()?;
                 }
                 for id in items {
+                    // As fine as the mesh is big (physics_start_size.rs).
+                    let start = (self.scene.item(id))
+                        .and_then(|i| self.scene.mesh_world_size(i))
+                        .and_then(|size| physics_start_size::material(kind, size));
+                    let restart = self.start_size_for_type(id, kind);
                     if let Some(item) = self.scene.item_mut(id) {
                         // Changing kind keeps the body's other settings.
                         let settings = match item.continuum() {
                             Some(c) => ContinuumSettings {
                                 kind,
+                                resolution: restart.map_or(c.resolution, |r| r.0),
+                                domain_margin: restart.map_or(c.domain_margin, |r| r.1),
                                 friction_angle: kind.default_friction_angle(),
+                                // Turned into snow it starts as new snow.
+                                hardening: match c.kind == kind {
+                                    true => c.hardening,
+                                    false => c.hardening.or(ContinuumSettings::of(kind).hardening),
+                                },
                                 ..c.clone()
                             },
-                            None => ContinuumSettings::of(kind),
+                            None => {
+                                let mut new = ContinuumSettings::of(kind);
+                                if let Some((resolution, margin)) = start {
+                                    new.resolution = resolution;
+                                    new.domain_margin = margin;
+                                }
+                                new
+                            }
                         };
                         item.common.physics = Some(Box::new(PhysicsData::Continuum(settings)));
                     }
@@ -104,16 +124,65 @@ impl Editor {
                 {
                     return Err("That item isn't a Dynamics Solver".into());
                 }
+                if let ContinuumEdit::TakeFrom(Some(id)) = edit {
+                    self.check_take_source(id)?;
+                }
                 let items = self.continua_among(items)?;
                 let before = self.scene.clone();
                 for id in items {
+                    let restart = match edit {
+                        ContinuumEdit::Kind(kind) => self.start_size_for_type(id, kind),
+                        _ => None,
+                    };
                     if let Some(c) = self.scene.item_mut(id).and_then(|i| i.continuum_mut()) {
                         edit.apply(c);
+                        if let Some((resolution, margin)) = restart {
+                            (c.resolution, c.domain_margin) = (resolution, margin);
+                        }
                     }
                 }
                 self.record(edit.label().into(), before);
                 Ok(())
             }
+        }
+    }
+
+    /// The Resolution and Domain Margin material body `id` takes when its
+    /// type becomes `kind`: each one still at the old type's starting
+    /// value for this mesh takes the new type's (a 10 cm sand cube's 5 mm
+    /// becomes liquid's 1 cm); one the person set stays. `None` when
+    /// nothing changes.
+    fn start_size_for_type(&self, id: u64, kind: ContinuumKind) -> Option<(f64, f64)> {
+        let item = self.scene.item(id)?;
+        let c = item.continuum()?;
+        if c.kind == kind {
+            return None;
+        }
+        let size = self.scene.mesh_world_size(item)?;
+        let old = physics_start_size::material(c.kind, size)?;
+        let new = physics_start_size::material(kind, size)?;
+        let pick = |now: f64, old: f64, new: f64| if now == old { new } else { now };
+        let next = (
+            pick(c.resolution, old.0, new.0),
+            pick(c.domain_margin, old.1, new.1),
+        );
+        (next != (c.resolution, c.domain_margin)).then_some(next)
+    }
+
+    /// A liquid takes in a Particles item, a cloth or a Material Body that
+    /// isn't liquid.
+    fn check_take_source(&self, id: u64) -> Result<()> {
+        let fits = |i: &crate::Item| {
+            i.is_particles()
+                || i.cloth().is_some()
+                || i.continuum().is_some_and(|c| !c.kind.is_flip())
+        };
+        if self.scene.item(id).is_some_and(fits) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Item {id} isn't a Particles item, cloth or Material Body that isn't liquid"
+            ))
         }
     }
 
@@ -179,6 +248,9 @@ fn continuum_edit(a: &Args) -> Result<ContinuumEdit> {
         .get("attr")
         .and_then(Value::as_str)
         .ok_or("attr names the setting")?;
+    if let Some(edit) = crate::physics_point_values::ColorEdit::from_command(attr, a.get("value")) {
+        return edit.map(ContinuumEdit::Color);
+    }
     Ok(match attr {
         "solver" => ContinuumEdit::Solver(optional_id(a)?),
         "enable" => ContinuumEdit::Enabled(boolean(a)?),
@@ -188,6 +260,8 @@ fn continuum_edit(a: &Args) -> Result<ContinuumEdit> {
         "domain" => ContinuumEdit::Domain(domain(a)?),
         "grow" => ContinuumEdit::Grow(boolean(a)?),
         "velocity" => ContinuumEdit::Velocity(vector(a)?),
+        // Start Asleep: the `sleep` value (a liquid waits until touched).
+        "asleep" => ContinuumEdit::Value(SLEEP.into(), boolean(a)?.then_some(1.0)),
         "gravityScale" => ContinuumEdit::GravityScale(number(a)?),
         "collide" => ContinuumEdit::Collide(boolean(a)?),
         "pushBodies" => ContinuumEdit::PushBodies(boolean(a)?),
@@ -203,18 +277,44 @@ fn continuum_edit(a: &Args) -> Result<ContinuumEdit> {
         "apic" => ContinuumEdit::Apic(boolean(a)?),
         "reseed" => ContinuumEdit::Reseed(boolean(a)?),
         "surfaceTension" => ContinuumEdit::SurfaceTension(number(a)?),
+        "liquidViscosity" => ContinuumEdit::LiquidViscosity(number(a)?),
+        "liquidDensity" => ContinuumEdit::LiquidDensity(number(a)?),
+        "keepFull" => ContinuumEdit::KeepFull(boolean(a)?),
+        "keepFullStart" => ContinuumEdit::KeepFullStart(auto_or_frame(a)?),
+        "keepFullEnd" => ContinuumEdit::KeepFullEnd(auto_or_frame(a)?),
         "narrowBand" => ContinuumEdit::NarrowBand(whole(number(a)?)?),
         "cfl" => ContinuumEdit::Cfl(number(a)?),
         "maxSubsteps" => ContinuumEdit::MaxSubsteps(whole(number(a)?)?),
         "method" => ContinuumEdit::Method(method_of(&text(a)?)?),
         "iterations" => ContinuumEdit::Iterations(whole(number(a)?)?),
+        "value" => {
+            let (name, v) = crate::physics_values::args(a)?;
+            ContinuumEdit::Value(name, v)
+        }
         "poissonRatio" => ContinuumEdit::PoissonRatio(own_or_number(a)?),
         "criticalCompression" => ContinuumEdit::CriticalCompression(own_or_number(a)?),
         "criticalStretch" => ContinuumEdit::CriticalStretch(own_or_number(a)?),
         "hardening" => ContinuumEdit::Hardening(own_or_number(a)?),
         "bulkModulus" => ContinuumEdit::BulkModulus(own_or_number(a)?),
+        "fillMesh" => ContinuumEdit::FillMesh(boolean(a)?),
+        "takeFrom" => ContinuumEdit::TakeFrom(optional_id(a)?),
+        "takeBy" => ContinuumEdit::TakeBy(take_by(a)?),
         "preset" => ContinuumEdit::Preset(preset_of(&text(a)?)?),
+        "melts" => ContinuumEdit::Melts(boolean(a)?),
+        other if MeltingEdit::from_attr(other, 0.0).is_some() => {
+            ContinuumEdit::Melting(MeltingEdit::from_attr(other, number(a)?).expect("checked"))
+        }
         other => return Err(format!("Unknown material setting {other}")),
+    })
+}
+
+/// `value:none` (no value) or a value's name.
+fn take_by(a: &Args) -> Result<String> {
+    let name = text(a)?;
+    Ok(if name.eq_ignore_ascii_case("none") {
+        String::new()
+    } else {
+        name
     })
 }
 
@@ -224,6 +324,20 @@ fn whole(v: f64) -> Result<u32> {
         Ok(v as u32)
     } else {
         Err(format!("{v} is not a whole number"))
+    }
+}
+
+/// `value:auto` (the solver's own) or a whole frame.
+fn auto_or_frame(a: &Args) -> Result<Option<i32>> {
+    if text(a).is_ok_and(|t| t.eq_ignore_ascii_case("auto")) {
+        return Ok(None);
+    }
+    let frame = number(a)
+        .ok()
+        .filter(|v| v.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(v));
+    match frame {
+        Some(v) => Ok(Some(v as i32)),
+        None => Err("value is a frame, or auto".into()),
     }
 }
 
@@ -248,8 +362,9 @@ fn method_of(word: &str) -> Result<ContinuumMethod> {
 }
 
 fn kind_of(word: &str) -> Result<ContinuumKind> {
-    ContinuumKind::from_word(word)
-        .ok_or_else(|| format!("Unknown material {word}: sand, snow, soil, slurry or liquid"))
+    ContinuumKind::from_word(word).ok_or_else(|| {
+        format!("Unknown material {word}: sand, snow, soil, slurry, liquid or jelly")
+    })
 }
 
 /// The handler of `operandi.physics.continuum.*`.
@@ -282,7 +397,18 @@ pub fn query(e: &Editor) -> Vec<Value> {
             let c = item.continuum().expect("filtered");
             // The values the solver uses, the type's own filled in.
             let v = c.material_values();
-            json!({
+            // On its own: one json! with every key passes the macro's
+            // recursion limit.
+            let material = json!({
+                "youngsModulus": v.youngs_modulus,
+                "poissonRatio": v.poisson_ratio,
+                "density": v.density,
+                "criticalCompression": v.critical_compression,
+                "criticalStretch": v.critical_stretch,
+                "hardening": v.hardening,
+                "bulkModulus": v.bulk_modulus,
+            });
+            let mut row = json!({
                 "item": item.id,
                 "name": item.name,
                 "enable": c.enabled,
@@ -308,22 +434,27 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "apic": c.apic,
                 "reseed": c.reseed,
                 "surfaceTension": c.surface_tension,
+                "liquidViscosity": c.liquid_viscosity,
+                "liquidDensity": c.liquid_density,
+                "keepFull": c.keep_full,
+                "keepFullStart": c.keep_full_start,
+                "keepFullEnd": c.keep_full_end,
                 "narrowBand": c.narrow_band,
                 "cfl": c.cfl,
                 "maxSubsteps": c.max_substeps,
                 "method": c.method.word(),
                 "iterations": c.iterations,
-                "material": {
-                    "youngsModulus": v.youngs_modulus,
-                    "poissonRatio": v.poisson_ratio,
-                    "density": v.density,
-                    "criticalCompression": v.critical_compression,
-                    "criticalStretch": v.critical_stretch,
-                    "hardening": v.hardening,
-                    "bulkModulus": v.bulk_modulus,
-                },
+                "values": c.values,
+                "material": material,
                 "simulated": e.scene.particle_points.get(item.id).is_some(),
-            })
+            });
+            row["melting"] = json!(c.melting);
+            // Apart: one json! this long passes the macro's recursion limit.
+            row["fillMesh"] = json!(c.fill_mesh);
+            row["takeFrom"] = json!(c.take_from);
+            row["takeBy"] = json!(c.take_by);
+            row["colorBy"] = json!(c.color_by);
+            row
         })
         .collect()
 }

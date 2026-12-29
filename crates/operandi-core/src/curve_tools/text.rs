@@ -608,7 +608,7 @@ pub fn text_geometry(parameters: &TextParameters) -> Result<Mesh> {
         mesh.faces.push(Face {
             vertices,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

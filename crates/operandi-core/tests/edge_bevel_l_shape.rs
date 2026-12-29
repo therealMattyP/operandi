@@ -39,7 +39,7 @@ fn face(m: &Mesh, mut v: Vec<u32>, out: DVec3) -> Face {
     Face {
         vertices: v,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

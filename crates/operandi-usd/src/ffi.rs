@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 /// Must equal OU_ABI_VERSION in bridge/operandi_usd.h. Bump both whenever a
 /// shared struct, enum value or function changes.
-pub const OU_ABI_VERSION: u32 = 12;
+pub const OU_ABI_VERSION: u32 = 13;
 
 #[repr(C)]
 pub struct OuXform {
@@ -83,6 +83,7 @@ pub struct OuTexture {
     pub has_transform: u32,
     pub uv_scale: [f32; 2],
     pub uv_rotation: f32,
+    pub uv_translation: [f32; 2],
 }
 
 #[repr(C)]
@@ -759,8 +760,9 @@ impl Stage {
                     wrap: t.wrap as u32,
                     raw: t.raw as u32,
                     has_transform: t.transform.is_some() as u32,
-                    uv_scale: t.transform.map_or([1.0, 1.0], |(s, _)| s),
-                    uv_rotation: t.transform.map_or(0.0, |(_, r)| r),
+                    uv_scale: t.transform.map_or([1.0, 1.0], |t| t.scale),
+                    uv_rotation: t.transform.map_or(0.0, |t| t.rotation),
+                    uv_translation: t.transform.map_or([0.0, 0.0], |t| t.translation),
                 })
             })
             .collect();

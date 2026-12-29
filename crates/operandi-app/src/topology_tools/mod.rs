@@ -2,6 +2,8 @@
 //! from the crate root with `#[path]`; the root re-exports them, so
 //! `crate::<module>` paths still work.
 
+#[cfg(test)]
+pub(crate) mod smooth_brush_tests;
 pub(crate) mod topology_mode;
 #[cfg(test)]
 pub(crate) mod topology_mode_tests;

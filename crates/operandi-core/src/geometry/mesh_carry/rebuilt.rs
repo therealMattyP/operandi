@@ -137,7 +137,11 @@ pub(crate) fn rebuilt_with_face_uv(
         .iter()
         .map(|(name, rows)| Ok((name.clone(), remap_uv_rows(rows, &faces, what)?)))
         .collect::<Result<_>>()?;
-    let attributes = carried_attributes(&source.attributes, &uv_maps, &faces, points, what)?;
+    let mut attributes = carried_attributes(&source.attributes, &uv_maps, &faces, points, what)?;
+    if !attributes.relative_morphs.is_empty() {
+        let averages: Vec<(u32, &[u32])> = averages(points).collect();
+        super::morph_carry::average_morphs(&mut attributes, &averages, &source.vertices);
+    }
     // Consumed one by one: each polygon's corner list moves over and the
     // rest of its family tree goes as soon as it is used.
     let new_faces: Vec<Face> = faces
@@ -186,10 +190,10 @@ fn carried_face(
     Face {
         vertices: f.vertices,
         uv,
-        material: material.clone(),
+        material: *material,
         smooth: *smooth,
-        part: part.clone(),
-        material_label: material_label.clone(),
+        part: *part,
+        material_label: *material_label,
     }
 }
 
@@ -208,12 +212,15 @@ fn carried_attributes(
         polygon_sets,
         edge_sets,
         creases,
+        vertex_weights,
         set_groups,
         point_uvs,
         corner_weights,
         corner_colors,
         extrude_edge_uses,
         relative_morphs,
+        absolute_morphs,
+        rgba_colors,
         smoothing_labels,
         representations,
         uv_records,
@@ -266,6 +273,9 @@ fn carried_attributes(
         // edges once the polygons exist.
         edge_sets: edge_sets.clone(),
         creases: creases.clone(),
+        // VW-01: per point; copied points take it, new in-between points
+        // don't (a corner weight belongs to that corner).
+        vertex_weights: vertex_weights.clone(),
         set_groups: set_groups.clone(),
         point_uvs: point_uvs.clone(),
         corner_weights,
@@ -274,6 +284,8 @@ fn carried_attributes(
         // mesh that has one.
         extrude_edge_uses: extrude_edge_uses.clone(),
         relative_morphs: relative_morphs.clone(),
+        absolute_morphs: absolute_morphs.clone(),
+        rgba_colors: rgba_colors.clone(),
         smoothing_labels: by_template(smoothing_labels, faces),
         representations: by_template(representations, faces),
         uv_records,
@@ -438,6 +450,7 @@ fn remap_rows<T: Clone>(
 /// reads only old points). A mesh with no point data skips this.
 fn carry_points(a: &mut MeshAttributes, points: &(impl NewPoints + ?Sized)) {
     let has_point_data = !(a.vertex_sets.is_empty()
+        && a.vertex_weights.is_empty()
         && a.point_uvs.is_empty()
         && a.relative_morphs.is_empty()
         && a.point_weights.is_empty()
@@ -455,7 +468,7 @@ fn carry_points(a: &mut MeshAttributes, points: &(impl NewPoints + ?Sized)) {
 }
 
 /// Each `Average` point's parents.
-fn averages(points: &(impl NewPoints + ?Sized)) -> impl Iterator<Item = (u32, &[u32])> {
+pub(super) fn averages(points: &(impl NewPoints + ?Sized)) -> impl Iterator<Item = (u32, &[u32])> {
     (0..points.count()).filter_map(|i| match points.origin(i) {
         (new, PointOrigin::Average(parents)) => Some((new, parents)),
         (_, PointOrigin::Copy(_)) => None,
@@ -468,6 +481,9 @@ fn copy_point(o: &mut MeshAttributes, new: u32, old: u32) {
         if set.contains(&old) {
             set.insert(new);
         }
+    }
+    if let Some(&w) = o.vertex_weights.get(&old) {
+        o.vertex_weights.insert(new, w);
     }
     for m in o.point_uvs.values_mut() {
         if let Some(&v) = m.get(&old) {
@@ -503,9 +519,6 @@ fn average_points(a: &mut MeshAttributes, points: &(impl NewPoints + ?Sized)) {
         average(m, points);
     }
     for m in a.point_colors.values_mut() {
-        average(m, points);
-    }
-    for m in a.relative_morphs.values_mut() {
         average(m, points);
     }
     for m in a.point_uvs.values_mut() {

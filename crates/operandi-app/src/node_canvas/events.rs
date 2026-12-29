@@ -80,8 +80,8 @@ pub(crate) enum CanvasEvent {
     /// reported instead of `Clicked`.
     RemovePort(PortRef),
     DoubleClicked(Hits),
-    /// A double-click on the go-in mark of a box that opens a level
-    /// (NG-81, NG-153), reported instead of `DoubleClicked`.
+    /// A click on the go-in mark of a box that opens a level
+    /// (NG-81, NG-153), reported instead of `Clicked`.
     OpenLevel(BoxId),
     /// A secondary click: the level opens its menu at `screen`.
     ContextMenu {

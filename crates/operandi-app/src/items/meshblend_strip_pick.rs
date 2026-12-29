@@ -325,14 +325,11 @@ impl crate::Operandi {
         }
     }
 
-    /// MSS-90..93: while a Mesh Stack selection row is picked, in a
-    /// component mode, the combined result of the rows up to it, on the
+    /// MSS-90..93: while a Mesh Stack selection row is picked, the
+    /// combined result of the rows up to it, on the
     /// op's input the view shows, in the Selection Operations colour.
     fn sel_row_marks(&self, display_scene: &Scene) -> Option<StripMarks> {
         use operandi_core::meshop_types::SelElement;
-        if self.editor.scene.selection.mode == operandi_core::Mode::Item {
-            return None;
-        }
         let (item, element, picked) = self.editor.sel_row_result()?;
         let mesh = &display_scene.item(item)?.mesh;
         let colour = crate::theme::viewport::selection_ops();

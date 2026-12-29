@@ -512,7 +512,7 @@ fn floating_views_reopen_after_a_restart_and_leave_the_layout_file() {
         panic!("expected one reopened floating window");
     };
     let [view]: [u32; 1] = a.views.group_views(Some(window.id)).try_into().unwrap();
-    assert_eq!(a.cameras[&view], camera);
+    assert_eq!(a.cameras[&view], camera.at_home(), "at the default look");
 }
 
 #[test]

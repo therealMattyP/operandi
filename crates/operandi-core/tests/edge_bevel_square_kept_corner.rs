@@ -171,3 +171,53 @@ fn round_is_unchanged_there() {
     r.mesh.validate().unwrap();
     assert_closed(&r.mesh);
 }
+
+/// #1672, #1950: a cube cut 2 x 2, its upright edge at x = z = 1 bevelled
+/// Square over both halves. The strips run straight on through the edge's
+/// middle point, so the cut across them stays level with it (it used to
+/// dip towards one end by the Inset).
+#[test]
+fn a_straight_run_keeps_its_cross_cut_level() {
+    const INSET: f64 = 0.1;
+    let cube = primitive::segmented_cube(DVec3::ZERO, DVec3::splat(2.), [2, 2, 2]).unwrap();
+    let at = |p: DVec3| {
+        cube.vertices
+            .iter()
+            .position(|q| q.distance(p) < 1e-9)
+            .unwrap() as u32
+    };
+    let column = [-1., 0., 1.].map(|y| at(DVec3::new(1., y, 1.)));
+    let edges = [(column[0], column[1]), (column[1], column[2])];
+    for shape in [EdgeBevelShape::Square, EdgeBevelShape::Sharp] {
+        let settings = EdgeBevelSettings {
+            width: INSET,
+            rows: 1,
+            depth: 100.,
+            chamfer: false,
+            options: EdgeBevelOptions {
+                shape,
+                ..Default::default()
+            },
+        };
+        let mesh = edge_bevel_with(&cube, &edges, &settings, None)
+            .unwrap()
+            .mesh;
+        mesh.validate().unwrap();
+        assert_closed(&mesh);
+        for q in mesh.vertices.iter() {
+            assert!(
+                [-1., 0., 1.].iter().any(|y| (q.y - y).abs() < 1e-9),
+                "{shape:?}: a point at {q} is off the cube's own levels"
+            );
+        }
+        let cut = [
+            DVec3::new(1. - INSET, 0., 1.),
+            DVec3::new(1., 0., 1.),
+            DVec3::new(1., 0., 1. - INSET),
+        ];
+        for p in cut {
+            let n = mesh.vertices.iter().filter(|q| q.distance(p) < 1e-9);
+            assert_eq!(n.count(), 1, "{shape:?}: the cut at {p}");
+        }
+    }
+}

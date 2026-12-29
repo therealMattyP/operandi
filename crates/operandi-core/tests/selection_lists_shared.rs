@@ -20,7 +20,7 @@ fn all_selected(columns: u32, rows: u32) -> Editor {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + columns + 2, a + columns + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

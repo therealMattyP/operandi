@@ -189,7 +189,7 @@ fn between_selects_one_row_or_the_rectangle() {
         .collect();
     want.sort_unstable();
     assert_eq!(got, want);
-    // Parallel edges across rows and columns form a rectangle of the same orientation.
+    // SRB-09: parallel edges in another row and column add nothing.
     e.scene.selection.mode = Mode::Edge;
     e.scene.selection.edges = vec![
         edge(vertex(0, 0), vertex(1, 0)),
@@ -197,8 +197,11 @@ fn between_selects_one_row_or_the_rectangle() {
     ]
     .into();
     run(&mut e, SelectionOperation::Between).unwrap();
-    assert_eq!(e.scene.selection.edges.len(), 9);
-    assert!(e.scene.selection.edges.iter().all(|&(a, b)| b == a + 1));
+    let picks = vec![
+        edge(vertex(0, 0), vertex(1, 0)),
+        edge(vertex(2, 2), vertex(3, 2)),
+    ];
+    assert_eq!(e.scene.selection.edges, picks);
 }
 
 #[test]
@@ -290,8 +293,8 @@ fn refusals_are_atomic() {
             face: face(3, 3),
         },
     );
-    // Between rejects crossed edge orientations. (Points off one row add
-    // nothing rather than refusing, SEL-BT-04.)
+    // SRB-09: edges at a right angle add nothing and both picks stay, as
+    // points off one row do (SEL-BT-04).
     e.scene.selection.mode = Mode::Edge;
     e.scene.selection.edges = vec![
         edge(vertex(0, 0), vertex(1, 0)),
@@ -299,7 +302,7 @@ fn refusals_are_atomic() {
     ]
     .into();
     let before = e.scene.clone();
-    assert!(run(&mut e, SelectionOperation::Between).is_err());
+    run(&mut e, SelectionOperation::Between).unwrap();
     assert_eq!(e.scene, before);
     // Closed mesh with a non-separating selection.
     e.scene.selection.mode = Mode::Polygon;

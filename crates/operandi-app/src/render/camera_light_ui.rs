@@ -322,6 +322,14 @@ fn ik_goal_size(scene: &operandi_core::Scene, goal: u64) -> f64 {
         .unwrap_or(0.1)
 }
 
+/// What the looks of a view's marks share, worked out once for all its
+/// items, when the first one asks: each goes over the whole scene.
+#[derive(Default)]
+pub(crate) struct LookOnce {
+    pub bonds: std::cell::OnceCell<crate::physics_constraint_ui::BondShades>,
+    render_camera: std::cell::OnceCell<Option<u64>>,
+}
+
 /// The colour an item's viewport glyph draws in: the selection colour when
 /// selected, else Draw Options' wire colour (CP-D07), with IK goals by
 /// their side of X (IK-02), guides and controllers by theirs, and broken
@@ -479,6 +487,29 @@ pub(crate) enum Mark {
     },
     /// LS-06 Point: a small dot a constant size on screen.
     Dot(DVec3),
+    /// The render camera's marker above its glyph (2+ cameras): a filled
+    /// dot a constant size on screen, always in the Render Camera colour,
+    /// so it still shows while the camera is selected.
+    RenderMarker(DVec3),
+}
+
+impl Mark {
+    /// The mark in another place (an onion skin's, anim/onion_view.rs).
+    pub(crate) fn moved(self, by: &glam::DMat4) -> Self {
+        let at = |p: DVec3| by.transform_point3(p);
+        match self {
+            Mark::Line(ends) => Mark::Line(ends.map(at)),
+            Mark::Dotted(ends) => Mark::Dotted(ends.map(at)),
+            Mark::Fill(points) => Mark::Fill(points.into_iter().map(at).collect()),
+            Mark::Axis(ends, axis) => Mark::Axis(ends.map(at), axis),
+            Mark::Solid { points, two_sided } => Mark::Solid {
+                points: points.into_iter().map(at).collect(),
+                two_sided,
+            },
+            Mark::Dot(p) => Mark::Dot(at(p)),
+            Mark::RenderMarker(p) => Mark::RenderMarker(at(p)),
+        }
+    }
 }
 
 /// `n` lines round an ellipse of half-sizes `a` (local X) and `b` (Y) at
@@ -546,7 +577,7 @@ pub(crate) fn texture_locator_marks(
             // the projection axis, 25 % of the smaller in-plane side, and
             // an "up" tick on the +V edge showing which way the image
             // faces (tick length 10 % of the smaller side, PD-Q13).
-            let [(cu, su), (cv, sv)] = operandi_core::planar_texture::plane_axes(settings.axis);
+            let [(cu, su), (cv, sv)] = operandi_core::planar_texture::plane_axes(settings);
             let unit = |c: usize, s: f64| {
                 let mut v = DVec3::ZERO;
                 v[c] = s;
@@ -700,6 +731,12 @@ pub(crate) struct MarkLook {
 /// LS-06 Point: the dot's radius in points (LS-Q1: "a pixel or so" in the
 /// reference; 2 points stays visible on high-density screens).
 pub(crate) const LOCATOR_DOT_RADIUS: f32 = 2.0;
+/// The render camera marker's radius in points: clearly bigger than a
+/// locator dot so it reads as a badge, small enough not to hide the reels.
+pub(crate) const RENDER_MARKER_RADIUS: f32 = 4.0;
+/// Where the marker sits in the camera glyph's own units: centred over
+/// the body, just above the top of the film reels (their tops are at 0.44).
+const RENDER_MARKER_AT: [f64; 3] = [0.0, 0.62, 0.3];
 /// Solid locator faces: the light every face gets, and the share that
 /// follows how squarely a face looks at the view (a headlight). Chosen by
 /// eye so a box's three visible faces read as three tones.
@@ -708,7 +745,7 @@ const SOLID_DIFFUSE: f32 = 0.65;
 
 /// Paint a glyph's world-space `marks` as `look` says, as
 /// `draw_locators` does for cameras, lights and locators.
-fn paint_marks(
+pub(crate) fn paint_marks(
     painter: &egui::Painter,
     projector: &crate::camera::Projector,
     marks: Vec<Mark>,
@@ -758,6 +795,17 @@ fn paint_marks(
             Mark::Dot(p) => {
                 if let Some((c, _)) = projector.project(p) {
                     painter.circle_filled(c, LOCATOR_DOT_RADIUS, color);
+                }
+            }
+            Mark::RenderMarker(p) => {
+                if let Some((c, _)) = projector.project(p) {
+                    // A dark rim keeps it readable on a light background.
+                    painter.circle(
+                        c,
+                        RENDER_MARKER_RADIUS,
+                        theme::viewport::render_camera(),
+                        Stroke::new(1.0f32, theme::viewport::edge_backing()),
+                    );
                 }
             }
         }
@@ -852,15 +900,7 @@ pub(crate) fn camera_marks(
     size: f64,
     selected: bool,
 ) -> Vec<Mark> {
-    // The glyph ignores the item's scale; the frame is the item's.
-    let frame = Frame::from_matrix(world).map_or(world, |f| {
-        glam::DMat4::from_cols(
-            f.right.extend(0.0),
-            f.up.extend(0.0),
-            (-f.forward).extend(0.0),
-            f.position.extend(1.0),
-        )
-    });
+    let frame = camera_glyph_frame(world);
     let m = frame * glam::DMat4::from_scale(DVec3::splat(size));
     let p = |x: f64, y: f64, z: f64| m.transform_point3(DVec3::new(x, y, z));
     let mut out = Vec::new();
@@ -921,6 +961,25 @@ pub(crate) fn camera_marks(
         }
     }
     out
+}
+
+/// The camera glyph's frame: the item's placement without its scale.
+fn camera_glyph_frame(world: glam::DMat4) -> glam::DMat4 {
+    Frame::from_matrix(world).map_or(world, |f| {
+        glam::DMat4::from_cols(
+            f.right.extend(0.0),
+            f.up.extend(0.0),
+            (-f.forward).extend(0.0),
+            f.position.extend(1.0),
+        )
+    })
+}
+
+/// The render camera's marker for a camera glyph `size` metres long:
+/// above the glyph's reels, in the camera's own up direction.
+pub(crate) fn render_marker_mark(world: glam::DMat4, size: f64) -> Mark {
+    let m = camera_glyph_frame(world) * glam::DMat4::from_scale(DVec3::splat(size));
+    Mark::RenderMarker(m.transform_point3(DVec3::from_array(RENDER_MARKER_AT)))
 }
 
 /// A light's glyph (CL-13), by kind. Directional, point and spot scale with
@@ -1264,20 +1323,25 @@ impl Operandi {
                 // CP-V10 Set Focus Distance: the frustum ends where
                 // renders focus.
                 let focus = scene.camera_focus_distance(item.id);
-                if focus.is_some_and(|d| d != camera.focus_distance) {
+                let mut marks = if focus.is_some_and(|d| d != camera.focus_distance) {
                     let mut shown = camera.clone();
                     shown.focus_distance = focus.unwrap_or(camera.focus_distance);
                     camera_marks(world, &shown, size * grow, selected)
                 } else {
                     camera_marks(world, camera, size * grow, selected)
+                };
+                if scene.highlighted_render_camera() == Some(item.id) {
+                    marks.push(render_marker_mark(world, size * grow));
                 }
+                marks
             }
             (_, Some(light)) if through_light != Some(item.id) => {
                 let world = scene.world_matrix(item.id).ok()?;
+                let light = crate::light_preview::shown(self.light_preview(), item.id, light);
                 if grow == 1. {
-                    light_marks(world, light, selected)
+                    light_marks(world, &light, selected)
                 } else {
-                    let mut grown = light.clone();
+                    let mut grown = light.into_owned();
                     grown.stored.display_size *= grow;
                     light_marks(world, &grown, selected)
                 }
@@ -1372,11 +1436,14 @@ impl Operandi {
         let shown_locators = self.layer_shown_locators();
         // The rig is evaluated once, at the first controller drawn (ACS3 port).
         let posed = std::cell::OnceCell::new();
-        let bond_shades = std::cell::OnceCell::new();
+        let looks = LookOnce::default();
         let mut mesh_crosses = operandi_core::fxhash::FxHashSet::default();
         for item in scene.items.iter().filter(|i| scene.shows(i)) {
             if item.texture_locator().is_some() {
                 self.draw_texture_locator(painter, &projector, item, &shown_locators);
+                continue;
+            }
+            if self.draw_grown_smoke_domain(painter, r, item) {
                 continue;
             }
             // KIT-1: an item whose kit is missing draws as its bounding
@@ -1410,7 +1477,16 @@ impl Operandi {
                     .or_else(|| (!shown).then_some([DVec3::splat(-0.5), DVec3::splat(0.5)]))
                     .map(|b| (b, !shown))
             });
-            if (item.volume.is_some() || item.splats.is_some()) && volume_box.is_none() {
+            let volume_box = volume_box.or_else(|| {
+                crate::items::section_cut_ui::section_cut_box(item).map(|b| (b, false))
+            });
+            if (item.volume.is_some() || item.splats.is_some() || item.section_cut.is_some())
+                && volume_box.is_none()
+            {
+                continue;
+            }
+            // A kit item with its own drawing draws that, not its box.
+            if self.draw_kit_item_drawing(painter, r, item) {
                 continue;
             }
             // An unloaded USD payload (#230): a dashed box where it goes.
@@ -1439,7 +1515,7 @@ impl Operandi {
             // #865: a bond broken at this frame is gone unless selected.
             if !selected
                 && item.is_physics_constraint()
-                && bond_shades
+                && (looks.bonds)
                     .get_or_init(|| crate::physics_constraint_ui::BondShades::new(&self.editor))
                     .is_broken(item.id)
             {
@@ -1459,28 +1535,43 @@ impl Operandi {
                 let [r, g, b] = light.color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
                 painter.circle_filled(c, 2.5, Color32::from_rgb(r, g, b));
             }
-            let wire = crate::item_extras_ui::draw_options_color(item);
-            let color = glyph_color(scene, item, selected, wire, &bond_shades);
-            let stroke = Stroke::new(if selected { 1.5f32 } else { 1.0 }, color);
-            let solid_color = if selected {
-                Some(color)
-            } else {
-                crate::item_extras_ui::draw_options_fill_color(item)
-            };
-            let look = MarkLook {
-                color,
-                stroke,
-                axis_colors: !(selected || item.has_locator_shape() && wire.is_some()),
-                solid_color,
-                forward: self.camera.basis().3,
-            };
+            let look = self.glyph_look(item, &looks);
             if item.is_mesh()
                 && let Some(points) = mesh_cross_points(&marks)
-                && !mesh_crosses.insert((points, color, selected))
+                && !mesh_crosses.insert((points, look.color, selected))
             {
                 continue;
             }
             paint_marks(painter, &projector, marks, &look);
+        }
+    }
+
+    /// How `item`'s marks look: selected, as the render camera, or in its own
+    /// colours.
+    pub(crate) fn glyph_look(&self, item: &operandi_core::Item, looks: &LookOnce) -> MarkLook {
+        let scene = &self.editor.scene;
+        let selected = scene.selection.item == Some(item.id);
+        let wire = crate::item_extras_ui::draw_options_color(item);
+        let render_camera = (looks.render_camera).get_or_init(|| scene.highlighted_render_camera());
+        let color = if !selected && *render_camera == Some(item.id) {
+            // The whole unselected render camera; selected, it takes
+            // the selection colour and its marker stays green.
+            theme::viewport::render_camera()
+        } else {
+            glyph_color(scene, item, selected, wire, &looks.bonds)
+        };
+        let stroke = Stroke::new(if selected { 1.5f32 } else { 1.0 }, color);
+        let solid_color = if selected {
+            Some(color)
+        } else {
+            crate::item_extras_ui::draw_options_fill_color(item)
+        };
+        MarkLook {
+            color,
+            stroke,
+            axis_colors: !(selected || item.has_locator_shape() && wire.is_some()),
+            solid_color,
+            forward: self.camera.basis().3,
         }
     }
 
@@ -1831,6 +1922,25 @@ impl Operandi {
         }
     }
 
+    /// Frames the document that was just opened, imported or recovered. In
+    /// Camera or Light view the view shows the document's own camera or
+    /// light instead: framing there moves the item (`write_framed_camera`),
+    /// which changed the scene, and its saved framing, on opening it.
+    pub(crate) fn frame_opened_document(&mut self) {
+        // What the view last matched belongs to the document it replaced.
+        self.camera.settling = None;
+        if self.camera.looks_through() {
+            self.camera.synced = None;
+            if self.through_light().is_some()
+                || (self.camera.through && self.through_camera().is_some())
+            {
+                return;
+            }
+            self.leave_camera_view();
+        }
+        self.frame(false);
+    }
+
     /// Back to an ordinary Perspective view from Camera or Light view.
     pub(crate) fn leave_camera_view(&mut self) {
         self.flush_camera_view();
@@ -2009,6 +2119,7 @@ impl Operandi {
             .inner;
         if response.changed() {
             self.locator_draft = Some((item, key, shown));
+            self.preview_light_row(key, make(shown / scale));
         }
         let finished = response.drag_stopped()
             || response.lost_focus()
@@ -2019,6 +2130,7 @@ impl Operandi {
             && k == key
         {
             self.locator_draft = None;
+            self.light_preview = None;
             if (v / scale - value).abs() > 1e-12 {
                 self.run_light(make(v / scale));
             }

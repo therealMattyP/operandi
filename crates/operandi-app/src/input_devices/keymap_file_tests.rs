@@ -33,6 +33,7 @@ fn the_factory_map_saves_as_an_empty_diff() {
         file,
         KeymapFile {
             version: VERSION,
+            edition: crate::input_devices::new_defaults::EDITION,
             ..Default::default()
         }
     );

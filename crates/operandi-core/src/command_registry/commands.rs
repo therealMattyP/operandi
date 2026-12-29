@@ -2,11 +2,15 @@
 //! entries share.
 use super::*;
 
+mod action_layers;
+mod actors;
 mod animation;
 mod app_history;
+mod bake_items;
 mod center_pivot;
 mod cloud_set;
 mod curves;
+mod driven_actions;
 mod edges_vertices;
 mod falloff_curve;
 mod files;
@@ -21,6 +25,7 @@ mod libraries;
 mod lw_files;
 mod material_rename;
 mod nodes;
+mod onion_skins;
 mod phrases;
 mod physics;
 mod pies;
@@ -35,7 +40,10 @@ mod schematic_graph;
 mod sculpt;
 mod selection;
 mod selection_sets;
+mod shots;
 mod statistics;
+mod stitch;
+mod timeline_audio;
 mod tool_starters;
 mod tool_tab_order;
 mod transform_stack;
@@ -43,6 +51,7 @@ mod view;
 mod viewport_advanced;
 mod viewport_options;
 mod viewport_transparency;
+mod workplane_bookmarks;
 mod workplane_match;
 
 /// scene.saveAs export formats (Operandi's own values: the map names no
@@ -119,7 +128,12 @@ const SECTIONS: &[&[Entry]] = &[
     viewport_options::COMMANDS,
     items::COMMANDS,
     instancer::COMMANDS,
+    action_layers::COMMANDS,
+    actors::COMMANDS,
     animation::COMMANDS,
+    driven_actions::COMMANDS,
+    onion_skins::COMMANDS,
+    timeline_audio::COMMANDS,
     physics::COMMANDS,
     rigs::COMMANDS,
     schematic_graph::COMMANDS,
@@ -127,6 +141,7 @@ const SECTIONS: &[&[Entry]] = &[
     item_transforms::COMMANDS,
     center_pivot::COMMANDS,
     transform_stack::COMMANDS,
+    workplane_bookmarks::COMMANDS,
     workplane_match::COMMANDS,
     nodes::COMMANDS,
     presets_layouts::COMMANDS,
@@ -135,6 +150,7 @@ const SECTIONS: &[&[Entry]] = &[
     kit_drivers::COMMANDS,
     kits::COMMANDS,
     statistics::COMMANDS,
+    stitch::COMMANDS,
     selection_sets::COMMANDS,
     sculpt::COMMANDS,
     files::COMMANDS,
@@ -146,6 +162,8 @@ const SECTIONS: &[&[Entry]] = &[
     view::COMMANDS,
     render_app::COMMANDS,
     render_passes::COMMANDS,
+    bake_items::COMMANDS,
+    shots::COMMANDS,
 ];
 
 static ALL: [Entry; count(SECTIONS)] = join(SECTIONS);

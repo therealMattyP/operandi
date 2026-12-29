@@ -847,14 +847,14 @@ fn pb_110_a_material_dropped_on_a_tag_without_a_group_gets_one_in_one_step() {
     // PB1-Q02 (2026-11-11): the polygons keep their tag; the tag gets a
     // group of its own, named after it.
     let mesh = &e.scene.items[0].mesh;
-    let tag = mesh.faces[0].material.clone();
+    let tag = mesh.faces[0].material;
     assert_eq!(tag, "Default");
     assert!(mesh.faces.iter().all(|f| f.material == "Default"));
     let tree = e.scene.render_shader_tree();
     let g = tree
         .nodes
         .iter()
-        .find(|n| matches!(&n.kind, NodeKind::Group(m) if m.tag == TagMask::Name(tag.clone())))
+        .find(|n| matches!(&n.kind, NodeKind::Group(m) if m.tag == TagMask::Name(tag.to_string())))
         .unwrap();
     assert!(tree.children(Some(g.id)).count() >= 3);
     e.dispatch(Command::Undo).unwrap();
@@ -900,7 +900,7 @@ fn pb_110_a_second_drop_on_a_material_group_replaces_the_first() {
         .unwrap();
     };
     drop(&mut e, &a);
-    let tag = e.scene.items[0].mesh.faces[0].material.clone();
+    let tag = e.scene.items[0].mesh.faces[0].material;
     let groups = |e: &Editor| {
         e.scene
             .shader_tree
@@ -916,7 +916,7 @@ fn pb_110_a_second_drop_on_a_material_group_replaces_the_first() {
         .shader_tree
         .nodes
         .iter()
-        .find(|n| matches!(&n.kind, NodeKind::Group(m) if m.tag == TagMask::Name(tag.clone())))
+        .find(|n| matches!(&n.kind, NodeKind::Group(m) if m.tag == TagMask::Name(tag.to_string())))
         .unwrap()
         .id;
     assert_eq!(e.scene.shader_tree.children(Some(group)).count(), 3);
@@ -1493,12 +1493,14 @@ fn rewritten_presets_keep_beside_maps_relative() {
         width: 4,
         height: 4,
         colorspace: Default::default(),
+        sequence: None,
     };
     preset.scene.images = vec![
         image(1, "Wood_Color.jpg"),
         image(2, "maps/Wood_Rough.jpg"),
         image(3, &outside),
-    ];
+    ]
+    .into();
     let path = folder.join("Wood.oppreset");
     persistence::save_preset(&path, &preset).unwrap();
     let stored = |path: &std::path::Path| -> Vec<String> {

@@ -27,8 +27,19 @@ pub(crate) enum Entry {
     /// The menu's Join (no "…", measured): joins at once with the Join
     /// dialog's starting options, where the Vertex panel's Join… asks.
     JoinPoints,
+    /// Edge Split at once, without Split…'s dialog: the measured entry has
+    /// no "…" (UIC-80; ESP-Q5).
+    SplitEdges,
     /// GL-04 Parent to Group Locator on the selected items.
     ParentToGroupLocator,
+    /// IS-10: each selected instance becomes its source.
+    SelectSourceOfInstance,
+    /// IS-20: the selected sources' instances.
+    SelectInstances,
+    /// Our own: the selected instances take the last-picked mesh as source.
+    ChangeSourceOfInstance,
+    /// IM-01: the selected instances become independent meshes.
+    ConvertToMesh,
     /// Not in Operandi yet: shown disabled.
     Missing(&'static str),
     Separator,
@@ -43,7 +54,24 @@ impl Entry {
             ParentToGroupLocator => Some(operandi_core::locator::PARENT_TO_GROUP_LOCATOR),
             Duplicate => Some("Duplicate"),
             JoinPoints => Some("Join"),
+            SplitEdges => Some("Split"),
+            SelectSourceOfInstance => Some("Select Source of Instance"),
+            SelectInstances => Some("Select Instances"),
+            ChangeSourceOfInstance => Some("Change Source of Instance"),
+            ConvertToMesh => Some("Convert to Mesh"),
             Separator => None,
+        }
+    }
+
+    /// The command an instance entry runs, which also says when it can't.
+    fn instance_line(self) -> Option<&'static str> {
+        use crate::commands::instance_commands as line;
+        match self {
+            SelectSourceOfInstance => Some(line::SELECT_SOURCE),
+            SelectInstances => Some(line::SELECT_INSTANCES),
+            ChangeSourceOfInstance => Some(line::CHANGE_SOURCE),
+            ConvertToMesh => Some(line::CONVERT_TO_MESH),
+            _ => None,
         }
     }
 }
@@ -108,9 +136,9 @@ pub(crate) fn entries(mode: Mode) -> (&'static str, &'static [Entry]) {
                 Action("Remove", "Edge Remove"),
                 Action("Collapse", "Edge Collapse"),
                 Action("Join", "Join"),
-                Action("Split", "Edge Split"),
+                SplitEdges,
                 Action("Grow Quads", "Grow Quads"),
-                Action("Fill Quads", "Fill Quads"),
+                Action("Fill Quads…", "Fill Quads"),
                 Action("Split Normals", "Split Normals"),
                 Action("Edges to Curves", "Edges To Curves"),
                 Action("Unbevel", "Unbevel"),
@@ -150,8 +178,10 @@ pub(crate) fn entries(mode: Mode) -> (&'static str, &'static [Entry]) {
                 Missing("Restore Setup/Rest"),
                 Missing("Restore Setup/Rest (Transforms Only)"),
                 Separator,
-                Missing("Select Source of Instance"),
-                Missing("Select Instances"),
+                SelectSourceOfInstance,
+                SelectInstances,
+                ChangeSourceOfInstance,
+                ConvertToMesh,
                 Missing("Select Input Items"),
                 Missing("Select Output Items"),
             ],
@@ -215,12 +245,19 @@ impl Operandi {
             Action(_, action) => return input::unavailable_reason(action, mode, live),
             // As its action would be.
             JoinPoints => return input::unavailable_reason("Vertex Join Averaged", mode, live),
+            SplitEdges => return input::unavailable_reason("Edge Split", mode, live),
             AddLoop => None,
             // UIC-307: both run with a tool on (the Items list's rows do).
             Duplicate | ParentToGroupLocator => unless(
                 self.editor.scene.selection.item.is_some(),
                 "Select an item first",
             ),
+            // The same answers the Duplicate tab's rows grey from.
+            SelectSourceOfInstance | SelectInstances | ChangeSourceOfInstance | ConvertToMesh => {
+                return entry
+                    .instance_line()
+                    .and_then(|line| self.line_state(line)?.unavailable);
+            }
             Missing(_) => Some("Not available in Operandi yet"),
             Separator => Some(""),
         };
@@ -236,12 +273,20 @@ impl Operandi {
                     self.toggle_edge_click(edge_panel::EdgeClick::AddLoop);
                 }
             }
+            SplitEdges => {
+                self.run_ok(Command::EdgeCommand(operandi_core::EdgeCommand::Split));
+            }
             Duplicate => self.run(Command::DuplicateItem),
             JoinPoints => self.run_vertex_command(operandi_core::VertexCommand::Join {
                 average: false,
                 options: operandi_core::MergeOptions::default(),
             }),
             ParentToGroupLocator => self.run(Command::ParentToGroupLocator),
+            SelectSourceOfInstance | SelectInstances | ChangeSourceOfInstance | ConvertToMesh => {
+                if let Some(line) = entry.instance_line() {
+                    self.run_command_line(line);
+                }
+            }
             Missing(_) | Separator => {}
         }
     }
@@ -574,7 +619,7 @@ mod tests {
                 "Join",
                 "Split",
                 "Grow Quads",
-                "Fill Quads",
+                "Fill Quads…",
                 "Split Normals",
                 "Edges to Curves",
                 "Unbevel"
@@ -702,6 +747,73 @@ mod tests {
         );
         nodes(&mut a, &ctx, vec![]);
         assert!(!egui::Popup::is_any_open(&ctx));
+    }
+
+    /// IS-10, IS-20: Select Source of Instance and Select Instances are
+    /// greyed until they apply, and select as the spec says.
+    #[test]
+    fn instance_select_entries() {
+        let mut a = box_app();
+        a.run(Command::Mode(Mode::Item));
+        let source = a.editor.scene.items[0].id;
+        a.run(Command::NewMesh);
+        let copy = a.editor.scene.selection.item.unwrap();
+        a.editor.scene.item_mut(copy).unwrap().instance_of = Some(source);
+        a.run(Command::SelectItem(Some(source)));
+        assert!(!a.entry_enabled(SelectSourceOfInstance));
+        assert!(a.entry_enabled(SelectInstances));
+        a.run_entry(SelectInstances);
+        assert_eq!(a.editor.scene.selected_items(), vec![copy]);
+        assert!(!a.entry_enabled(SelectInstances), "an instance alone");
+        assert!(a.entry_enabled(SelectSourceOfInstance));
+        a.run_entry(SelectSourceOfInstance);
+        assert_eq!(a.editor.scene.selected_items(), vec![source]);
+    }
+
+    /// Change Source of Instance: greyed until an instance and a new
+    /// source are picked; re-points the instances.
+    #[test]
+    fn change_source_of_instance_entry() {
+        let mut a = box_app();
+        a.run(Command::Mode(Mode::Item));
+        let first = a.editor.scene.items[0].id;
+        a.run(Command::NewMesh);
+        let copy = a.editor.scene.selection.item.unwrap();
+        a.editor.scene.item_mut(copy).unwrap().instance_of = Some(first);
+        a.run(Command::NewMesh);
+        let other = a.editor.scene.selection.item.unwrap();
+        a.run(Command::SelectItems(vec![copy, other]));
+        assert!(
+            !a.entry_enabled(ChangeSourceOfInstance),
+            "the instance was picked last"
+        );
+        a.run(Command::SelectItems(vec![other, copy]));
+        assert!(a.entry_enabled(ChangeSourceOfInstance));
+        a.run_entry(ChangeSourceOfInstance);
+        assert_eq!(a.editor.scene.instance_source(copy), Some(other));
+        assert!(
+            !a.entry_enabled(ChangeSourceOfInstance),
+            "nothing left to change"
+        );
+    }
+
+    /// IM-01, IM-14: Convert to Mesh is greyed unless an instance is
+    /// selected, and makes it an independent mesh.
+    #[test]
+    fn convert_to_mesh_entry() {
+        let mut a = box_app();
+        a.run(Command::Mode(Mode::Item));
+        let source = a.editor.scene.items[0].id;
+        a.run(Command::NewMesh);
+        let copy = a.editor.scene.selection.item.unwrap();
+        a.editor.scene.item_mut(copy).unwrap().instance_of = Some(source);
+        a.run(Command::SelectItem(Some(source)));
+        assert!(!a.entry_enabled(ConvertToMesh));
+        a.run(Command::SelectItem(Some(copy)));
+        assert!(a.entry_enabled(ConvertToMesh));
+        a.run_entry(ConvertToMesh);
+        assert_eq!(a.editor.scene.item(copy).unwrap().instance_of, None);
+        assert!(!a.entry_enabled(ConvertToMesh));
     }
 
     /// GL-04: Item Operations > Parent to Group Locator is greyed with no

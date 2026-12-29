@@ -113,6 +113,19 @@ pub struct Volume {
     pub temp_max: f64,
     /// 0 is a flat flame colour, 1 the blackbody ramp.
     pub blackbody: f64,
+    /// Flame Core: the top share (0–1) of the file's whole hot range, not
+    /// of Temp Min..Max, where the fire turns `core_color` instead of its
+    /// blackbody or flat colour, from none at `1 - core` to all of it at
+    /// the hottest. With a lowered Temp Max the body of a flame glows
+    /// fully while only its hottest part turns the core colour. With a simulated
+    /// fire's flame grid that is where fuel burns hardest: the blue base
+    /// of a candle or the inner cone of a gas burner. 0 is off, and is
+    /// left out of the file (scene feature `flame_core`).
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub core: f64,
+    /// Linear RGB of the Flame Core; its brightness scales the glow there.
+    #[serde(skip_serializing_if = "is_default_core_color")]
+    pub core_color: [f64; 3],
     pub exposure: f64,
     /// Gamma on the volume's light (VDBKit `vdbGamma`); 1 leaves it as
     /// it is, higher lifts the dim parts.
@@ -169,11 +182,13 @@ impl Default for Volume {
             ambient: 0.25,
             shadow: 1.0,
             shadow_steps: 6,
-            shadow_reach: 24.0,
+            shadow_reach: 256.0,
             emission: 0.3,
             temp_min: 0.0,
             temp_max: 1.0,
             blackbody: 1.0,
+            core: 0.0,
+            core_color: DEFAULT_CORE_COLOR,
             exposure: 1.0,
             gamma: 1.0,
             jitter: true,
@@ -184,6 +199,27 @@ impl Default for Volume {
             proxy: 0,
         }
     }
+}
+
+/// A dim blue: a candle's base or a gas flame's cone glows far less than
+/// the yellow body of the flame above it.
+pub const DEFAULT_CORE_COLOR: [f64; 3] = [0.1, 0.2, 0.8];
+
+/// Whether a scene has a VDB Volume (or a Smoke Domain's look) with a
+/// Flame Core (`scene-features/flame_core.feature`).
+pub(crate) fn has_flame_core(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|i| {
+        i.volume
+            .as_deref()
+            .is_some_and(|v| v.core != 0.0 || v.core_color != DEFAULT_CORE_COLOR)
+    })
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+fn is_default_core_color(c: &[f64; 3]) -> bool {
+    *c == DEFAULT_CORE_COLOR
 }
 
 /// Sequence frames kept read by default, and the most allowed.
@@ -222,11 +258,13 @@ impl Volume {
             self.temp_min,
             self.temp_max,
             self.blackbody,
+            self.core,
             self.exposure,
             self.gamma,
         ]
         .iter()
         .chain(&self.smoke_color)
+        .chain(&self.core_color)
         .chain(&self.light_color)
         .chain(&self.light_dir)
         .all(|v| v.is_finite());
@@ -244,6 +282,12 @@ impl Volume {
         }
         if self.shadow_steps > MAX_SHADOW_STEPS {
             return Err(format!("Shadow Steps must be at most {MAX_SHADOW_STEPS}"));
+        }
+        if !(0.0..=1.0).contains(&self.core) {
+            return Err("Flame Core must be between 0 % and 100 %".into());
+        }
+        if self.core_color.iter().any(|c| *c < 0.0) {
+            return Err("Core Color can't be negative".into());
         }
         if !(0.1..=10.0).contains(&self.gamma) {
             return Err("Gamma must be between 0.1 and 10".into());
@@ -284,6 +328,14 @@ impl Volume {
             return Err("A VDB Volume's file or grid name is too long".into());
         }
         Ok(())
+    }
+
+    /// The temperature values the Flame Core fades in between, in a file
+    /// whose hot range is `range` (`[low, high]`).
+    pub fn core_range(&self, [lo, hi]: [f32; 2]) -> [f32; 2] {
+        let span = (hi - lo).max(1e-5);
+        let core = self.core.clamp(0.0, 1.0) as f32;
+        [hi - core * span, hi.max(lo + 1e-5)]
     }
 
     /// The file's world space into the item's own space: the axis order,
@@ -404,33 +456,9 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
-            transform_stack: None,
             mesh: crate::Mesh::default().into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
-            falloff: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
             volume: Some(Box::new(volume)),
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         Ok(id)
     }

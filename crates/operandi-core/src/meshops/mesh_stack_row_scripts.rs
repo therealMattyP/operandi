@@ -125,9 +125,11 @@ fn falloff_row_edit(
                 FalloffEdit::AddGroup { op: op()? }
             } else if word.eq_ignore_ascii_case("weightmap") {
                 FalloffEdit::AddWeightMap { op: op()? }
+            } else if let Some(kind) = crate::kits::kit_falloffs::named(word) {
+                FalloffEdit::AddKit { op: op()?, kind }
             } else {
                 let kind = FalloffKind::parse(word).ok_or_else(|| {
-                    format!("“{word}” isn't a falloff type: use linear, radial, cylinder, noise, weightmap or group")
+                    format!("“{word}” isn't a falloff type: use linear, radial, cylinder, noise, weightmap, group or the name of a kit's that is on (falloff.kit.…)")
                 })?;
                 FalloffEdit::Add { op: op()?, kind }
             }
@@ -171,8 +173,9 @@ fn falloff_blend(a: &Args) -> Result<Option<crate::meshop_tool_chain::FalloffBle
     })?))
 }
 
-/// `meshop.falloffSet`: a falloff item's layers, or a Weight Map
-/// Falloff's `map` (a name, or `none`) and `strength` (percent, WMF-02).
+/// `meshop.falloffSet`: a falloff item's layers, a Weight Map Falloff's
+/// `map` (a name, or `none`) and `strength` (percent, WMF-02), or a kit
+/// falloff's `values`.
 fn falloff_set(a: &Args) -> Result<crate::meshop_tool_chain::FalloffEdit> {
     let falloff = crate::command_exec::opt_u64(a, "falloff")?.ok_or("falloff is required")?;
     let given = |k: &str| a.get(k).filter(|v| !v.is_null());
@@ -194,17 +197,18 @@ fn falloff_set(a: &Args) -> Result<crate::meshop_tool_chain::FalloffEdit> {
             strength,
         });
     }
-    let layers = a
-        .get("layers")
-        .filter(|v| !v.is_null())
-        .ok_or("layers is required")?;
     // The command line gives JSON as text.
-    let layers = match layers {
-        serde_json::Value::String(t) => {
-            serde_json::from_str(t).map_err(|e| format!("layers: {e}"))?
-        }
-        v => v.clone(),
+    let json = |key: &str, given: &serde_json::Value| match given {
+        serde_json::Value::String(t) => serde_json::from_str(t).map_err(|e| format!("{key}: {e}")),
+        v => Ok(v.clone()),
     };
+    if let Some(values) = given("values") {
+        let serde_json::Value::Object(values) = json("values", values)? else {
+            return Err("values must be an object, such as {\"size\": 0.5}".into());
+        };
+        return Ok(crate::meshop_tool_chain::FalloffEdit::SetKit { falloff, values });
+    }
+    let layers = json("layers", given("layers").ok_or("layers is required")?)?;
     Ok(crate::meshop_tool_chain::FalloffEdit::Set {
         falloff,
         layers: serde_json::from_value(layers).map_err(|e| format!("layers: {e}"))?,
@@ -280,28 +284,25 @@ fn selop_command(e: &Editor, name: &str, a: &Args) -> Result<Option<Command>> {
 /// selection group (`operandi.group.selop`).
 fn selop_kind(a: &Args) -> Result<SelKind> {
     let type_id = crate::command_exec::req_str(a, "type")?;
-    let group = SelKind::Group {
-        rows: Vec::new(),
-        resolved: Vec::new(),
-    };
-    SelKind::menu()
+    SelKind::creatable()
         .into_iter()
         .map(|(_, k)| k)
-        .chain(std::iter::once(group))
-        .find(|k| {
-            serde_json::to_value(k)
-                .ok()
-                .and_then(|v| v["type"].as_str().map(str::to_owned))
-                .as_deref()
-                == Some(type_id)
+        .find(|k| k.type_id().as_deref() == Some(type_id))
+        .ok_or_else(|| {
+            format!(
+                "“{type_id}” isn't a selection operation (command_help selop.create lists them)"
+            )
         })
-        .ok_or_else(|| format!("“{type_id}” isn't a selection operation"))
 }
 
 /// Row values a row may take even when they're at their default and so
 /// left out of its saved form: Convert from and Tight Conversion
 /// (MSS-70, GitHub #502).
 const ROW_ONLY_VALUES: [&str; 2] = ["convertfrom", "tightconvert"];
+
+/// What a row is, which isn't a value to change: its type, and a kit's
+/// rule with its names.
+const KIT_ONLY: [&str; 5] = ["type", "op", "label", "kit", "values"];
 
 /// `selop.edit`'s edit of row `n`: remove, move (#19) or new values.
 fn selop_edit(e: &Editor, a: &Args, op: OpRef, n: usize) -> Result<SelOpEdit> {
@@ -334,10 +335,17 @@ fn selop_edit(e: &Editor, a: &Args, op: OpRef, n: usize) -> Result<SelOpEdit> {
         .and_then(|v| v.as_object())
         .ok_or("values must be an object of selection-op values")?;
     for (k, x) in changes {
+        if let SelKind::Kit(pick) = &current.kind
+            && let Some(rule) = pick.rule()
+            && rule.fields().iter().any(|f| f.key == *k)
+        {
+            v["values"][k] = x.clone();
+            continue;
+        }
         let known = v.get(k).is_some()
             || ROW_ONLY_VALUES.contains(&k.as_str())
             || (k == "space" && current.kind.measures_geometry());
-        if k == "type" || !known {
+        if KIT_ONLY.contains(&k.as_str()) || !known {
             return Err(format!("The selection operation has no value “{k}”"));
         }
         v[k] = x.clone();

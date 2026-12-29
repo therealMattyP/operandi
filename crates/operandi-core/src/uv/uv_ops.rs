@@ -7,8 +7,8 @@
 //!   (UVT-55), Orient Pieces (UVT-56), To Origin (UVT-57), Texel Density and
 //!   Real World Size (UVT-58/59).
 //! - E9 cut and join: Split (UVT-60), Sew (UVT-61), Move and Sew (UVT-62).
-//! - E11 queries: Select Border (UVT-80), Select Error UVs (UVT-81), Select
-//!   Unmapped (UVT-82).
+//! - E11 queries: Select Border (UVT-80), Select Error UVs (UVT-81,
+//!   `uv_errors.rs`), Select Unmapped (UVT-82).
 //! - E12 values: Copy / Cut / Paste (UVT-90/91), Delete (UVT-93), Set Value
 //!   (UVT-94), Rotate Polygons (UVT-95), Merge UV Maps (UVT-96).
 //!
@@ -22,12 +22,15 @@
 //! Rotate Polygons gives each corner the next corner's UV; Sew's "selected
 //! side" is the side whose island holds more selected polygons (the larger
 //! island when that ties); Paste Connectivity walks both selections from
-//! their first polygons; Error UVs' overlap test is between triangles of
-//! different polygons.
+//! their first polygons.
 use crate::topology::edge_key;
+pub use crate::uv::uv_errors::ErrorTests;
 use crate::{Mesh, Mode, Result, Scene, Selection};
 use glam::{DMat2, DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+mod move_sew;
 
 /// UVT-Q07 (build guesses): Split's distances in UV units.
 pub const SPLIT_PLAIN: f64 = 1e-5;
@@ -97,30 +100,6 @@ pub enum ConnectTo {
     Selected,
     /// The selected side goes to the unselected one.
     Unselected,
-}
-
-/// Select Error UVs' tests (UVT-81).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct ErrorTests {
-    pub cross: bool,
-    pub self_intersection: bool,
-    pub flipped: bool,
-    pub stacked: bool,
-    pub udim_border: bool,
-    pub zero_area: bool,
-}
-impl Default for ErrorTests {
-    fn default() -> Self {
-        Self {
-            cross: true,
-            self_intersection: true,
-            flipped: true,
-            stacked: true,
-            udim_border: false,
-            zero_area: true,
-        }
-    }
 }
 
 /// Paste's matching (UVT-91).
@@ -485,6 +464,52 @@ pub fn density(mesh: &Mesh, rows: &Rows, faces: &[usize], image: f64, world: gla
     image * (uv / d3).sqrt()
 }
 
+/// Sample the combined density of the selected islands into the existing
+/// Texel Density panel values. This uses the same area ratio as Normalize UVs.
+pub fn sample_texel_command(
+    e: &crate::Editor,
+    image_size: f64,
+    world_space: bool,
+) -> Result<crate::Command> {
+    e.require_idle()?;
+    if !(image_size > 0. && image_size.is_finite()) {
+        return Err("Image Size must be more than zero".into());
+    }
+    let item = e
+        .scene
+        .active()
+        .ok_or("Select a mesh to sample texel density")?;
+    let mesh = &item.mesh;
+    let selection = &e.scene.selection;
+    // Unlike Apply, sampling requires an explicit component selection.
+    if selection.points(mesh).is_empty() {
+        return Err("Select UV islands to sample texel density".into());
+    }
+    let map = crate::uv_maps::current_map(mesh).ok_or("The mesh has no UV map yet")?;
+    let rows = &mesh.uv_maps[&map];
+    let u = Uvs::new(mesh, rows, &e.uv_hidden());
+    let faces: Vec<usize> = u
+        .selected_islands(selection)
+        .into_values()
+        .flatten()
+        .collect();
+    let world = if world_space {
+        e.scene.world_matrix(item.id)?
+    } else {
+        glam::DMat4::IDENTITY
+    };
+    let density = density(mesh, rows, &faces, image_size, world);
+    if !(density > 0. && density.is_finite()) {
+        return Err("Select UV islands with nonzero texel density".into());
+    }
+    Ok(crate::Command::UvTexel(TexelOptions {
+        image_size,
+        density,
+        world_space,
+        upright: false,
+    }))
+}
+
 /// Split (UVT-60): each UV position the cut divides is pulled apart, each
 /// side moving `distance / 2` into its own polygon. The cut is the selected
 /// edges; a polygon selection's border; or, at selected points, every
@@ -696,159 +721,6 @@ fn move_position(u: &Uvs<'_>, out: &mut Rows, f: usize, c: usize, to: DVec2) {
     }
 }
 
-/// Fits `from` onto `to` with one turn, (optionally) uniform scale and
-/// move, mirroring when needed: the transform as a closure.
-fn similarity(from: &[DVec2], to: &[DVec2], scale: bool) -> impl Fn(DVec2) -> DVec2 {
-    let n = from.len().max(1) as f64;
-    let (ca, cb) = (from.iter().sum::<DVec2>() / n, to.iter().sum::<DVec2>() / n);
-    let (mut re, mut im, mut den) = (0., 0., 0.);
-    for (a, b) in from.iter().zip(to) {
-        let (a, b) = (*a - ca, *b - cb);
-        re += b.x * a.x + b.y * a.y;
-        im += b.y * a.x - b.x * a.y;
-        den += a.length_squared();
-    }
-    let mut z = if den < 1e-24 {
-        DVec2::new(1., 0.)
-    } else {
-        DVec2::new(re / den, im / den)
-    };
-    if !scale {
-        z = z.normalize_or(DVec2::new(1., 0.));
-    }
-    move |p: DVec2| {
-        let d = p - ca;
-        cb + DVec2::new(z.x * d.x - z.y * d.y, z.x * d.y + z.y * d.x)
-    }
-}
-
-/// Polygon `f`'s UV triangles (a fan).
-fn triangles(rows: &Rows, f: usize) -> Vec<[DVec2; 3]> {
-    let pts: Vec<DVec2> = rows[f].iter().flatten().copied().collect();
-    (1..pts.len().saturating_sub(1))
-        .map(|i| [pts[0], pts[i], pts[i + 1]])
-        .collect()
-}
-
-fn segments_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
-    let o = |p: DVec2, q: DVec2, r: DVec2| (q - p).perp_dot(r - p);
-    let (d1, d2, d3, d4) = (o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d));
-    ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12))
-        && ((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12))
-}
-
-fn point_in_triangle(p: DVec2, t: &[DVec2; 3]) -> bool {
-    let s = |a: DVec2, b: DVec2| (b - a).perp_dot(p - a);
-    let (a, b, c) = (s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0]));
-    (a > 1e-12 && b > 1e-12 && c > 1e-12) || (a < -1e-12 && b < -1e-12 && c < -1e-12)
-}
-
-fn triangles_overlap(p: &[DVec2; 3], q: &[DVec2; 3]) -> bool {
-    for i in 0..3 {
-        for j in 0..3 {
-            if segments_cross(p[i], p[(i + 1) % 3], q[j], q[(j + 1) % 3]) {
-                return true;
-            }
-        }
-    }
-    let inside = |a: &[DVec2; 3], b: &[DVec2; 3]| {
-        let c = (b[0] + b[1] + b[2]) / 3.;
-        point_in_triangle(c, a)
-    };
-    inside(p, q) || inside(q, p)
-}
-
-/// Select Error UVs (UVT-81): the polygons that fail any ticked test.
-fn error_faces(u: &Uvs<'_>, tests: ErrorTests) -> BTreeSet<u32> {
-    let mesh = u.mesh;
-    let faces: Vec<usize> = (0..mesh.faces.len()).filter(|&f| u.used[f]).collect();
-    let mut bad = BTreeSet::new();
-    let pts = |f: usize| -> Vec<DVec2> { u.rows[f].iter().flatten().copied().collect() };
-    for &f in &faces {
-        let p = pts(f);
-        let area = signed_area(&p);
-        if tests.zero_area && area.abs() < 1e-12 {
-            bad.insert(f as u32);
-        }
-        if tests.flipped && area < -1e-12 {
-            bad.insert(f as u32);
-        }
-        if tests.self_intersection && p.len() >= 4 {
-            let n = p.len();
-            let crossed = (0..n).any(|i| {
-                (i + 2..n).any(|j| {
-                    (i + 1) % n != j
-                        && (j + 1) % n != i
-                        && segments_cross(p[i], p[(i + 1) % n], p[j], p[(j + 1) % n])
-                })
-            });
-            if crossed {
-                bad.insert(f as u32);
-            }
-        }
-        if tests.udim_border {
-            let (lo, hi) = bounds(p.iter().copied());
-            if lo.x.floor() != (hi.x - 1e-9).floor() || lo.y.floor() != (hi.y - 1e-9).floor() {
-                bad.insert(f as u32);
-            }
-        }
-    }
-    if tests.cross || tests.stacked {
-        // Bucket polygons by their UV bounds on a coarse grid.
-        let cell = 1. / 64.;
-        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-        let mut boxes = HashMap::new();
-        for &f in &faces {
-            let (lo, hi) = bounds(pts(f).into_iter());
-            boxes.insert(f, (lo, hi));
-            for x in (lo.x / cell).floor() as i64..=(hi.x / cell).floor() as i64 {
-                for y in (lo.y / cell).floor() as i64..=(hi.y / cell).floor() as i64 {
-                    grid.entry((x, y)).or_default().push(f);
-                }
-            }
-        }
-        let mut seen = BTreeSet::new();
-        for list in grid.values() {
-            for (i, &a) in list.iter().enumerate() {
-                for &b in &list[i + 1..] {
-                    if !seen.insert((a.min(b), a.max(b))) {
-                        continue;
-                    }
-                    let (pa, pb) = (pts(a), pts(b));
-                    if tests.stacked {
-                        let mut ka: Vec<_> = pa.iter().map(|&p| key(p)).collect();
-                        let mut kb: Vec<_> = pb.iter().map(|&p| key(p)).collect();
-                        ka.sort();
-                        kb.sort();
-                        if ka == kb {
-                            bad.insert(a as u32);
-                            bad.insert(b as u32);
-                            continue;
-                        }
-                    }
-                    if tests.cross {
-                        let (la, ha) = boxes[&a];
-                        let (lb, hb) = boxes[&b];
-                        if la.x > hb.x || lb.x > ha.x || la.y > hb.y || lb.y > ha.y {
-                            continue;
-                        }
-                        let hit = triangles(u.rows, a).iter().any(|ta| {
-                            triangles(u.rows, b)
-                                .iter()
-                                .any(|tb| triangles_overlap(ta, tb))
-                        });
-                        if hit {
-                            bad.insert(a as u32);
-                            bad.insert(b as u32);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    bad
-}
-
 /// Paste Connectivity (UVT-91): the target polygon and corner offset of
 /// each clipboard row, walking both meshes from their first polygons.
 fn match_by_topology(
@@ -923,6 +795,10 @@ impl crate::Editor {
     pub(crate) fn uv_op(&mut self, op: UvOp) -> Result<()> {
         self.require_idle()?;
         let label = op.label();
+        // Works on every selected mesh, the others on the primary.
+        if let UvOp::SelectErrors(tests) = &op {
+            return self.uv_select_errors(tests, label);
+        }
         let hidden = self.uv_hidden();
         let before = self.scene.clone();
         let (selection, op) = self.brush_selection(op);
@@ -947,6 +823,8 @@ impl crate::Editor {
         let u = Uvs::new(&mesh, &rows, &hidden);
         let mut out = rows.clone();
         let mut new_selection: Option<Selection> = None;
+        // Edges left selected by a command that also changes the UVs.
+        let mut edges_after: Option<Vec<(u32, u32)>> = None;
         let j = UvJob {
             u: &u,
             mesh: &mesh,
@@ -976,16 +854,11 @@ impl crate::Editor {
                 connect,
                 selected_only,
             } => uv_sew(&j, &mut out, connect, selected_only)?,
-            UvOp::MoveSew { connect, scale } => uv_move_sew(&j, &mut out, connect, scale)?,
-            UvOp::SelectBorder => new_selection = Some(uv_select_border(&j)),
-            UvOp::SelectErrors(tests) => {
-                new_selection = Some(Selection {
-                    mode: Mode::Polygon,
-                    item: selection.item,
-                    faces: error_faces(&u, *tests).into_iter().collect(),
-                    ..Default::default()
-                });
+            UvOp::MoveSew { connect, scale } => {
+                move_sew::uv_move_sew(&j, &mut out, connect, *scale)?;
+                edges_after = Some(Vec::new());
             }
+            UvOp::SelectBorder => new_selection = Some(uv_select_border(&j)),
             UvOp::SelectUnmapped { invert } => {
                 new_selection = Some(uv_select_unmapped(&j, invert));
             }
@@ -1012,7 +885,7 @@ impl crate::Editor {
                     &mesh, &rows, &mut out, &selection, &hidden, o,
                 )?;
             }
-            UvOp::MergeMaps(_) => unreachable!("handled above"),
+            UvOp::MergeMaps(_) | UvOp::SelectErrors(_) => unreachable!("handled above"),
             UvOp::Brush { connect, .. } => uv_sew_brush(&j, &mut out, connect)?,
             UvOp::SelectTile { udim } => new_selection = Some(uv_select_tile(&j, udim)?),
             UvOp::NudgeTile { du, dv } => {
@@ -1038,6 +911,9 @@ impl crate::Editor {
         if mesh.attributes.uv_records.contains_key(&map) {
             let records = crate::corner_uv::records_from_uvs(&mesh.faces, &mesh.uv_maps[&map]);
             mesh.attributes.uv_records.insert(map, records);
+        }
+        if let Some(edges) = edges_after {
+            self.scene.selection.edges = edges.into();
         }
         self.finish_uv_op(id, mesh, before, label)
     }
@@ -1087,13 +963,13 @@ impl crate::Editor {
         if faces.is_empty() {
             return Err(format!("{label}: select polygons with UVs"));
         }
-        self.uv_clipboard = Some(UvClipboard {
+        self.uv_clipboard = Some(Arc::new(UvClipboard {
             rows: faces
                 .iter()
                 .map(|&f| rows[f as usize].iter().flatten().copied().collect())
                 .collect(),
             source: Some((mesh.clone(), faces.clone())),
-        });
+        }));
         Ok(faces)
     }
 
@@ -1347,113 +1223,6 @@ fn uv_sew(j: &UvJob, out: &mut Rows, connect: &ConnectTo, selected_only: &bool) 
         }
     }
     Ok(())
-}
-
-/// Move and Sew: moves whole islands together, then welds the seam.
-fn uv_move_sew(j: &UvJob, out: &mut Rows, connect: &ConnectTo, scale: &bool) -> Result<()> {
-    let u = j.u;
-    let mesh = j.mesh;
-    let selection = j.selection;
-    let hidden = j.hidden;
-    let seams = seam_edges(u, selection);
-    if seams.is_empty() {
-        return Err("Move and Sew: select edges or points on a UV seam".into());
-    }
-    let sizes = island_sizes(u);
-    let picked = if *connect == ConnectTo::Average {
-        BTreeMap::new()
-    } else {
-        move_sew_picked_islands(j, &seams)
-    };
-    // Per pair of islands: the seam points on each side.
-    let mut pairs: BTreeMap<(usize, usize), (Vec<DVec2>, Vec<DVec2>)> = BTreeMap::new();
-    for e in &seams {
-        let [Some(a), Some(b)] = e.sides.map(|(face, _, _)| u.island_of_face(face)) else {
-            continue;
-        };
-        if a == b {
-            continue;
-        }
-        let sel = picked.get(&(a.min(b), a.max(b))).map_or_else(
-            || selected_side(u, selection, e, &sizes),
-            |&id| usize::from(b == id),
-        );
-        let (fs, as_, bs) = e.sides[sel];
-        let (fo, ao, bo) = e.sides[1 - sel];
-        let islands = [a, b];
-        let entry = pairs.entry((islands[sel], islands[1 - sel])).or_default();
-        entry.0.extend([u.uv(fs, as_), u.uv(fs, bs)]);
-        entry.1.extend([u.uv(fo, ao), u.uv(fo, bo)]);
-    }
-    let islands_faces = |i: usize| -> Vec<usize> {
-        (0..mesh.faces.len())
-            .filter(|&f| u.island_of_face(f) == Some(i))
-            .collect()
-    };
-    for ((is, io), (ps, po)) in pairs {
-        let mid: Vec<DVec2> = ps.iter().zip(&po).map(|(a, b)| (*a + *b) * 0.5).collect();
-        match connect {
-            ConnectTo::Selected => {
-                let t = similarity(&po, &ps, *scale);
-                transform_faces(out, &islands_faces(io), t);
-            }
-            ConnectTo::Unselected => {
-                let t = similarity(&ps, &po, *scale);
-                transform_faces(out, &islands_faces(is), t);
-            }
-            ConnectTo::Average => {
-                let t = similarity(&po, &mid, *scale);
-                transform_faces(out, &islands_faces(io), t);
-                let t = similarity(&ps, &mid, *scale);
-                transform_faces(out, &islands_faces(is), t);
-            }
-        }
-    }
-    // Then weld the seam: both sides to their average.
-    let moved = Uvs::new(mesh, out, hidden);
-    let mut welded = out.clone();
-    for e in &seams {
-        for end in 0..2 {
-            let at = |k: usize| {
-                let (f, a, b) = e.sides[k];
-                (f, if end == 0 { a } else { b })
-            };
-            let ((f0, c0), (f1, c1)) = (at(0), at(1));
-            let to = (moved.uv(f0, c0) + moved.uv(f1, c1)) * 0.5;
-            move_position(&moved, &mut welded, f0, c0, to);
-            move_position(&moved, &mut welded, f1, c1, to);
-        }
-    }
-    *out = welded;
-    Ok(())
-}
-
-/// Use the same picked island for every seam edge between a pair of islands.
-/// Tied picks leave the existing side heuristic in charge.
-fn move_sew_picked_islands(j: &UvJob, seams: &[SeamEdge]) -> BTreeMap<(usize, usize), usize> {
-    let Some(picks) = j.selection.uv_edge_picks(j.map) else {
-        return BTreeMap::new();
-    };
-    let mut counts: BTreeMap<_, [usize; 2]> = BTreeMap::new();
-    for seam in seams {
-        let Some(face) = picks.face(seam.edge) else {
-            continue;
-        };
-        let [Some(a), Some(b)] = seam.sides.map(|(f, _, _)| j.u.island_of_face(f)) else {
-            continue;
-        };
-        if a != b
-            && let Some(side) = seam.sides.iter().position(|&(f, _, _)| f == face as usize)
-        {
-            let picked_high_island = [a, b][side] == a.max(b);
-            counts.entry((a.min(b), a.max(b))).or_default()[usize::from(picked_high_island)] += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, [a, b])| a != b)
-        .map(|((a, b), [left, right])| ((a, b), if left > right { a } else { b }))
-        .collect()
 }
 
 /// Select UV Border: the edges on the rim of an island.
@@ -1797,9 +1566,10 @@ fn side(a: &Args, k: &str) -> Result<Side> {
     })
 }
 
-fn connect(a: &Args) -> Result<ConnectTo> {
+fn connect(a: &Args, default: ConnectTo) -> Result<ConnectTo> {
     Ok(match word(a, "connect")?.as_deref() {
-        None | Some("average") => ConnectTo::Average,
+        None => default,
+        Some("average") => ConnectTo::Average,
         Some("selected") => ConnectTo::Selected,
         Some("unselected") => ConnectTo::Unselected,
         Some(w) => {
@@ -1810,12 +1580,16 @@ fn connect(a: &Args) -> Result<ConnectTo> {
     })
 }
 
-/// The command a `operandi.uv.*` script name runs, or `None` when the name
-/// isn't one of these.
-pub fn script_command(e: &crate::Editor, name: &str, a: &Args) -> Result<Option<crate::Command>> {
+/// The command a `operandi.uv.*` script name runs: `Some(Some(command))`
+/// to dispatch, `Some(None)` when it already ran, `None` for another name.
+pub fn script_command(
+    e: &crate::Editor,
+    name: &str,
+    a: &Args,
+) -> Result<Option<Option<crate::Command>>> {
     use crate::command_exec::opt_bool;
     if let Some(done) = direct_script_command(e, name, a)? {
-        return Ok(done);
+        return Ok(Some(done));
     }
     let op = match name {
         "operandi.uv.quickAlign" => UvOp::QuickAlign(axis_choice(a)?),
@@ -1869,11 +1643,11 @@ pub fn script_command(e: &crate::Editor, name: &str, a: &Args) -> Result<Option<
             },
         },
         "operandi.uv.sew" => UvOp::Sew {
-            connect: connect(a)?,
+            connect: connect(a, ConnectTo::Average)?,
             selected_only: opt_bool(a, "selectedOnly")?.unwrap_or(false),
         },
         "operandi.uv.moveSew" => UvOp::MoveSew {
-            connect: connect(a)?,
+            connect: connect(a, ConnectTo::Average)?,
             scale: opt_bool(a, "scale")?.unwrap_or(true),
         },
         "operandi.uv.selectBorder" => UvOp::SelectBorder,
@@ -1881,6 +1655,7 @@ pub fn script_command(e: &crate::Editor, name: &str, a: &Args) -> Result<Option<
             let d = ErrorTests::default();
             let b = |k: &str, v: bool| Ok::<bool, String>(opt_bool(a, k)?.unwrap_or(v));
             UvOp::SelectErrors(ErrorTests {
+                map: crate::command_exec::opt_str(a, "map")?.map(str::to_owned),
                 cross: b("cross", d.cross)?,
                 self_intersection: b("self", d.self_intersection)?,
                 flipped: b("flipped", d.flipped)?,
@@ -1938,7 +1713,7 @@ pub fn script_command(e: &crate::Editor, name: &str, a: &Args) -> Result<Option<
         ),
         _ => return Ok(None),
     };
-    Ok(Some(crate::Command::UvOp(op)))
+    Ok(Some(Some(crate::Command::UvOp(op))))
 }
 
 /// The `operandi.uv.*` lines that aren't a `UvOp`: seams, UV symmetry, To
@@ -1951,6 +1726,11 @@ fn direct_script_command(
 ) -> Result<Option<Option<crate::Command>>> {
     use crate::command_exec::opt_bool;
     let command = match name {
+        "operandi.uv.sampleTexel" => sample_texel_command(
+            e,
+            number(a, "imageSize")?.unwrap_or(e.uv_texel.image_size),
+            opt_bool(a, "worldSpace")?.unwrap_or(e.uv_texel.world_space),
+        )?,
         "operandi.uv.seam" => {
             use crate::uv_seams::SeamEdit;
             let name = crate::command_exec::opt_str(a, "name")?

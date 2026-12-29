@@ -108,7 +108,9 @@ impl Simulation {
         }
         if matches!(
             c.kind,
-            ConstraintKind::Hinge { .. } | ConstraintKind::Slider { .. }
+            ConstraintKind::Hinge { .. }
+                | ConstraintKind::Slider { .. }
+                | ConstraintKind::Custom { .. }
         ) {
             let axis = rotate(quat_mul(turn_a, c.frame.rotation), X);
             let half = scale(axis, CONSTRAINT_AXIS_LENGTH * 0.5);

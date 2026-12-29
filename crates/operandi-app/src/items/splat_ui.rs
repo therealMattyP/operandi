@@ -95,6 +95,13 @@ impl Operandi {
             .unwrap_or_default()
     }
 
+    /// Where a splat bake is saved: the project's cache folder, else
+    /// beside the source file.
+    fn splat_bake_folder(&self, item: u64) -> PathBuf {
+        self.project_folder(crate::project_files::CACHE)
+            .unwrap_or_else(|| self.splat_folder(item))
+    }
+
     /// Splat File > Browse…: the native panel, or the status line when
     /// there is none.
     pub(crate) fn request_splat_file(&mut self, item: u64) {
@@ -120,7 +127,8 @@ impl Operandi {
         });
     }
 
-    /// Bake Cleanup to PLY…: asks where, next to the source file.
+    /// Bake Cleanup to PLY…: asks where, in the project's cache folder or
+    /// next to the source file.
     pub(crate) fn request_bake_splats(&mut self, item: u64) {
         let Some(splats) = self.splats_of(item) else {
             return;
@@ -128,7 +136,7 @@ impl Operandi {
         let stem = std::path::Path::new(splats.file.trim())
             .file_stem()
             .map_or_else(|| "splats".into(), |s| s.to_string_lossy().into_owned());
-        let folder = self.splat_folder(item);
+        let folder = self.splat_bake_folder(item);
         if !self.choose(
             crate::file_chooser::Choose::SaveSplats {
                 folder,
@@ -200,7 +208,8 @@ impl Operandi {
         (t.rate.frame_at(t.start), t.rate.frame_at(t.end))
     }
 
-    /// Bake Deform Sequence…: asks for the base name, next to the source.
+    /// Bake Deform Sequence…: asks for the base name, in the project's
+    /// cache folder or next to the source.
     pub(crate) fn request_bake_splat_sequence(&mut self, item: u64) {
         let Some(splats) = self.splats_of(item) else {
             return;
@@ -208,7 +217,7 @@ impl Operandi {
         let stem = std::path::Path::new(splats.file.trim())
             .file_stem()
             .map_or_else(|| "splats".into(), |s| s.to_string_lossy().into_owned());
-        let folder = self.splat_folder(item);
+        let folder = self.splat_bake_folder(item);
         if !self.choose(
             crate::file_chooser::Choose::SaveSplats {
                 folder,

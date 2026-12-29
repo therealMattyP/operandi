@@ -7,7 +7,7 @@
 //! placement and defaults are *provisional* (PHYS-Q22).
 use serde_json::{Map, Value, json};
 
-use crate::physics::physics_surface::SurfaceEdit;
+use crate::physics::physics_surface::{BlobShape, SurfaceEdit};
 use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text};
 use crate::{Command, Editor, Result};
 
@@ -127,9 +127,12 @@ impl Editor {
             })
             .collect();
         let shows = |s: &crate::Scene| {
-            sources
-                .iter()
-                .all(|&id| s.particle_points.get(id).is_some())
+            sources.iter().all(|&id| {
+                (s.particle_points
+                    .held(id)
+                    .or_else(|| s.particle_points.get(id)))
+                .is_some()
+            })
         };
         let simulated = self.physics_simulated_now(shows)?;
         let mut frozen = Vec::new();
@@ -193,6 +196,20 @@ fn surface_edit(a: &Args) -> Result<SurfaceEdit> {
         "smoothing" => SurfaceEdit::Smoothing(whole(a)?),
         "useSizes" => SurfaceEdit::UseSizes(boolean(a)?),
         "material" => SurfaceEdit::Material(text(a)?),
+        "pointSmoothing" => SurfaceEdit::PointSmoothing(number(a)?),
+        "blobShape" => {
+            let word = text(a)?;
+            let shape = BlobShape::from_word(&word)
+                .ok_or_else(|| format!("Blob Shape is round or stretched, not {word}"))?;
+            SurfaceEdit::BlobShape(shape)
+        }
+        "stretch" => SurfaceEdit::Stretch(number(a)?),
+        "onlyValue" => {
+            let name = text(a)?;
+            SurfaceEdit::OnlyValue((name != "none").then_some(name))
+        }
+        "onlyFrom" => SurfaceEdit::OnlyFrom(number(a)?),
+        "onlyTo" => SurfaceEdit::OnlyTo(number(a)?),
         other => return Err(format!("Unknown surface setting {other}")),
     })
 }
@@ -232,6 +249,12 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "smoothing": s.smoothing,
                 "useSizes": s.use_sizes,
                 "material": s.material,
+                "pointSmoothing": s.point_smoothing,
+                "blobShape": s.blob_shape.word(),
+                "stretch": s.stretch,
+                "onlyValue": s.only.as_ref().map(|o| o.value.clone()),
+                "onlyFrom": s.only.as_ref().map(|o| o.from),
+                "onlyTo": s.only.as_ref().map(|o| o.to),
             })
         })
         .collect()

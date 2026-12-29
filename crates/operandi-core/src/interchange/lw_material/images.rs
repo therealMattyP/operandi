@@ -102,6 +102,7 @@ impl Pictures {
                 | Expr::Hsv { of, .. }
                 | Expr::FaceWeight { normal: of, .. }
                 | Expr::Ramp { input: of, .. }
+                | Expr::Dots { of, .. }
                 | Expr::Facing(of, _)
                 | Expr::Tile(of, _)
                 | Expr::Inside(of, _)

@@ -10,7 +10,8 @@
 //! a new mesh; Polygon Remove). Append: `append.rs`. Part of a mesh as a
 //! new mesh: `subset.rs` (Clipboard). New polygons from old ones, with
 //! copied and averaged points: `rebuilt.rs` (the edge commands' `rebuild`,
-//! Polygon Subdivide).
+//! Polygon Subdivide). A mesh a kit built, from a list of which old point
+//! and polygon each element came from: `sourced.rs`.
 //!
 //! Every field of `Mesh` and `MeshAttributes` is named in [`carry_faces`]
 //! with no `..`: a field added to either doesn't build until it has a rule
@@ -19,7 +20,9 @@ use crate::{Mesh, MeshAttributes, Result, TypedMap};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod append;
+pub(crate) mod morph_carry;
 pub(crate) mod rebuilt;
+pub(crate) mod sourced;
 mod subset;
 pub(crate) use append::append;
 pub(crate) use rebuilt::{
@@ -200,6 +203,8 @@ pub fn carry_faces(mesh: &mut Mesh, map: &FaceMap) {
         // calling tool's rule.
         edge_sets: _,
         creases: _,
+        // Point data: its points are untouched.
+        vertex_weights: _,
         // Groups name sets, never polygons.
         set_groups: _,
         point_uvs: _,
@@ -207,6 +212,8 @@ pub fn carry_faces(mesh: &mut Mesh, map: &FaceMap) {
         corner_colors,
         extrude_edge_uses,
         relative_morphs: _,
+        absolute_morphs: _,
+        rgba_colors: _,
         smoothing_labels,
         representations,
         uv_records,
@@ -287,12 +294,15 @@ fn carried_attributes(a: &MeshAttributes, map: &FaceMap) -> MeshAttributes {
         polygon_sets,
         edge_sets,
         creases,
+        vertex_weights,
         set_groups,
         point_uvs,
         corner_weights,
         corner_colors,
         extrude_edge_uses,
         relative_morphs,
+        absolute_morphs,
+        rgba_colors,
         smoothing_labels,
         representations,
         uv_records,
@@ -330,12 +340,15 @@ fn carried_attributes(a: &MeshAttributes, map: &FaceMap) -> MeshAttributes {
             .collect(),
         edge_sets: edge_sets.clone(),
         creases: creases.clone(),
+        vertex_weights: vertex_weights.clone(),
         set_groups: set_groups.clone(),
         point_uvs: point_uvs.clone(),
         corner_weights: picked_rows(corner_weights, map),
         corner_colors: picked_rows(corner_colors, map),
         extrude_edge_uses: uses,
         relative_morphs: relative_morphs.clone(),
+        absolute_morphs: absolute_morphs.clone(),
+        rgba_colors: rgba_colors.clone(),
         smoothing_labels: map.picked(smoothing_labels, false),
         representations: map.picked(representations, false),
         uv_records: picked_rows(uv_records, map),

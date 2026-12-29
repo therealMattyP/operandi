@@ -119,14 +119,6 @@ impl ToolSet {
     pub(crate) fn first_category(self) -> Option<Category> {
         self.tabs().first().copied()
     }
-
-    /// The first set, in bar order, with `tab` among its tabs.
-    pub(crate) fn with_tab(tab: Category) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|set| set.tabs().contains(&tab))
-    }
 }
 
 impl Operandi {
@@ -141,8 +133,8 @@ impl Operandi {
     /// Open toolbox tab `tab`: in the current set when it has it, else in
     /// the first set that does. False when no set has it.
     pub(crate) fn show_toolbox_tab(&mut self, tab: Category) -> bool {
-        if !self.layouts.tool_set.tabs().contains(&tab) {
-            let Some(set) = ToolSet::with_tab(tab) else {
+        if !self.set_tabs(self.layouts.tool_set).contains(&tab) {
+            let Some(set) = self.set_with_tab(tab) else {
                 return false;
             };
             self.layouts.tool_set = set;
@@ -156,11 +148,11 @@ impl Operandi {
     /// brings up the first set that has it. A set without tabs keeps its
     /// empty body.
     fn follow_tab_set(&mut self) {
-        let tabs = self.layouts.tool_set.tabs();
+        let tabs = self.set_tabs(self.layouts.tool_set);
         if tabs.is_empty() || tabs.contains(&self.category) {
             return;
         }
-        if let Some(set) = ToolSet::with_tab(self.category) {
+        if let Some(set) = self.set_with_tab(self.category) {
             self.layouts.tool_set = set;
         }
     }
@@ -168,7 +160,7 @@ impl Operandi {
     /// The tab the toolbox body draws: the current one when its set has
     /// it, else the set's first (none for a set without tabs).
     pub(crate) fn shown_category(&self) -> Option<Category> {
-        let tabs = self.layouts.tool_set.tabs();
+        let tabs = self.set_tabs(self.layouts.tool_set);
         if tabs.contains(&self.category) {
             Some(self.category)
         } else {
@@ -205,6 +197,8 @@ pub(crate) fn form_for(shown: Category) -> &'static str {
         Category::Paint => forms::PAINT_FORM,
         Category::VertexMaps => forms::VERTEX_MAPS_FORM,
         Category::PaintUtilities => forms::PAINT_UTILITIES_FORM,
+        // Its form is the app's to look up (`Operandi::tab_form`).
+        Category::User(_) => "",
     }
 }
 
@@ -323,6 +317,9 @@ pub(crate) enum Category {
     VertexMaps,
     /// The Sculpt/Paint set's Utilities tab (PNT-212).
     PaintUtilities,
+    /// The user's own tab: the n-th of `layouts.user_tabs`
+    /// (toolbox_user_tabs.rs). Not in `ALL`.
+    User(u8),
 }
 impl Category {
     pub(crate) const ALL: [Self; 24] = [
@@ -383,6 +380,8 @@ impl Category {
             Self::Paint => "Paint",
             Self::VertexMaps => "Vertex Maps",
             Self::PaintUtilities => "Utilities",
+            // Its form names it (`Operandi::category_tab_label`).
+            Self::User(_) => "Your Tab",
         }
     }
 }
@@ -471,22 +470,6 @@ pub(crate) struct ToolFace<'a> {
     pub binding: Option<&'a str>,
 }
 
-/// A small tag in a cell's top-left corner (the primitives' "Item" and
-/// "Unit" while Shift or Ctrl shows that variant).
-pub(crate) fn paint_corner_tag(ui: &Ui, rect: Rect, tag: &str, active: bool) {
-    ui.painter().text(
-        rect.left_top() + vec2(2., 1.),
-        Align2::LEFT_TOP,
-        tag,
-        FontId::proportional(9.),
-        if active {
-            chrome::active_text()
-        } else {
-            chrome::text()
-        },
-    );
-}
-
 /// How a [`CommandButton`] arranges its content.
 #[derive(Clone, Copy)]
 pub(crate) enum ButtonStyle {
@@ -506,6 +489,8 @@ pub(crate) enum ButtonStyle {
     /// Row with a picture from disk at the left (a workbench button's
     /// custom icon, LAY-82), then the label; shortcut at the right.
     Picture(TextureId),
+    /// [`Self::CommandRow`] with a picture from disk.
+    PictureCommand(TextureId),
     /// Grid cell with a picture from disk centred (an icon-only workbench
     /// button, provisional LAY-Q54); shortcut in the bottom-right corner.
     PictureCell(TextureId),
@@ -519,6 +504,24 @@ impl ButtonStyle {
     /// An icon cell, not a row.
     fn is_cell(self) -> bool {
         matches!(self, Self::Cell(_) | Self::PictureCell(_) | Self::Initials)
+    }
+    /// Where the button at `rect` draws its icon or picture, if it has one.
+    pub(crate) fn icon_rect(self, rect: Rect) -> Option<Rect> {
+        match self {
+            Self::Cell(_) => Some(Rect::from_center_size(
+                rect.center(),
+                Vec2::splat(cell_icon()),
+            )),
+            Self::PictureCell(_) => {
+                let side = cell_icon().min(rect.height() - 4.).min(rect.width() - 4.);
+                Some(Rect::from_center_size(rect.center(), Vec2::splat(side)))
+            }
+            Self::IconRow(_) | Self::Picture(_) => Some(row_icon_rect(rect, row_icon())),
+            Self::CommandRow(Some(_), _) | Self::PictureCommand(_) => {
+                Some(row_icon_rect(rect, command_icon()))
+            }
+            Self::CommandRow(None, _) | Self::TextRow | Self::Centered | Self::Initials => None,
+        }
     }
 }
 
@@ -560,6 +563,22 @@ pub(crate) struct CommandButton<'a> {
     pub shortcut: Option<&'a str>,
 }
 
+/// Paints the picture from disk of a button of look `style`; a disabled
+/// one's is faded.
+fn paint_picture(ui: &Ui, rect: Rect, style: ButtonStyle, texture: TextureId, enabled: bool) {
+    let Some(at) = style.icon_rect(rect) else {
+        return;
+    };
+    let tint = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_white_alpha(90)
+    };
+    egui::Image::new((texture, at.size()))
+        .tint(tint)
+        .paint_at(ui, at);
+}
+
 impl<'a> CommandButton<'a> {
     /// A full-width row (taller with an icon), enabled and inactive, showing the binding of
     /// the action named `key`. Adjust fields with struct update syntax.
@@ -574,7 +593,9 @@ impl<'a> CommandButton<'a> {
                 ui.available_width(),
                 match style {
                     ButtonStyle::IconRow(_) => row_height(),
-                    ButtonStyle::CommandRow(..) => command_row_height(),
+                    ButtonStyle::CommandRow(..) | ButtonStyle::PictureCommand(_) => {
+                        command_row_height()
+                    }
                     _ => TEXT_ROW_HEIGHT,
                 },
             ),
@@ -606,13 +627,14 @@ impl Operandi {
         let (fill, text) = if enabled {
             (
                 chrome::button_fill(&response, button.active),
-                chrome::text(),
+                chrome::button_ink(&response, button.active),
             )
         } else {
             (chrome::control(), chrome::disabled_text())
         };
         let painter = ui.painter();
         painter.rect_filled(rect, 2., fill);
+        chrome::button_rim(ui, rect, 2., &response, enabled && button.active);
         let font = FontId::proportional(crate::typography::STANDARD_SIZE);
         let row_label = |x: f32| {
             // A longer variant label is cut, never widening the row (MB).
@@ -635,7 +657,7 @@ impl Operandi {
         // UIC-319: a row label cut with "…" shows in full in the tooltip.
         let label_x = match button.style {
             ButtonStyle::IconRow(_) | ButtonStyle::Picture(_) => Some(row_text()),
-            ButtonStyle::CommandRow(..) => Some(command_text()),
+            ButtonStyle::CommandRow(..) | ButtonStyle::PictureCommand(_) => Some(command_text()),
             ButtonStyle::TextRow => Some(8.),
             _ => None,
         };
@@ -644,11 +666,22 @@ impl Operandi {
                 != button.label
         });
         crate::ui_text::note_cut(&response, cut.then_some(button.label));
+        // Jason, 2026-11-29: Compact's buttons show no keys unless the
+        // form asks for them.
+        // The Collapsed pop-out never draws keys on its buttons: a cell
+        // has no room beside its icon, nor a named row beside a long name
+        // (Sylvain, 2026-11-30); they stay in the tooltips.
+        let keys = !self.toolbar.drawing_popout
+            && (!self.toolbar.drawing_compact || self.toolbar.compact_keys);
+        let binding = button
+            .shortcut
+            .filter(|_| keys)
+            .and_then(|action| self.shown_chord(action));
         match button.style {
             ButtonStyle::Cell(icon) => {
                 paint_icon(
                     ui,
-                    Rect::from_center_size(rect.center(), vec2(cell_icon(), cell_icon())),
+                    cell_rect(rect, cell_icon(), icon, binding.is_some()),
                     icon,
                 );
             }
@@ -663,24 +696,12 @@ impl Operandi {
                 row_label(command_text());
             }
             ButtonStyle::TextRow => row_label(8.),
-            ButtonStyle::Picture(texture) | ButtonStyle::PictureCell(texture) => {
-                let cell = matches!(button.style, ButtonStyle::PictureCell(_));
-                let at = if cell {
-                    let side = cell_icon().min(rect.height() - 4.).min(rect.width() - 4.);
-                    Rect::from_center_size(rect.center(), vec2(side, side))
-                } else {
-                    row_icon_rect(rect, row_icon())
-                };
-                let tint = if enabled {
-                    Color32::WHITE
-                } else {
-                    Color32::from_white_alpha(90)
-                };
-                egui::Image::new((texture, at.size()))
-                    .tint(tint)
-                    .paint_at(ui, at);
-                if !cell {
-                    row_label(row_text());
+            ButtonStyle::Picture(texture)
+            | ButtonStyle::PictureCell(texture)
+            | ButtonStyle::PictureCommand(texture) => {
+                paint_picture(ui, rect, button.style, texture, enabled);
+                if let Some(x) = label_x {
+                    row_label(x);
                 }
             }
             ButtonStyle::Initials => {
@@ -702,18 +723,6 @@ impl Operandi {
                 );
             }
         }
-        // Jason, 2026-11-29: Compact's buttons show no keys unless the
-        // form asks for them.
-        // The Collapsed pop-out never draws keys on its buttons: a cell
-        // has no room beside its icon, nor a named row beside a long name
-        // (Sylvain, 2026-11-30); they stay in the tooltips.
-        let keys = !self.toolbar.drawing_popout
-            && (!self.toolbar.drawing_compact || self.toolbar.compact_keys);
-        let binding = button
-            .shortcut
-            .filter(|_| keys)
-            .and_then(|action| self.bindings.get(action))
-            .filter(|b| !b.is_empty());
         if let Some(binding) = binding {
             // A natural or plain button drawn as a command row (TBH-04)
             // keeps its key in its name, so a screen reader still hears it.
@@ -732,6 +741,7 @@ impl Operandi {
                 ButtonStyle::IconRow(_)
                 | ButtonStyle::CommandRow(..)
                 | ButtonStyle::TextRow
+                | ButtonStyle::PictureCommand(_)
                 | ButtonStyle::Picture(_) => {
                     (rect.right_center() - vec2(4., 0.), Align2::RIGHT_CENTER)
                 }
@@ -837,6 +847,7 @@ impl Operandi {
             Stroke::new(1.0f32, chrome::border()),
             StrokeKind::Inside,
         );
+        chrome::button_rim(ui, rect, 2., &response, active);
         // Text only (the maintainer, 2026-11-30): Compact's or the
         // Collapsed pop-out's buttons with their names alone.
         let text_only =
@@ -850,13 +861,10 @@ impl Operandi {
             icons::paint(ui, icon_rect, tool_info::info(tool).icon);
         }
         if let Some(tag) = face.tag {
-            paint_corner_tag(ui, rect, tag, active);
+            let badged = (!text_only).then_some(icon_rect);
+            crate::button_badge::paint(ui, rect, badged, tag, active);
         }
-        let text = if active && !response.is_pointer_button_down_on() {
-            chrome::active_text()
-        } else {
-            chrome::text()
-        };
+        let text = chrome::button_ink(&response, active);
         if !icon_only {
             let x = if text_only { 8. } else { row_text() };
             // A long name is cut with "…" and shows in full in the
@@ -1036,11 +1044,8 @@ impl Operandi {
         } else {
             compact_here.then_some(panel.width().max(crate::toolbar_mode::PROPS_MIN_BAR))
         };
-        match popout_width.filter(|_| popover && !props_away) {
-            Some(width) => {
-                self.tool_properties_popout(ui, column, width);
-            }
-            None => self.toolbar.popout_rect = None,
+        if let Some(width) = popout_width.filter(|_| popover && !props_away) {
+            self.tool_properties_popout(ui, column, width);
         }
         if combined {
             for (pane, rect) in [
@@ -1076,6 +1081,38 @@ impl Operandi {
         if combined && !compact_here {
             self.tool_properties_panel(ui, props_rect, !self.is_floating(floating::Panel::Toolbox));
         }
+    }
+
+    /// The toolbox as an extra copy (the Panels pie's popover, a Layout
+    /// menu copy): always the full Open view, whatever mode the docked
+    /// bar is in (Jason, 2026-12-22: Compact or Collapsed on the left bar
+    /// spoiled the floating one). The docked bar's mode and its per-frame
+    /// rects are put back afterwards, so the copy can't move its strip,
+    /// pop-out or flyout.
+    pub(crate) fn toolbox_full(&mut self, ui: &mut Ui) {
+        let mode = self.layouts.toolbar_mode;
+        let t = &self.toolbar;
+        let kept = (
+            t.grip_width,
+            t.strip_rect,
+            t.popout_rect,
+            t.flyout,
+            t.flyout_rect,
+            t.compact_fit,
+        );
+        self.layouts.toolbar_mode = crate::toolbar_mode::ToolbarMode::Open;
+        self.toolbar.grip_width = None;
+        self.toolbox(ui);
+        self.layouts.toolbar_mode = mode;
+        let t = &mut self.toolbar;
+        (
+            t.grip_width,
+            t.strip_rect,
+            t.popout_rect,
+            t.flyout,
+            t.flyout_rect,
+            t.compact_fit,
+        ) = kept;
     }
 
     /// The tool drawer: the shown tab's form in a scroll area with no
@@ -1125,7 +1162,7 @@ impl Operandi {
                 let Some(shown) = self.shown_category() else {
                     return;
                 };
-                let form = form_for(shown);
+                let form = self.tab_form(shown);
                 // TMB-03, TMB-04: Compact draws the same form as one
                 // column of icons (toolbox_form.rs).
                 // TMB-15: a Compact tool shows its name sooner.
@@ -1134,7 +1171,7 @@ impl Operandi {
                 }
                 self.toolbar.drawing_compact = compact;
                 self.toolbar.bar_icons = compact.then(|| compact_look.icon_mode());
-                self.draw_form(ui, form);
+                self.draw_form(ui, &form);
                 self.toolbar.drawing_compact = false;
                 self.toolbar.bar_icons = None;
             });
@@ -1151,7 +1188,6 @@ impl Operandi {
             return false;
         }
         self.toolbar.strip_rect = None;
-        self.toolbar.popout_rect = None;
         if !self.toolbar.collapsed_column {
             self.collapsed_toolbar(ui);
         }
@@ -1244,13 +1280,12 @@ impl Operandi {
             .unwrap_or(crate::toolbar_mode::BarButtons::Icons);
         self.toolbar.compact_fit =
             (compact_look != crate::toolbar_mode::BarButtons::Icons).then(|| {
-                let forms: Vec<&str> = self
-                    .layouts
-                    .tool_set
-                    .tabs()
+                let forms: Vec<String> = self
+                    .set_tabs(self.layouts.tool_set)
                     .into_iter()
-                    .map(form_for)
+                    .map(|tab| self.tab_form(tab))
                     .collect();
+                let forms: Vec<&str> = forms.iter().map(String::as_str).collect();
                 self.bar_fit_width(ui.ctx(), &forms, compact_look.icon_mode(), true)
             });
         compact_look
@@ -1288,7 +1323,7 @@ impl Operandi {
             .into_iter()
             .map(|category| {
                 let label = ui.painter().layout_no_wrap(
-                    self.category_tab_label(category).into(),
+                    self.category_tab_label(category),
                     FontId::proportional(CATEGORY_FONT_SIZE),
                     chrome::text(),
                 );
@@ -1394,7 +1429,7 @@ impl Operandi {
                         chrome::active(),
                     );
                 }
-                let text = category_text(ui, label, rect, category_color(active));
+                let text = category_text(ui, &label, rect, category_color(active));
                 let ink = text.visual_bounding_rect();
                 ui.painter().add(text);
                 self.tool_tab_drag(ui, category, &response);
@@ -1467,8 +1502,9 @@ impl Operandi {
         self.toolbox_rects
             .insert(format!("Category {label} ink"), ink);
         chrome::own_activation(ui, &response);
-        response
-            .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, active, label));
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, active, &label)
+        });
         chrome::focus(ui, surface, &response);
         if response.clicked() && self.confirm_fields() {
             self.category = category;
@@ -1610,7 +1646,10 @@ impl Operandi {
                     // slide arrows on the right.
                     let room = crate::form::layout::scroll_bar_room(ui);
                     ui.set_max_width((ui.available_width() - room).max(0.));
-                    crate::form::rows::scope(ui, "tool-properties", |ui| self.parameters(ui))
+                    crate::form::rows::scope(ui, "tool-properties", |ui| {
+                        self.parameters(ui);
+                        self.kit_tool_sections(ui);
+                    })
                 });
         }
     }
@@ -1618,10 +1657,53 @@ impl Operandi {
 
 impl Operandi {
     /// A tab's name in the strip: a toolbox set names its own (PNT-211).
-    pub(crate) fn category_tab_label(&self, c: Category) -> &'static str {
-        if let Some(label) = self.paint_set_label(c) {
+    pub(crate) fn category_tab_label(&self, c: Category) -> String {
+        if let Some(label) = self.user_tab_label(c) {
             return label;
         }
-        c.label()
+        if let Some(label) = self.paint_set_label(c) {
+            return label.to_owned();
+        }
+        c.label().to_owned()
+    }
+}
+
+// Leave room for the lower-right chord beside the key diamond (UIC-23).
+fn cell_rect(cell: Rect, side: f32, icon: icons::Icon, chord: bool) -> Rect {
+    let centered = Rect::from_center_size(cell.center(), Vec2::splat(side));
+    if chord
+        && matches!(
+            icon,
+            icons::Icon::AnimateKeyItems
+                | icons::Icon::AnimateKeyPosition
+                | icons::Icon::AnimateKeyRotation
+        )
+    {
+        let margin = 3.;
+        let spare = (centered.left() - cell.left() - margin).max(0.);
+        return centered.translate(vec2(-spare.min(side * 0.45), 0.));
+    }
+    centered
+}
+
+#[test]
+fn key_diamonds_clear_shortcuts() {
+    for side in [24., 32.] {
+        let cell = Rect::from_min_size(Pos2::ZERO, vec2(59., 35.));
+        for icon in [
+            icons::Icon::AnimateKeyItems,
+            icons::Icon::AnimateKeyPosition,
+            icons::Icon::AnimateKeyRotation,
+        ] {
+            let at = cell_rect(cell, side, icon, true);
+            assert!(cell.contains_rect(at));
+            assert!(at.left() + side * 0.38 < 21.);
+            assert_eq!(cell_rect(cell, side, icon, false).center(), cell.center());
+            let narrow = Rect::from_min_size(Pos2::ZERO, Vec2::splat(side + 2.));
+            assert_eq!(
+                cell_rect(narrow, side, icon, true).center(),
+                narrow.center()
+            );
+        }
     }
 }

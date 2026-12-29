@@ -70,6 +70,11 @@ for group in $(cut -d " " -f 1 "$GROUPS_FILE" | sort -u); do
         # shellcheck disable=SC2086
         "$BIN" render $scenes --studio tools/icon-studio/satin-silver.opscene --out "$OUT" --charcoal-outline $OPTIONS
         cp "$OUT/contact-sheet.png" "$OUT/contact-sheet-satin-charcoal.png"
+    elif [ "$group" = satin-wires ]; then
+        # Reused Animate scenes keep their charcoal masks under the control's own slug.
+        # shellcheck disable=SC2086
+        "$BIN" render $scenes --studio tools/icon-studio/satin-silver.opscene --out "$OUT" --no-outline --wires $OPTIONS
+        cp "$OUT/contact-sheet.png" "$OUT/contact-sheet-satin-wires.png"
     elif [ "$group" = studio ]; then
         # shellcheck disable=SC2086
         "$BIN" render $scenes --studio "$STUDIO" --out "$OUT" $OPTIONS
@@ -97,6 +102,8 @@ for set in dark-outline light-outline; do
                 cp "$from/$slug-14.png" "$ASSETS/$set/$slug-14.png"
                 cp "$from/$slug-14@2x.png" "$ASSETS/$set/$slug-28.png" ;;
         esac
+        # The 16 pt Retina composition can differ from the native 32 pt one.
+        cp "$from/$slug-16@2x.png" "$ASSETS/$set/$slug-16@2x.png"
         cp "$from/$slug-16.png" "$ASSETS/$set/$slug-16.png"
         cp "$from/$slug-20.png" "$ASSETS/$set/$slug-20.png"
         cp "$from/$slug-24.png" "$ASSETS/$set/$slug-24.png"

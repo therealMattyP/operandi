@@ -5,6 +5,7 @@
 //! the same words.
 
 use crate::rig_schematic::{self, Schematic, WORLD, driver_projection};
+use crate::rigging::composed_ports;
 use crate::schematic_layout::ADD;
 
 /// `model` with a node for each item end in `ends` it lacks. An item no
@@ -37,6 +38,11 @@ pub fn connect_line(
     };
     if driver_projection::parse(from).is_some() || driver_projection::parse(to).is_some() {
         return kit_driver_line(a, from_port, b, to_port);
+    }
+    let refused = composed_ports::blocked(s, from, from_port, true)
+        .or_else(|| composed_ports::blocked(s, to, to_port, false));
+    if let Some(why) = refused {
+        return Err(why);
     }
     match (a.piece, b.piece) {
         // A channel into a modifier input (or a link's driver).

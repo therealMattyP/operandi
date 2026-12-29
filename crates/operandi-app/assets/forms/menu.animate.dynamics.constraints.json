@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.constraints",
+  "label": "Constraints",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.constraint.add type:fixed", "label": "Add Fixed Constraint" },
+    { "command": "operandi.physics.constraint.add type:ball", "label": "Add Ball Constraint" },
+    { "command": "operandi.physics.constraint.add type:hinge", "label": "Add Hinge Constraint" },
+    { "command": "operandi.physics.constraint.add type:slider", "label": "Add Slider Constraint" },
+    { "command": "operandi.physics.constraint.add type:spring", "label": "Add Spring Constraint" },
+    { "command": "operandi.physics.constraint.add type:bond", "label": "Add Bond Constraint" },
+    { "command": "operandi.physics.constraint.add type:custom", "label": "Add Custom Constraint" },
+    { "divider": "" },
+    { "command": "operandi.physics.glue", "label": "Glue Touching Bodies" }
+  ]
+}

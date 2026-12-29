@@ -103,41 +103,31 @@ impl Operandi {
                 .into_iter()
                 .filter(|(n, _)| filter.shows(n) && !tree.in_library(n.id))
                 .collect();
+            // Worked out once for the whole list, not per row: big trees have
+            // thousands of rows and this runs every frame.
+            let paint_target = self.paint_target();
+            let with_nodes: Vec<(NodeId, usize)> = list
+                .iter()
+                .filter(|(g, _)| {
+                    matches!(g.kind, NodeKind::Group(_))
+                        && tree.free_node_count(g.id) > 0
+                        && !s.collapsed.contains(&g.id)
+                })
+                .map(|(g, d)| (g.id, *d))
+                .collect();
             for (i, (node, depth)) in list.iter().enumerate() {
-                rows.extend(self.shading_layer_row(node, *depth));
+                rows.extend(self.shading_layer_row(node, *depth, paint_target));
                 // NE-11: after a Material Group's last row, a "Nodes (N)"
                 // row for its free nodes, outside the layer order.
-                let mut closing: Vec<(NodeId, usize)> = list[..=i]
+                let next = list.get(i + 1).map(|(n, _)| n.id);
+                let mut closing: Vec<_> = with_nodes
                     .iter()
                     .filter(|(g, _)| {
-                        matches!(g.kind, NodeKind::Group(_))
-                            && tree.is_within(node.id, g.id)
-                            && list
-                                .get(i + 1)
-                                .is_none_or(|(n, _)| !tree.is_within(n.id, g.id))
+                        tree.is_within(node.id, *g) && next.is_none_or(|n| !tree.is_within(n, *g))
                     })
-                    .map(|(g, d)| (g.id, *d))
                     .collect();
                 closing.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
-                for (group, d) in closing {
-                    let count = tree.free_node_count(group);
-                    if count == 0 || s.collapsed.contains(&group) {
-                        continue;
-                    }
-                    let mut row = TreeRow::new(
-                        ShaderKey::Nodes(group),
-                        d + 2,
-                        format!("Nodes ({count})"),
-                        COLUMNS,
-                    );
-                    row.icon = RowIcon::Icon(crate::icons::Icon::TreeNodeMaterial);
-                    row.fixed = true;
-                    row.style.italic = true;
-                    row.tip = Some(
-                        "This material's free nodes; double-click to open its node view".into(),
-                    );
-                    rows.push(row);
-                }
+                rows.extend(closing.into_iter().map(|&(g, d)| self.free_nodes_row(g, d)));
             }
         }
         // The Library (layer menu §4): its items and their contents.
@@ -152,12 +142,13 @@ impl Operandi {
         );
         rows.push(library);
         if has_library && library_open {
+            let paint_target = self.paint_target();
             for (node, depth) in tree
                 .rows(&|id| s.collapsed.contains(&id))
                 .into_iter()
                 .filter(|(n, _)| tree.in_library(n.id))
             {
-                rows.extend(self.shading_layer_row(node, depth));
+                rows.extend(self.shading_layer_row(node, depth, paint_target));
             }
         }
         // Nodes (NM-04): the scene's node graphs, shared by Node Materials.
@@ -185,9 +176,30 @@ impl Operandi {
         rows
     }
 
+    /// Material Group `group`'s "Nodes (N)" row (NE-11).
+    fn free_nodes_row(&self, group: NodeId, depth: usize) -> TreeRow<ShaderKey> {
+        let count = self.editor.scene.shader_tree.free_node_count(group);
+        let mut row = TreeRow::new(
+            ShaderKey::Nodes(group),
+            depth + 2,
+            format!("Nodes ({count})"),
+            COLUMNS,
+        );
+        row.icon = RowIcon::Icon(crate::icons::Icon::TreeNodeMaterial);
+        row.fixed = true;
+        row.style.italic = true;
+        row.tip = Some("This material's free nodes; double-click to open its node view".into());
+        row
+    }
+
     /// One layer's rows: the layer, and its Texture Locator attribute row
     /// when that is shown.
-    fn shading_layer_row(&self, node: &Node, depth: usize) -> Vec<TreeRow<ShaderKey>> {
+    fn shading_layer_row(
+        &self,
+        node: &Node,
+        depth: usize,
+        paint_target: Option<NodeId>,
+    ) -> Vec<TreeRow<ShaderKey>> {
         let s = &self.shading;
         let tree = &self.editor.scene.shader_tree;
         let mut rows = Vec::new();
@@ -256,7 +268,7 @@ impl Operandi {
                     row.badges.push(tree_list::Badge::Locked);
                 }
             }
-            if self.paint_target() == Some(node.id) {
+            if paint_target == Some(node.id) {
                 row.badges.push(tree_list::Badge::PaintTarget);
                 row.tip
                     .get_or_insert_with(|| "Paint target: painting goes into this image".into());
@@ -400,7 +412,6 @@ impl Operandi {
                 // Selects the layer and shows its Texture Locator sub-tab.
                 self.shading.selected = vec![layer];
                 self.shading.anchor = Some(layer);
-                self.shading.layer_tab = LayerTab::TextureLocator;
                 self.properties_tab = super::LOCATOR_TAB.into();
             }
             ShaderKey::Environment(id) => {
@@ -416,13 +427,7 @@ impl Operandi {
             }
             ShaderKey::EnvironmentLayer(item, layer) => self
                 .select_environment_row(crate::environment_ui::EnvironmentRow::Layer(item, layer)),
-            ShaderKey::Graph(id) => {
-                let s = &mut self.shading;
-                s.environment = None;
-                s.selected.clear();
-                s.anchor = None;
-                s.graph = Some(id);
-            }
+            ShaderKey::Graph(id) => self.shading.pick_graph(id),
             _ => {}
         }
     }
@@ -452,14 +457,15 @@ impl Operandi {
                 }
             }
             // Material editing item 6: a layer with an image shows it in
-            // the Image Viewer. Image layers are leaf rows, so this never
+            // the Image Preview (IP-01), not the Render window. Image layers are leaf rows, so this never
             // meets UIC-38; it isn't a rename either (UIC-39).
             TreeEvent::DoubleClick(ShaderKey::Layer(id))
                 if !self.editor.scene.shader_tree.has_children(id)
                     && self.layer_image_path(id).is_some() =>
             {
                 if let Some(path) = self.layer_image_path(id) {
-                    self.show_image_in_viewer(&path);
+                    let clip = self.editor.scene.shader_tree.layer_image(id);
+                    self.show_image_preview(&path, clip);
                 }
             }
             // UIC-38: a parent's double-click selects its children too.

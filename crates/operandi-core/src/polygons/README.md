@@ -14,7 +14,8 @@ helpers.
   session: settings, preview, Apply). History belongs to the `Editor`.
 - Biggest and busiest: `bevel.rs` (+ `bevel_editor.rs`, `bevel_weld.rs`,
   `bevel_profile.rs`), `polygon_subdivide.rs`, `vertex_commands.rs`,
-  `smooth_shift.rs`, `extrude.rs` / `live_extrude.rs`.
+  `smooth_shift.rs`, `extrude.rs` / `live_extrude.rs`
+  (`extrude_curve_ribbon.rs`: Extrude on a curve, #1868).
 - `cdt_triangulate.rs` plans shared edge cuts and face replacements for the
   CDT command and Mesh Stack operator. `convex_partition.rs` computes its
   convex pieces.

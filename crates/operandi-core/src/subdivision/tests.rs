@@ -52,7 +52,7 @@ pub(super) fn cage(input: &Value) -> (Mesh, SubdivisionSettings) {
                     .map(|v| v.as_u64().unwrap() as u32)
                     .collect(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -302,7 +302,7 @@ fn local_updates_case(kind_at: impl Fn(u32, u32) -> PolygonRepresentation) {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -606,7 +606,7 @@ fn irregular_cage(kind: impl Fn(usize) -> PolygonRepresentation) -> Mesh {
     let face = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

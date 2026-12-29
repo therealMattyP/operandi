@@ -9,7 +9,7 @@
 
 use super::acs3_modules::{BASE, ModuleInstance};
 use super::acs3_panels::{self, CYCLE_MODE};
-use super::character_rig::{CharacterRig, JointPlan, Part, Side, add_locator, build_skeleton};
+use super::character_rig::{CharacterRig, JointPlan, Part, Side, add_locator, refuse_bound};
 use super::character_rig_commands::{flag, setup_step, target_rig};
 use super::{acs3_base, acs3_controllers, acs3_links as links, acs3_spaces};
 use crate::item_delete::ChildrenOnDelete;
@@ -104,12 +104,60 @@ pub fn run(e: &mut Editor, _: &str, args: &Map<String, Value>) -> Result<Option<
             .character_rig_mut(root)
             .ok_or("No such rig")?
             .modules = (modules != template).then_some(modules);
-        if built {
-            build_skeleton(&mut e.scene, root)?;
+        // Never Build Skeleton here: it puts every controller back at rest
+        // and every space back on Default, which would lose the pose.
+        match (built, on) {
+            (true, true) => add_to_built(&mut e.scene, root)?,
+            (true, false) => remove_from_built(&mut e.scene, root)?,
+            (false, _) => {}
         }
         Ok(true)
     })?;
     Ok(None)
+}
+
+/// Puts root motion into a rig that is already built, touching nothing the
+/// animator set: poses, keys and spaces stay as they are.
+fn add_to_built(scene: &mut Scene, root: u64) -> Result<()> {
+    let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
+    let group = rig.skeleton_group.ok_or("Build the skeleton first")?;
+    let at = scene.world_matrix(root)?.w_axis.truncate();
+    let bind = crate::skeleton::add_joint(scene, Some(group), at, BIND_NAME.into())?;
+    let live = scene.character_rig_mut(root).expect("checked");
+    live.joints.insert(
+        0,
+        Part {
+            role: ROLE.into(),
+            item: bind,
+        },
+    );
+    wire(scene, root, bind)?;
+    // The chains that hung from the skeleton group now hang from the joint,
+    // at the same rest places.
+    for joint in &rig.joints {
+        if scene.item(joint.item).and_then(|i| i.parent) == Some(group) {
+            scene.set_parent(joint.item, Some(bind), true)?;
+        }
+    }
+    super::acs3_naming::refresh(scene, root);
+    Ok(())
+}
+
+/// The reverse of [`add_to_built`], again leaving every pose alone.
+fn remove_from_built(scene: &mut Scene, root: u64) -> Result<()> {
+    let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
+    let bind = rig.joint(ROLE);
+    if let Some(bind) = bind {
+        refuse_bound(scene, &[bind])?;
+        for joint in &rig.joints {
+            if scene.item(joint.item).and_then(|i| i.parent) == Some(bind) {
+                scene.set_parent(joint.item, rig.skeleton_group, true)?;
+            }
+        }
+        let live = scene.character_rig_mut(root).expect("checked");
+        live.joints.retain(|p| p.item != bind);
+    }
+    unwire(scene, &rig, bind)
 }
 
 /// Insert the bind locator ahead of the chains plugged into the Base.
@@ -163,11 +211,21 @@ fn place(
     Ok(id)
 }
 
+/// Build Skeleton's part: the rig is at rest, with its spaces on Default.
 pub(super) fn build(scene: &mut Scene, root: u64, old_bind: Option<u64>) -> Result<()> {
     let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
-    let Some(bind) = rig.joint(ROLE) else {
-        return remove(scene, &rig, old_bind);
-    };
+    match rig.joint(ROLE) {
+        Some(bind) => wire(scene, root, bind)?,
+        None => unwire(scene, &rig, old_bind)?,
+    }
+    acs3_spaces::reset(scene, root)
+}
+
+/// Makes the controller and the counter transform, and hangs what hung from
+/// the Base from the counter instead. The counter sits exactly on the Base,
+/// so each controller keeps its own values and stays where it is.
+fn wire(scene: &mut Scene, root: u64, bind: u64) -> Result<()> {
+    let rig = scene.character_rig(root).ok_or("No such rig")?.clone();
     let group = rig
         .controllers_group
         .ok_or("Build the rig's controllers first")?;
@@ -193,7 +251,13 @@ pub(super) fn build(scene: &mut Scene, root: u64, old_bind: Option<u64>) -> Resu
     acs3_controllers::set_world(scene, counter, world)?;
     // Skeleton alignment aims down the first child. The Base joint
     // instead matches its controller and has no skeletal orientation offset.
-    super::skeleton::set_world_keep_children(scene, bind, world)?;
+    // The Base may be posed, so the joint's rest comes from the rig's place.
+    let rest = if master == group {
+        world
+    } else {
+        acs3_base::rest(scene, root)?
+    };
+    super::skeleton::set_world_keep_children(scene, bind, rest)?;
     acs3_controllers::follow(scene, bind, ctrl, DMat4::IDENTITY)?;
     let tag = links::tag(OPTION, root);
     links::clear(scene, &tag);
@@ -213,7 +277,7 @@ pub(super) fn build(scene: &mut Scene, root: u64, old_bind: Option<u64>) -> Resu
             continue;
         }
         if scene.item(part.item).and_then(|i| i.parent) == Some(master) {
-            scene.set_parent(part.item, Some(counter), true)?;
+            scene.set_parent(part.item, Some(counter), false)?;
         }
         redirect_space(scene, part.item, master, counter);
     }
@@ -230,7 +294,7 @@ pub(super) fn build(scene: &mut Scene, root: u64, old_bind: Option<u64>) -> Resu
             item: counter,
         },
     ]);
-    acs3_spaces::reset(scene, root)
+    Ok(())
 }
 
 // Both a Default space and Isolate Orientation can read the Base socket.
@@ -244,16 +308,22 @@ fn redirect_space(scene: &mut Scene, item: u64, from: u64, to: u64) {
     }
 }
 
-fn remove(scene: &mut Scene, rig: &CharacterRig, old_bind: Option<u64>) -> Result<()> {
+fn unwire(scene: &mut Scene, rig: &CharacterRig, old_bind: Option<u64>) -> Result<()> {
     let counter = rig.controller(COUNTER);
     if let Some(counter) = counter
         && let Some(master) = scene.item(counter).and_then(|i| i.parent)
     {
         for p in &rig.controllers {
             if scene.item(p.item).and_then(|i| i.parent) == Some(counter) {
-                scene.set_parent(p.item, Some(master), true)?;
+                scene.set_parent(p.item, Some(master), false)?;
             }
-            redirect_space(scene, p.item, counter, master);
+        }
+        // Everything that followed the counter (Default spaces, a foot's
+        // added space) follows the Base, which is in the same place.
+        for piece in &mut scene.animation.rig.pieces {
+            for target in piece.targets.iter_mut().filter(|t| **t == counter) {
+                *target = master;
+            }
         }
     }
     let mut stale: BTreeSet<_> = [rig.controller(ROLE), counter, old_bind]
@@ -292,7 +362,7 @@ fn remove(scene: &mut Scene, rig: &CharacterRig, old_bind: Option<u64>) -> Resul
         .retain(|key, _| !stale.contains(&key.item));
     let live = scene.character_rig_mut(rig.root).expect("checked");
     live.controllers.retain(|p| !stale.contains(&p.item));
-    acs3_spaces::reset(scene, rig.root)
+    Ok(())
 }
 
 pub(super) fn counter(piece: &Piece, world: DMat4, look: &dyn Fn(u64) -> DMat4) -> DMat4 {

@@ -9,11 +9,11 @@ beside a 3D view), then Edit tab > UV > Unwrap... > OK.
 
 1. **Map list.** Add the UV Maps panel (the + after the side panel's tabs >
    Data Lists > UV Maps). "Texture" shows, primary-selected. Click New Map:
-   "Texture 2" appears and is selected; the UV view's map button now reads
-   "UV: Texture 2" and shows no UVs.
+   "Texture (2)" appears and is selected; the UV view's map button now reads
+   "UV: Texture (2)" and shows no UVs.
 2. **Select a map.** Click "Texture" in the list: the UV view shows it
-   again. Pick "Texture 2" from the UV view's map button: the list follows.
-3. **Rename.** Click "Texture 2", pause, click again (or right-click >
+   again. Pick "Texture (2)" from the UV view's map button: the list follows.
+3. **Rename.** Click "Texture (2)", pause, click again (or right-click >
    Rename…), type "Iris", Enter. Cmd+Z puts the old name back.
 4. **Copy and paste.** Right-click "Texture" > Copy; right-click "Iris" >
    Paste. The UV view shows the same layout in both maps.

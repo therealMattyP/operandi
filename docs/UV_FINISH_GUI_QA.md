@@ -45,17 +45,27 @@ layout bar).
 10. **Align and Pack.** With two islands: U Min lines up their left sides;
     Orient Pieces squares a turned island; To Origin moves it to 0,0;
     Texel Density... Apply Individually 512 resizes each island.
+    Select one island, choose Texel Density... > Sample, then select the
+    other island and reopen the dialog. Individually uses the sampled
+    density, and Undo restores the resized island.
+    Try the same using `operandi.uv.sampleTexel` then `operandi.uv.texel`.
 11. **Split and Sew.** Select a shared UV edge, Shift+Split: the islands
-    come apart. Select it again, Sew: they join halfway. Move and Sew on a
-    far island brings it to the seam.
+    come apart. Select it again, Sew: they join halfway. On a far
+    island, click its seam edge and Shift+Move and Sew: it stays and the
+    other island comes to it. Alt keeps the other one instead, and a plain
+    click brings both halfway.
     For UVT-343, click each side of a split edge in turn, then repeat on
     one of its endpoints in Vertex mode. The clicked copy takes the
     selection colour and its partner brightens. Join the seam and check
     that a click shows only the selection colour.
-12. **Utilities.** Border selects every island outline; Error UVs... with
-    Flipped finds a mirrored island; Delete then Unmapped selects that
-    polygon; Copy, select another polygon, Paste puts the UVs there;
+12. **Utilities.** Border selects every island outline; Select Error
+    UVs... with only Flipped ticked adds a mirrored island to the selection
+    and says how many it found; UV Map lists every selected mesh's maps;
+    opened again it offers the same map and ticks, but not after Cancel;
+    Delete then Unmapped selects that polygon; Copy, select another polygon, Paste puts the UVs there;
     Rotate turns a quad's texture 90°.
+    Ctrl-click Sew, change Connect To, OK, Ctrl-click again: it's still
+    there. Change it and Cancel: the last OK'd choice comes back.
 13. **Sub-D speed.** A Sub-D sphere (Level 3) in the UV layout with the
     3D view's Checker on: Move in the UV view stays smooth.
 14. **Cut Map.** Select the box's top ring of edges, Cut Map > Add Seam:

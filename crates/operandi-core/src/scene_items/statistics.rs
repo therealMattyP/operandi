@@ -23,7 +23,7 @@
 //!   functions which rows an element belongs to.
 use crate::element_state::ElementMask;
 use crate::multi_active::ComponentSelection;
-use crate::{Mesh, Mode, PolygonRepresentation, Scene, Shared};
+use crate::{Mesh, MeshAttributes, MeshSlot, Mode, PolygonRepresentation, Scene, Shared};
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -1547,7 +1547,35 @@ pub fn map_points(mesh: &Mesh, kind: MapKind, name: &str) -> BTreeSet<u32> {
 
 /// Every vertex map of `mesh`, by kind and name.
 pub fn map_names(mesh: &Mesh) -> BTreeSet<(MapKind, String)> {
-    let a = &mesh.attributes;
+    let mut out = map_names_in(&mesh.attributes);
+    out.extend(mesh.uv_maps.keys().map(|n| (MapKind::Uv, n.clone())));
+    out
+}
+
+/// What a user named on `mesh` and can pick by name: its selection sets,
+/// parts and vertex maps. It reads a packed mesh without opening it.
+pub fn named_rows(mesh: &MeshSlot) -> Vec<Row> {
+    use crate::SetKind;
+    use crate::selection_sets::set_names_in;
+    let read = mesh.read().as_read();
+    let a = read.attributes();
+    let sets = |kind, row: fn(String) -> Row| set_names_in(a, kind).into_iter().map(row);
+    let mut maps = map_names_in(a);
+    let uvs = read.uv_map_names().into_iter();
+    maps.extend(uvs.map(|n| (MapKind::Uv, n.to_owned())));
+    sets(SetKind::Vertex, Row::VertexSet)
+        .chain(sets(SetKind::Edge, Row::EdgeSet))
+        .chain(sets(SetKind::Polygon, Row::PolygonSet))
+        .chain(mesh.face_summary().parts.iter().cloned().map(Row::Part))
+        .chain(
+            maps.into_iter()
+                .map(|(kind, name)| Row::VertexMap(kind, name)),
+        )
+        .collect()
+}
+
+/// [`map_names`] without the UV maps, which aren't attributes.
+fn map_names_in(a: &MeshAttributes) -> BTreeSet<(MapKind, String)> {
     let mut out = BTreeSet::new();
     let mut add = |k: MapKind, names: &mut dyn Iterator<Item = &String>| {
         for n in names {
@@ -1562,7 +1590,6 @@ pub fn map_names(mesh: &Mesh) -> BTreeSet<(MapKind, String)> {
         MapKind::Color,
         &mut a.point_colors.keys().chain(a.corner_colors.keys()),
     );
-    add(MapKind::Uv, &mut mesh.uv_maps.keys());
     add(MapKind::Morph, &mut a.relative_morphs.keys());
     add(MapKind::Normal, &mut a.corner_normals.keys());
     for (n, m) in &a.typed_maps {

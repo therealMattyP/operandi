@@ -13,9 +13,13 @@
 //! graph into Cycles nodes (type names and socket names from Cycles' own
 //! node definitions, Apache-2.0), with groups, reroutes and frames resolved
 //! away, ready for the C bridge's general node list (NM-30).
+use crate::Shared;
+use crate::materialx::cycles::Refusal;
+use crate::materialx::doc::Document;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The `format` string of a node graph file.
 pub const FORMAT: &str = "operandi-node-graph";
@@ -341,61 +345,161 @@ pub struct StoredGraph {
 /// (docs/MATERIALX_GRAPHS.md): the material's own document, written by
 /// `materialx::write::material`, rendered through
 /// `materialx::cycles::translate`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MaterialXGraph {
+///
+/// The text is what's saved. Its document, its Cycles nodes and its
+/// Schematic view are read from it once and kept beside it, for every copy
+/// of the scene that holds this same text (undo steps, a render's
+/// snapshot). An edit makes a new graph ([`Self::with_source`]); the fields are
+/// read only so a kept reading can't outlive the text it came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MaterialXGraph(Shared<MaterialXSource>);
+
+/// What a [`MaterialXGraph`] saves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialXSource {
     /// The `surfacematerial` the text holds.
     pub material: String,
     /// The folder relative picture paths in the text resolve against.
     pub folder: String,
     pub text: String,
-    /// What the translator refused, worked out once.
-    #[serde(skip)]
-    checked: std::sync::OnceLock<Vec<(String, String)>>,
 }
-impl PartialEq for MaterialXGraph {
-    fn eq(&self, other: &Self) -> bool {
-        self.material == other.material && self.folder == other.folder && self.text == other.text
+
+/// The text's document, or why it doesn't read.
+struct Read(crate::Result<Arc<Document>>);
+/// The Cycles nodes, or what the translator refused.
+struct CyclesNodes(std::result::Result<Arc<FlatGraph>, Refusal>);
+/// The Schematic's view of it, or why there's none.
+struct Shown(crate::Result<Arc<GraphMaterial>>);
+
+/// About how many bytes the kept readings take per byte of text (measured:
+/// 16 for the document, 5 for the Cycles nodes, 13 for the Schematic's view).
+const READINGS_PER_TEXT_BYTE: usize = 34;
+
+impl std::ops::Deref for MaterialXGraph {
+    type Target = MaterialXSource;
+    fn deref(&self) -> &MaterialXSource {
+        &self.0
     }
 }
 impl MaterialXGraph {
     pub fn new(material: &str, folder: &std::path::Path, text: String) -> Self {
-        Self {
+        Self(Shared::new(MaterialXSource {
             material: material.to_string(),
             folder: folder.to_string_lossy().into_owned(),
             text,
-            checked: Default::default(),
+        }))
+    }
+
+    /// This graph with its text as `source` has it now: how every edit of a
+    /// stored graph ends. Text that doesn't read back is refused; the reading
+    /// that checks it is kept, so a drag step doesn't read the graph again.
+    pub fn with_source(&self, source: &crate::materialx::source::Source) -> crate::Result<Self> {
+        let new = Self(Shared::new(MaterialXSource {
+            material: self.material.clone(),
+            folder: self.folder.clone(),
+            text: source.text(),
+        }));
+        new.document()?;
+        Ok(new)
+    }
+
+    /// Resolves the text's relative picture paths against `folder` from now
+    /// on.
+    pub fn set_folder(&mut self, folder: String) {
+        if self.folder != folder {
+            self.0.folder = folder;
         }
     }
 
-    pub fn document(&self) -> crate::Result<crate::materialx::doc::Document> {
-        crate::materialx::doc::parse(&self.text)
+    /// Whether this graph gives the same picture as `other`: the same but
+    /// for where its nodes sit and for what isn't read (comments, spacing).
+    /// A `false` can still give the same picture.
+    pub fn same_picture(&self, other: &Self) -> bool {
+        fn forget_places(elements: &mut [crate::materialx::doc::Element]) {
+            for e in elements {
+                for place in ["xpos", "ypos", crate::nodes::mtlx_graph::PLACED_WIDTH] {
+                    e.attrs.remove(place);
+                }
+                forget_places(&mut e.children);
+            }
+        }
+        if self == other {
+            return true;
+        }
+        if self.material != other.material || self.folder != other.folder {
+            return false;
+        }
+        let (Ok(a), Ok(b)) = (self.document(), other.document()) else {
+            return false;
+        };
+        let (mut a, mut b) = ((*a).clone(), (*b).clone());
+        forget_places(&mut a.elements);
+        forget_places(&mut b.elements);
+        a == b
+    }
+
+    /// The text's document, read once.
+    pub fn document(&self) -> crate::Result<Arc<Document>> {
+        self.0
+            .derived(|s| Read(crate::materialx::doc::parse(&s.text).map(Arc::new)))
+            .0
+            .clone()
     }
 
     /// The material as Cycles nodes.
-    pub fn translate(&self) -> crate::Result<crate::materialx::cycles::Translated> {
+    pub fn cycles_nodes(&self) -> crate::Result<Arc<FlatGraph>> {
         let doc = self.document()?;
-        crate::materialx::cycles::translate(
-            &doc,
-            Some(&self.material),
-            std::path::Path::new(&self.folder),
-        )
-        .map_err(|r| format!("{}: {r}", self.material))
+        match &self.translated(&doc).0 {
+            Ok(graph) => Ok(graph.clone()),
+            Err(r) => Err(format!("{}: {r}", self.material)),
+        }
+    }
+
+    fn translated(&self, doc: &Document) -> Arc<CyclesNodes> {
+        self.0.derived(|s| {
+            let folder = std::path::Path::new(&s.folder);
+            CyclesNodes(
+                crate::materialx::cycles::translate(doc, Some(&s.material), folder)
+                    .map(|t| Arc::new(t.graph)),
+            )
+        })
     }
 
     /// The node it stops at and why (empty when it renders).
-    pub fn unsupported(&self) -> &[(String, String)] {
-        self.checked.get_or_init(|| match self.document() {
-            Err(e) => vec![(self.material.clone(), e)],
-            Ok(doc) => match crate::materialx::cycles::translate(
-                &doc,
-                Some(&self.material),
-                std::path::Path::new(&self.folder),
-            ) {
-                Ok(_) => Vec::new(),
-                Err(r) if r.node.is_empty() => vec![(self.material.clone(), r.reason)],
-                Err(r) => vec![(r.node, r.category)],
-            },
-        })
+    pub fn unsupported(&self) -> Vec<(String, String)> {
+        let doc = match self.document() {
+            Ok(doc) => doc,
+            Err(e) => return vec![(self.material.clone(), e)],
+        };
+        match &self.translated(&doc).0 {
+            Ok(_) => Vec::new(),
+            Err(r) if r.node.is_empty() => vec![(self.material.clone(), r.reason.clone())],
+            Err(r) => vec![(r.node.clone(), r.category.clone())],
+        }
+    }
+
+    /// The graph as the Schematic draws it (`materialx::view`).
+    pub fn shown(&self) -> crate::Result<Arc<GraphMaterial>> {
+        let doc = self.document()?;
+        self.0
+            .derived(|s| {
+                Shown(crate::materialx::view::graph(&doc, Some(&s.material)).map(Arc::new))
+            })
+            .0
+            .clone()
+    }
+
+    /// Which text this is: the same for every copy that shares it.
+    pub(crate) fn addr(&self) -> usize {
+        self.0.addr()
+    }
+
+    /// About what it holds in memory, its readings included.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.material.capacity()
+            + self.folder.capacity()
+            + self.text.capacity() * (1 + READINGS_PER_TEXT_BYTE)
     }
 
     /// How many MaterialX nodes the text holds (nodegraphs' contents
@@ -433,6 +537,30 @@ impl Default for NodeSection {
     }
 }
 impl NodeSection {
+    /// Whether every graph gives the same picture as `other`'s.
+    pub fn same_picture(&self, other: &Self) -> bool {
+        let graph = |a: &StoredGraph, b: &StoredGraph| {
+            if a == b {
+                return true;
+            }
+            let (Some(x), Some(y)) = (&a.materialx, &b.materialx) else {
+                return false;
+            };
+            // A MaterialX graph's other fields are only its names.
+            let rest = |g: &StoredGraph| StoredGraph {
+                materialx: None,
+                ..g.clone()
+            };
+            rest(a) == rest(b) && x.same_picture(y)
+        };
+        self.format_version == other.format_version
+            && self.graphs.len() == other.graphs.len()
+            && self
+                .graphs
+                .iter()
+                .zip(&other.graphs)
+                .all(|(a, b)| graph(a, b))
+    }
     pub fn is_empty(&self) -> bool {
         self.graphs.is_empty()
     }
@@ -826,6 +954,15 @@ pub struct FlatGraph {
     pub links: Vec<FlatLink>,
 }
 impl FlatGraph {
+    /// Moves every `FlatValue::Driven` on by `by`, for a graph whose drivers
+    /// follow others in one list.
+    pub fn offset_drivers(&mut self, by: usize) {
+        for (_, v) in self.nodes.iter_mut().flat_map(|n| &mut n.values) {
+            if let FlatValue::Driven(k) = v {
+                *k += by;
+            }
+        }
+    }
     /// The output node's index (always present after a flatten).
     pub fn output(&self) -> Option<usize> {
         self.nodes.iter().position(|n| n.cycles == "output")
@@ -864,6 +1001,9 @@ pub struct ExposedValues {
     pub drivers: BTreeMap<String, usize>,
 }
 
+#[path = "node_graph_flatten.rs"]
+mod flatten;
+
 /// One node during flattening: its full name, its definition and, for a
 /// node inside a group, the group node it sits in.
 struct Raw<'a> {
@@ -894,7 +1034,7 @@ impl StoredGraph {
     /// and flagged).
     pub fn unsupported(&self) -> Vec<(String, String)> {
         if let Some(mx) = &self.materialx {
-            return mx.unsupported().to_vec();
+            return mx.unsupported();
         }
         self.material
             .unsupported(&self.groups)
@@ -913,245 +1053,13 @@ impl StoredGraph {
         h.finish()
     }
 
-    /// The graph as Cycles nodes, with `exposed` applied.
-    pub fn flatten(&self, exposed: &ExposedValues) -> crate::Result<FlatGraph> {
-        if let Some(mx) = &self.materialx {
-            return mx.translate().map(|t| t.graph);
+    /// [`Self::flatten`] for a caller that only reads it: a MaterialX graph
+    /// hands out the nodes it keeps.
+    pub fn flattened(&self, exposed: &ExposedValues) -> crate::Result<Arc<FlatGraph>> {
+        match &self.materialx {
+            Some(mx) => mx.cycles_nodes(),
+            None => self.flatten(exposed).map(Arc::new),
         }
-        let m = &self.material;
-        if let Some((node, idname)) = self.unsupported().first() {
-            return Err(format!(
-                "{}: node “{node}” is a {idname}, which Node Materials can't render",
-                m.name
-            ));
-        }
-        // Every node, groups inlined.
-        let mut raws: Vec<Raw> = Vec::new();
-        self.collect(&m.nodes, "", None, 0, &mut raws)?;
-        check_graph_node_count(raws.len(), &m.name)?;
-        let find = |name: &str| raws.iter().position(|r| r.name == name);
-        // Links by consumer (full names).
-        let mut links: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
-        let mut add_links = |list: &[GraphLink], prefix: &str| -> crate::Result<()> {
-            for l in list {
-                let from = format!("{prefix}{}", l.from.node());
-                let to = format!("{prefix}{}", l.to.node());
-                links.insert((to, l.to.key().into()), (from, l.from.key().into()));
-            }
-            Ok(())
-        };
-        add_links(&m.links, "")?;
-        for r in &raws {
-            if let (Some(g), Some(inner)) = (r.group, &r.inner) {
-                add_links(&g.links, inner)?;
-            }
-        }
-        for ((to, _), (from, _)) in &links {
-            if find(to).is_none() || find(from).is_none() {
-                return Err(format!(
-                    "{}: a link names a node that isn't there (“{}”)",
-                    m.name,
-                    if find(to).is_none() { to } else { from }
-                ));
-            }
-        }
-        // The output node.
-        let output = find(&m.output)
-            .filter(|&i| role(&raws[i].node.idname) == Some(Role::Output))
-            .or_else(|| {
-                raws.iter()
-                    .position(|r| r.parent.is_none() && role(&r.node.idname) == Some(Role::Output))
-            })
-            .ok_or_else(|| format!("{}: no Material Output node", m.name))?;
-
-        // Exposed sockets, by (full node name, socket key).
-        let mut exposed_at: BTreeMap<(String, String), FlatValue> = BTreeMap::new();
-        for e in &m.exposed {
-            let at = (e.to.node().to_string(), e.to.key().to_string());
-            let v = if let Some(&d) = exposed.drivers.get(&e.name) {
-                FlatValue::Driven(d)
-            } else {
-                let n = exposed
-                    .values
-                    .get(&e.name)
-                    .cloned()
-                    .unwrap_or_else(|| e.default_value());
-                match e.value_kind() {
-                    ValueKind::Float => FlatValue::Float(n.first().copied().unwrap_or(0.)),
-                    _ => {
-                        let n = ValueKind::Color.fit(&n);
-                        FlatValue::Vec3([n[0], n[1], n[2]])
-                    }
-                }
-            };
-            exposed_at.insert(at, v);
-        }
-
-        // Resolve a consumer input through pass-through nodes.
-        let resolve = |node: usize, key: &str| -> Source {
-            let mut at = (node, key.to_string());
-            for _ in 0..=raws.len() * 2 + 2 {
-                let r = &raws[at.0];
-                let Some((from, fkey)) = links.get(&(r.name.clone(), at.1.clone())) else {
-                    // Unlinked: the node's own value, if any.
-                    return r
-                        .node
-                        .inputs
-                        .get(&at.1)
-                        .or_else(|| {
-                            r.node
-                                .inputs
-                                .iter()
-                                .find(|(k, _)| socket_base(k) == socket_base(&at.1))
-                                .map(|(_, v)| v)
-                        })
-                        .cloned()
-                        .map_or(Source::None, Source::Value);
-                };
-                let Some(fi) = find(from) else {
-                    return Source::None;
-                };
-                let src = &raws[fi];
-                match role(&src.node.idname) {
-                    Some(Role::Cycles(_)) => return Source::Out(fi, fkey.clone()),
-                    Some(Role::PassThrough) => match src.node.idname.as_str() {
-                        "NodeReroute" => at = (fi, "Input".into()),
-                        // A group node's output: what its Group Output receives.
-                        "ShaderNodeGroup" => {
-                            let Some(go) = raws.iter().position(|x| {
-                                x.parent == Some(fi) && x.node.idname == "NodeGroupOutput"
-                            }) else {
-                                return Source::None;
-                            };
-                            at = (go, fkey.clone());
-                        }
-                        // A Group Input's socket: the group node's input.
-                        "NodeGroupInput" => {
-                            let Some(g) = src.parent else {
-                                return Source::None;
-                            };
-                            let fallback = raws[g].group.and_then(|grp| {
-                                grp.inputs.iter().find(|s| s.key() == fkey).and_then(|s| {
-                                    s.kind.map(|kind| SocketValue {
-                                        kind,
-                                        value: s.default.clone(),
-                                    })
-                                })
-                            });
-                            if !links.contains_key(&(raws[g].name.clone(), fkey.clone()))
-                                && !raws[g].node.inputs.contains_key(fkey)
-                            {
-                                return fallback.map_or(Source::None, Source::Value);
-                            }
-                            at = (g, fkey.clone());
-                        }
-                        _ => return Source::None,
-                    },
-                    _ => return Source::None,
-                }
-            }
-            Source::None
-        };
-
-        // Build the flat graph.
-        let mut flat = FlatGraph::default();
-        let mut index: Vec<Option<usize>> = vec![None; raws.len()];
-        for (i, r) in raws.iter().enumerate() {
-            let cycles = match role(&r.node.idname) {
-                Some(Role::Cycles(c)) => cycles_type(r.node, c),
-                Some(Role::Output) if i == output => "output",
-                _ => continue,
-            };
-            index[i] = Some(flat.nodes.len());
-            flat.nodes.push(FlatNode {
-                cycles,
-                name: r.name.clone(),
-                values: props(r.node, cycles),
-            });
-        }
-        for (i, r) in raws.iter().enumerate() {
-            let Some(to) = index[i] else { continue };
-            // Every socket this node has a link or a value for.
-            let mut keys: Vec<String> = r.node.inputs.keys().cloned().collect();
-            for (to_name, key) in links.keys() {
-                if *to_name == r.name && !keys.contains(key) {
-                    keys.push(key.clone());
-                }
-            }
-            for key in keys {
-                let cycles = flat.nodes[to].cycles;
-                let Some(socket) = cycles_input(&r.node.idname, cycles, &key) else {
-                    continue;
-                };
-                if let Some(v) = exposed_at.get(&(r.name.clone(), key.clone())) {
-                    flat.nodes[to].values.retain(|(s, _)| *s != socket);
-                    flat.nodes[to].values.push((socket, v.clone()));
-                    continue;
-                }
-                match resolve(i, &key) {
-                    Source::Out(from, fkey) => {
-                        let Some(from_flat) = index[from] else {
-                            continue;
-                        };
-                        let fnode = raws[from].node;
-                        let from_socket =
-                            cycles_output(&fnode.idname, flat.nodes[from_flat].cycles, &fkey);
-                        flat.links.push(FlatLink {
-                            from: from_flat,
-                            from_socket,
-                            to,
-                            to_socket: socket,
-                        });
-                    }
-                    Source::Value(v) => {
-                        if let Some(fv) = flat_value(&v) {
-                            flat.nodes[to].values.retain(|(s, _)| *s != socket);
-                            flat.nodes[to].values.push((socket, fv));
-                        }
-                    }
-                    Source::None => {}
-                }
-            }
-        }
-        // Exposed inputs whose socket had neither link nor value.
-        for ((node, key), v) in &exposed_at {
-            let Some(i) = find(node) else {
-                return Err(format!(
-                    "{}: exposed input names a missing node “{node}”",
-                    m.name
-                ));
-            };
-            let Some(to) = index[i] else { continue };
-            if let Some(socket) = cycles_input(&raws[i].node.idname, flat.nodes[to].cycles, key)
-                && !flat.nodes[to].values.iter().any(|(s, _)| *s == socket)
-            {
-                flat.links
-                    .retain(|l| !(l.to == to && l.to_socket == socket));
-                flat.nodes[to].values.push((socket, v.clone()));
-            }
-        }
-        // A driven socket takes no link from the graph.
-        let driven: Vec<(usize, String)> = flat
-            .nodes
-            .iter()
-            .enumerate()
-            .flat_map(|(i, n)| {
-                n.values
-                    .iter()
-                    .filter(|(_, v)| matches!(v, FlatValue::Driven(_)))
-                    .map(move |(s, _)| (i, s.clone()))
-            })
-            .collect();
-        flat.links
-            .retain(|l| !driven.iter().any(|(i, s)| *i == l.to && *s == l.to_socket));
-        check_acyclic(&flat).map_err(|e| format!("{}: {e}", m.name))?;
-        if flat.feeding("Surface").is_none() && flat.feeding("Displacement").is_none() {
-            return Err(format!(
-                "{}: nothing is connected to the Material Output",
-                m.name
-            ));
-        }
-        Ok(flat)
     }
 
     /// Adds `nodes` (in a group when `parent` is set) and, recursively, the

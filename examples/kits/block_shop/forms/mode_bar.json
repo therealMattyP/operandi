@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "kit.block_shop.modeBar",
+  "label": "Block Shop",
+  "style": "horizontal",
+  "slot": { "form": "bar.mode", "at": "tail" },
+  "controls": [
+    {
+      "command": "block_shop.blockout",
+      "label": "New Blockout",
+      "iconFile": "icons/block.svg",
+      "noLabel": true
+    }
+  ]
+}

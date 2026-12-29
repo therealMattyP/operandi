@@ -18,6 +18,8 @@ fn params(radius: f64) -> SurfaceParams {
         voxel_size: radius * 0.25,
         reach: 2.0,
         smoothing: 0,
+        point_smoothing: 0.0,
+        stretch: None,
     }
 }
 
@@ -117,6 +119,8 @@ fn a_packed_block_has_a_flat_top() {
         voxel_size: 0.0125,
         reach: 2.0,
         smoothing: 4,
+        point_smoothing: 0.0,
+        stretch: None,
     };
     let m = mesh_particles(&pts, &[], &p).unwrap();
     assert_closed(&m);
@@ -169,8 +173,7 @@ fn sizes_scale_the_radius_and_bad_settings_are_refused() {
     let fine = SurfaceParams {
         radius: 50.0,
         voxel_size: 0.01,
-        reach: 2.0,
-        smoothing: 0,
+        ..params(50.0)
     };
     assert!(
         mesh_particles(&spread, &[], &fine)
@@ -335,7 +338,7 @@ fn a_plain_mesh_s_points_are_wrapped_where_it_is() {
         (lo.x - 2.7).abs() < 0.02 && (hi.x - 3.3).abs() < 0.02,
         "{lo} {hi}"
     );
-    let source = e.scene.item(block).unwrap().mesh.faces[0].material.clone();
+    let source = e.scene.item(block).unwrap().mesh.faces[0].material;
     assert!(
         mesh.faces.iter().all(|f| f.smooth && f.material == source),
         "the source's material"
@@ -375,17 +378,22 @@ fn liquid_gets_a_surface_once_simulated_and_freezes() {
     );
     ok(
         &mut e,
+        &format!("operandi.physics.continuum.set item:{block} attr:resolution value:0.05"),
+    );
+    ok(
+        &mut e,
         &format!("operandi.physics.surface.add item:{block}"),
     );
     let s = surfaces(&e)[0];
     let settings = e.scene.item(s).unwrap().particle_surface().unwrap().clone();
     assert!(
-        (settings.radius - 0.03).abs() < 1e-12,
-        "0.6 × Resolution 0.05"
+        (settings.radius - 0.045).abs() < 1e-12,
+        "0.9 × Resolution 0.05 for a liquid"
     );
     // Before the simulation there are no particles: an empty surface.
+    // (Freeze would simulate the start frame and keep its shape:
+    // `freeze_on_the_start_frame_keeps_the_start_shape`.)
     assert_eq!(shown_faces(&e, s), 0);
-    err(&mut e, &format!("operandi.physics.surface.freeze item:{s}"));
 
     ok(&mut e, "operandi.physics.simulate frame:12");
     go_to(&mut e, 12);
@@ -410,6 +418,76 @@ fn liquid_gets_a_surface_once_simulated_and_freezes() {
     e.dispatch(Command::Undo).unwrap();
     assert!(e.scene.item(s).unwrap().is_particle_surface());
     assert!(e.scene.item(s).unwrap().mesh.faces.is_empty());
+}
+
+/// A block of liquid with a fine surface, simulated to frame 3. Gives the
+/// editor, the block and the surface.
+#[cfg(feature = "physics")]
+fn simulated_liquid_block() -> (Editor, u64, u64) {
+    let mut e = Editor::default();
+    let block = add_block(&mut e, dvec3(0., 1., 0.));
+    for line in [
+        format!("operandi.physics.continuum.make item:{block} type:liquid"),
+        format!(
+            "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
+        ),
+        format!("operandi.physics.continuum.set item:{block} attr:resolution value:0.05"),
+        format!("operandi.physics.surface.add item:{block}"),
+        "operandi.physics.simulate frame:3".to_owned(),
+    ] {
+        ok(&mut e, &line);
+    }
+    let s = surfaces(&e)[0];
+    (e, block, s)
+}
+
+#[cfg(feature = "physics")]
+fn start_frame(e: &Editor) -> i64 {
+    let solver = e.scene.dynamics_solvers().next().unwrap();
+    physics_items::solver_range(&e.scene, solver.dynamics_solver().unwrap()).0
+}
+
+/// The surface is already full on the solver's start frame and before
+/// it, in the block's starting shape, so a shot can begin there (#2517).
+#[cfg(feature = "physics")]
+#[test]
+fn a_liquid_surface_is_full_on_the_start_frame() {
+    let (mut e, block, s) = simulated_liquid_block();
+    let start = start_frame(&e);
+    let bounds = |e: &Editor| {
+        let shown = e.evaluated(Purpose::Final);
+        let mesh = &shown.item(s).unwrap().mesh;
+        (mesh.faces.len(), mesh.bounds())
+    };
+    for frame in [start, start - 1] {
+        go_to(&mut e, frame);
+        let (faces, b) = bounds(&e);
+        assert!(faces > 100, "frame {frame}: {faces} polygons");
+        let (lo, hi) = b.unwrap();
+        // The 0.4 m block at 1 m, with the surface's radius round it.
+        assert!(
+            (lo.y - 0.8).abs() < 0.08 && (hi.y - 1.2).abs() < 0.08,
+            "frame {frame}: {lo} {hi}"
+        );
+        // The block itself still shows its own mesh there.
+        assert_eq!(shown_faces(&e, block), 6, "frame {frame}");
+    }
+    go_to(&mut e, start + 1);
+    let (faces, _) = bounds(&e);
+    assert!(faces > 100, "the frame after: {faces} polygons");
+}
+
+/// Freeze on the start frame keeps the block's starting shape.
+#[cfg(feature = "physics")]
+#[test]
+fn freeze_on_the_start_frame_keeps_the_start_shape() {
+    let (mut e, _, s) = simulated_liquid_block();
+    let start = start_frame(&e);
+    go_to(&mut e, start);
+    ok(&mut e, &format!("operandi.physics.surface.freeze item:{s}"));
+    let frozen = e.scene.item(s).unwrap();
+    assert!(!frozen.is_particle_surface());
+    assert!(frozen.mesh.faces.len() > 100);
 }
 
 #[cfg(feature = "physics")]
@@ -497,6 +575,8 @@ fn surface_speed_probe() {
         voxel_size: 0.0075,
         reach: 2.0,
         smoothing: 4,
+        point_smoothing: 0.0,
+        stretch: None,
     };
     let t = std::time::Instant::now();
     let m = mesh_particles(&pts, &[], &p).unwrap();

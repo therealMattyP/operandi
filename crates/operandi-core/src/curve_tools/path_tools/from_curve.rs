@@ -104,12 +104,17 @@ pub fn scene_curves(scene: &Scene) -> Vec<SceneCurve> {
 
 /// The first selected curve of the active mesh that makes a path, in
 /// world space (EC-01: select the curve, then the polygons, then start
-/// Curve Extrude). Polygon mode only.
+/// Curve Extrude). Polygon mode only; with no polygon beside it, the curve
+/// is the shape to extrude (ESR-08), not the path.
 pub fn selected_curve(scene: &Scene) -> Option<PathCurve> {
     if scene.selection.mode != crate::Mode::Polygon {
         return None;
     }
     let item = scene.active()?;
+    let is_source = |f: usize| f < item.mesh.faces.len() && !item.mesh.is_polyline(f);
+    if !(scene.selection.faces.iter()).any(|&f| is_source(f as usize)) {
+        return None;
+    }
     let world = scene.world_matrix(item.id).ok()?;
     scene
         .selection
@@ -122,9 +127,9 @@ pub fn selected_curve(scene: &Scene) -> Option<PathCurve> {
 /// The curve the direct path tool's first click in empty space takes as
 /// its path (EC-33, answers EC-Q1): a curve selected with the source
 /// polygons (EC-01), else a curve in a background mesh (visible, not
-/// selected, not the one being edited), in world space. Which of several
-/// background curves wins is open; provisional: the first in the Items
-/// list's order.
+/// selected, not the one being edited), in world space. Of several, the
+/// item made first wins, and in it the curve made first (CPC-01): item ids
+/// only ever go up, so the lowest is the oldest, wherever it is listed.
 pub fn click_curve(scene: &Scene) -> Option<PathCurve> {
     if let Some(curve) = selected_curve(scene) {
         return Some(curve);
@@ -133,7 +138,8 @@ pub fn click_curve(scene: &Scene) -> Option<PathCurve> {
     let selected = scene.selected_items();
     scene_curves(scene)
         .into_iter()
-        .find(|c| Some(c.item) != active && !selected.contains(&c.item))
+        .filter(|c| Some(c.item) != active && !selected.contains(&c.item))
+        .min_by_key(|c| (c.item, c.element))
         .map(|c| c.path)
 }
 
@@ -159,7 +165,8 @@ pub fn follows(path: &PathCurve, curve: &SceneCurve) -> bool {
 const SAME_POINT: f64 = 1e-9;
 
 /// Replaces `path`'s shape with `curve`'s, keeping the path's own options
-/// (By Length, Create Curve Polygon, Bank, Twist).
+/// (By Length, Create Curve Polygon, Twist). The old points' Bank Angles and
+/// Weights go with them.
 pub fn follow(path: &mut PathCurve, curve: &SceneCurve) -> Result<()> {
     copy_shape(path, &curve.path)
         .map_err(|_| format!("{} has a point that isn't a number", curve.label))
@@ -171,6 +178,7 @@ pub fn copy_shape(path: &mut PathCurve, c: &PathCurve) -> Result<()> {
         return Err("The curve has a point that isn't a number".into());
     }
     path.kind = c.kind;
+    path.clear_points();
     path.points = c.points.clone();
     path.closed = c.closed;
     path.start_control = c.start_control;

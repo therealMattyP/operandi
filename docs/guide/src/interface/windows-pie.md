@@ -1,9 +1,9 @@
-<!-- help-ids: operandi.layout.zone, Preview, Render, Timeline ; template: concept ; since: 0.1.1 -->
+<!-- help-ids: operandi.layout.zone ; template: concept ; since: 0.1.1 -->
 # Viewport zones and the Windows pie
 
 Around the views are three **viewport zones**: the **Left Viewport**, the **Right Viewport** and the **Lower Viewport**. Each one opens and closes on its own and shows what you choose for it, such as the live Preview, the Mesh Stack or the Schematic. When a zone closes, the views get back exactly the room they had.
 
-You can open or close a zone while working in a maximised view. The main view stays maximised, and you can restore the quad view with the zone still open.
+You can open or close a zone while working in a maximised view. The main view stays maximised, and you can restore the quad view with the zone still open. This works whatever the zone shows, a **3D View** or **UV View** included. Collapsing a side column or the bottom panel row doesn't hide a zone either: zones only open and close on their own.
 
 ## Open and close a zone
 
@@ -29,7 +29,9 @@ Hover over a zone button to see its name and its shortcuts, including any you ma
 
 Each open zone has a row of icons along its top. Click an icon to show that in the zone; the one it shows is lit. Hover an icon to see its name:
 
-**3D View**, **UV View**, **Preview**, **Render**, **Mesh Stack**, **Schematic**, **Node View**, **Shader Tree** and **Items**.
+**3D View**, **UV View**, **Preview**, **Render**, **Mesh Stack**, **Schematic** (which also shows materials as nodes), **Shader Tree**, **Items**, **Images** and **Preset Browser**.
+
+The **Preset Browser** opens in a zone with its folders as big tiles, since a zone has more room than a side column. Click **Folder Tiles** in its footer to get the folder tree back. The zone and the side column each remember their own choice.
 
 A zone can show any other panel too, such as **Properties**, **Channels**, **Groups** or **Command History**. Click the small **▾** at the right end of the zone's icon row and pick one from **All Panels**, sorted the same way as the **+** menu of a panel group. While the zone shows a panel that has no icon in the row, its name is written next to the **▾**. The quick show-and-hide still works as before, and the icons bring a usual panel back with one click.
 
@@ -52,6 +54,8 @@ Every layout keeps its own zones: which are open and what each one shows. Switch
 ## Switch layouts
 
 The other five buttons of the pie are your first layouts, as in the **Layouts** pie, with the open one marked. Pick one to switch to it.
+
+In the **Animate** layout, **Alt+Space** opens the **Animate** pie instead. Pick **Layouts** in it, then the layout you want.
 
 ## Tap instead of hold
 

@@ -6,7 +6,7 @@ The entries of the **Edit** menu, in order. A **▸** opens a submenu. Keys in b
 
 - **Undo** (**Ctrl+Z**) · `app.undo`
 - **Redo** (**Shift+Ctrl+Z**) · `app.redo`
-- **Reset Tool Attributes** (**Ctrl+D**) · `Reset Tool Attributes`
+- **Reset Tool Attributes** (**Control+D**) · `Reset Tool Attributes`
 - **Snapping ▸**
   - **Snaps and Precision** · `Snaps and Precision`
   - **Snapping Options…** (**F11**) · `Snapping Options`

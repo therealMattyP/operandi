@@ -64,5 +64,8 @@ fn morph_influence_dials_in_the_morph() {
 #[test]
 fn influences_need_their_maps() {
     fails("deform.pushInfluence.item", json!({ "mapName": "Nope" }));
-    fails("deform.morphInfluence.item", json!({ "mapName": "Nope" }));
+    // A Morph Influence with a missing map has no effect and no error
+    // (MIF-03).
+    let m = run("deform.morphInfluence.item", json!({ "mapName": "Nope" }));
+    assert_eq!(m.vertices, mapped().vertices);
 }

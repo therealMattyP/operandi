@@ -1,35 +1,29 @@
 //! The saved MaterialX graphs (materials architecture stage 4,
-//! docs/MATERIALX_GRAPHS.md, AR-32): what a scene file keeps as the
-//! master copy of its materials.
+//! docs/MATERIALX_GRAPHS.md, AR-32): a finished copy of its materials that
+//! a scene file keeps beside the Shader Tree.
 //!
-//! A scene file holds every distinct surface its polygons render with, as
-//! the MaterialX form Cycles renders (`materialx::tree`; texture
-//! placement by reference, so items with the same material share one
-//! graph), and a binding table saying which polygons use which graph: an
-//! item, its polygons'
-//! material and part tags and their selection sets, as MaterialX and
-//! UsdShade bind materials to geometry. The Shader Tree's layers are
-//! saved next to them as the view's layout (layer order, names, masks,
-//! hidden layers), so the tree comes back exactly.
+//! The Shader Tree's layers are the material, always: the viewport, every
+//! render and every export read them and nothing else (the maintainer,
+//! 2026-12-27). A scene file also holds every distinct surface its
+//! polygons render with, as the MaterialX form Cycles renders
+//! (`materialx::tree`; texture placement by reference, so items with the
+//! same material share one graph), and a binding table saying which
+//! polygons use which graph: an item, its polygons' material and part tags
+//! and their selection sets, as MaterialX and UsdShade bind materials to
+//! geometry.
 //!
-//! On open the graphs are the truth. For each binding the layers are
-//! evaluated again; where they give a different surface than the saved
-//! graph (a file written by a build whose layer sums differed, or a graph
-//! edited outside Operandi), the saved graph is *pinned* to those
-//! polygons: renders and exports use it, so the scene renders as it was
-//! saved. A pin holds only until the layers that shade those polygons
-//! change (an edit in the Shader Tree is a new truth), and a save writes
-//! whichever is in force. The viewport still draws the layers
-//! (provisional, MXG-Q12).
+//! The copy never shades anything. On open it is compared with what the
+//! layers give now (`differences`); where they differ (a file from a build
+//! whose layer sums differed, or a copy edited outside Operandi) the
+//! layers are used and the user is told which materials may look
+//! different. The next save writes the copy again from the layers.
 //!
-//! Older scenes carry no graphs; they open from their layers and save
-//! their graphs from then on (the upgrade), which is exact because the
-//! graphs are made by the same code that renders them.
+//! Older scenes carry no copy, so there is nothing to compare.
 use super::tree;
-use crate::shader_eval::{Context, Principled};
-use crate::shader_tree::ShaderTree;
+use crate::Scene;
+use crate::shader_eval::{Context, Expr, Input, Principled, SPECULAR_IOR, Surface};
+use crate::shader_tree::{ShaderTree, ShadingModel};
 use crate::texture_locator::LocatorFrame;
-use crate::{Result, Scene};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -81,32 +75,6 @@ impl SavedGraphs {
     }
 }
 
-/// A saved graph in force for one binding's polygons (see the module
-/// notes). Not saved: a save writes the graph itself.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pin {
-    key: Key,
-    /// What the layers gave when the scene was opened. While they still
-    /// give this, the pin holds.
-    basis: Principled,
-    /// The saved graph, read.
-    graph: Principled,
-    /// The material's name, for notes.
-    pub name: String,
-}
-
-/// The pins of an open scene (`Scene::material_pins`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Pins(Vec<Pin>);
-impl Pins {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-    pub fn iter(&self) -> impl Iterator<Item = &Pin> {
-        self.0.iter()
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Key {
     item: u64,
@@ -123,43 +91,12 @@ impl Key {
             sets: ctx.sets.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
-    fn matches(&self, ctx: &Context) -> bool {
-        self.item == ctx.item
-            && self.material == ctx.material
-            && self.part.as_deref() == ctx.part
-            && self.sets.len() == ctx.sets.len()
-            && self.sets.iter().zip(ctx.sets).all(|(a, b)| a == b)
-    }
-}
-
-/// The surface `ctx`'s polygons render with: `layers` (what the Shader
-/// Tree evaluates to there, with or without material values) unless a
-/// saved graph is pinned to them. Every renderer and exporter asks this,
-/// never the layers alone.
-pub fn surface(scene: &Scene, ctx: &Context, mut layers: Principled) -> Principled {
-    if scene.material_pins.is_empty() {
-        return layers;
-    }
-    let values = std::mem::take(&mut layers.values);
-    let Some(pin) = scene.material_pins.0.iter().find(|p| p.key.matches(ctx)) else {
-        layers.values = values;
-        return layers;
-    };
-    let mut out = if pin.basis == layers {
-        pin.graph.clone()
-    } else {
-        layers
-    };
-    out.values = values;
-    out
 }
 
 /// Whether a scene saves graphs: one whose materials differ from a new
 /// scene's (a default scene's graphs are made again exactly by any build).
 pub fn saves_graphs(scene: &Scene) -> bool {
-    !scene.shader_tree.is_default()
-        || !scene.materials.is_empty()
-        || !scene.material_pins.is_empty()
+    !scene.shader_tree.is_default() || !scene.materials.is_empty()
 }
 
 /// Every polygon context of the scene, in item and polygon order: the
@@ -168,7 +105,10 @@ pub fn saves_graphs(scene: &Scene) -> bool {
 fn each_context(scene: &Scene, mut f: impl FnMut(&Context, &ShaderTree)) {
     let tree = scene.shading_tree();
     for item in &scene.items {
-        if !item.is_mesh() || item.mesh.faces.is_empty() {
+        // Read in whichever form the mesh rests, so saving doesn't open a
+        // packed mesh (huge-scene E3b).
+        let mesh = item.mesh.read().as_read();
+        if !item.is_mesh() || mesh.polygon_count() == 0 {
             continue;
         }
         // Copies shade as their prototype, which is saved for itself.
@@ -177,8 +117,8 @@ fn each_context(scene: &Scene, mut f: impl FnMut(&Context, &ShaderTree)) {
         }
         let ancestors = scene.item_ancestors(item.id);
         let locators = scene.locator_frames(item.id);
-        let mut sets: Vec<Vec<&str>> = vec![Vec::new(); item.mesh.faces.len()];
-        for (name, faces) in &item.mesh.attributes.polygon_sets {
+        let mut sets: Vec<Vec<&str>> = vec![Vec::new(); mesh.polygon_count()];
+        for (name, faces) in &mesh.attributes().polygon_sets {
             for &face in faces {
                 if let Some(list) = sets.get_mut(face as usize) {
                     list.push(name.as_str());
@@ -186,12 +126,8 @@ fn each_context(scene: &Scene, mut f: impl FnMut(&Context, &ShaderTree)) {
             }
         }
         let mut seen: std::collections::HashSet<(&str, Option<&str>, &[&str])> = Default::default();
-        for (index, face) in item.mesh.faces.iter().enumerate() {
-            let key = (
-                face.material.as_str(),
-                face.part.as_deref(),
-                sets[index].as_slice(),
-            );
+        for (index, set) in sets.iter().enumerate() {
+            let key = (mesh.material(index), mesh.part(index), set.as_slice());
             if !seen.insert(key) {
                 continue;
             }
@@ -256,7 +192,9 @@ fn reference_frames(frames: &[LocatorFrame]) -> Option<Vec<LocatorFrame>> {
                 world_to_box: mat4(f.id, 1),
                 normal_to_locator: mat3(f.id, 2),
                 normal_to_space: mat3(f.id, 3),
+                size: f.size,
                 front: f.front.map(|_| mat4(f.id, 4)),
+                dots: f.dots.clone(),
             })
         })
         .collect()
@@ -314,6 +252,15 @@ fn place(text: &str, frames: &[LocatorFrame]) -> String {
     out
 }
 
+/// The name of the material on the polygons of `ctx`.
+fn name_of(ctx: &Context) -> String {
+    if ctx.material.is_empty() {
+        crate::material::DEFAULT_MATERIAL.to_owned()
+    } else {
+        ctx.material.to_owned()
+    }
+}
+
 /// The scene's graphs and bindings, for its file. Identical surfaces share
 /// one graph, across items too where placement goes by reference.
 pub fn graphs(scene: &Scene) -> SavedGraphs {
@@ -326,28 +273,16 @@ pub fn graphs(scene: &Scene) -> SavedGraphs {
     let mut placed: Vec<(Principled, Option<usize>)> = Vec::new();
     // Graphs saved for one item, by surface.
     let mut own: Vec<(Principled, usize)> = Vec::new();
-    let name_of = |ctx: &Context| {
-        if ctx.material.is_empty() {
-            crate::material::DEFAULT_MATERIAL.to_owned()
-        } else {
-            ctx.material.to_owned()
-        }
-    };
     each_context(scene, |ctx, tree| {
-        let real = || surface(scene, ctx, tree.evaluate(ctx).principled());
-        let pinned = scene.material_pins.0.iter().any(|p| p.key.matches(ctx));
-        let reference = if pinned {
-            None
-        } else {
-            reference_frames(ctx.locators)
-        };
+        let real = || tree.evaluate(ctx).principled().without_stack();
+        let reference = reference_frames(ctx.locators);
         let mut graph = None;
         if let Some(frames) = &reference {
             let refs = Context {
                 locators: frames,
                 ..ctx.clone()
             };
-            let p = tree.evaluate(&refs).principled();
+            let p = tree.evaluate(&refs).principled().without_stack();
             match placed.iter().position(|(s, _)| *s == p) {
                 Some(k) => graph = placed[k].1,
                 None => {
@@ -396,83 +331,106 @@ pub fn graphs(scene: &Scene) -> SavedGraphs {
     out
 }
 
-/// On open: reads the saved graphs and pins each one whose polygons the
-/// layers would now render differently. Returns a note per pinned
-/// material. A binding whose polygons are gone (the file was edited) is
-/// left out; a graph that doesn't read refuses the file, naming it, since
-/// opening without it would lose the material.
-pub fn open(scene: &mut Scene, saved: &SavedGraphs) -> Result<Vec<String>> {
-    let mut read: Vec<Principled> = Vec::with_capacity(saved.graphs.len());
-    for g in &saved.graphs {
-        read.push(
-            tree::read(&g.materialx)
-                .map_err(|e| format!("The saved material '{}' can't be read: {e}", g.name))?,
-        );
+/// Whether `graph` is `layers` (what the Shader Tree gives) but for the weaker
+/// reflection files from before SPA-01 (2026-12-23) hold: every shading
+/// model reflected as Principled does, at IOR 1.5. The other models now
+/// reflect the full Specular Amount in existing scenes too (the
+/// maintainer), so such a file opens without a word. They never write IOR 1.5
+/// themselves, except for an amount of 4 %, where both looks agree.
+fn only_reflects_as_before_spa_01(
+    graph: &Principled,
+    layers: &Principled,
+    surface: &Surface,
+) -> bool {
+    if surface.shading_model == ShadingModel::Principled || surface.use_refractive_index {
+        return false;
     }
-    let mut bindings: HashMap<Key, usize> = HashMap::with_capacity(saved.bindings.len());
-    for b in &saved.bindings {
-        if b.graph >= read.len() {
-            return Err(format!(
-                "A material binding names graph {}, but the file has {}",
-                b.graph,
-                read.len()
-            ));
+    let old_ior = graph
+        .inputs
+        .iter()
+        .any(|(i, v)| *i == Input::Ior && *v == Expr::scalar(SPECULAR_IOR));
+    let mut now = graph.clone();
+    for ((input, value), (other, new)) in now.inputs.iter_mut().zip(&layers.inputs) {
+        if input == other && matches!(input, Input::Ior | Input::SpecularIorLevel) {
+            *value = new.clone();
         }
-        bindings.insert(
-            Key {
+    }
+    old_ior && now == *layers
+}
+
+/// On open: the materials whose saved copy isn't what their layers give
+/// now, by name, each once and in the order the items use them. The layers
+/// are used either way. A copy that doesn't read counts as different; one
+/// whose polygons are gone (the file was edited) is left out.
+pub fn differences(scene: &Scene, saved: &SavedGraphs) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if saved.is_empty() {
+        return names;
+    }
+    let read: Vec<Option<Principled>> = (saved.graphs.iter())
+        .map(|g| tree::read(&g.materialx).ok())
+        .collect();
+    let bindings: HashMap<Key, usize> = (saved.bindings.iter())
+        .map(|b| {
+            let key = Key {
                 item: b.item,
                 material: b.material.clone(),
                 part: b.part.clone(),
                 sets: b.sets.clone(),
-            },
-            b.graph,
-        );
-    }
-    let mut pins = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
+            };
+            (key, b.graph)
+        })
+        .collect();
     each_context(scene, |ctx, tree| {
         let Some(&g) = bindings.get(&Key::of(ctx)) else {
             return;
         };
-        let saved_graph = &saved.graphs[g];
-        if saved_graph.placed
-            && let Some(frames) = reference_frames(ctx.locators)
-        {
-            // The usual case, without placing: the layers by reference
-            // match the graph.
-            let refs = Context {
-                locators: &frames,
-                ..ctx.clone()
-            };
-            if tree.evaluate(&refs).principled() == read[g] {
-                return;
-            }
-        }
-        let layers = tree.evaluate(ctx).principled();
-        let graph = if saved_graph.placed {
-            match tree::read(&place(&saved_graph.materialx, ctx.locators)) {
-                Ok(p) => p,
-                Err(_) => return,
-            }
-        } else {
-            read[g].clone()
+        let same = match (saved.graphs.get(g), read.get(g)) {
+            (Some(graph), Some(Some(surface))) => is_what_layers_give(graph, surface, ctx, tree),
+            _ => false,
         };
-        if graph == layers {
-            return;
+        let name = name_of(ctx);
+        if !same && !names.contains(&name) {
+            names.push(name);
         }
-        let name = saved_graph.name.clone();
-        if !notes.iter().any(|n| n.contains(&format!("'{name}'"))) {
-            notes.push(format!(
-                "Material '{name}' renders from its saved graph: its layers now give a different surface. Edit its layers to render from them again."
-            ));
-        }
-        pins.push(Pin {
-            key: Key::of(ctx),
-            basis: layers,
-            graph,
-            name,
-        });
     });
-    scene.material_pins = Pins(pins);
-    Ok(notes)
+    names
+}
+
+/// Whether `graph`, read as `surface`, is what the layers of `tree` give
+/// the polygons of `ctx`.
+fn is_what_layers_give(
+    graph: &SavedGraph,
+    surface: &Principled,
+    ctx: &Context,
+    tree: &ShaderTree,
+) -> bool {
+    if graph.placed
+        && let Some(frames) = reference_frames(ctx.locators)
+    {
+        // The usual case, without placing: the layers by reference match
+        // the graph.
+        let refs = Context {
+            locators: &frames,
+            ..ctx.clone()
+        };
+        if tree.evaluate(&refs).principled().without_stack() == *surface {
+            return true;
+        }
+    }
+    let evaluated = tree.evaluate(ctx);
+    let layers = evaluated.principled().without_stack();
+    let placed;
+    let graph = if graph.placed {
+        match tree::read(&place(&graph.materialx, ctx.locators)) {
+            Ok(p) => {
+                placed = p;
+                &placed
+            }
+            Err(_) => return false,
+        }
+    } else {
+        surface
+    };
+    *graph == layers || only_reflects_as_before_spa_01(graph, &layers, &evaluated)
 }

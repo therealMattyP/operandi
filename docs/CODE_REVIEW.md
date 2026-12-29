@@ -93,7 +93,8 @@ maintainer agrees.
 - [ ] **New saved data is optional and versioned**
       ([DATA_MODEL.md](DATA_MODEL.md#rules-of-thumb-for-contributors)):
       `serde(default, skip_serializing_if)`, a new version only when a
-      scene uses it. Data this build doesn't understand (unknown kit
+      scene uses it, given at landing and never written down
+      ([scene-features](../crates/operandi-core/scene-features/README.md)). Data this build doesn't understand (unknown kit
       items, unknown mesh ops, user channels and tags in `extras`) is
       kept unchanged, never dropped or rewritten.
 - [ ] **Document state lives in `Scene`; computed data doesn't.** No new

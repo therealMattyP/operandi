@@ -16,8 +16,9 @@
 //!    Y and Z planes over their bounding box.
 //! 7. Each change is a tweak inside the tool; Drop is one step named after
 //!    the tool; Undo/Redo; the result saves and reopens unchanged.
-//! 8. Unbuilt operations are refused and change nothing; options carry to
-//!    the next session, paths don't.
+//! 8. Union, Intersect, Subtract and Add use the outline as a solid, on
+//!    both sides of Symmetry; options carry to the next session, paths
+//!    don't. The measured results are in `slice_solids.rs`.
 use glam::DVec3;
 use operandi_core::*;
 
@@ -252,16 +253,31 @@ fn stencil_and_core() {
 }
 
 #[test]
-fn unbuilt_operation_is_refused_and_changes_nothing() {
+fn solid_operations_cut_live_drop_and_undo() {
     let mut e = editor(cube(), Mode::Polygon);
     e.dispatch(Command::Activate(Tool::PenSlice)).unwrap();
     let mut p = params(&e);
     p.slice.pen_slice.points = square(2., 0.25);
     gesture(&mut e, p.clone());
     let cut = mesh(&e).clone();
-    p.slice.pen_slice.cutter.operation = SliceOperation::Union;
-    assert!(e.dispatch(Command::Preview(p)).is_err());
-    assert_eq!(*mesh(&e), cut);
+    for (operation, faces) in [
+        (SliceOperation::Union, 12),
+        (SliceOperation::Intersect, 6),
+        (SliceOperation::Subtract, 12),
+        (SliceOperation::Add, 18),
+    ] {
+        p.slice.pen_slice.cutter.operation = operation;
+        p.slice.pen_slice.cutter.positive_depth = 2.;
+        e.dispatch(Command::Preview(p.clone())).unwrap();
+        assert_ne!(*mesh(&e), cut);
+        assert_eq!(mesh(&e).faces.len(), faces, "{operation:?}");
+    }
+    e.dispatch(Command::Drop).unwrap();
+    let dropped = mesh(&e).clone();
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(*mesh(&e), cube());
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(*mesh(&e), dropped);
 }
 
 #[test]

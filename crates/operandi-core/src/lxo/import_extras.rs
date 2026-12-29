@@ -10,8 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// One omission per item type the import leaves out; one note for the
 /// types kept for kits.
 pub(super) fn report_skipped(items: &BTreeMap<u32, RawItem>, report: &mut Report) {
+    use super::transform_stack_import::{inverse_of, pivot_row};
+    // A pivot's inverse comes in with its pivot.
+    let inverses: BTreeSet<u32> = items
+        .values()
+        .filter(|i| pivot_row(i).is_some())
+        .filter_map(inverse_of)
+        .collect();
     let skipped: BTreeSet<&str> = items
         .values()
+        .filter(|i| !inverses.contains(&i.id))
         .map(|i| i.kind.as_str())
         .filter(|k| {
             !scene_kind(k)

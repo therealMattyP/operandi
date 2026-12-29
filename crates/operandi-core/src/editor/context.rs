@@ -158,16 +158,11 @@ impl Editor {
         Ok(())
     }
 
-    /// The Symmetry setting in effect: with Work Plane on, its plane runs
-    /// through the work plane centre (SYM-B2-08).
-    pub fn active_symmetry(&self) -> crate::Symmetry {
-        self.symmetry.through(self.scene.workplane.center)
-    }
     /// SYM3-30: the mirror counterpart of a picked component, when
     /// Symmetry is on and it differs from the pick.
-    pub(super) fn mirror_pick(&self, item: u64, hit: crate::Component) -> Option<crate::Component> {
+    pub(crate) fn mirror_pick(&self, item: u64, hit: crate::Component) -> Option<crate::Component> {
         self.scene
-            .symmetric_counterpart(item, hit, self.active_symmetry())
+            .symmetric_counterpart(item, hit, self.symmetry_in(item))
             .filter(|&m| m != hit)
     }
     /// The live tool's frame from the pivot service (pivot_service.rs):
@@ -181,6 +176,13 @@ impl Editor {
     /// Component transforms use the posed placement of the base mesh
     /// (RG-01, #1602). The edit itself still writes to the document mesh.
     pub(crate) fn component_pivot_scene<'a>(&self, scene: &'a Scene, tool: Tool) -> Cow<'a, Scene> {
+        // A picked morph: placed on the points as they are drawn (MRF-14).
+        match self.morph_pivot_scene(scene) {
+            Cow::Owned(morphed) => Cow::Owned(self.posed_pivot_scene(&morphed, tool).into_owned()),
+            Cow::Borrowed(scene) => self.posed_pivot_scene(scene, tool),
+        }
+    }
+    fn posed_pivot_scene<'a>(&self, scene: &'a Scene, tool: Tool) -> Cow<'a, Scene> {
         if !tool.transforms_items()
             || scene.selection.mode.is_item_selection()
             || scene.animation.rig.pieces.is_empty()
@@ -233,6 +235,10 @@ impl Editor {
         let (mut top, mut base) = (p.position, p.position);
         top[axis] += half;
         base[axis] -= half;
+        // The shape is in the work plane's axes (WPT-10).
+        let plane = self.scene.workplane_origin_frame();
+        top = plane.transform_point3(top);
+        base = plane.transform_point3(base);
         let preset = self.linear_falloff_preset;
         if !preset.world
             && let Some(item) = self.scene.active()
@@ -247,7 +253,8 @@ impl Editor {
             ..preset
         }))
     }
-    /// `mesh` (a numeric Cone, Capsule, Torus or Ellipsoid in world space)
+    /// `mesh` (a numeric Cone, Capsule, Torus or Ellipsoid in the work
+    /// plane's axes, `Scene::mesh_from_workplane`)
     /// shaped by the tool falloff, as the Cube, Sphere and Cylinder are
     /// (#35). `target` is the mesh it goes into, for falloffs with Use World
     /// Transforms off.
@@ -262,7 +269,8 @@ impl Editor {
     ) -> Result<crate::Mesh> {
         let weights = self.primitive_weights();
         let to_local = self.scene.world_to_local(target).unwrap_or_default();
-        let weigh = weights.as_ref().map(|w| w.weigher(to_local));
+        let plane = self.scene.workplane_origin_frame();
+        let weigh = weights.as_ref().map(|w| w.weigher_from(plane, to_local));
         let weight = weigh.as_ref().map(|f| f as &dyn Fn(glam::DVec3) -> f64);
         crate::primitive_shapes::shaped(mesh, falloff, centre, axis, respace, weight)
     }
@@ -388,6 +396,12 @@ impl Editor {
             && tool != Tool::Extrude
             && !tool.is_smooth_shift()
         {
+            // Picked Instancer copies: the handle sits on them.
+            if let Some(copies) = crate::duplication::copy_pick::copy_targets(scene) {
+                return Ok(crate::duplication::copy_pick::copy_frame(
+                    &copies?, context, None,
+                ));
+            }
             // The handle sits where rigged items show (RG-01), not at
             // their own unconstrained place.
             let rigged = (!scene.animation.rig.pieces.is_empty())
@@ -408,7 +422,7 @@ impl Editor {
         for v in &mut item.mesh.vertices {
             *v = world.transform_point3(*v);
         }
-        item.transform = Default::default();
+        item.place_whole(Default::default());
         item.parent = None;
         let frame = context.resolve(&basis_scene)?;
         // AFS-03: the Selection family's centre is the middle of the

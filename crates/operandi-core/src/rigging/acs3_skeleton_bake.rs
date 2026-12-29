@@ -199,7 +199,7 @@ fn frame_range(
         .channels
         .iter()
         .filter(|(key, _)| rig.owns(key.item) || owned_pieces.contains(&key.item))
-        .filter_map(|(_, ch)| Some((ch.curve.keys.first()?.time, ch.curve.keys.last()?.time)))
+        .filter_map(|(_, ch)| ch.curve.key_span())
         .reduce(|(a, b), (x, y)| (a.min(x), b.max(y)));
     let (first, last) = keyed.unwrap_or((rate.tick_of(0), rate.tick_of(1)));
     let frame = |arg, fallback| -> Result<f64> {

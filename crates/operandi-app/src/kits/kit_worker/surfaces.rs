@@ -1,11 +1,11 @@
 //! The live worker uses the same reply validators as the recorded UI fixtures.
-use super::callbacks::CallbackPort;
 use crate::kits::kit_widget;
 use operandi_core::Editor;
 use operandi_core::editor::kit_request::{EditGrant, EditRequest};
 use operandi_kit_api::fixture::{ChannelEdit, Reply, Request, Response, Target};
 use operandi_kit_api::identity::{KitGeneration, RequestStamp, Sequence, SnapshotBasis};
 use operandi_kit_api::interaction::Input;
+use operandi_kit_host::CallbackPort;
 
 pub(crate) struct WidgetBackend {
     port: CallbackPort,
@@ -130,11 +130,33 @@ use crate::Operandi;
 use operandi_core::editor::kit_events::EventKind;
 use operandi_core::kit_manifest::{PanelDecl, ViewDecl};
 use operandi_core::kit_panel;
-use operandi_core::kits::kit_worker_package::Interaction;
+use operandi_core::kits::kit_worker_package::{Interaction, WIDGET_ID};
 use operandi_kit_api::identity::Subscription;
 use operandi_kit_api::interaction::{Button, FormControl, Modifiers};
 
-pub(super) const WIDGET_ID: &str = "profile";
+/// The panel and view of kit `kit`'s `[interaction]` widget, while shown.
+pub(in crate::kits) fn widget_surfaces(kit: &str) -> (Option<PanelDecl>, Option<ViewDecl>) {
+    let id = format!("{kit}.{WIDGET_ID}");
+    (
+        kit_panel::panel(&id).map(|p| p.decl),
+        kit_panel::kit_view(&id).map(|v| v.decl),
+    )
+}
+
+/// The kit's other panels and views: those its manifest lists.
+fn manifest_surfaces(kit: &str) -> (Vec<PanelDecl>, Vec<ViewDecl>) {
+    let panels = kit_panel::panels()
+        .into_iter()
+        .filter(|p| p.kit == kit && p.decl.id != WIDGET_ID)
+        .map(|p| p.decl)
+        .collect();
+    let views = kit_panel::kit_views()
+        .into_iter()
+        .filter(|v| v.kit == kit && v.decl.id != WIDGET_ID)
+        .map(|v| v.decl)
+        .collect();
+    (panels, views)
+}
 
 pub(super) struct Attached {
     pub generation: KitGeneration,
@@ -194,8 +216,9 @@ impl Attached {
         }
         if self.widget {
             app.kit_ui.widgets.revoke(kit, self.generation);
-            kit_panel::forget_kit(kit);
-            kit_panel::forget_kit_views(kit);
+            let (panels, views) = manifest_surfaces(kit);
+            kit_panel::set_kit_panels(kit, kit, &panels);
+            kit_panel::set_kit_views(kit, kit, &views);
         }
     }
 
@@ -270,37 +293,32 @@ fn register_widget(
             Box::new(backend),
         )?;
     }
-    kit_panel::set_kit_panels(
-        kit,
-        label,
-        &[PanelDecl {
-            id: WIDGET_ID.into(),
-            label: label.into(),
-            status: None,
-            fields: Vec::new(),
-            buttons: Vec::new(),
-            images: Vec::new(),
-            sections: Vec::new(),
-        }],
-    );
-    kit_panel::set_kit_views(
-        kit,
-        label,
-        &[ViewDecl {
-            id: WIDGET_ID.into(),
-            label: label.into(),
-            image: String::new(),
-            stack: None,
-            info: None,
-            info_keys: Vec::new(),
-            region: None,
-            buttons: Vec::new(),
-            choices: Vec::new(),
-            settings_below: false,
-            navigate: false,
-            shared: None,
-            shared_on: None,
-        }],
-    );
+    let (mut panels, mut views) = manifest_surfaces(kit);
+    panels.push(PanelDecl {
+        id: WIDGET_ID.into(),
+        label: label.into(),
+        status: None,
+        fields: Vec::new(),
+        buttons: Vec::new(),
+        images: Vec::new(),
+        sections: Vec::new(),
+    });
+    views.push(ViewDecl {
+        id: WIDGET_ID.into(),
+        label: label.into(),
+        image: String::new(),
+        stack: None,
+        info: None,
+        info_keys: Vec::new(),
+        region: None,
+        buttons: Vec::new(),
+        choices: Vec::new(),
+        settings_below: false,
+        navigate: false,
+        shared: None,
+        shared_on: None,
+    });
+    kit_panel::set_kit_panels(kit, label, &panels);
+    kit_panel::set_kit_views(kit, label, &views);
     Ok(())
 }

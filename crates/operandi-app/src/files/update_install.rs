@@ -31,16 +31,22 @@
 //! Developer ID + notarization for releases) stays intact; `curl` adds no
 //! quarantine flag, so Gatekeeper doesn't stop the new copy.
 use crate::update_check::{Asset, Offer, Platform};
+use operandi_core::kit_progress::ImportWatch;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 /// The helper's report for the next launch, in `<data>/Updates`.
 pub const RESULT_FILE: &str = "last-install.txt";
 /// The longest a download may take before curl gives up (seconds).
 const DOWNLOAD_TIMEOUT: &str = "3600";
+/// How often a running download looks for Cancel.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// Why a canceled download ended.
+const CANCELED: &str = "canceled";
 
 const DEV_BUILD: &str = "This is a development build, not an installed copy, so it can't \
      update itself";
@@ -145,21 +151,58 @@ pub struct Download {
     /// The file being written; its size is the progress.
     pub file: PathBuf,
     pub total: u64,
+    /// The step after the download (checking, unpacking), and Cancel.
+    watch: Arc<ImportWatch>,
     result: mpsc::Receiver<Result<Staged, String>>,
 }
 impl Download {
+    /// Bytes downloaded so far: the file's size.
+    pub fn got(&self) -> u64 {
+        std::fs::metadata(&self.file).map_or(0, |m| m.len())
+    }
     /// Percent done, from the file's size so far.
     pub fn percent(&self) -> Option<u64> {
-        let got = std::fs::metadata(&self.file).ok()?.len();
-        (self.total > 0).then(|| (got * 100 / self.total).min(100))
+        (self.total > 0).then(|| (self.got() * 100 / self.total).min(100))
+    }
+    /// What happens once the file is here; empty while it downloads.
+    pub fn step(&self) -> String {
+        self.watch.progress().text
+    }
+    /// Stops the download; `take` then gives an error once it has.
+    pub fn cancel(&self) {
+        self.watch.cancel();
+    }
+    pub fn is_canceled(&self) -> bool {
+        self.watch.is_canceled()
     }
     /// The finished result, once there is one.
     pub fn take(&self) -> Option<Result<Staged, String>> {
         match self.result.try_recv() {
+            // Cancel came just as the last step finished: Cancel wins.
+            Ok(Ok(staged)) if self.is_canceled() => {
+                let _ = std::fs::remove_dir_all(&staged.work);
+                Some(Err(CANCELED.into()))
+            }
             Ok(r) => Some(r),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err("The download stopped".into())),
         }
+    }
+}
+
+#[cfg(test)]
+impl Download {
+    /// A download that writes nothing itself and ends when told to.
+    pub fn for_test(file: PathBuf, total: u64) -> (Self, mpsc::Sender<Result<Staged, String>>) {
+        let (send, result) = mpsc::channel();
+        let watch = Arc::new(ImportWatch::new());
+        let download = Self {
+            file,
+            total,
+            watch,
+            result,
+        };
+        (download, send)
     }
 }
 
@@ -186,18 +229,24 @@ pub fn start(
     std::fs::create_dir_all(&work).map_err(|e| format!("couldn't make a folder for it ({e})"))?;
     let file = work.join(&asset.name);
     let (send, result) = mpsc::channel();
-    let job = (url, asset.clone(), place, work, file.clone());
+    let watch = Arc::new(ImportWatch::new());
+    let job = (url, asset.clone(), place, work, file.clone(), watch.clone());
     std::thread::Builder::new()
         .name("update-download".into())
         .spawn(move || {
-            let (url, asset, place, work, file) = job;
-            let _ = send.send(prepare(&url, &asset, place, &work, &file));
+            let (url, asset, place, work, file, watch) = job;
+            let staged = prepare(&url, &asset, place, &work, &file, &watch);
+            if watch.is_canceled() {
+                let _ = std::fs::remove_dir_all(&work);
+            }
+            let _ = send.send(staged);
             wake();
         })
         .map_err(|e| format!("couldn't start the download ({e})"))?;
     Ok(Download {
         file,
         total: asset.size,
+        watch,
         result,
     })
 }
@@ -224,6 +273,7 @@ fn prepare(
     place: Place,
     work: &Path,
     file: &Path,
+    watch: &ImportWatch,
 ) -> Result<Staged, String> {
     let mut curl = Command::new("curl");
     curl.args(["-fsSL", "--max-time", DOWNLOAD_TIMEOUT])
@@ -231,8 +281,10 @@ fn prepare(
         .arg("-o")
         .arg(file)
         .arg(url);
-    run(curl, "curl").map_err(|e| format!("the download failed: {e}"))?;
+    run_until_canceled(curl, "curl", watch).map_err(|e| format!("the download failed: {e}"))?;
+    step(watch, "Checking the download…")?;
     check_file(file, asset)?;
+    step(watch, "Unpacking the update…")?;
     let new = unpack(place.platform, file, &work.join("new"))?;
     let final_path = final_path(&place, &new);
     Ok(Staged {
@@ -241,6 +293,16 @@ fn prepare(
         final_path,
         work: work.to_path_buf(),
     })
+}
+
+/// The next step begins, unless Cancel was pressed.
+fn step(watch: &ImportWatch, text: &str) -> Result<(), String> {
+    use operandi_core::interchange::Progress;
+    if watch.is_canceled() {
+        return Err(CANCELED.into());
+    }
+    watch.report(1., text);
+    Ok(())
 }
 
 /// The download is the file GitHub published: its size and SHA-256.
@@ -385,17 +447,56 @@ fn only_child(dir: &Path, pick: impl Fn(&Path) -> bool) -> Result<PathBuf, Strin
 fn run(mut command: Command, name: &str) -> Result<(), String> {
     command.stdin(std::process::Stdio::null());
     no_console(&mut command);
-    let out = command.output().map_err(|e| match e.kind() {
+    let out = command.output().map_err(|e| not_run(name, &e))?;
+    outcome(name, out.status, &out.stderr)
+}
+
+/// `run`, ended early when `watch` is canceled.
+fn run_until_canceled(mut command: Command, name: &str, watch: &ImportWatch) -> Result<(), String> {
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    no_console(&mut command);
+    let mut child = command.spawn().map_err(|e| not_run(name, &e))?;
+    let status = loop {
+        if watch.is_canceled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CANCELED.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(CANCEL_POLL),
+            Err(e) => return Err(not_run(name, &e)),
+        }
+    };
+    // Read once it ended: curl's `-sS` error is one short line, far below
+    // what a pipe holds.
+    let mut stderr = Vec::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_end(&mut stderr);
+    }
+    outcome(name, status, &stderr)
+}
+
+fn not_run(name: &str, e: &std::io::Error) -> String {
+    match e.kind() {
         std::io::ErrorKind::NotFound => format!("{name} isn't installed"),
         _ => format!("{name} couldn't run ({e})"),
-    })?;
-    if out.status.success() {
+    }
+}
+
+/// How an ended program did: its error text on failure.
+fn outcome(name: &str, status: std::process::ExitStatus, stderr: &[u8]) -> Result<(), String> {
+    if status.success() {
         return Ok(());
     }
-    let why = String::from_utf8_lossy(&out.stderr);
+    let why = String::from_utf8_lossy(stderr);
     let why = why.trim();
     Err(if why.is_empty() {
-        format!("{name} failed ({})", out.status)
+        format!("{name} failed ({status})")
     } else {
         format!("{name}: {why}")
     })
@@ -534,8 +635,9 @@ $result = {result}
 $work = {work}
 try {{ Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue }} catch {{}}
 $ok = $false; $why = ''
-# Windows may hold the old files a moment after Operandi ends.
-for ($i = 0; $i -lt 20 -and -not $ok; $i++) {{
+# Windows (and virus scanners) may hold the old files a while after
+# Operandi ends: up to {tries} tries, half a second apart.
+for ($i = 0; $i -lt {tries} -and -not $ok; $i++) {{
     try {{
         if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Recurse -Force }}
         Rename-Item -LiteralPath $target -NewName {backup_name}
@@ -557,7 +659,7 @@ if ($ok) {{
     Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
     Set-Content -LiteralPath $result -Value ('ok ' + $target)
 }} else {{
-    Set-Content -LiteralPath $result -Value ('failed ' + $why)
+    Set-Content -LiteralPath $result -Value ('failed ' + $why + ' Close every Operandi window and anything open in its folder, then check for updates again.')
 }}
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 if ({relaunch}) {{ Start-Process -FilePath (Join-Path $target 'Operandi.exe') }}
@@ -570,12 +672,23 @@ if ({relaunch}) {{ Start-Process -FilePath (Join-Path $target 'Operandi.exe') }}
         backup_name = ps_quote(Path::new(backup_name)),
         target_name = ps_quote(Path::new(target_name)),
         relaunch = if relaunch { "$true" } else { "$false" },
+        tries = WINDOWS_MOVE_TRIES,
     )
 }
+
+/// How many times the Windows helper tries to move the old folder aside.
+const WINDOWS_MOVE_TRIES: u32 = 60;
 
 /// Writes the helper into the update's folder and starts it on its own,
 /// so it outlives Operandi. Called as Operandi quits.
 pub fn spawn_helper(staged: &Staged, relaunch: bool, updates: &Path) -> std::io::Result<()> {
+    helper_command(staged, relaunch, updates)?
+        .spawn()
+        .map(|_| ())
+}
+
+/// The helper, ready to start: its script written, its folder set.
+fn helper_command(staged: &Staged, relaunch: bool, updates: &Path) -> std::io::Result<Command> {
     let result = updates.join(RESULT_FILE);
     let _ = std::fs::remove_file(&result);
     let pid = std::process::id();
@@ -610,12 +723,17 @@ pub fn spawn_helper(staged: &Staged, relaunch: bool, updates: &Path) -> std::io:
         }
         c
     };
+    // Not Operandi's own working folder (often the install folder, as
+    // Explorer starts programs there): Windows won't rename a folder that
+    // is any process's working folder, so the helper sitting in it made
+    // every Windows install fail and reopen the old copy (#1908). Not the
+    // update's own folder either: the helper deletes that at the end.
     command
+        .current_dir(updates)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .stderr(std::process::Stdio::null());
+    Ok(command)
 }
 
 /// How long a download nobody installed is kept (another Operandi still
@@ -722,15 +840,14 @@ mod tests {
             None,
         );
         assert_eq!(cargo, Err(DEV_BUILD.into()));
+        // A full path on the machine the test runs on: Windows' has a drive.
+        let appimage = std::env::temp_dir().join("Operandi.AppImage");
         let linux = place_for(
             Platform::Linux,
             Path::new("/tmp/.mount_Opx/usr/bin/operandi"),
-            Some("/home/a/Apps/Operandi.AppImage".into()),
+            Some(appimage.clone()),
         );
-        assert_eq!(
-            linux.unwrap().path,
-            PathBuf::from("/home/a/Apps/Operandi.AppImage")
-        );
+        assert_eq!(linux.unwrap().path, appimage);
         let plain = place_for(Platform::Linux, Path::new("/usr/bin/operandi"), None);
         assert_eq!(plain, Err(NOT_APPIMAGE.into()));
     }
@@ -785,7 +902,10 @@ mod tests {
             sh.contains(r"target='/Users/o'\''neil/Apps/Operandi.app'"),
             "{sh}"
         );
-        assert!(sh.contains(r"backup='/Users/o'\''neil/Apps/Operandi.app.previous'"));
+        // The slash before the name is the test machine's own.
+        let slash = std::path::MAIN_SEPARATOR;
+        let backup = format!(r"backup='/Users/o'\''neil/Apps{slash}Operandi.app.previous'");
+        assert!(sh.contains(&backup), "{sh}");
         assert!(sh.contains("pid=4242\n"));
         assert!(sh.contains("relaunch=1\n"));
         assert!(sh.contains("open \"$1\""));
@@ -866,6 +986,28 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_never_runs_inside_the_folder_it_replaces() {
+        // #1908: on Windows the helper inherited Operandi's working folder
+        // (the install folder), which Windows then refused to rename.
+        let root = std::env::temp_dir().join(format!("operandi-helper-{}", std::process::id()));
+        let updates = root.join("Updates");
+        let work = updates.join("x");
+        std::fs::create_dir_all(&work).unwrap();
+        for platform in [Platform::Windows, Platform::Mac, Platform::Linux] {
+            let mut s = staged(platform, "/Apps/Operandi", "/Updates/x/new");
+            s.work = work.clone();
+            let command = helper_command(&s, true, &updates).unwrap();
+            assert_eq!(command.get_current_dir(), Some(updates.as_path()));
+        }
+        let ps = std::fs::read_to_string(work.join("install.ps1")).unwrap();
+        assert!(
+            ps.contains(&format!("$i -lt {WINDOWS_MOVE_TRIES} ")),
+            "{ps}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn checksums_and_sizes_are_checked() {
         let dir = std::env::temp_dir().join(format!("operandi-sha-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -882,6 +1024,46 @@ mod tests {
         assert!(check_file(&file, &asset(4, abc)).is_err());
         assert!(check_file(&file, &asset(3, &"0".repeat(64))).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancel_wins_over_an_update_that_just_finished() {
+        let work = std::env::temp_dir().join(format!("operandi-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        let (download, send) = Download::for_test(work.join("f.zip"), 3);
+        let mut s = staged(Platform::Linux, "/Apps/Operandi", "/Updates/x/new");
+        s.work = work.clone();
+        send.send(Ok(s)).unwrap();
+        download.cancel();
+        assert_eq!(download.take(), Some(Err(CANCELED.into())));
+        assert!(!work.exists(), "the download is deleted");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_the_program_and_errors_come_through() {
+        let watch = Arc::new(ImportWatch::new());
+        let mut fails = Command::new("/bin/sh");
+        fails.args(["-c", "echo no network >&2; exit 6"]);
+        assert_eq!(
+            run_until_canceled(fails, "curl", &watch),
+            Err("curl: no network".into())
+        );
+        let canceler = watch.clone();
+        let presses = std::thread::spawn(move || {
+            std::thread::sleep(CANCEL_POLL);
+            canceler.cancel();
+        });
+        let started = std::time::Instant::now();
+        let mut long = Command::new("sleep");
+        long.arg("60");
+        assert_eq!(
+            run_until_canceled(long, "curl", &watch),
+            Err(CANCELED.into())
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
+        presses.join().unwrap();
+        assert_eq!(step(&watch, "Checking"), Err(CANCELED.into()));
     }
 
     #[test]

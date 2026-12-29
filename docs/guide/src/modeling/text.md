@@ -22,7 +22,7 @@
 
 While you hold **Shift**, the **Text** button turns into a plane. Click it
 then to add a 1 m square plane, facing up, as a new mesh item at the
-scene's origin. There is no drag and no tool to drop. Typing `Plane Item`
+center of the **Work Plane** (the scene's origin, unless you moved it). There is no drag and no tool to drop. Typing `Plane Item`
 on the command line does the same.
 
 ## Properties
@@ -30,7 +30,7 @@ on the command line does the same.
 | Name | What it does | Default |
 |---|---|---|
 | **Text** | The words to make. | empty |
-| **Font** | The typeface. | Ubuntu Light |
+| **Font** | The typeface. Open the list and type in **Filter** to find a font by name. | Ubuntu Light |
 | **Size** | The height of the letters. | 1 m |
 | **Tracking** | Extra space between letters. | 0 m |
 | **Position** | Where the text starts (X, Y, Z). | 0 m |

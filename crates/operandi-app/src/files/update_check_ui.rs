@@ -1,9 +1,10 @@
 //! The update check on screen (update_check.rs has the rest): the launch
 //! check, `operandi.update.check` (Help > Check for Updates), the Update
-//! Available prompt, Install Updates' download and Update Ready prompt
-//! (update_install.rs), and the Updates section of Preferences > Defaults
+//! Available prompt, Install Updates' download with its progress window and
+//! Update Ready prompt (update_install.rs), and the Updates section of Preferences > Defaults
 //! > Application.
 use crate::prefs_file::PrefsFile;
+use crate::unavailable::Gate;
 use crate::update_check::{Channel, Offer, Show, UpdatePreferences};
 use crate::update_install::{self, Installer};
 use crate::*;
@@ -21,6 +22,21 @@ pub(crate) const DIALOG_NAME: &str = "update check";
 /// Frames a restart's quit may take to show its first question before
 /// it counts as called off.
 const RESTART_SETTLE_FRAMES: u8 = 4;
+
+/// The progress window's width, as the import window's.
+const PROGRESS_WIDTH: f32 = 360.;
+/// How far above the bottom edge it opens, clear of the middle of the view.
+const PROGRESS_MARGIN: f32 = 80.;
+
+/// "120 of 340 MB", or only what's here when GitHub gave no size.
+fn size_line(got: u64, total: u64) -> String {
+    const MB: u64 = 1_000_000;
+    if total > 0 {
+        format!("{} of {} MB", got.min(total) / MB, total / MB)
+    } else {
+        format!("{} MB", got / MB)
+    }
+}
 
 impl Operandi {
     /// Once per launch, after the first frame is up: the last install's
@@ -63,6 +79,7 @@ impl Operandi {
     pub(crate) fn check_for_updates(&mut self) {
         match self.update_check.installer {
             Installer::Downloading(_) => {
+                self.update_check.progress_hidden = false;
                 self.status = "The update is still downloading".into();
                 return;
             }
@@ -99,6 +116,7 @@ impl Operandi {
     pub(crate) fn update_check_dialogs(&mut self, ctx: &Context) {
         self.update_check.poll();
         self.poll_update_download(ctx);
+        self.update_progress_window(ctx);
         self.watch_restart(ctx);
         let Some(show) = self.update_check.show.clone() else {
             return;
@@ -155,6 +173,7 @@ impl Operandi {
             match started {
                 Ok(download) => {
                     self.update_check.installer = Installer::Downloading(download);
+                    self.update_check.progress_hidden = false;
                     self.update_check.shown_percent = None;
                     self.status = "Downloading the update…".into();
                     return;
@@ -176,7 +195,8 @@ impl Operandi {
         };
     }
 
-    /// The download's progress on the status line, and its end.
+    /// The download's end, and its progress on the status line while its
+    /// window is hidden.
     fn poll_update_download(&mut self, ctx: &Context) {
         let Installer::Downloading(download) = &self.update_check.installer else {
             return;
@@ -184,7 +204,8 @@ impl Operandi {
         match download.take() {
             None => {
                 let percent = download.percent();
-                if percent != self.update_check.shown_percent {
+                let hidden = self.update_check.progress_hidden;
+                if hidden && percent != self.update_check.shown_percent {
                     self.update_check.shown_percent = percent;
                     if let Some(p) = percent {
                         self.status = format!("Downloading the update… {p}%");
@@ -197,6 +218,10 @@ impl Operandi {
                 self.update_check.show = Some(Show::Ready);
                 self.status = "The update is ready to install".into();
             }
+            Some(Err(_)) if download.is_canceled() => {
+                self.update_check.installer = Installer::Idle;
+                self.status = "Update canceled; nothing changed".into();
+            }
             Some(Err(why)) => {
                 self.update_check.installer = Installer::Idle;
                 self.update_check.show = Some(Show::Report(format!(
@@ -204,6 +229,70 @@ impl Operandi {
                 )));
             }
         }
+    }
+
+    /// The running download (#2335): the import window's bar in a small
+    /// window that isn't modal, so work goes on behind it. It can be
+    /// dragged aside; Hide leaves the count to the status line, and Help >
+    /// Check for Updates shows it again.
+    fn update_progress_window(&mut self, ctx: &Context) {
+        let Installer::Downloading(download) = &self.update_check.installer else {
+            return;
+        };
+        if self.update_check.progress_hidden {
+            return;
+        }
+        let canceling = download.is_canceled();
+        let step = download.step();
+        let downloading = step.is_empty();
+        let text = if canceling {
+            "Canceling…".to_owned()
+        } else if downloading {
+            size_line(download.got(), download.total)
+        } else {
+            step
+        };
+        // Checking and unpacking come after the last byte: a full bar that
+        // still moves.
+        let bar = if downloading {
+            crate::kit_import_ui::progress_bar(download.percent().map(|p| p as f32 / 100.))
+        } else {
+            egui::ProgressBar::new(1.).animate(true)
+        };
+        let mut hide = false;
+        egui::Window::new("Update progress")
+            .title_bar(false)
+            .resizable(false)
+            .frame(egui::Frame::popup(&ctx.style()).fill(crate::theme::window()))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .default_pos(ctx.content_rect().center_bottom() - egui::vec2(0., PROGRESS_MARGIN))
+            .show(ctx, |ui| {
+                ui.set_width(PROGRESS_WIDTH);
+                ui.strong("Downloading the Update");
+                ui.add(bar);
+                ui.label(text);
+                ui.label("You can keep working; Operandi asks before it restarts");
+                ui.horizontal(|ui| {
+                    hide = ui
+                        .button("Hide")
+                        .on_hover_text(
+                            "Keep downloading with the progress on the status line. Help > \
+                             Check for Updates shows this again",
+                        )
+                        .clicked();
+                    let why =
+                        crate::unavailable::unless(!canceling, "The download is already stopping");
+                    let cancel = ui.gated(why, egui::Button::new("Cancel"));
+                    if cancel
+                        .on_hover_text("Stop the download; nothing is installed")
+                        .clicked()
+                    {
+                        download.cancel();
+                    }
+                });
+            });
+        self.update_check.progress_hidden = hide;
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     /// Update Ready (UIC-97): OK restarts through the normal quit (unsaved
@@ -367,5 +456,80 @@ mod tests {
             Some(Show::Report(m)) => assert!(m.starts_with("Couldn't check for updates"), "{m}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Draws a frame and returns every text in it with its place.
+    fn frame(a: &mut Operandi, ctx: &Context, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1200., 800.))),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| a.update_check_dialogs(ctx));
+        let texts = out.shapes.into_iter().filter_map(|s| match s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    fn click(a: &mut Operandi, ctx: &Context, label: &str) {
+        let _ = frame(a, ctx, vec![]);
+        let texts = frame(a, ctx, vec![]);
+        let at = texts
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("no {label} in {texts:?}"))
+            .1
+            .center();
+        let _ = frame(a, ctx, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let _ = frame(a, ctx, vec![press]);
+        }
+    }
+
+    fn shows(texts: &[(String, Rect)], text: &str) -> bool {
+        texts.iter().any(|(t, _)| t.contains(text))
+    }
+
+    #[test]
+    fn a_download_shows_its_progress_hides_and_cancels() {
+        let dir = std::env::temp_dir().join(format!("operandi-progress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("update.zip");
+        std::fs::write(&file, vec![0; 1_000_000]).unwrap();
+        let mut a = Operandi::empty();
+        let ctx = Context::default();
+        let (download, finish) = update_install::Download::for_test(file, 4_000_000);
+        a.update_check.installer = Installer::Downloading(download);
+        a.status = "Before".into();
+        let _ = frame(&mut a, &ctx, vec![]);
+        let texts = frame(&mut a, &ctx, vec![]);
+        assert!(
+            shows(&texts, "25%") && shows(&texts, "1 of 4 MB"),
+            "{texts:?}"
+        );
+        assert_eq!(a.status, "Before", "the window counts, not the status line");
+        assert_eq!(a.open_dialog(), None, "work goes on behind it");
+        // Hide: the status line counts instead.
+        click(&mut a, &ctx, "Hide");
+        assert!(!shows(&frame(&mut a, &ctx, vec![]), "of 4 MB"));
+        assert_eq!(a.status, "Downloading the update… 25%");
+        // Check for Updates brings it back; Cancel stops it quietly.
+        a.execute("operandi.update.check");
+        click(&mut a, &ctx, "Cancel");
+        assert!(shows(&frame(&mut a, &ctx, vec![]), "Canceling…"));
+        finish.send(Err("canceled".into())).unwrap();
+        let _ = frame(&mut a, &ctx, vec![]);
+        assert!(matches!(a.update_check.installer, Installer::Idle));
+        assert!(a.update_check.show.is_none(), "no failure report");
+        assert_eq!(a.status, "Update canceled; nothing changed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

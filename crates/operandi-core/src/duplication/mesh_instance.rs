@@ -113,8 +113,14 @@ impl Scene {
                         item.mesh = mesh.clone();
                     }
                 }
-                // The source is gone: an ordinary mesh from now on.
-                None => item.instance_of = None,
+                // The source is gone: an ordinary mesh from now on, with
+                // the stack it showed.
+                None => {
+                    item.instance_of = None;
+                    if let Some(shown) = before.and_then(|b| b.instance_stack_source(item.id)) {
+                        item.mesh_stack = shown.mesh_stack.clone();
+                    }
+                }
             }
         }
     }

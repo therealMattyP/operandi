@@ -221,7 +221,7 @@
       "command": "Boolean",
       "label": "Boolean...",
       "icon": "boolean",
-      "tooltip": "Boolean...{binding} · Union, Intersect, Subtract or Add the active mesh with driver meshes (visible unselected meshes by default) · poly.boolean"
+      "tooltip": "Boolean...{binding} · Union, Intersect, Subtract or Add the active mesh with driver meshes (visible unselected meshes by default), or join its own overlapping pieces (Union All) · poly.boolean"
     },
     {
       "command": "Solid Drill",
@@ -238,7 +238,7 @@
     {
       "command": "curve.boolean",
       "label": "Curve Boolean...",
-      "tooltip": "Curve Boolean... · slice, unite, intersect or subtract the selected closed curves with the other curves · curve.boolean",
+      "tooltip": "Curve Boolean... · slice, unite, intersect or subtract the selected curves with the other curves · curve.boolean",
       "icon": "curve-boolean"
     },
     {

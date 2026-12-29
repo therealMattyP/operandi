@@ -132,6 +132,25 @@ fn animated_or_damaged_tile_counts_are_never_replayed() {
     }
 }
 
+/// A repeat or turn about the middle (LTL-14, 95) has no place in LightWave:
+/// it is baked like a rotation.
+#[test]
+fn a_repeat_about_the_middle_bakes() {
+    let mut s = maps_scene();
+    let row = vec![Some(DVec2::new(1., 0.)), Some(DVec2::new(0.5, 0.5)), None];
+    let mesh = &mut s.items.iter_mut().find(|i| i.name == "Body").unwrap().mesh;
+    mesh.uv_maps.insert("UVMap".into(), vec![row]);
+    let l = locator(&mut s, Effect::Roughness);
+    l.repeat = [2., 1.];
+    l.uv_rotation = 90.;
+    l.measured = true;
+    let back = copy(&s);
+    let baked = &item(&back, "Body").mesh.uv_maps["Operandi UV 1"][0];
+    // Turned about the middle (1, 0) is (1, 1); twice as far out in u.
+    assert!(baked[0].unwrap().distance(DVec2::new(1.5, 1.)) < 1e-6);
+    assert!(baked[1].unwrap().distance(DVec2::new(0.5, 0.5)) < 1e-6);
+}
+
 #[test]
 fn rotation_bakes_after_repeat_and_keeps_original_uv_sets() {
     let mut s = maps_scene();

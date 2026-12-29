@@ -7,6 +7,20 @@ use super::*;
 use crate::Falloff;
 
 impl Editor {
+    /// The first press of an Extrude outside the I2 stage: the walls in
+    /// place, at zero distance.
+    fn start_extrude(&mut self) -> Result<()> {
+        let live = self
+            .session
+            .live
+            .as_ref()
+            .filter(|l| l.tool == Tool::Extrude && !l.applied)
+            .ok_or("Activate Extrude first")?;
+        let mut p = live.params.clone();
+        p.extent = DVec3::ZERO;
+        self.preview(p, true)
+    }
+
     /// The tool sessions' commands: Extrude's start, Smooth Shift, Bridge,
     /// Spike, Reduction, the numeric primitives, the action context.
     /// A command that isn't one of these goes on to the next group.
@@ -36,12 +50,11 @@ impl Editor {
             }
             Command::ToggleSubdivision(_)
             | Command::SetSubdivision(_)
+            | Command::StepSubdivisionLevel(..)
             | Command::Freeze(_)
             | Command::SetSmoothing { .. }
             | Command::SetRenderSettings(_)
-            | Command::SetSceneTime(_) => {
-                unreachable!("Subdivision and smoothing are handled before session routing")
-            }
+            | Command::SetSceneTime(_) => unreachable!("handled before session routing"),
             Command::Pen(_)
             | Command::PenStart
             | Command::PenCapture(_)
@@ -54,17 +67,7 @@ impl Editor {
                 unreachable!("Solid Sketch is handled before session routing")
             }
             Command::BeginExtrude => unreachable!("handled by I2 boundary"),
-            Command::StartExtrude => {
-                let live = self
-                    .session
-                    .live
-                    .as_ref()
-                    .filter(|l| l.tool == Tool::Extrude && !l.applied)
-                    .ok_or("Activate Extrude first")?;
-                let mut p = live.params.clone();
-                p.extent = DVec3::ZERO;
-                self.preview(p, true)?;
-            }
+            Command::StartExtrude => self.start_extrude()?,
             cmd @ (Command::ConfigureSmoothShift(_)
             | Command::ResetSmoothShift
             | Command::CloneSmoothShift
@@ -72,6 +75,10 @@ impl Editor {
             | Command::SurfaceStateRecall(_)
             | Command::SurfaceStateRename(_)
             | Command::SurfaceStateDelete) => self.dispatch_surface(cmd)?,
+            cmd @ (Command::TweakStateSave(_)
+            | Command::TweakStateRecall(_)
+            | Command::TweakStateRename(_)
+            | Command::TweakStateDelete) => self.dispatch_tweak_state(cmd)?,
             Command::ArmBridge => self.arm_bridge()?,
             Command::ConfigureBridge(p) => self.configure_bridge(p)?,
             Command::ResetBridge => self.configure_bridge(Default::default())?,
@@ -133,6 +140,7 @@ impl Editor {
             Command::ConfigureShape(p) => self.configure_shape(p)?,
             Command::ResetShape => self.reset_shape()?,
             Command::ArmCone => self.arm_cone()?,
+            Command::PrimitiveInNewItem(shape) => self.primitive_in_new_item(shape)?,
             Command::ConfigureCone(p) => self.configure_cone(p)?,
             Command::InsertUnit { tool, destination } => self.insert_unit(tool, destination)?,
             Command::ActionContext(context) => self.handle_action_context(context)?,
@@ -251,7 +259,7 @@ impl Editor {
                 }
             }
             Command::CommitTransformStep => self.commit_transform_step()?,
-            Command::CommitViewportTransformStep => self.finish_transform_step(false, true)?,
+            Command::CommitViewportTransformStep => self.commit_viewport_transform_step()?,
             Command::ContinueTransformStep => self.continue_transform_step()?,
             Command::DuplicateSelectedPolygons => {
                 self.require_idle()?;
@@ -480,7 +488,8 @@ impl Editor {
                 if let Err(error) = self.preview(p, false) {
                     if let Some(live) = self.session.live.as_mut()
                         && (matches!(live.tool, Tool::Bevel | Tool::TwistBevel | Tool::Extrude)
-                            || live.tool.is_smooth_shift())
+                            || live.tool.is_smooth_shift()
+                            || matches!(live.tool, Tool::Kit(tool) if !tool.hears_events()))
                     {
                         live.preview_error = Some(error.clone());
                     }
@@ -541,6 +550,9 @@ impl Editor {
                 replace,
                 remove,
             } => self.select_with_symmetry(item, hit, replace, remove)?,
+            Command::SelectUvEdgeLoop { map, edge, face } => {
+                self.select_uv_edge_loop(map, edge, face)?;
+            }
             Command::SelectPolygonSet(name) => self.handle_select_polygon_set(name)?,
             Command::AssignSelectionSet(name) => self.assign_selection_set(name)?,
             Command::UseSelectionSet { name, mode } => self.use_selection_set(name, mode)?,
@@ -573,6 +585,7 @@ impl Editor {
             | Command::AddEdgePointWith { .. }
             | Command::AddEdgeLoopWith { .. }
             | Command::EdgeCommand(_)
+            | Command::SplitEdges(_)
             | Command::SubdivideEdges { .. }
             | Command::SubdividePolygons { .. }
             | Command::UnsubdividePolygons(_)
@@ -656,6 +669,23 @@ impl Editor {
     ) -> Result<()> {
         self.require_idle()?;
         let before = self.selection_start.is_none().then(|| self.scene.clone());
+        self.pick_with_mirror(item, hit, replace, remove)?;
+        if let Some(before) = before
+            && self.scene != before
+        {
+            self.record_selection("Selection".into(), before);
+        }
+        Ok(())
+    }
+
+    /// The pick itself and its mirror, without an undo step.
+    pub(crate) fn pick_with_mirror(
+        &mut self,
+        item: u64,
+        hit: crate::Component,
+        replace: bool,
+        remove: bool,
+    ) -> Result<()> {
         let copies = self.scene.selection.take_uv_copies();
         self.scene.select_component(item, hit, replace, remove)?;
         // SYM-B2-10: with Symmetry on, a pick also selects the mirror
@@ -663,7 +693,7 @@ impl Editor {
         // removing, follow the same rule provisionally).
         if let Some(mirror) = self
             .scene
-            .symmetric_counterpart(item, hit, self.active_symmetry())
+            .symmetric_counterpart(item, hit, self.symmetry_in(item))
             && mirror != hit
         {
             self.scene.select_component(item, mirror, false, remove)?;
@@ -672,11 +702,6 @@ impl Editor {
             }
         }
         self.scene.selection.carry_uv_copies(copies, hit);
-        if let Some(before) = before
-            && self.scene != before
-        {
-            self.record_selection("Selection".into(), before);
-        }
         Ok(())
     }
 
@@ -732,6 +757,7 @@ impl Editor {
                     self.record("Symmetrize".into(), before);
                 }
             }
+            Command::SelectBetweenClick { item, hit } => self.select_between_click(item, hit)?,
             Command::SelectionFill { item, face } => {
                 self.require_idle()?;
                 let before = self.scene.clone();
@@ -785,14 +811,7 @@ impl Editor {
             Command::SelectPolygonIslands { seeds, uv_map } => {
                 self.select_polygon_islands(&seeds, uv_map)?;
             }
-            Command::ClearSelection => {
-                self.require_idle()?;
-                let before = self.scene.clone();
-                self.scene.clear_components();
-                if self.selection_start.is_none() && self.scene != before {
-                    self.record_selection("Clear Selection".into(), before);
-                }
-            }
+            Command::ClearSelection => self.clear_selection()?,
             Command::Workplane(plane) => {
                 self.require_idle()?;
                 if !plane.is_valid() {
@@ -806,6 +825,7 @@ impl Editor {
                     self.record("Work Plane".into(), before);
                 }
             }
+            Command::DropItems { rows } => self.drop_items(rows)?,
             Command::SelectItem(id) => self.handle_select_item(id)?,
             Command::SelectGroup(group) => {
                 self.require_idle()?;
@@ -827,16 +847,21 @@ impl Editor {
                 self.scene.select_item(ids.first().copied());
                 self.scene.selection.also = ids.into_iter().skip(1).collect();
             }
-            Command::ToggleItemSelection(id) => {
-                self.require_idle()?;
-                if !self.scene.item(id).is_some() {
-                    return Err("Missing item".into());
-                }
-                self.scene.toggle_item(id);
-            }
+            Command::ToggleItemSelection(id) => self.pick_item(id, Scene::toggle_item)?,
+            Command::AddItemSelection(id) => self.pick_item(id, Scene::add_item_pick)?,
             cmd => return self.run_item_command(cmd),
         }
         self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Changes the item selection by one item, with `pick`.
+    fn pick_item(&mut self, id: u64, pick: fn(&mut Scene, u64)) -> Result<()> {
+        self.require_idle()?;
+        if self.scene.item(id).is_none() {
+            return Err("Missing item".into());
+        }
+        pick(&mut self.scene, id);
         Ok(())
     }
 

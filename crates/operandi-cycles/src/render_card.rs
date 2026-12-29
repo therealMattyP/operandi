@@ -1,6 +1,7 @@
 //! A final render gives the viewport a chance to release geometry before
 //! Cycles allocates on its chosen device. A CPU retry announces itself too.
-use super::{Image, RenderControl, RenderMesh, Settings};
+use super::{Image, RenderControl, RenderMesh, Session, Settings};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Sender};
 
 pub struct DeviceRequest {
@@ -51,5 +52,36 @@ pub fn render_final(
     control: &RenderControl,
 ) -> operandi_core::Result<Image> {
     control.card_watch.wait();
-    super::render_live(meshes, settings, base, control)
+    let mut kept = FINAL_KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if !settings.persistent_data {
+        // Persistent Data off: free a renderer an earlier render kept.
+        *kept = None;
+        drop(kept);
+        return super::render_live(meshes, settings, base, control);
+    }
+    kept.get_or_insert_with(Session::new)
+        .render(meshes, settings, base, control)
+}
+
+/// Bakes with device announcements, as `render_final`, and a renderer of
+/// its own.
+pub fn bake_final(
+    meshes: &super::bake::BakeMeshes,
+    setup: &super::bake::BakeSetup,
+    settings: &Settings,
+    control: &RenderControl,
+) -> operandi_core::Result<super::bake::Baked> {
+    control.card_watch.wait();
+    super::bake::bake(&mut Session::new(), meshes, setup, settings, control)
+}
+
+/// The renderer final renders keep while the scene's Persistent Data row
+/// (CP-18) is on: the next F9 or Render Range frame only rebuilds what
+/// changed, at the cost of holding its memory between renders.
+static FINAL_KEPT: Mutex<Option<Session>> = Mutex::new(None);
+
+/// Frees the renderer final renders kept (Persistent Data). Waits for a
+/// render using it to finish; cancel that first.
+pub fn release_final_kept() {
+    *FINAL_KEPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }

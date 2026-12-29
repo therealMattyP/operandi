@@ -8,19 +8,25 @@
 //! same `Principled` surfaces the Cycles shaders are compiled from (each
 //! also written as its MaterialX document). Lights are given in
 //! Operandi's own terms and units, read from the same evaluated light
-//! items `scene_lights` reads, rather than in Cycles' converted ones.
+//! items `scene_lights` reads, rather than in Cycles' converted ones; core
+//! describes them (`render_snapshot::lights`) so the kit query
+//! `operandi.scene.snapshot` gives the same values.
+//!
+//! The one thing done here that Cycles does itself is displacement
+//! (snapshot_displacement.rs): the renderers get triangles already moved.
 //!
 //! This is the adapter route of the renderer-kits spec ("One source of
 //! truth"): nothing here evaluates the scene a second time.
+use super::snapshot_bake::{Surfaces, Unbaked};
+use super::snapshot_displacement::{self, Displacement};
 use super::{
-    EnvironmentLayer, EnvironmentTextureSource, RenderMesh, Settings, View, material_factor,
-    mix_of_code,
+    EnvironmentLayer, EnvironmentTextureSource, RenderMesh, Settings, View, mix_of_code,
+    snapshot_network,
 };
-use glam::{DMat3, DVec3};
-use operandi_core::camera_light::{AreaShape, LightFalloff, LightKind, LinkMode, ShadowType};
+use glam::{DMat3, DMat4};
 use operandi_core::render_snapshot::{
-    self as ors, F32s, ImageFile, ImageRead, Instances, Light, LightLinks, LightVisibility,
-    Material, Mesh, Param, Snapshot, U32s, WorldLayer, WorldTexture,
+    self as ors, F32s, ImageFile, ImageRead, Instances, Material, Mesh, Param, Snapshot, U32s,
+    WorldLayer, WorldTexture, absolute, frame_rows,
 };
 use operandi_core::scene::Scene;
 use operandi_core::shader_eval::{Expr, ImageLookup, Input, Mix, NodeUse, Principled};
@@ -38,6 +44,24 @@ pub struct Prepared {
     mesh_material: Vec<usize>,
     /// Mesh index to the light it glows for (cylinder and mesh lights).
     light_of_mesh: Vec<Option<usize>>,
+    displacement: Option<Displacement>,
+    /// Materials whose network needs pictures nobody made yet.
+    unbaked: Option<Unbaked>,
+}
+
+impl Prepared {
+    /// Whether [`finish`] may take a while to bake pictures.
+    pub(super) fn needs_baking(&self) -> bool {
+        self.unbaked.is_some()
+    }
+
+    /// For a live view, whose camera moves without a new snapshot.
+    fn for_live_view(mut self) -> Self {
+        if let Some(d) = &mut self.displacement {
+            d.for_live_view();
+        }
+        self
+    }
 }
 
 /// The snapshot of `scene` (evaluated) as `meshes` and `settings` render
@@ -58,6 +82,17 @@ pub fn prepare(
     settings: &Settings,
     outputs: &[String],
 ) -> Prepared {
+    prepare_for_renderer(scene, meshes, settings, outputs, false)
+}
+
+/// Select by the receiving renderer. A viewport may have a different renderer from the scene.
+pub fn prepare_for_renderer(
+    scene: &Scene,
+    meshes: &[RenderMesh],
+    settings: &Settings,
+    outputs: &[String],
+    renderer_displacement: bool,
+) -> Prepared {
     let mut s = Snapshot {
         frame: scene.time.current_frame(),
         time: scene.time.current.seconds(),
@@ -74,21 +109,15 @@ pub fn prepare(
             .collect(),
         dome_radiance: settings.dome,
     };
-    s.lights = lights(scene, &mut s.notes);
+    s.lights = ors::lights(scene, &mut s.notes);
     // Materials: one per distinct surface, the clay first when used.
-    let mut surfaces: Vec<Option<Arc<Principled>>> = Vec::new();
-    let mut mesh_material = Vec::with_capacity(meshes.len());
-    for m in meshes {
-        let k = match surfaces.iter().position(|p| same_surface(p, &m.principled)) {
-            Some(k) => k,
-            None => {
-                surfaces.push(m.principled.clone());
-                surfaces.len() - 1
-            }
-        };
-        mesh_material.push(k);
-    }
-    for (k, p) in surfaces.iter().enumerate() {
+    let Surfaces {
+        surfaces,
+        of_mesh: mesh_material,
+    } = Surfaces::of(meshes);
+    let mut to_bake = Vec::new();
+    for (k, surface) in surfaces.iter().enumerate() {
+        let p = &surface.principled;
         let name = meshes
             .iter()
             .zip(&mesh_material)
@@ -96,6 +125,7 @@ pub fn prepare(
             .map_or_else(String::new, |(m, _)| m.material_name.clone());
         s.materials
             .push(material(scene, k, &name, p.as_deref(), &mut images));
+        to_bake.extend(surface.to_bake(k, meshes));
     }
     // Glowing surfaces of cylinder and mesh lights.
     let light_of_mesh = meshes
@@ -107,20 +137,40 @@ pub fn prepare(
         })
         .collect();
     s.images = images.files(scene);
+    if meshes.iter().any(crate::strand_export::is_strands) {
+        s.notes
+            .push("Hair is left out: only Cycles draws strands".to_string());
+    }
+    s.render.renderer_displacement = renderer_displacement;
+    let displacement =
+        (!renderer_displacement).then(|| Displacement::new(scene, meshes, settings, &mut s.notes));
     Prepared {
+        displacement,
         snapshot: s,
         mesh_material,
         light_of_mesh,
+        unbaked: Unbaked::new(scene, to_bake),
     }
 }
 
 /// Adds the meshes (and instances where the hand-off repeated one mesh
-/// under several transforms) to a prepared snapshot.
-pub fn finish(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
+/// under several transforms) to a prepared snapshot, and bakes the pictures
+/// its materials still need.
+pub fn finish(mut prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
+    if let Some(unbaked) = prepared.unbaked.take() {
+        unbaked.bake_into(&mut prepared.snapshot);
+    }
+    finish_geometry(prepared, meshes)
+}
+
+/// [`finish`] with the materials as they are.
+fn finish_geometry(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
     let Prepared {
         mut snapshot,
         mesh_material,
         light_of_mesh,
+        displacement,
+        unbaked: _,
     } = prepared;
     // Replicator copies come from the hand-off as clones of their
     // prototype's mesh with their own transform: send each such
@@ -131,9 +181,14 @@ pub fn finish(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
     // Per snapshot mesh: the hand-off mesh it came from.
     let mut sources: Vec<usize> = Vec::new();
     for (n, m) in meshes.iter().enumerate() {
+        // The hand-off can't carry curves yet (`prepare` notes it).
+        if crate::strand_export::is_strands(m) {
+            continue;
+        }
         let material = mesh_material[n];
         let key = geometry_key(m, material);
-        if m.transform.is_some()
+        let copied = m.transform.is_some() && snapshot_displacement::copies_alike(m);
+        if copied
             && let Some(&proto) = first_of.get(&key).and_then(|candidates| {
                 candidates
                     .iter()
@@ -157,7 +212,7 @@ pub fn finish(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
         let index = snapshot.meshes.len();
         snapshot.meshes.push(mesh(m, material, object_id));
         sources.push(n);
-        if m.transform.is_some() {
+        if copied {
             first_of.entry(key).or_default().push(index);
         }
         if let Some(light) = light_of_mesh[n]
@@ -166,11 +221,47 @@ pub fn finish(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
             snapshot.lights[light].mesh = Some(index);
         }
     }
+    if let Some(d) = displacement {
+        displace(&d, &mut snapshot, meshes, &sources, &instances);
+    }
     snapshot.instances = instances.into_values().collect();
     snapshot
 }
 
-fn same_surface(a: &Option<Arc<Principled>>, b: &Option<Arc<Principled>>) -> bool {
+/// Swaps in the displaced triangles of the snapshot's meshes whose surface
+/// moves. `sources`: the hand-off mesh each came from.
+fn displace(
+    displacement: &Displacement,
+    snapshot: &mut Snapshot,
+    meshes: &[RenderMesh],
+    sources: &[usize],
+    instances: &BTreeMap<usize, Instances>,
+) {
+    let placed: Vec<(&RenderMesh, Vec<DMat4>)> = sources
+        .iter()
+        .enumerate()
+        .map(|(k, &n)| {
+            let own = meshes[n].transform.unwrap_or(ors::IDENTITY);
+            let copies = instances.get(&k).map_or(&[][..], |i| &i.transforms.0);
+            let places = std::iter::once(&own).chain(copies).map(matrix);
+            (&meshes[n], places.collect())
+        })
+        .collect();
+    for (k, moved) in displacement.apply(&placed, &mut snapshot.notes) {
+        let (material, object_id) = (snapshot.meshes[k].material, snapshot.meshes[k].object_id);
+        snapshot.meshes[k] = mesh(&moved, material, object_id);
+    }
+}
+
+/// A row-major 3x4 matrix as the 4x4 it stands for.
+fn matrix(rows: &[f32; 12]) -> DMat4 {
+    let r = rows.map(f64::from);
+    DMat4::from_cols_array(&[
+        r[0], r[4], r[8], 0., r[1], r[5], r[9], 0., r[2], r[6], r[10], 0., r[3], r[7], r[11], 1.,
+    ])
+}
+
+pub(super) fn same_surface(a: &Option<Arc<Principled>>, b: &Option<Arc<Principled>>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -193,7 +284,7 @@ fn geometry_key(m: &RenderMesh, material: usize) -> u64 {
     h.finish()
 }
 
-fn same_geometry(a: &RenderMesh, b: &RenderMesh) -> bool {
+pub(super) fn same_geometry(a: &RenderMesh, b: &RenderMesh) -> bool {
     a.positions == b.positions
         && a.triangles == b.triangles
         && a.uvs == b.uvs
@@ -266,6 +357,7 @@ fn render_section(scene: &Scene, settings: &Settings, outputs: &[String]) -> ors
         }
     }
     ors::RenderSection {
+        renderer_displacement: false,
         width: settings.width,
         height: settings.height,
         pixel_aspect: 1.0,
@@ -293,20 +385,6 @@ fn render_section(scene: &Scene, settings: &Settings, outputs: &[String]) -> ors
             .cloned()
             .unwrap_or_default(),
     }
-}
-
-/// Row-major 3×4 from a frame: right, up and back (−forward) as the
-/// columns, so the thing looks down its own −Z.
-fn frame_rows(position: DVec3, right: DVec3, up: DVec3, forward: DVec3) -> [f32; 12] {
-    let back = -forward;
-    let cols = [right, up, back, position];
-    let mut out = [0f32; 12];
-    for r in 0..3 {
-        for (c, col) in cols.iter().enumerate() {
-            out[r * 4 + c] = col[r] as f32;
-        }
-    }
-    out
 }
 
 fn camera(scene: &Scene, view: &View) -> ors::Camera {
@@ -350,111 +428,6 @@ fn camera(scene: &Scene, view: &View) -> ors::Camera {
         film_width_mm: settings_camera.map(|c| c.film_width * 1000.0),
         panorama_centred: view.panorama.is_some_and(|p| p.vr),
     }
-}
-
-fn lights(scene: &Scene, notes: &mut Vec<String>) -> Vec<Light> {
-    let mut out = Vec::new();
-    for item in &scene.items {
-        let Some(l) = item.light.as_ref() else {
-            continue;
-        };
-        if !l.renders(scene.shows(item)) {
-            continue;
-        }
-        let Ok(world) = scene.world_matrix(item.id) else {
-            continue;
-        };
-        let Some(frame) = operandi_core::camera_light::Frame::from_matrix(world) else {
-            continue;
-        };
-        let (kind, unit) = match l.kind {
-            LightKind::Directional => ("distant", "W/m2"),
-            LightKind::Point => ("point", "W/sr"),
-            LightKind::Spot => ("spot", "W/sr"),
-            LightKind::Area => ("area", "W/sr/m2"),
-            LightKind::Portal => ("portal", "W/sr/m2"),
-            LightKind::Cylinder => ("cylinder", "W/sr/m2"),
-            LightKind::Mesh => ("mesh", "W/sr/m2"),
-            LightKind::Photometric => ("photometric", "W/sr"),
-            LightKind::Dome => ("dome", "W/sr/m2"),
-        };
-        if l.kind == LightKind::Directional && l.sun.enabled {
-            notes.push(format!(
-                "{}: Physical Sun's own strength isn't in the snapshot yet; intensity is the light's",
-                item.name
-            ));
-        }
-        let size = [
-            l.width * world.transform_vector3(DVec3::X).length(),
-            l.height * world.transform_vector3(DVec3::Y).length(),
-        ];
-        let area_like = matches!(l.kind, LightKind::Area | LightKind::Portal);
-        let has_radius = matches!(
-            l.kind,
-            LightKind::Point | LightKind::Spot | LightKind::Cylinder | LightKind::Photometric
-        );
-        let spot = l.kind == LightKind::Spot;
-        let falloffs = matches!(l.kind, LightKind::Point | LightKind::Spot | LightKind::Area);
-        let members = |g: Option<u64>| g.map(|g| scene.group_members(g)).unwrap_or_default();
-        out.push(Light {
-            id: item.id,
-            name: item.name.clone(),
-            kind: kind.into(),
-            transform: frame_rows(frame.position, frame.right, frame.up, frame.forward),
-            colour: l.color.map(|c| c as f32),
-            // The light material's Enable and Opacity scale it, as in
-            // the Cycles hand-off; Dissolve is reported apart.
-            intensity: l.intensity * material_factor(l) * (1.0 - l.dissolve),
-            intensity_unit: unit.into(),
-            dissolve: l.dissolve,
-            size: area_like.then_some(size),
-            shape: area_like.then(|| {
-                match l.shape {
-                    AreaShape::Rectangular => "rectangle",
-                    AreaShape::Elliptical => "ellipse",
-                }
-                .into()
-            }),
-            radius: has_radius.then_some(l.radius),
-            length: (l.kind == LightKind::Cylinder).then_some(l.length),
-            angle_degrees: (l.kind == LightKind::Directional).then(|| l.spread_angle.to_degrees()),
-            cone_degrees: spot.then(|| l.cone_angle.to_degrees()),
-            edge_degrees: spot.then(|| l.soft_edge.to_degrees()),
-            falloff: falloffs.then(|| {
-                match l.falloff {
-                    LightFalloff::None => "none",
-                    LightFalloff::InverseDistance => "linear",
-                    LightFalloff::InverseDistanceSquared => "inverse_square",
-                }
-                .into()
-            }),
-            ies_path: (l.kind == LightKind::Photometric && !l.photometry_file.is_empty())
-                .then(|| absolute(&l.photometry_file)),
-            shadows: l.shadow != ShadowType::None,
-            visibility: LightVisibility {
-                camera: l.visible_to_camera,
-                diffuse: l.affect_diffuse > 0.0,
-                specular: l.affect_specular > 0.0,
-                reflection: l.stored.visible_to_reflection,
-                refraction: l.stored.visible_to_refraction,
-            },
-            light_group: (!l.lpe_label.is_empty()).then(|| l.lpe_label.clone()),
-            links: l
-                .linking
-                .as_ref()
-                .filter(|k| k.control)
-                .map(|k| LightLinks {
-                    mode: match k.mode {
-                        LinkMode::Include => "include",
-                        LinkMode::Exclude => "exclude",
-                    }
-                    .into(),
-                    items: members(k.group),
-                }),
-            mesh: None,
-        });
-    }
-    out
 }
 
 fn world_layer(w: &EnvironmentLayer, images: &mut Images) -> WorldLayer {
@@ -546,10 +519,6 @@ impl Images {
     }
 }
 
-fn absolute(path: &str) -> String {
-    std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
-}
-
 /// The OpenPBR parameter each principled input fills, and a factor from
 /// Operandi's number to OpenPBR's (Specular IOR Level 0.5 is weight 1).
 fn openpbr_name(input: Input) -> (&'static str, f64) {
@@ -612,6 +581,8 @@ fn material(
             ]
             .into(),
             approximate: false,
+            network: None,
+            network_notes: Vec::new(),
             materialx_text: None,
         };
     };
@@ -656,27 +627,34 @@ fn material(
             operandi_core::shader_eval::SeeThroughKind::Transparent => {
                 let opacity = match amount {
                     Param::Number(a) => Param::Number(1.0 - a),
-                    other => {
-                        approximate = true;
-                        other
+                    Param::Image(mut read) => {
+                        read.invert = true;
+                        Param::Image(read)
                     }
+                    other => other,
                 };
                 openpbr.insert("geometry_opacity".into(), opacity);
             }
         }
     }
     if p.thin_walled {
-        openpbr.insert("geometry_thin_walled".into(), Param::Number(1.0));
+        openpbr.insert("geometry_thin_walled".into(), Param::Flag(true));
     }
     if let Some(e) = &p.normal_map {
         let (value, exact) = flatten(e, true, 1.0, "raw", scene, images);
         approximate |= !exact;
         openpbr.insert("geometry_normal".into(), value);
     }
-    // Bump, displacement and Node Materials have no exact flat form; a
+    // Bump and Node Materials have no exact flat form; a
     // MaterialX graph's simple inputs (constants, image reads) still give
     // the nearest one.
-    approximate |= p.bump.is_some() || p.displacement.is_some() || p.node.is_some();
+    // Displacement is in the triangles (snapshot_displacement.rs), but for
+    // what only a renderer can work out.
+    approximate |= p.bump.is_some()
+        || p.node.is_some()
+        || p.displacement
+            .as_ref()
+            .is_some_and(operandi_core::displaced_mesh::needs_a_renderer);
     if let Some(node) = &p.node {
         node_flat(scene, node, images, &mut openpbr);
     }
@@ -685,6 +663,17 @@ fn material(
     } else {
         name.to_owned()
     };
+    // The whole material for renderers that take MaterialX's standard
+    // nodes; the flat form above stays for the rest, and as the fallback.
+    let (network, network_notes) = match snapshot_network::standard(scene, p, &mx_name) {
+        Ok(s) => {
+            for path in &s.pictures {
+                images.add(path);
+            }
+            (Some(s.network), s.left_out)
+        }
+        Err(why) => (None, vec![why]),
+    };
     Material {
         materialx: Some(format!("{}/{id}.mtlx", ors::MATERIALS_DIR)),
         materialx_text: Some(operandi_core::materialx::tree::write(p, scene, &mx_name)),
@@ -692,6 +681,8 @@ fn material(
         name: mx_name,
         openpbr,
         approximate,
+        network,
+        network_notes,
     }
 }
 
@@ -779,10 +770,11 @@ fn node_flat(
         images.add(&path);
         openpbr.insert(
             key.to_owned(),
-            Param::Image(ImageRead {
+            Param::Image(Box::new(ImageRead {
                 image: path,
                 uv: img.uv_map.clone(),
                 transform: [img.repeat[0], img.repeat[1], img.rotate],
+                offset: moved(img.offset),
                 colour_space: space.into(),
                 channel: channel.into(),
                 wrap: "repeat".into(),
@@ -790,7 +782,8 @@ fn node_flat(
                 under: under
                     .as_ref()
                     .map(|c| [0, 1, 2].map(|k| c.get(k).or(c.first()).copied().unwrap_or(0.0))),
-            }),
+                invert: false,
+            })),
         );
     }
 }
@@ -856,7 +849,7 @@ fn flatten(
         _ => (None, ""),
     };
     if let Some(l) = lookup
-        && let Some((uv, transform)) = mesh_uv(&l.vector)
+        && let Some((uv, transform, offset)) = mesh_uv(&l.vector)
         && let Some(image) = scene.images.iter().find(|i| i.id == l.image)
     {
         let path = absolute(&image.path);
@@ -868,16 +861,18 @@ fn flatten(
             Tiling::Reset => "clip",
         };
         return (
-            Param::Image(ImageRead {
+            Param::Image(Box::new(ImageRead {
                 image: path,
                 uv,
                 transform,
+                offset: moved(offset),
                 colour_space: space.into(),
                 channel: channel.into(),
                 wrap: wrap.into(),
                 scale: (factor != 1.0).then_some([factor; 3]),
                 under,
-            }),
+                invert: false,
+            })),
             true,
         );
     }
@@ -896,6 +891,11 @@ fn flatten(
     (constant(v), false)
 }
 
+/// `offset` as an image read carries it: nothing when it is none.
+fn moved(offset: [f64; 2]) -> Option<[f64; 2]> {
+    (offset != [0.0; 2]).then_some(offset)
+}
+
 /// The picture an image read (whole, one channel, or its luminance)
 /// looks up.
 fn picture_of(e: &Expr) -> Option<&ImageLookup> {
@@ -906,18 +906,12 @@ fn picture_of(e: &Expr) -> Option<&ImageLookup> {
     }
 }
 
-/// The UV set and (repeat u, repeat v, rotation) of a plain mesh-UV
-/// lookup vector.
-fn mesh_uv(v: &Expr) -> Option<(Option<String>, [f64; 3])> {
-    match v {
-        Expr::MeshUv {
-            map,
-            repeat,
-            rotation,
-        } => Some((map.clone(), [repeat[0], repeat[1], *rotation])),
-        Expr::Tile(inner, _) => mesh_uv(inner),
-        _ => None,
-    }
+/// The UV set, (repeat u, repeat v, rotation) and offset of a plain mesh-UV
+/// lookup vector. A second repeat after the turn has no flat form.
+fn mesh_uv(v: &Expr) -> Option<(Option<String>, [f64; 3], [f64; 2])> {
+    let read = v.uv_read().filter(|r| r.stretch == [1.0; 2])?;
+    let transform = [read.repeat[0], read.repeat[1], read.rotation];
+    Some((read.map, transform, read.offset))
 }
 
 /// The builder `operandi_core::render_snapshot::build` calls: the scene's
@@ -934,7 +928,14 @@ pub fn build(scene: &Scene, request: &ors::Request) -> operandi_core::Result<Sna
     let plan = super::kit_outputs::plan(&all, &request.outputs, &request.label);
     let meshes = super::scene_meshes(scene)?;
     let settings = super::final_settings(scene, w, h, view, &plan.outputs);
-    let mut snapshot = snapshot(scene, &meshes, &settings, &plan.names);
+    let prepared = prepare_for_renderer(
+        scene,
+        &meshes,
+        &settings,
+        &plan.names,
+        request.renderer_displacement,
+    );
+    let mut snapshot = finish(prepared, &meshes);
     snapshot.notes.extend(plan.notes);
     Ok(snapshot)
 }
@@ -944,15 +945,41 @@ pub fn build(scene: &Scene, request: &ors::Request) -> operandi_core::Result<Sna
 /// the same meshes, lights, world and materials a final render reads
 /// (KIT-2), with subdivision surfaces at their viewport level. A live
 /// renderer gets its camera separately, every time it moves.
-pub fn live(scene: &Scene, view: View, width: u32, height: u32) -> operandi_core::Result<Snapshot> {
+///
+/// Pictures a material needs that aren't on disk are left out and given
+/// back, to be baked where it holds nobody up (`live_snapshots`).
+pub fn live(
+    scene: &Scene,
+    view: View,
+    width: u32,
+    height: u32,
+) -> operandi_core::Result<(Snapshot, Option<Unbaked>)> {
+    live_for_renderer(scene, view, width, height, false)
+}
+
+/// Build a viewport or Preview snapshot for the receiving kit.
+pub fn live_for_renderer(
+    scene: &Scene,
+    view: View,
+    width: u32,
+    height: u32,
+    renderer_displacement: bool,
+) -> operandi_core::Result<(Snapshot, Option<Unbaked>)> {
     let meshes = super::scene_meshes_at(scene, false)?;
     let settings = super::final_settings(scene, width, height, view, &[]);
-    Ok(snapshot(
+    let mut prepared = prepare_for_renderer(
         scene,
         &meshes,
         &settings,
         &["combined".to_owned()],
-    ))
+        renderer_displacement,
+    )
+    .for_live_view();
+    let unbaked = prepared
+        .unbaked
+        .take()
+        .and_then(|u| u.use_baked(&mut prepared.snapshot));
+    Ok((finish_geometry(prepared, &meshes), unbaked))
 }
 
 /// A camera item's render size: its Resolution Override, else the Render

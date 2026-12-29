@@ -15,8 +15,11 @@
 //! TK-13 (keys 0/1/3 at frames 0/10/20 give 0.225 per frame). The
 //! near-equal-neighbour rule is provisional (TK-Q01) until research probes
 //! more cases.
+use crate::Shared;
+use crate::anim::curve_mix::Mix;
 use crate::time_tick::Tick;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// How one side of a key shapes its segment (TL-46).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -164,7 +167,10 @@ impl Key {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Curve {
-    pub keys: Vec<Key>,
+    /// Shared, so a copy of the scene (every command makes some, and undo
+    /// keeps two per step) shares the keys; editing one channel copies only
+    /// that channel's keys.
+    pub keys: Shared<Vec<Key>>,
     /// A choice or on/off channel: always stepped (TK-14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stepped: bool,
@@ -183,6 +189,48 @@ pub struct Curve {
     /// preceding span. Native curves keep their inclusive last key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_boundary: Option<LayoutBoundary>,
+    /// AA-29: how the action this curve plays for reads it. The keys keep
+    /// their own slopes; the action saves this, not the curve.
+    #[serde(skip)]
+    pub play_as: PlayAs,
+    /// AL-02: the action and layers around the layer these keys belong to
+    /// (curve_mix.rs). `None`: the keys are all there is.
+    #[serde(skip)]
+    pub mix: Option<Arc<Mix>>,
+}
+
+/// AA-29: an action's Interpolation, laid over the slopes of its keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlayAs {
+    /// The keys' own slopes.
+    #[default]
+    Curve,
+    /// Straight lines between keys.
+    Linear,
+    /// Each key's value holds until the next.
+    Stepped,
+}
+
+impl PlayAs {
+    pub const NAMES: [(&'static str, PlayAs); 3] = [
+        ("curve", PlayAs::Curve),
+        ("linear", PlayAs::Linear),
+        ("stepped", PlayAs::Stepped),
+    ];
+    pub fn parse(word: &str) -> Option<PlayAs> {
+        let named = |(n, _): &&(&str, PlayAs)| n.eq_ignore_ascii_case(word);
+        Self::NAMES.iter().find(named).map(|(_, p)| *p)
+    }
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize].0
+    }
+    pub fn label(self) -> &'static str {
+        ["Curve", "Linear", "Stepped"][self as usize]
+    }
+    pub fn is_curve(&self) -> bool {
+        *self == PlayAs::Curve
+    }
 }
 
 /// Reset returns the pivot position to zero in Layout. In a native
@@ -265,20 +313,49 @@ impl Behavior {
 }
 
 impl Curve {
+    /// The same keys, read as `play_as` says.
+    pub fn with_play_as(&self, play_as: PlayAs) -> Curve {
+        Curve {
+            play_as,
+            ..self.clone()
+        }
+    }
+    /// The keys alone, as an action or a layer stores them.
+    pub fn without_mix(&self) -> Curve {
+        Curve {
+            play_as: PlayAs::Curve,
+            mix: None,
+            ..self.clone()
+        }
+    }
+    /// Whether nothing plays: no keys here and none in a [`Mix`].
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.mix.is_none()
+    }
+    pub fn has_keys(&self) -> bool {
+        !self.keys.is_empty()
     }
     /// The key exactly at `t`.
     pub fn key_at(&self, t: Tick) -> Option<usize> {
         self.keys.binary_search_by(|k| k.time.cmp(&t)).ok()
     }
     /// Sets a key at `t`: replaces the value of one already there,
-    /// keeping its slopes (TK-17), else adds a Smooth Flat key.
+    /// keeping its slopes (TK-17), else adds a Smooth Flat key. `value` is
+    /// what should play then; in a layer the key holds its share (AL-02).
     pub fn set(&mut self, t: Tick, value: f64) {
+        self.set_own(t, self.own_value(t, value));
+    }
+    /// [`Self::set`] with the key's own value, as [`Self::own_at`] and the
+    /// graph editor show it (AL-13).
+    pub fn set_own(&mut self, t: Tick, value: f64) {
         match self.keys.binary_search_by(|k| k.time.cmp(&t)) {
             Ok(i) => self.keys[i].value = value,
             Err(i) => self.keys.insert(i, Key::new(t, value)),
         }
+    }
+    /// The key value that makes `shown` play at `t`.
+    pub fn own_value(&self, t: Tick, shown: f64) -> f64 {
+        self.mix.as_ref().map_or(shown, |m| m.own(shown, t))
     }
     /// Inserts `key` as is (replacing one at its time).
     pub fn put(&mut self, key: Key) {
@@ -287,11 +364,17 @@ impl Curve {
             Err(i) => self.keys.insert(i, key),
         }
     }
-    /// Removes the key at `t`; whether there was one.
+    /// Removes the key at `t`; whether there was one. A layer's last key
+    /// leaves its value behind, as a channel's last key does.
     pub fn remove(&mut self, t: Tick) -> bool {
         match self.key_at(t) {
             Some(i) => {
-                self.keys.remove(i);
+                let key = self.keys.remove(i);
+                if self.keys.is_empty()
+                    && let Some(mix) = &mut self.mix
+                {
+                    Arc::make_mut(mix).plain = Some(key.value);
+                }
                 true
             }
             None => false,
@@ -308,11 +391,20 @@ impl Curve {
                 _ => out.push(k),
             }
         }
-        self.keys = out;
+        self.keys = out.into();
     }
 
-    /// The value at time `t` (seconds as ticks).
+    /// The value that plays at time `t` (seconds as ticks).
     pub fn value_at(&self, t: Tick) -> f64 {
+        let Some(mix) = &self.mix else {
+            return self.own_at(t);
+        };
+        mix.play(self.has_keys().then(|| self.own_at(t)), t) + 0.0
+    }
+
+    /// The value these keys alone give at `t`: a layer's share, which the
+    /// timeline and the graph editor show (AL-13).
+    pub fn own_at(&self, t: Tick) -> f64 {
         let value = if self.cycle && self.keys.len() >= 2 {
             self.cycled().value_inside_or_outside(t)
         } else {
@@ -478,7 +570,14 @@ impl Curve {
         // #1215: the segment is a step when the LATER key's incoming side
         // is Stepped (hold A's value, jump at B). A Stepped outgoing side on
         // its own changes nothing but its own slope (flat).
-        if self.stepped || b.slope_in == Slope::Stepped {
+        if self.stepped || self.play_as == PlayAs::Stepped {
+            return a.value;
+        }
+        if self.play_as == PlayAs::Linear {
+            let along = (t - a.time).seconds() / (b.time - a.time).seconds();
+            return a.value + (b.value - a.value) * along;
+        }
+        if b.slope_in == Slope::Stepped {
             return a.value;
         }
         let h = (b.time - a.time).seconds();
@@ -507,13 +606,12 @@ impl Curve {
         self.side_slope(i, slope, incoming)
     }
 
-    /// The curve's rate of change at `t` (GE-81 Velocity, Key Keeping
+    /// The keys' own rate of change at `t` (GE-81 Velocity, Key Keeping
     /// Shape), per second.
     pub fn derivative(&self, t: Tick) -> f64 {
         let e = 1e-4;
         let s = t.seconds();
-        (self.value_at(Tick::from_seconds(s + e)) - self.value_at(Tick::from_seconds(s - e)))
-            / (2. * e)
+        (self.own_at(Tick::from_seconds(s + e)) - self.own_at(Tick::from_seconds(s - e))) / (2. * e)
     }
 
     /// The slopes (value per second) leaving key `i` and arriving at key
@@ -547,6 +645,11 @@ impl Curve {
         let prev = i.checked_sub(1).map(|j| &keys[j]);
         let next = keys.get(i + 1);
         let rate = |a: &Key, b: &Key| (b.value - a.value) / (b.time - a.time).seconds();
+        let slope = match self.play_as {
+            PlayAs::Curve => slope,
+            PlayAs::Linear => Slope::Linear,
+            PlayAs::Stepped => Slope::Stepped,
+        };
         match slope {
             Slope::Flat | Slope::Stepped => 0.,
             Slope::Manual => {

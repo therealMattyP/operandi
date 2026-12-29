@@ -14,9 +14,9 @@
 //!   `Editor::particle_surface_jobs`), so a frame can be ready before it
 //!   is shown.
 //!
-//! Per-point extras (a rest position, velocities for motion blur) are to
-//! come as the mesh's own point attributes (`Mesh::attributes`): the key
-//! then hashes the extra inputs too, and the entries need no other change.
+//! Per-point extras are the mesh's own point attributes (`Mesh::attributes`)
+//! and the key hashes their inputs too: the particles' values as weight
+//! maps (`physics_surface_values.rs`).
 //!
 //! In memory only, nothing is saved. The budget is Operandi's own and
 //! provisional (PHYS-Q22).
@@ -37,6 +37,8 @@ pub const CACHE_BYTES: usize = 1 << 30;
 /// four corners plus the face's own data), for the budget.
 const POINT_BYTES: usize = 24;
 const FACE_BYTES: usize = 96;
+/// Bytes one point's value takes in a weight map (`physics_surface_values.rs`).
+const WEIGHT_BYTES: usize = 40;
 
 struct Entry {
     slot: MeshSlot,
@@ -102,7 +104,8 @@ fn with_cache<T>(f: impl FnOnce(&mut Cache) -> T) -> Option<T> {
 fn slot_bytes(slot: &MeshSlot) -> usize {
     let m = slot.read();
     let m = m.as_read();
-    m.point_count() * POINT_BYTES + m.polygon_count() * FACE_BYTES
+    let weights: usize = m.attributes().point_weights.values().map(|w| w.len()).sum();
+    m.point_count() * POINT_BYTES + m.polygon_count() * FACE_BYTES + weights * WEIGHT_BYTES
 }
 
 /// The cached surface for `key`, if one was built.
@@ -150,10 +153,11 @@ pub(crate) fn surface_key(
         h.write_u64(v.to_bits());
     }
     let p = s.params();
-    for v in [p.radius, p.voxel_size, p.reach] {
+    for v in [p.radius, p.voxel_size, p.reach, p.point_smoothing] {
         h.write_u64(v.to_bits());
     }
     h.write_u32(p.smoothing);
+    h.write_u64(p.stretch.map_or(0, f64::to_bits));
     for v in world.to_cols_array() {
         h.write_u64(v.to_bits());
     }
@@ -168,21 +172,65 @@ pub struct SurfaceJob {
     pub key: u64,
     pub(crate) points: Vec<DVec3>,
     pub(crate) sizes: Vec<f64>,
+    /// The particles' simulation values, each a weight map on the surface
+    /// (`physics_surface_values.rs`).
+    pub(crate) values: Vec<(String, Vec<f32>)>,
     pub(crate) settings: ParticleSurface,
     pub(crate) world: DMat4,
 }
 
-impl SurfaceJob {
-    pub(crate) fn new(
-        points: Vec<DVec3>,
-        sizes: Vec<f64>,
-        settings: &ParticleSurface,
-        world: DMat4,
-    ) -> Self {
+/// What a surface is built from: its source's particles in world space,
+/// their sizes (empty when they don't scale) and their values.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SurfaceSource {
+    pub(crate) points: Vec<DVec3>,
+    pub(crate) sizes: Vec<f64>,
+    pub(crate) values: Vec<(String, Vec<f32>)>,
+}
+
+impl SurfaceSource {
+    /// Only the points `only` keeps, by their value of its name.
+    pub(crate) fn only_where(self, only: &crate::point_filter::PointFilter) -> Self {
+        let n = self.points.len();
+        let values = (self.values.iter())
+            .find(|(name, _)| *name == only.value)
+            .map(|(_, v)| v.as_slice());
+        let keep = only.keep_mask(n, values);
         Self {
-            key: surface_key(&points, &sizes, settings, world),
+            points: kept_of(self.points, &keep),
+            sizes: kept_of(self.sizes, &keep),
+            values: (self.values.into_iter())
+                .map(|(name, v)| (name, kept_of(v, &keep)))
+                .collect(),
+        }
+    }
+}
+
+/// The entries of `list` that `keep` holds true for; `list` as it is when
+/// it isn't one per point.
+fn kept_of<T>(list: Vec<T>, keep: &[bool]) -> Vec<T> {
+    if list.len() != keep.len() {
+        return list;
+    }
+    (list.into_iter().zip(keep))
+        .filter(|(_, k)| **k)
+        .map(|(x, _)| x)
+        .collect()
+}
+
+impl SurfaceJob {
+    pub(crate) fn new(source: SurfaceSource, settings: &ParticleSurface, world: DMat4) -> Self {
+        let SurfaceSource {
             points,
             sizes,
+            values,
+        } = source;
+        let key = surface_key(&points, &sizes, settings, world);
+        Self {
+            key: crate::physics::physics_surface_values::with_values_key(key, &values),
+            points,
+            sizes,
+            values,
             settings: settings.clone(),
             world,
         }
@@ -194,10 +242,15 @@ impl SurfaceJob {
             return Ok(slot);
         }
         let m = mesh_particles(&self.points, &self.sizes, &self.settings.params())?;
-        let slot: MeshSlot =
-            crate::physics::physics_surface::surface_to_mesh(&m, self.world, &self.settings)?
-                .into();
-        Ok(store(self.key, slot))
+        let mut mesh =
+            crate::physics::physics_surface::surface_to_mesh(&m, self.world, &self.settings)?;
+        mesh.attributes.point_weights = crate::physics::physics_surface_values::value_weights(
+            &self.points,
+            &self.values,
+            crate::physics::physics_surface_near::reach(&self.settings, &self.sizes),
+            &m.points,
+        );
+        Ok(store(self.key, mesh.into()))
     }
 }
 

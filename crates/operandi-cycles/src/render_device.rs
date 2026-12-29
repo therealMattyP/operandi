@@ -97,6 +97,61 @@ const NO_CARD_NOTE: &str = "no graphics card Cycles can render on";
 const NO_SEPARATE_CARD_NOTE: &str = "no separate graphics card Cycles can render on";
 
 /// The choice renders use now.
+/// CP-42 Denoiser (Preferences > Rendering, per computer; Jason
+/// 2026-12-20): Automatic is OptiX when this computer has an OptiX card,
+/// otherwise Open Image Denoise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DenoiserChoice {
+    #[default]
+    Automatic,
+    OpenImageDenoise,
+    Optix,
+}
+
+impl DenoiserChoice {
+    pub const ALL: [DenoiserChoice; 3] = [
+        DenoiserChoice::Automatic,
+        DenoiserChoice::OpenImageDenoise,
+        DenoiserChoice::Optix,
+    ];
+
+    /// `OcSettings.denoiser` (OC_DENOISER_* in operandi_cycles.h).
+    pub fn ffi_code(self) -> u32 {
+        match self {
+            DenoiserChoice::Automatic => 0,
+            DenoiserChoice::OpenImageDenoise => 1,
+            DenoiserChoice::Optix => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        DenoiserChoice::ALL
+            .get(code as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+static DENOISER: AtomicU8 = AtomicU8::new(0);
+/// CP-43 Denoise on Graphics Card: on (the default) denoises on the
+/// render's graphics card when it can; off always denoises on the CPU.
+static DENOISE_ON_GPU: AtomicBool = AtomicBool::new(true);
+
+/// Set the denoiser and whether it may use the graphics card, for every
+/// later render (the app sets them from its preferences).
+pub fn set_denoiser(choice: DenoiserChoice, on_gpu: bool) {
+    DENOISER.store(choice.ffi_code() as u8, Ordering::Relaxed);
+    DENOISE_ON_GPU.store(on_gpu, Ordering::Relaxed);
+}
+
+pub fn denoiser() -> DenoiserChoice {
+    DenoiserChoice::from_code(DENOISER.load(Ordering::Relaxed))
+}
+
+pub fn denoise_on_gpu() -> bool {
+    DENOISE_ON_GPU.load(Ordering::Relaxed)
+}
+
 pub fn device_choice() -> DeviceChoice {
     let i = CHOICE.load(Ordering::Relaxed) as usize;
     DeviceChoice::ALL.get(i).copied().unwrap_or_default()
@@ -105,6 +160,14 @@ pub fn device_choice() -> DeviceChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denoiser_choice_round_trips() {
+        for c in DenoiserChoice::ALL {
+            assert_eq!(DenoiserChoice::from_code(c.ffi_code() as u8), c);
+        }
+        assert_eq!(DenoiserChoice::from_code(9), DenoiserChoice::Automatic);
+    }
 
     #[test]
     fn codes_match_the_library() {

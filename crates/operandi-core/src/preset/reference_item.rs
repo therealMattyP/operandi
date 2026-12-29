@@ -24,7 +24,6 @@
 //! the same name, else the default. Environments in the file are left
 //! out (a scene has its own). Make Local brings the materials in.
 use crate::Result;
-use crate::preset::{Preset, PresetHeader, PresetKind};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -229,16 +228,8 @@ impl crate::Editor {
                 i.parent = up;
             }
         }
-        let preset = Preset {
-            header: PresetHeader {
-                kind: PresetKind::Assembly,
-                thumbnail: None,
-                source: None,
-            },
-            scene: source,
-        };
         let known: std::collections::HashSet<u64> = self.scene.items.iter().map(|i| i.id).collect();
-        let mut candidate = self.preset_candidate(self.scene.clone(), preset, None)?;
+        let mut candidate = self.scene_joined(self.scene.clone(), source)?;
         // What arrived at the top goes under the Reference item, keeping
         // where it showed (its transform was already relative to it).
         for item in candidate.items.iter_mut() {

@@ -177,6 +177,22 @@ impl Frame {
             Frame::Panel(slot) | Frame::DockTab(slot) => out.push(slot),
         }
     }
+    /// Run `change` on every slot in the tree, in order.
+    pub fn each_slot_mut(&mut self, change: &mut impl FnMut(&mut Slot)) {
+        match self {
+            Frame::Split { children, .. } => children
+                .iter_mut()
+                .for_each(|p| p.frame.each_slot_mut(change)),
+            Frame::Tabs { tabs, .. } => tabs.iter_mut().for_each(change),
+            Frame::Grid { children, .. } | Frame::DockTabs { children, .. } => {
+                children.iter_mut().for_each(|f| f.each_slot_mut(change))
+            }
+            Frame::ViewArea { frame } | Frame::DockPanel { frame, .. } => {
+                frame.each_slot_mut(change)
+            }
+            Frame::Panel(slot) | Frame::DockTab(slot) => change(slot),
+        }
+    }
     /// Fractions rounded to four places, so a layout read back from the
     /// window compares equal to the file it came from (LAY-41).
     fn rounded(&mut self) {
@@ -414,6 +430,7 @@ impl Layout {
             maximized: main_maximized,
             missing: build.missing,
             dock_tabs: build.dock_tabs,
+            zone_views: BTreeMap::new(),
         };
         layout.validate()?;
         Ok(ViewsFromFrames {

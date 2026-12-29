@@ -15,12 +15,16 @@
 //! Only `open_group_nodes` is called, so this works the same whether the
 //! node view is a floating window or a docked panel.
 //!
+//! It opens the docked Schematic panel at the material level (One
+//! Schematic step 6, #1953: the Node View tab of its own is gone).
+//!
 //! The command toggles (UIC-205's "opened and closed by the same toggle";
-//! Jason, 2026-11-21: the node view had no way to close): with the Node
-//! View open and in front it closes (panel_close.rs); maximised, the first
-//! press puts its group back and the next closes it. Open behind another
-//! tab, it comes to the front. Window ▸ Panels ▸ Node View and Layout ▸
-//! Windows/Palettes ▸ Node View are ticked while it is open.
+//! Jason, 2026-11-21: the node view had no way to close): with the docked
+//! Schematic showing a material and in front it closes (panel_close.rs);
+//! maximised, the first press puts its group back and the next closes it.
+//! Open behind another tab, it comes to the front. Window ▸ Panels ▸ Node
+//! View is ticked while the docked Schematic shows a material; Layout ▸
+//! Windows/Palettes ▸ Node View while the Schematic panel is open.
 //!
 //! Departs from UIC-184 (a key opens a panel as a popover, the Window
 //! menu as a floating window): the node view has no popover form, so the
@@ -56,11 +60,13 @@ impl Operandi {
     pub(crate) fn toggle_node_view(&mut self) {
         use crate::panel_registry::PanelKind;
         // One Schematic 5A: the panel it opens may be a Schematic already
-        // at a material level; only the Node View tab closes by the key.
+        // at a material level; only the docked panel closes by the key.
         self.schematic_route_material();
-        let in_tab = self.schematic_in_node_view_tab();
+        let docked = self.schematic_panel_at_material();
         // A Show as Nodes this frame is opening it, not closing it.
-        if self.graph_window.reveal || !in_tab || !self.registry_panel_in_front(PanelKind::NodeView)
+        if self.graph_window.reveal
+            || !docked
+            || !self.registry_panel_in_front(PanelKind::Schematic)
         {
             // Closed (or hidden) with a material still kept and the
             // selection where it was: back as it was left, same material,
@@ -75,13 +81,13 @@ impl Operandi {
             self.open_node_view();
             return;
         }
-        if let Some(pane) = self.registry_dock_pane(PanelKind::NodeView)
+        if let Some(pane) = self.registry_dock_pane(PanelKind::Schematic)
             && self.panel_maximized == Some(pane)
         {
             self.toggle_panel_maximized(pane);
             return;
         }
-        self.request_close_panel(PanelKind::NodeView);
+        self.request_close_panel(PanelKind::Schematic);
     }
 
     /// Window ▸ Node View / its key: the node view of the selection's

@@ -57,6 +57,11 @@ impl Operandi {
                     "{} · drag an element up or down to push it along its normal",
                     row.label
                 )
+            } else if row.falloff_kind() == Some(K::Airbrush) {
+                format!(
+                    "{} · drag over the mesh to paint; right-drag sizes the brush",
+                    row.label
+                )
             } else {
                 format!(
                     "{} · drag the handle; the falloff handles reshape the effect",
@@ -108,7 +113,7 @@ pub(crate) fn deform_tool_form(tool: Tool, p: &Parameters, f: &mut ToolForm<Para
             |p, m| p.smooth.method = m,
         )
         // Beyond Modo (Taz's laplacian kit).
-        .tip("Average pulls each point toward its neighbours. Curvature Flow follows the surface's angles: it removes noise and keeps the shape, and a high Strength stays stable"),
+        .tip("Average takes small bumps away and leaves wide curves alone. Curvature Flow follows the surface's angles: it removes noise and keeps the shape, and a high Strength stays stable"),
     )
     .field(plain(
         "smooth_strength",
@@ -149,7 +154,7 @@ pub(crate) fn deform_tool_form(tool: Tool, p: &Parameters, f: &mut ToolForm<Para
             |p| p.smooth.preserve_volume,
             |p, on| p.smooth.preserve_volume = on,
         )
-        .tip("Keep the shape from shrinking (provisional, SM-Q1)"),
+        .tip("Keep the points on the surface the shape had before, so it doesn't shrink"),
     )
     .field(
         check(

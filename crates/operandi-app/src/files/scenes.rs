@@ -158,6 +158,8 @@ pub(crate) struct SceneState {
     bevel_ui: bevel_panel::BevelUi,
     /// Image save queue and file times (painting.rs).
     images: crate::painting::DocImages,
+    /// The Schematic panels' tabs, levels and views.
+    schematics: crate::SchematicLevels,
 }
 
 impl SceneState {
@@ -224,6 +226,7 @@ impl Operandi {
         swap(&mut self.bridge_ui, &mut s.bridge_ui);
         swap(&mut self.bevel_ui, &mut s.bevel_ui);
         swap(&mut self.painting.doc, &mut s.images);
+        self.schematic_swap_scene(&mut s.schematics);
     }
 
     /// True while a tool, Pen draft or selection gesture holds the scene.
@@ -312,6 +315,18 @@ impl Operandi {
             && !self.scene_busy()
     }
 
+    /// Before Save: the Items list rows folded now go into the scene, so
+    /// it opens folded as it was left (Open reads them back). Only items
+    /// still in the scene are kept.
+    pub(crate) fn keep_folded_items(&mut self) {
+        let scene = &self.editor.scene;
+        let folded = (self.collapsed_items.iter())
+            .copied()
+            .filter(|&id| scene.item(id).is_some())
+            .collect();
+        self.editor.scene.folded_items = folded;
+    }
+
     /// Before a file replaces the scene being edited: keep the current
     /// scene in its tab and edit a new, empty one, unless the current one
     /// is untouched.
@@ -324,6 +339,9 @@ impl Operandi {
         } else {
             self.gpu_memory.clear_automatic_unloads();
             self.gpu_memory.manual_unloads.clear();
+            // Image ids are per scene: the file's images are other ones.
+            self.painting.doc = Default::default();
+            self.schematic_start_afresh();
         }
     }
 
@@ -338,6 +356,7 @@ impl Operandi {
         self.switch_scene_now(at);
         self.editor.session.cone = cone;
         self.initialize_new_document();
+        self.views_to_home();
     }
 
     /// Switch to the open scene at `index`. Its tool, if any, stays live in
@@ -408,6 +427,7 @@ impl Operandi {
                 take(&mut self.edge_frame_memo),
                 take(&mut self.selection_normal_memo),
                 take(&mut self.twist_bevel_frame_memo),
+                take(&mut self.kit_handle_centre_memo),
                 take(&mut self.whole_mesh_basis_memo),
             ),
         ));
@@ -422,7 +442,7 @@ impl Operandi {
         // A new scene's views start where the current ones are.
         for view in self.views.viewports() {
             if !self.cameras.contains_key(&view) {
-                self.cameras.insert(view, self.camera.clone());
+                self.cameras.insert(view, self.camera.unlocked());
             }
         }
         if let Some(camera) = self.cameras.get(&self.active_view) {
@@ -431,7 +451,7 @@ impl Operandi {
         self.field_focus = None;
         self.rename_item = None;
         *self.items_tree = Default::default();
-        self.item_solo = None;
+        self.isolate = None;
         self.item_fields.clear();
         self.item_field_owner = None;
         self.edge_click = None;
@@ -490,6 +510,8 @@ impl Operandi {
             self.gpu_memory.clear_automatic_unloads();
             self.gpu_memory.manual_unloads.clear();
             self.initialize_new_document();
+            self.schematic_start_afresh();
+            self.views_to_home();
             self.editor.revision = self.editor.revision.wrapping_add(1);
             self.scenes.tabs[0].untitled = 1;
             self.autosave = Default::default();
@@ -1203,7 +1225,7 @@ impl Operandi {
         self.run(Command::InsertItems {
             items: branch,
             parent,
-            images,
+            images: images.into_value(),
         });
         if !self.editor.recorded_since(mark) {
             return; // refused; the status line says why

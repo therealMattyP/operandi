@@ -10,7 +10,8 @@ of plane polygons; do steps 1–4 on a SubD copy of the cube too.
 2. **TB-G02 Handles.** Start again and type Shift 1. Drag each handle:
    blue Shift arrow at the cap (length), red Inset square (out grows the
    cap), blue ring round the cap (twist), green arrow at the base (curls the
-   tube toward it), green ring round the base (turns which way it curls).
+   tube toward it), green ring round the base (turns which way it curls;
+   it only shows once Bend isn't 0, and Bend Direction is greyed till then).
    The status line shows the value while you drag; the cap handles follow
    the cap as it bends.
 3. **TB-G03 Panel.** Set Rotation 90°, Bend 90°, Profile −0.5, then Profile
@@ -29,3 +30,7 @@ of plane polygons; do steps 1–4 on a SubD copy of the cube too.
    the cap centre lands on a vertex's height along the spine.
 8. **TB-G08 Credits.** Help ▸ About Operandi shows the Twist Bevel credit
    line (FUSION; Modest by Christian).
+9. **TB-G09 Fresh start (#1826).** Drag a tube with Shift, Inset, Rotation
+   and Bend set and Segments 6, drop, pick Twist Bevel again: Shift, Inset,
+   Rotation, Bend and Bend Direction show 0, Segments still 6, nothing
+   changes in the scene.

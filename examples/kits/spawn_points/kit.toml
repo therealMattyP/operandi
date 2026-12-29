@@ -1,0 +1,62 @@
+# The kit from the tutorial "Your own item, exported to a file"
+# (docs/guide/src/kits/item-tutorial.md).
+#   operandi.kit.install path:{examples/kits/spawn_points}
+#   operandi.kit.enable id:spawn_points
+
+[kit]
+id = "spawn_points"
+name = "Spawn Points"
+version = "1.0.0"
+api_version = 3
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Tutorial kit: spawn point items, written to a JSON file for a game."
+
+[python]
+
+[[python.command]]
+name = "export"
+label = "Export"
+description = "Writes every visible spawn point to a JSON file."
+args = ["file"]
+
+[[item]]
+name = "spawn"
+label = "Spawn Point"
+size = [0.6, 1.8, 0.6]
+
+[[item.field]]
+key = "team"
+label = "Team"
+kind = "choice"
+choices = ["Red", "Blue"]
+
+[[item.field]]
+key = "delay"
+label = "Delay (Seconds)"
+kind = "number"
+default = 2.0
+
+[[menu]]
+path = "Spawn Points/Add Spawn Point"
+command = "item.create spawn_points.spawn"
+
+[[menu]]
+path = "Spawn Points/Export Panel"
+command = "layout.window hash:kit.spawn_points.export"
+
+[[panel]]
+id = "export"
+label = "Export Spawn Points"
+status = "Choose a file"
+
+[[panel.field]]
+key = "file"
+label = "File"
+kind = "file"
+extensions = ["json"]
+save = true
+
+[[panel.button]]
+label = "Export"
+command = "spawn_points.export"

@@ -124,7 +124,6 @@ fn check_input(
     weights: Option<&[f64]>,
 ) -> Result<BTreeSet<usize>> {
     source.validate()?;
-    source.require_surface_elements()?;
     p.validate()?;
     for (name, map) in &source.attributes.typed_maps {
         if map.kind == "pose_shape3" && map.corners.iter().flatten().any(Option::is_some) {
@@ -135,14 +134,16 @@ fn check_input(
     }
 
     source.require_disjoint_exception_component(selected)?;
-    let chosen: BTreeSet<usize> = if selected.is_empty() {
-        (0..source.faces.len()).collect()
+    // #1868, CM-02: curves are skipped, selected or not.
+    let edited = if selected.is_empty() {
+        source.surface_faces()
     } else {
-        selected.iter().map(|&f| f as usize).collect()
+        source.without_curves(selected)
     };
+    let chosen: BTreeSet<usize> = edited.iter().map(|&f| f as usize).collect();
     if chosen.is_empty()
         || chosen.iter().any(|&f| f >= source.faces.len())
-        || (!selected.is_empty() && chosen.len() != selected.len())
+        || (!selected.is_empty() && chosen.len() != edited.len())
     {
         return Err("Select valid distinct polygons".into());
     }
@@ -805,7 +806,7 @@ fn write_faces(
         let mut face = of.owner.map(|o| source.faces[o].clone()).unwrap_or(Face {
             vertices: vec![],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

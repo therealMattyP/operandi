@@ -181,6 +181,12 @@ pub struct Layout {
     pub missing: BTreeMap<u32, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dock_tabs: BTreeMap<u32, Slot>,
+    /// The main window's views docked beside the view area (a viewport
+    /// zone showing a 3D or UV view), by key, and the side they are on.
+    /// They aren't part of the group Maximise acts on: a maximised view
+    /// doesn't hide them. Never saved; the app keeps its zones itself.
+    #[serde(skip)]
+    pub zone_views: BTreeMap<u32, Side>,
 }
 
 impl Default for Layout {
@@ -202,6 +208,7 @@ impl Default for Layout {
             maximized: None,
             missing: BTreeMap::new(),
             dock_tabs: BTreeMap::new(),
+            zone_views: BTreeMap::new(),
         }
     }
 }
@@ -221,6 +228,7 @@ impl Layout {
             maximized: None,
             missing: BTreeMap::new(),
             dock_tabs: BTreeMap::new(),
+            zone_views: BTreeMap::new(),
         }
     }
 }
@@ -1761,7 +1769,8 @@ impl Layout {
         ids
     }
 
-    /// Every view (3D and UV) of one group, by key.
+    /// Every view (3D and UV) of one group, by key. The main window's
+    /// zone views stand beside its group, not in it.
     pub fn group_views(&self, window: Option<u32>) -> Vec<u32> {
         let tree = match window {
             None => Some(&self.main),
@@ -1772,9 +1781,23 @@ impl Layout {
             .unwrap_or_default()
             .into_iter()
             .filter_map(Pane::view_key)
+            .filter(|key| window.is_some() || !self.zone_views.contains_key(key))
             .collect();
         ids.sort();
         ids
+    }
+
+    /// Whether `view` can fill its group: it shares the group with another
+    /// view, or it is a zone view beside one.
+    fn can_maximize(&self, window: Option<u32>, view: u32) -> bool {
+        let views = self.group_views(window);
+        if window.is_none() && self.zone_views.contains_key(&view) {
+            return !views.is_empty()
+                && panes_of(&self.main)
+                    .iter()
+                    .any(|pane| pane.view_key() == Some(view));
+        }
+        views.len() > 1 && views.contains(&view)
     }
 
     /// The view a group shows alone, when it is maximised. A maximised
@@ -1785,8 +1808,7 @@ impl Layout {
             None => self.maximized,
             Some(id) => self.windows.iter().find(|w| w.id == id)?.maximized,
         }?;
-        let views = self.group_views(window);
-        (views.len() > 1 && views.contains(&stored)).then_some(stored)
+        self.can_maximize(window, stored).then_some(stored)
     }
 
     /// Whether `view` is the one its group shows alone.
@@ -1798,9 +1820,7 @@ impl Layout {
     /// Whether `view` shares its group with another view (Maximise only
     /// applies then).
     pub fn in_group(&self, view: u32) -> bool {
-        let window = self.view_window(view);
-        let views = self.group_views(window);
-        views.len() > 1 && views.contains(&view)
+        self.can_maximize(self.view_window(view), view)
     }
 
     /// Maximise `view` in its group, or restore the group when it already
@@ -1837,10 +1857,12 @@ impl Layout {
             return;
         }
         let window = self.view_window(view);
+        // A zone view's split leaves the view area's own layout alone.
+        let zone = window.is_none() && self.zone_views.contains_key(&view);
         let others: Vec<Pane> = self
             .group_views(window)
             .into_iter()
-            .filter(|&v| v != view)
+            .filter(|&v| v != view && !zone)
             .filter_map(|v| self.view_pane(v))
             .collect();
         if let Some(tree) = self.tree_of_mut(target) {
@@ -2342,6 +2364,33 @@ mod tests {
     }
 
     #[test]
+    fn a_zone_view_stands_beside_the_maximise_group() {
+        let mut layout = Layout::single_viewport();
+        let Pane::Viewport(zone) = layout.add_viewport() else {
+            panic!("a view");
+        };
+        layout.zone_views.insert(zone, Side::Bottom);
+        assert_eq!(layout.group_views(None), [0]);
+        assert!(!layout.in_group(0), "alone: the button builds a quad");
+        let ids = layout.make_quad(0, 1).unwrap();
+        layout.toggle_maximized(0).unwrap();
+        assert_eq!(layout.maximized_in(None), Some(0));
+        // The zone's own view maximises over the group, and splitting it
+        // leaves the quad whole.
+        layout.toggle_maximized(zone).unwrap();
+        assert_eq!(layout.maximized_in(None), Some(zone));
+        layout.leave_maximized_for_split(Pane::Viewport(zone));
+        assert_eq!(layout.maximized_in(None), None);
+        let mut four = ids.to_vec();
+        four.sort();
+        assert_eq!(layout.group_views(None), four);
+        // Gone from the window, it can't stay maximised.
+        layout.toggle_maximized(zone).unwrap();
+        layout.remove(Pane::Viewport(zone)).unwrap();
+        assert_eq!(layout.maximized_in(None), None);
+    }
+
+    #[test]
     fn splitting_a_maximised_view_replaces_the_layout_it_restores() {
         // A quad, with the bottom-right view maximised.
         let mut layout = Layout::single_viewport();
@@ -2448,7 +2497,7 @@ mod tests {
         layout
     }
 
-    /// Node View (dock below the views): a new editor tab docks under the
+    /// The Schematic (dock below the views): a new editor tab docks under the
     /// tile holding every view, not under the side column, and takes the
     /// asked share of the views' old height.
     #[test]
@@ -2463,7 +2512,7 @@ mod tests {
         layout.main = Tree::new("views-and-side", root, tiles);
         layout.next_viewport = 2;
         assert_eq!(layout.view_area_tile(), Some(views));
-        let (pane, source) = layout.new_dock_tab(Slot::new("Node View"));
+        let (pane, source) = layout.new_dock_tab(Slot::new("Schematic"));
         layout.dock_tile_below_views(source, 0.4).unwrap();
         layout.validate().unwrap();
         let (dir, children, shares) = parent_split(&layout.main, pane);

@@ -1,4 +1,4 @@
-<!-- help-ids: SDS Subdivide, SDS Subdivide 2X, Faceted Subdivide, Smooth Subdivide, Subdivide Options, UnSubdivide, poly.subdivide, poly.unsubdiv ; template: tool ; since: 0.1.0 -->
+<!-- help-ids: SDS Subdivide, SDS Subdivide 2X, Faceted Subdivide, Smooth Subdivide, Subdivide Options, UnSubdivide, Subdivision Level Up, Subdivision Level Down, Catmull-Clark Level Up, Catmull-Clark Level Down, poly.subdivide, poly.unsubdiv ; template: tool ; since: 0.1.0 -->
 # Subdivide
 
 **Subdivide** splits the selected polygons into smaller ones, either keeping the shape or smoothing it.
@@ -30,6 +30,22 @@ selected, it changes all polygons on the active mesh in one undo step.
 The shortcut needs a visible, editable active mesh. For a mesh with a
 Mesh Stack, enter **Edit Base Mesh** to toggle its cage.
 
+### Finer or coarser on screen
+
+With one mesh selected, the **+** and **-** keys of the number pad change how finely its smooth surface is drawn:
+
+| Key | What it changes |
+|---|---|
+| **Numpad +**, **Numpad -** | **Subdivision Level**, one step up or down |
+| **Alt+Numpad +**, **Alt+Numpad -** | **Catmull-Clark Level**, one step up or down, up to 8 |
+
+- Level 0 is off, for both at once: when one level reaches 0, so does the other. Stepping up from there sets that level to 1 and brings the other one back to where it was.
+- The render levels stay as they are.
+- With several meshes selected, nothing changes and the status bar says so.
+- The other level is only remembered while the scene is open. After you save and reopen a mesh that is off, step each level up on its own.
+
+The same levels are in the mesh's **Subdivision** properties. The **-** and **=** keys of the main row still resize the tool handles.
+
 ### UVs on the smooth surface
 
 A smooth surface smooths its UVs along with its shape, so a texture
@@ -41,6 +57,9 @@ properties change this:
 |---|---|---|
 | **UV Boundary Rule** | On **Catmull-Clark** polygons, **Crease** keeps the corners of a UV island's border where you put them; **Smooth** and **Crease Edges** let them round off. **Subdivision** polygons round them off either way. | Crease |
 | **Linear UVs** | Splits the UVs straight across each polygon instead of smoothing them. | Off |
+
+With **Linear UVs** off, the UV view draws the smooth surface's UV wire
+alongside the editable cage. Turn it on to show the straight UV cage alone.
 
 **Freeze** keeps the UVs as the surface shows them.
 
@@ -64,6 +83,19 @@ Loop works on triangles only. If the selection holds any other polygon, nothing 
 ## Big results
 
 Each pass makes about four times as many polygons. When the result would take more than half of the memory that is free right now, Subdivide asks first; **OK** goes ahead and **Cancel** changes nothing. It still asks when the result needs more than is free: your computer makes room by compressing and moving things aside, so it may slow down for a while, but it works. Only a result bigger than all of your computer's memory is refused, and the status bar gives the numbers.
+
+## Exporting a smoothed mesh
+
+Most file formats hold plain polygons only, so an export has to pick the smooth shape or the rough shape you model with.
+
+| Format | A smoothed mesh is written as |
+|---|---|
+| STL, 3MF | The smooth shape, at the mesh's render level |
+| OBJ, PLY, glTF, FBX, Alembic, GEO, SVG | The rough shape. The status line says so. |
+| LXO, LWO, LWS, USD | The rough shape, marked as smoothed where the format can |
+| STEP, IGES | The exact smooth surface. See [CAD export](../reference/cad-export.md). |
+
+To write the smooth shape in every plain polygon format, turn on **Smooth Shape** under **Preferences > File I/O > Export**. In a script, add `smooth:true` or `smooth:false` to `scene.saveAs` for one export. FBX and glTF files keep their morphs either way.
 
 ## Related
 

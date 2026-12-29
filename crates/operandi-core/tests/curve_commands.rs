@@ -265,7 +265,7 @@ fn sh1_sh2_shapes_are_ops_with_full_size_spans() {
     ];
     for id in ids {
         let def = meshop_types::op_def(id).unwrap();
-        assert_eq!(def.folder(), "Create › Curves", "{id}");
+        assert_eq!(def.folder(), "Create/Curves", "{id}");
         assert_eq!(def.groups(), vec![("curve".into(), "Curve".into())], "{id}");
         let d = def.defaults();
         assert_eq!(d["axis"], 1, "{id}");

@@ -7,7 +7,7 @@
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
 2. Click **Quick Align** in the **Align** section of the **Create** tool tab.
-   Its key is **Shift+R**.
+   Its key is **Shift+R** (in **Items** mode that key sets a scale keyframe instead).
 3. Select what you want to move.
 4. Press on the target element in the **3D view**, move to one of the
    arrows that appear, and release.

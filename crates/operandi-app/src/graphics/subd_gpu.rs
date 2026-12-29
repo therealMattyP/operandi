@@ -19,8 +19,8 @@ pub const PATCH_SHADER: &str = r#"
 // subd_gpu.rs PatchInfo: the placement the patches are drawn at (item
 // space → the space the resident geometry is built in) and its normal
 // matrix; params = (level L, patches per instance, patches, first centre
-// control); wire = the plain wire colour; more = (cage edges, flip,
-// first normal, cage edges per instance). "First normal" is 0 for curved
+// control); wire = the plain wire colour; more = (cage edges, flags: 1
+// flipped, 2 a wire that never fades (`PatchNet::steady_wire`), first normal, cage edges per instance). "First normal" is 0 for curved
 // patches; a Catmull-Clark surface's controls are its own points
 // (subdivision::patches `polygonal`), drawn as they are, and each one's
 // normal follows the controls in `p_controls`, from there.
@@ -216,7 +216,7 @@ fn p_slope(a: vec3<f32>, m: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
   // cage edge's length on screen (the stored path never fades a traced
   // cage edge, whose pieces are far shorter than it), keeping outline,
   // open and sharp edges (`kept`, from the normals on each side).
-  if (place.sel.z > 0.5 && look.wire_fade.x > 0.5) {
+  if (place.sel.z > 0.5 && look.wire_fade.x > 0.5 && (p_info.more.y & 2u) == 0u) {
     let wlo = (p_info.model * vec4<f32>(lo, 1.0)).xyz;
     let whi = (p_info.model * vec4<f32>(hi, 1.0)).xyz;
     let s1 = p_side(p_sides[2u * curve]);
@@ -477,11 +477,14 @@ fn wire_pattern(level: u8) -> Vec<u32> {
 }
 
 /// The fill's index list for one instance: every patch's L × L quads as
-/// two triangles each, wound as the stored fill winds them.
+/// two triangles each, wound and cut as the stored surface's polygon there
+/// is (`Mesh::surface_triangles`: from its second corner to its fourth).
+/// A bent quad cut the other way lies above or below by up to a pixel or
+/// more, and Storm, whose picture's depth hides what is behind it, draws
+/// the stored surface: the selection fill then showed square holes.
 /// `polygonal`: a Catmull-Clark surface's patches (level 2), whose four
-/// cells are the stored surface's own polygons: each is cut from the
-/// patch's corner to its middle, as the stored fill cuts it (a fan from
-/// the polygon's first corner).
+/// cells are the stored surface's own polygons, each starting at the
+/// patch's corner.
 fn index_pattern(level: u8, flip: bool, polygonal: bool) -> Vec<u32> {
     let l = u32::from(level);
     let side = l + 1;
@@ -493,7 +496,7 @@ fn index_pattern(level: u8, flip: bool, polygonal: bool) -> Vec<u32> {
             for j in 0..l {
                 let g = |a: u32, b: u32| base + a * side + b;
                 let quad = [g(i, j), g(i + 1, j), g(i + 1, j + 1), g(i, j + 1)];
-                // The quad's corner the cut starts from: its first, or
+                // The stored polygon's first corner: the quad's first, or
                 // the one that is the patch's corner.
                 let from = match (polygonal, i, j) {
                     (false, ..) | (true, 0, 0) => 0,
@@ -501,7 +504,7 @@ fn index_pattern(level: u8, flip: bool, polygonal: bool) -> Vec<u32> {
                     (true, 0, _) => 3,
                     (true, ..) => 2,
                 };
-                for t in [[0, 1, 2], [0, 2, 3]] {
+                for t in [[3, 0, 1], [1, 2, 3]] {
                     let t = if flip { [t[0], t[2], t[1]] } else { t };
                     out.extend(t.map(|k| quad[(from + k) % 4]));
                 }
@@ -885,7 +888,7 @@ fn info_bytes(draw: &PatchDraw, model: glam::DMat4, flip: bool) -> Vec<u8> {
     };
     for u in [
         net.wire.len() as u32,
-        u32::from(flip),
+        u32::from(flip) | u32::from(net.steady_wire) << 1,
         first_normal,
         wires_per_instance(net.level),
     ] {
@@ -1344,7 +1347,8 @@ impl PatchGpu {
     /// Cull for one view: `to_item` takes the view's world into the
     /// item's own space (the placement and the build matrix, inverted);
     /// `camera` is the view's camera uniform (gpu.rs: eye, right, up,
-    /// forward, params, view). Writes this frame's arguments, then encodes
+    /// forward, params, view); `backs` keeps the fill's far side (the wire
+    /// culls as ever). Writes this frame's arguments, then encodes
     /// the culling in `pass`.
     pub fn cull(
         &self,
@@ -1353,6 +1357,7 @@ impl PatchGpu {
         pass: &mut wgpu::ComputePass<'_>,
         to_item: glam::DMat4,
         camera: &[f32; 24],
+        backs: bool,
     ) {
         let Some(c) = &self.culling else {
             return;
@@ -1377,11 +1382,12 @@ impl PatchGpu {
         };
         let on = CULLING.load(std::sync::atomic::Ordering::Relaxed);
         // A mirroring placement turns the faces over; don't guess.
-        let fill = on && to_item.determinant() > 0.;
+        let faces = on && to_item.determinant() > 0.;
+        let fill = faces && !backs;
         let [lo, hi] = self.net.bounds;
         let inside =
             perspective && (0..3).all(|i| eye[i] as f32 >= lo[i] && eye[i] as f32 <= hi[i]);
-        let wire = fill && self.net.closed && !inside;
+        let wire = faces && self.net.closed && !inside;
         let mut bytes = Vec::with_capacity(48);
         for f in eye.as_vec4().to_array() {
             bytes.extend_from_slice(&f.to_le_bytes());
@@ -1564,8 +1570,11 @@ pub(crate) struct PatchRaster {
     samples: u32,
     fill: wgpu::RenderPipeline,
     material_fill: Option<(String, wgpu::RenderPipeline)>,
+    pub(crate) marks: wgpu::RenderPipeline,
     pub(crate) edges: wgpu::RenderPipeline,
     pub(crate) outline_mask: [wgpu::RenderPipeline; 2],
+    /// A Wireframe view's selected polygons (gpu/wire_marks.rs).
+    pub(crate) wire_marks: [wgpu::RenderPipeline; 2],
 }
 
 impl PatchRaster {
@@ -1586,6 +1595,16 @@ impl PatchRaster {
                 "fs_fill",
                 true,
             ),
+            marks: crate::gpu::storm_marks::pipeline(
+                &crate::gpu::PipelineParts {
+                    device,
+                    layout,
+                    shader,
+                    samples,
+                },
+                "vs_patch_fill",
+                &[],
+            ),
             edges: make_pipeline(
                 device,
                 layout,
@@ -1600,6 +1619,16 @@ impl PatchRaster {
                 layout,
                 samples,
                 shader,
+                "vs_patch_fill",
+                &[],
+            ),
+            wire_marks: crate::gpu::wire_marks::pipelines(
+                &crate::gpu::PipelineParts {
+                    device,
+                    layout,
+                    shader,
+                    samples,
+                },
                 "vs_patch_fill",
                 &[],
             ),
@@ -1927,17 +1956,80 @@ mod tests {
         let per = super::per_instance(2);
         assert_eq!(indices.len() as u32, per * 4 * 6);
         assert!(indices.iter().all(|&i| i < per * 9));
-        // The first quad winds as the polygon does: (0,0) (1,0) (1,1).
-        assert_eq!(&indices[..3], &[0, 3, 4]);
+        // The first quad winds as the polygon does: (0,1) (0,0) (1,0).
+        assert_eq!(&indices[..3], &[1, 0, 3]);
         let flipped = super::index_pattern(2, true, false);
-        assert_eq!(&flipped[..3], &[0, 4, 3]);
+        assert_eq!(&flipped[..3], &[1, 3, 0]);
+    }
+
+    /// The patches are cut into the very triangles the stored surface has,
+    /// which Storm draws: cut the other way, bent quads sank behind its
+    /// picture and left square holes in the selection fill.
+    #[test]
+    fn patches_are_cut_as_the_stored_surface_is() {
+        use glam::DVec3;
+        use operandi_core::PolygonRepresentation;
+        use operandi_core::subdivision::{self, SubdivisionSettings, patches};
+        use std::collections::BTreeSet;
+        type Triangle = BTreeSet<usize>;
+        /// Far under the samples' spacing, over the patches' f32 controls'
+        /// rounding.
+        const NEAR: f64 = 1e-5;
+        for kind in [
+            PolygonRepresentation::Subdivs,
+            PolygonRepresentation::CatmullClark,
+        ] {
+            // A box with one corner pulled out, so its quads bend.
+            let mut mesh =
+                operandi_core::Mesh::clone(&crate::tests::box_app().editor.scene.items[0].mesh);
+            mesh.vertices[0] *= 1.7;
+            mesh.attributes.representations = vec![kind; mesh.faces.len()];
+            let settings = SubdivisionSettings::default();
+            let net = patches::PatchState::for_settings(&mesh, &settings)
+                .expect("draws as patches")
+                .1;
+            let polygonal = net.polygonal();
+            assert_eq!(polygonal, kind == PolygonRepresentation::CatmullClark);
+            let level = settings.subdivision_level;
+            let surface = subdivision::display_surface(&mesh, &settings).unwrap().0;
+            let key = |p: DVec3| {
+                let near = |v: &DVec3| v.distance(p) < NEAR;
+                let found = surface.vertices.iter().position(near);
+                found.expect("a point of the stored surface")
+            };
+            let (l, side) = (u32::from(level), u32::from(level) + 1);
+            let one = super::index_pattern(level, false, polygonal);
+            let one = &one[..(l * l * 6) as usize];
+            let mut drawn: BTreeSet<Triangle> = BTreeSet::new();
+            for patch in 0..net.patches.len() {
+                for t in one.as_chunks::<3>().0 {
+                    let at = |g: u32| {
+                        let along = |k: u32| f64::from(k) / f64::from(l);
+                        key(net.evaluate(patch, along(g / side), along(g % side)))
+                    };
+                    drawn.insert(t.iter().map(|&g| at(g)).collect());
+                }
+            }
+            let stored: BTreeSet<Triangle> = (0..surface.faces.len())
+                .flat_map(|f| {
+                    let corners = &surface.faces[f].vertices;
+                    let at = |c: usize| key(surface.vertices[corners[c] as usize]);
+                    let cut = surface.surface_triangles(f).unwrap();
+                    cut.into_iter()
+                        .map(|t| t.into_iter().map(at).collect())
+                        .collect::<Vec<Triangle>>()
+                })
+                .collect();
+            assert_eq!(drawn.len(), stored.len(), "{kind:?}");
+            assert!(drawn == stored, "{kind:?}: cut differently");
+        }
     }
 
     /// A Catmull-Clark patch's four cells are cut as the stored surface
-    /// cuts its polygons: from the patch's corner to its middle (sample 4),
-    /// wound the same way round as the plain pattern.
+    /// cuts its polygons: across, past the patch's corner and its middle
+    /// (sample 4), wound the same way round as the plain pattern.
     #[test]
-    fn polygonal_index_pattern_cuts_each_cell_from_its_corner() {
+    fn polygonal_index_pattern_cuts_each_cell_across_its_corner() {
         let plain = super::index_pattern(2, false, false);
         let fans = super::index_pattern(2, false, true);
         assert_eq!(plain.len(), fans.len());
@@ -1945,10 +2037,15 @@ mod tests {
         // whose patch corners are samples 0, 2, 6 and 8.
         for (cell, corner) in [(0, 0u32), (1, 2), (2, 6), (3, 8)] {
             let at = cell * 6;
-            for t in [&fans[at..at + 3], &fans[at + 3..at + 6]] {
-                assert_eq!(t[0], corner, "cell {cell}");
-                assert!(t.contains(&4), "cell {cell}: through the middle");
-            }
+            let (first, second) = (&fans[at..at + 3], &fans[at + 3..at + 6]);
+            assert!(
+                first.contains(&corner) && !first.contains(&4),
+                "cell {cell}"
+            );
+            assert!(
+                second.contains(&4) && !second.contains(&corner),
+                "cell {cell}"
+            );
             // The same four samples as the plain cell, the same way round.
             let set = |i: &[u32]| {
                 let mut s = i.to_vec();

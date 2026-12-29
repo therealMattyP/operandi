@@ -7,11 +7,21 @@ use std::time::{Duration, Instant};
 /// Runs the journal as if the interval had passed, after any write
 /// still running in the background has finished (one writer at a time, so
 /// a running write would otherwise make this call wait instead).
+///
+/// Its time is forgotten too: a slow write stretches the interval
+/// (`journal_gap`), and a busy test machine can take seconds.
 fn journal_due_now(a: &mut Operandi, ctx: &Context) {
     a.finish_journal();
     assert!(!a.journal_error_shown);
+    forget_write_time(a);
     a.journal_written = Some(Instant::now() - JOURNAL_INTERVAL - Duration::from_secs(1));
     a.journal_when_due(ctx);
+}
+
+/// As if the last write was quick, however busy this machine is.
+fn forget_write_time(a: &Operandi) {
+    let took = &a.scenes.recovery.write_took;
+    took.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[test]
@@ -22,6 +32,7 @@ fn journal_writes_are_at_least_15_seconds_apart_and_the_last_edit_still_lands() 
     a.run(Command::NewMesh);
     journal_due_now(&mut a, &ctx);
     a.finish_journal();
+    forget_write_time(&a);
     assert_eq!(a.journaled.as_ref(), Some(&a.editor.scene));
     // A change 14 s after the last write waits, and asks to be woken when
     // the 15 s are up, so it is written even if nothing else happens.

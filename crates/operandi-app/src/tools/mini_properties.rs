@@ -25,6 +25,13 @@ pub(crate) const ACTION: &str = "Mini Properties";
 pub(crate) const SPACE_LINE: &str =
     "attr.formPopover form:MiniProps proficiency:mini lockProficiency:true pin:true";
 
+/// Off since 2026-12-24: Mini Properties is the floating Tool Properties
+/// panel (`window_layout/floating_props.rs`; the maintainer: "dont delete
+/// the current mini prop code but disable it"). `true` brings back the
+/// separate window at the pointer, with its own shorter list of fields
+/// (`mini_fields.rs`). Channel Haul's panel still uses this window.
+const SEPARATE_WINDOW: bool = false;
+
 /// About the Tool Properties panel's width (MP-03).
 pub(crate) const WIDTH: f32 = 300.;
 /// Most height the rows take before they scroll; shorter content leaves
@@ -126,6 +133,18 @@ impl Operandi {
         }
         // Only the Mini Properties key sets an anchor (the pointer).
         let anchor = self.mini_properties_anchor.take();
+        if !SEPARATE_WINDOW {
+            let by_key = anchor.is_some();
+            // Channel Haul's own panel is what Space closes while it's up.
+            let haul_panel = self.mini_properties.take().is_some();
+            if haul_panel && open.is_none() {
+                return Ok(());
+            }
+            if self.show_floating_props(open) && by_key {
+                self.mini_properties_opened_by_key();
+            }
+            return Ok(());
+        }
         let open = open.unwrap_or(self.mini_properties.is_none());
         self.mini_properties = open.then(|| MiniProperties {
             at: anchor.unwrap_or_else(|| self.viewport_rect.center()),
@@ -327,7 +346,7 @@ impl Operandi {
 }
 
 impl Operandi {
-    /// `select.nextMode` / Select Next Mode (Alt+Shift+Space by default, UIC-66):
+    /// `select.nextMode` / Select Next Mode (Ctrl+Shift+Space by default, UIC-66):
     /// Vertices → Edges → Polygons → Vertices; Items goes to Vertices.
     pub(crate) fn select_next_mode(&mut self) {
         self.run(Command::Mode(match self.editor.scene.selection.mode {

@@ -20,7 +20,7 @@ use operandi_kit_api::{
     },
     interaction::{Button, Input, Modifiers, Pick},
 };
-pub(crate) use pick::ViewSample;
+pub(crate) use pick::{ViewSample, source_of};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},

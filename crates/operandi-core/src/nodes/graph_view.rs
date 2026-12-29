@@ -17,7 +17,7 @@
 //! surface closure itself isn't one of the five handled here.
 use crate::cycles_noise::{GradientKind, NoiseKind, WaveKind};
 use crate::node_graph::{FlatGraph, FlatValue};
-use crate::shader_eval::{Ch, Expr, GeometryInput, ImageLookup, Mix};
+use crate::shader_eval::{Ch, Expr, GeometryInput, ImageLookup, Mix, PRINCIPLED_F0};
 use crate::shader_func::{Func, MappingKind, MathOp, MixMore, RangeKind, VectorOp};
 use crate::shader_tree::Filtering;
 use crate::texture_locator::Tiling;
@@ -44,7 +44,7 @@ pub fn exposed(n: &crate::shader_eval::NodeUse) -> (crate::node_graph::ExposedVa
 pub fn image_paths(tree: &crate::shader_tree::ShaderTree) -> Vec<String> {
     let mut out = Vec::new();
     for g in &tree.node_graphs.graphs {
-        let Ok(flat) = g.flatten(&Default::default()) else {
+        let Ok(flat) = g.flattened(&Default::default()) else {
             continue;
         };
         for node in flat.nodes.iter().filter(|n| n.cycles == "image_texture") {
@@ -78,7 +78,16 @@ pub fn apply(
     for (ch, value) in &view.channels {
         let i = *ch as usize;
         let below = std::mem::replace(&mut surface.channels[i], Expr::scalar(0.));
-        surface.channels[i] = Expr::mix(Mix::Blend, coverage.clone(), below, value.clone());
+        // A graph's Specular IOR Level counts as Principled's; the layers'
+        // shading model may read the amount as more (SPA-01).
+        let value = match ch {
+            Ch::SpecularAmount if surface.specular_scale() != PRINCIPLED_F0 => Expr::times(
+                value.clone(),
+                Expr::scalar(PRINCIPLED_F0 / surface.specular_scale()),
+            ),
+            _ => value.clone(),
+        };
+        surface.channels[i] = Expr::mix(Mix::Blend, coverage.clone(), below, value);
     }
     surface
 }
@@ -138,7 +147,7 @@ pub struct ViewGraph {
 /// The channels a graph surface sets, each replacing the layers' value by
 /// the Node Material's coverage. Values are Cycles' Principled BSDF
 /// defaults.
-const CHANNELS: [(Ch, [f64; 3]); 27] = [
+pub(crate) const CHANNELS: [(Ch, [f64; 3]); 27] = [
     (Ch::DiffuseColor, [0.8; 3]),
     (Ch::DiffuseAmount, [1.; 3]),
     (Ch::DiffuseRoughness, [0.; 3]),
@@ -192,6 +201,7 @@ pub fn surface(
         drivers,
         space,
         image,
+        wires: false,
         memo: HashMap::new(),
         sizes: vec![0],
         missing: Vec::new(),
@@ -234,6 +244,9 @@ struct Tx<'a> {
     drivers: &'a [Expr],
     space: &'a GraphSpace,
     image: &'a mut dyn FnMut(&str) -> Option<u64>,
+    /// Linked inputs stay the renderer's nodes (`graph_view::leaves`)
+    /// instead of being drawn from tree expressions.
+    wires: bool,
     memo: HashMap<(usize, String), (Option<Val>, usize)>,
     /// Expression sizes being added up, one per output under way.
     sizes: Vec<usize>,
@@ -297,6 +310,9 @@ impl Tx<'_> {
     /// converts sockets, else the node's own value, else `default`.
     fn input(&mut self, node: usize, socket: &str, want: Kind, default: [f64; 3]) -> Expr {
         if let Some((from, out)) = self.link(node, socket) {
+            if self.wires {
+                return leaves::wire(self.g, self.drivers, (from, &out), want);
+            }
             if let Some(v) = self.output(from, &out) {
                 return convert(v, want);
             }
@@ -937,7 +953,11 @@ impl Tx<'_> {
             return;
         }
         let colour = self.color(m, "Color", FLAT_NORMAL);
-        let colour = if self.text(m, "Convention", "opengl") == "directx" {
+        let directx = self.text(m, "Convention", "opengl") == "directx";
+        let colour = if directx && self.wires {
+            // The same flip in the tree's own sums.
+            Expr::plus(Expr::times(colour, c3([1., -1., 1.])), c3([0., 1., 0.]))
+        } else if directx {
             func(
                 Func::Combine,
                 vec![
@@ -972,6 +992,7 @@ pub fn output_expr(
         drivers: &[],
         space,
         image: &mut |_| None,
+        wires: false,
         memo: HashMap::new(),
         sizes: vec![0],
         missing: Vec::new(),
@@ -991,6 +1012,10 @@ fn convert(v: Val, want: Kind) -> Expr {
         _ => v.e,
     }
 }
+
+#[path = "graph_view/leaves.rs"]
+mod leaves;
+pub(crate) use leaves::leaves;
 
 #[cfg(test)]
 #[path = "graph_view_tests.rs"]

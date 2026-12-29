@@ -158,16 +158,17 @@ fn freeze_of_a_three_corner_patch_gives_triangles_at_the_corner() {
 }
 
 #[test]
-fn deleting_a_boundary_curve_breaks_the_patch() {
+fn deleting_a_boundary_curve_leaves_a_straight_side() {
     let mut m = square();
     m.faces.remove(1);
     m.attributes.representations.remove(1);
     m.validate().unwrap();
-    assert_eq!(broken_patches(&m), vec![3]);
+    assert!(broken_patches(&m).is_empty());
     let e = editor_with(m);
     let shown = shown(&e);
-    assert_eq!(surface_polygons(&shown), 0, "a broken patch draws nothing");
-    // It stays in the document, flagged, and survives a save.
+    // PAT-04, measured: the patch still draws.
+    assert_eq!(surface_polygons(&shown), 256);
+    // It stays a live patch in the document and survives a save.
     let bytes = persistence::encode(&e.scene).unwrap();
     assert_eq!(persistence::decode(&bytes).unwrap(), e.scene);
 }

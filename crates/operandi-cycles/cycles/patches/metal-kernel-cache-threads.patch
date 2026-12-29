@@ -1,0 +1,179 @@
+Keep Metal kernels alive while a render uses them, when several renders run at once.
+
+Cycles keeps the last three versions of each specialised kernel per GPU and
+frees the oldest when a fourth is compiled. get_best_pipeline() handed out a
+plain pointer and then wrote its usage count after letting go of the lock, so
+one render could free a kernel another render was writing to ("memory
+corruption of free block"). Two renders starting together could also each make
+a cache for the same GPU, or be handed one that wasn't made yet. Same code in
+Cycles main of 2026-12-20.
+
+diff --git a/src/device/metal/kernel.h b/src/device/metal/kernel.h
+index 5812c77..1ed01e1 100644
+--- a/src/device/metal/kernel.h
++++ b/src/device/metal/kernel.h
+@@ -8,6 +8,8 @@
+ 
+ #  include "device/kernel.h"
+ 
++#  include <memory>
++
+ #  include <Metal/Metal.h>
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -120,7 +122,9 @@ int num_incomplete_specialization_requests();
+ int get_loaded_kernel_count(const MetalDevice *device, MetalPipelineType pso_type);
+ bool should_load_kernels(const MetalDevice *device, MetalPipelineType pso_type);
+ bool load(MetalDevice *device, MetalPipelineType pso_type);
+-const MetalKernelPipeline *get_best_pipeline(const MetalDevice *device, DeviceKernel kernel);
++/* Operandi: shared, so the pipeline outlives a purge from the cache while the caller reads it. */
++std::shared_ptr<const MetalKernelPipeline> get_best_pipeline(const MetalDevice *device,
++                                                             DeviceKernel kernel);
+ void wait_for_all();
+ bool is_benchmark_warmup();
+ 
+diff --git a/src/device/metal/kernel.mm b/src/device/metal/kernel.mm
+index 9ae58d2..76f73ed 100644
+--- a/src/device/metal/kernel.mm
++++ b/src/device/metal/kernel.mm
+@@ -8,6 +8,7 @@
+ #  include <atomic>
+ #  include <chrono>
+ #  include <deque>
++#  include <memory>
+ #  include <thread>
+ #  include <vector>
+ 
+@@ -100,7 +101,8 @@ struct ShaderCache {
+   ~ShaderCache();
+ 
+   /* Get the fastest available pipeline for the specified kernel. */
+-  MetalKernelPipeline *get_best_pipeline(DeviceKernel kernel, const MetalDevice *device);
++  std::shared_ptr<const MetalKernelPipeline> get_best_pipeline(DeviceKernel kernel,
++                                                               const MetalDevice *device);
+ 
+   /* Non-blocking request for a kernel, optionally specialized to the scene being rendered by
+    * device. */
+@@ -116,7 +118,9 @@ struct ShaderCache {
+ 
+   void compile_thread_func();
+ 
+-  using PipelineCollection = std::vector<unique_ptr<MetalKernelPipeline>>;
++  /* Operandi: shared, because compile_thread_func() may purge a pipeline that another render
++   * session has just been handed. */
++  using PipelineCollection = std::vector<std::shared_ptr<MetalKernelPipeline>>;
+ 
+   struct OccupancyTuningParameters {
+     int threads_per_threadgroup = 0;
+@@ -140,7 +144,7 @@ bool ShaderCache::running = true;
+ 
+ const int MAX_POSSIBLE_GPUS_ON_SYSTEM = 8;
+ using DeviceShaderCache = std::pair<id<MTLDevice>, unique_ptr<ShaderCache>>;
+-int g_shaderCacheCount = 0;
++std::atomic_int g_shaderCacheCount = 0;
+ DeviceShaderCache g_shaderCache[MAX_POSSIBLE_GPUS_ON_SYSTEM];
+ 
+ /* Next UID for associating a MetalDispatchPipeline with an originating MetalKernelPipeline. */
+@@ -148,21 +152,24 @@ static std::atomic_int g_next_pipeline_id = 0;
+ 
+ ShaderCache *get_shader_cache(id<MTLDevice> mtlDevice)
+ {
+-  for (int i = 0; i < g_shaderCacheCount; i++) {
++  /* Operandi: look up and add under one lock. Two sessions starting together could otherwise each
++   * add a cache for the same GPU, or be handed one that isn't made yet. The count goes up last, so
++   * code that only loops over the caches never meets a half-made one. */
++  static thread_mutex g_shaderCacheMutex;
++  const thread_scoped_lock lock(g_shaderCacheMutex);
++
++  const int count = g_shaderCacheCount;
++  for (int i = 0; i < count; i++) {
+     if (g_shaderCache[i].first == mtlDevice) {
+       return g_shaderCache[i].second.get();
+     }
+   }
+ 
+-  static thread_mutex g_shaderCacheCountMutex;
+-  g_shaderCacheCountMutex.lock();
+-  int index = g_shaderCacheCount++;
+-  g_shaderCacheCountMutex.unlock();
+-
+-  assert(index < MAX_POSSIBLE_GPUS_ON_SYSTEM);
+-  g_shaderCache[index].first = mtlDevice;
+-  g_shaderCache[index].second = make_unique<ShaderCache>(mtlDevice);
+-  return g_shaderCache[index].second.get();
++  assert(count < MAX_POSSIBLE_GPUS_ON_SYSTEM);
++  g_shaderCache[count].first = mtlDevice;
++  g_shaderCache[count].second = make_unique<ShaderCache>(mtlDevice);
++  g_shaderCacheCount = count + 1;
++  return g_shaderCache[count].second.get();
+ }
+ 
+ ShaderCache::~ShaderCache()
+@@ -364,11 +371,12 @@ void ShaderCache::load_kernel(DeviceKernel device_kernel,
+   cond_var.notify_one();
+ }
+ 
+-MetalKernelPipeline *ShaderCache::get_best_pipeline(DeviceKernel kernel, const MetalDevice *device)
++std::shared_ptr<const MetalKernelPipeline> ShaderCache::get_best_pipeline(
++    DeviceKernel kernel, const MetalDevice *device)
+ {
+   while (running && !device->has_error) {
+     /* Search all loaded pipelines with matching kernels_md5 checksums. */
+-    MetalKernelPipeline *best_match = nullptr;
++    std::shared_ptr<MetalKernelPipeline> best_match;
+     {
+       thread_scoped_lock lock(cache_mutex);
+       for (auto &candidate : pipelines[kernel]) {
+@@ -377,20 +385,21 @@ MetalKernelPipeline *ShaderCache::get_best_pipeline(DeviceKernel kernel, const M
+         {
+           /* Replace existing match if candidate is more specialized. */
+           if (!best_match || candidate->pso_type > best_match->pso_type) {
+-            best_match = candidate.get();
++            best_match = candidate;
+           }
+         }
+       }
+-    }
+ 
+-    if (best_match) {
+-      if (best_match->usage_count == 0 && best_match->pso_type != PSO_GENERIC) {
+-        metal_printf("Swapping in %s version of %s",
+-                     kernel_type_as_string(best_match->pso_type),
+-                     device_kernel_as_string(kernel));
++      if (best_match) {
++        if (best_match->usage_count == 0 && best_match->pso_type != PSO_GENERIC) {
++          metal_printf("Swapping in %s version of %s",
++                       kernel_type_as_string(best_match->pso_type),
++                       device_kernel_as_string(kernel));
++        }
++        /* Operandi: counted under the lock; sessions share pipelines. */
++        best_match->usage_count += 1;
++        return best_match;
+       }
+-      best_match->usage_count += 1;
+-      return best_match;
+     }
+ 
+     /* Spin until a matching kernel is loaded, or we're shutting down. */
+@@ -488,8 +497,8 @@ MetalDispatchPipeline::~MetalDispatchPipeline()
+ bool MetalDispatchPipeline::update(MetalDevice *metal_device, DeviceKernel kernel)
+ {
+   this->metal_device = metal_device;
+-  const MetalKernelPipeline *best_pipeline = MetalDeviceKernels::get_best_pipeline(metal_device,
+-                                                                                   kernel);
++  const std::shared_ptr<const MetalKernelPipeline> best_pipeline =
++      MetalDeviceKernels::get_best_pipeline(metal_device, kernel);
+   if (!best_pipeline) {
+     return false;
+   }
+@@ -904,8 +913,8 @@ bool MetalDeviceKernels::should_load_kernels(const MetalDevice *device, MetalPip
+   return get_loaded_kernel_count(device, pso_type) != DEVICE_KERNEL_NUM;
+ }
+ 
+-const MetalKernelPipeline *MetalDeviceKernels::get_best_pipeline(const MetalDevice *device,
+-                                                                 DeviceKernel kernel)
++std::shared_ptr<const MetalKernelPipeline> MetalDeviceKernels::get_best_pipeline(
++    const MetalDevice *device, DeviceKernel kernel)
+ {
+   return get_shader_cache(device->mtlDevice)->get_best_pipeline(kernel, device);
+ }

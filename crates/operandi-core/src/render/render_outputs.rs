@@ -188,6 +188,7 @@ pub struct OutputSettings {
     pub output_black: f64,
     pub output_white: f64,
     /// Depth / Motion Vector: remap to white..black over the maximum.
+    /// Normals: -1..1 stored as 0..1.
     pub remap: bool,
     pub max_depth: f64,
     /// Unbacked (see `denoiser`): no Motion Vector remap.
@@ -370,9 +371,12 @@ impl OutputEffect {
             self,
             Alpha
                 | Depth
+                | Mist
                 | ShadingNormal
                 | GeometricNormal
                 | ObjectCoordinates
+                | WorldCoordinates
+                | DenoisingNormal
                 | UvCoordinates
                 | MotionVector
                 | ShadingIncidence
@@ -390,9 +394,26 @@ impl OutputEffect {
                 | TransparentAmount
                 | Dpdu
                 | Dpdv
+                | DriverA
+                | DriverB
+                | DriverC
+                | DriverD
                 // A false-colour diagnostic picture (RO-Q29).
                 | ShadedAaSamples
         )
+    }
+    /// The Cycles placement spec's outputs (CP-37..CP-40; native v173).
+    pub fn needs_v173(self) -> bool {
+        use OutputEffect::*;
+        matches!(
+            self,
+            Mist | WorldCoordinates | DenoisingAlbedo | DenoisingNormal
+        )
+    }
+    /// The Driver outputs (#1192; native v184).
+    pub fn needs_v184(self) -> bool {
+        use OutputEffect::*;
+        matches!(self, DriverA | DriverB | DriverC | DriverD)
     }
     /// Group D outputs (native v55).
     pub fn needs_v55(self) -> bool {

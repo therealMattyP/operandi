@@ -3,7 +3,8 @@
 //!
 //! 1. Hiding a parent with `hides_children` hides its whole subtree
 //!    through it: the children keep their own eyes but aren't shown, leave
-//!    the viewport (`display_hidden`) and refuse component tools (GV-01).
+//!    the viewport (`display_hidden`); selected in a component mode they show again
+//!    (#2764, hidden_selected.rs).
 //! 2. Showing the parent brings the children back as they were: a child
 //!    hidden on its own stays hidden (GV-02).
 //! 3. A plain hide (`hides_children` false) hides only the item (GV-03).
@@ -70,10 +71,13 @@ fn gv01_hiding_a_parent_hides_its_subtree_and_keeps_the_childrens_eyes() {
     assert!(e.scene.hidden_by_parent_eye(item(&e, child)));
     assert!(e.scene.display_hidden().contains(&child));
     assert!(!e.scene.drawn_in_viewport(child, true));
-    // A component tool on the hidden child is refused like a hidden mesh.
+    // Selected in a component mode the hidden child takes tools like a
+    // visible mesh (#2764).
     e.dispatch(Command::SelectItem(Some(child))).unwrap();
     e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
-    assert!(e.dispatch(Command::FlipPolygons).is_err());
+    e.dispatch(Command::FlipPolygons).unwrap();
+    assert!(!e.scene.shows(item(&e, child)), "its hiding is unchanged");
+    e.dispatch(Command::Undo).unwrap();
     // Undo puts the eye back exactly.
     e.dispatch(Command::Undo).unwrap();
     assert!(item(&e, parent).visible && !item(&e, parent).hides_children);

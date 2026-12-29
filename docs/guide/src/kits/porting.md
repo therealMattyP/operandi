@@ -155,8 +155,10 @@ was counted the way it was.
   or starting `kit_<name>:` for the kit's top. A file is read as a config
   file; a folder reads every `.cfg` under it, sorted by path. Each file is
   read once. A path outside the kit folder is refused and noted.
-- **Unreadable XML** names the file and line; the kit lists as "can't
-  load" with that message.
+- **Unreadable XML** in an imported file becomes a note with the file,
+  line and reason; that file is left out and the rest is checked. If
+  `index.cfg` itself can't be read, the kit lists as "can't load" with
+  that message.
 - **Parts**, by atom type: a form is a `hash type="Sheet"` (Attributes), a
   key mapping a `hash type="Region"` and a mouse mapping a
   `hash type="Event"` (InputRemapping), a help entry a

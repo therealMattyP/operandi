@@ -143,7 +143,7 @@ pub(super) fn route(scene: &Scene, item: u64, input: &'static str, expr: &Expr) 
     };
     settings.repeat = r.repeat;
     settings.tiling = sampling::tiling(expr, r.wrap);
-    if r.rotation != 0. || r.scale != [1.; 3] || r.bias != [0.; 3] {
+    if r.rotation != 0. || r.offset != [0.; 2] || r.scale != [1.; 3] || r.bias != [0.; 3] {
         return None;
     }
     // A default UV lookup is unambiguous with a single named map.

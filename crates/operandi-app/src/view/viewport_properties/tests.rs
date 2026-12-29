@@ -296,6 +296,114 @@ fn the_panel_is_as_tall_wherever_o_opens_it() {
     );
 }
 
+/// With room to spare every tab opens tall enough for its last row: the
+/// Visibility tab used to cut off its last one.
+#[test]
+fn every_tab_opens_showing_its_last_row() {
+    const TALL: Vec2 = vec2(1400., 1400.);
+    let mut a = box_app();
+    let ctx = Context::default();
+    for _ in 0..3 {
+        draw(&mut a, &ctx, TALL, vec![]);
+    }
+    for tab in Tab::ALL {
+        a.corner.properties.tab = tab;
+        let over = a.corner.areas[&a.active_view].center();
+        press_o_in(&mut a, &ctx, over, TALL);
+        for _ in 0..3 {
+            draw(&mut a, &ctx, TALL, vec![]);
+        }
+        let panel = a.corner.popover_rect.expect("shown");
+        let last = a
+            .corner
+            .properties
+            .rows
+            .iter()
+            .filter(|(k, _)| !k.starts_with("tab "))
+            .map(|(_, rect)| rect.bottom())
+            .fold(0., f32::max);
+        assert!(
+            last <= panel.bottom(),
+            "{tab:?}: last row ends at {last}, the panel at {}",
+            panel.bottom()
+        );
+        a.close_view_properties();
+        draw(&mut a, &ctx, TALL, vec![]);
+    }
+}
+
+/// GS-45: Displacements is on to start with, sits above Mesh Smoothing and
+/// is this view's own setting.
+#[test]
+fn displacements_starts_on_above_mesh_smoothing() {
+    let rows: Vec<String> = all_rows(&panel_tabs(false, &[]))
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    let at = |k: &str| rows.iter().position(|r| r == k).expect("row");
+    assert_eq!(at(key::DISPLACEMENTS) + 1, at(key::SMOOTHING));
+    let mut settings = view_display::Settings::default();
+    assert!(settings.drawing.displacements);
+    edit(&mut settings, key::DISPLACEMENTS, Value::Bool(false));
+    assert!(!settings.drawing.displacements);
+}
+
+/// GS-44, GS-45: the new rows' places and starting values, and that each is
+/// the view's own.
+#[test]
+fn material_switches_and_marks_sit_and_start_as_measured() {
+    let rows: Vec<String> = all_rows(&panel_tabs(false, &[]))
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    let at = |k: &str| rows.iter().position(|r| r == k).expect("row");
+    assert_eq!(
+        rows[at(key::DISPLACEMENTS)..][..4],
+        [
+            key::DISPLACEMENTS,
+            key::SMOOTHING,
+            key::USE_SHADER_TREE,
+            key::USE_TEXTURE
+        ]
+    );
+    assert_eq!(
+        rows[at(key::TEXTURE_LOCATORS)..][..3],
+        [key::TEXTURE_LOCATORS, key::PIVOTS, key::CENTERS]
+    );
+    let mut settings = view_display::Settings::default();
+    let start = settings.drawing;
+    assert!(start.use_shader_tree && start.use_texture);
+    assert_eq!((start.pivots, start.centers), Default::default());
+    edit(&mut settings, key::USE_SHADER_TREE, Value::Bool(false));
+    edit(&mut settings, key::USE_TEXTURE, Value::Bool(false));
+    edit(&mut settings, key::PIVOTS, Value::Choice(1));
+    edit(&mut settings, key::CENTERS, Value::Choice(2));
+    let set = settings.drawing;
+    assert!(!set.use_shader_tree && !set.use_texture);
+    assert_eq!(
+        (set.pivots, set.centers),
+        (
+            view_display::MarkShow::Selected,
+            view_display::MarkShow::All
+        )
+    );
+    let saved = serde_json::to_value(settings).unwrap();
+    let back: view_display::Settings = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(back.drawing, set);
+    // A view saved before these settings opens with their starting values.
+    let mut old = saved;
+    let drawing = old["drawing"].as_object_mut().unwrap();
+    for k in ["use_shader_tree", "use_texture", "pivots", "centers"] {
+        drawing.remove(k).expect("saved by name");
+    }
+    let old: view_display::Settings = serde_json::from_value(old).unwrap();
+    assert!(old.drawing.use_shader_tree && old.drawing.use_texture);
+    assert_eq!(
+        (old.drawing.pivots, old.drawing.centers),
+        Default::default()
+    );
+}
+
 #[test]
 fn o_opens_centred_and_stays_until_an_outside_click() {
     // VP-10..19, VP-10..19, VP-10..19.
@@ -885,6 +993,8 @@ fn visibility_rows_edit_the_views_settings() {
         key::SCENE_LIGHTING,
         key::FADED_GRID,
         key::GRID_AXES,
+        key::GROUND_AXES,
+        key::PLANE_BADGE,
         key::SELECTIONS,
         key::SELECTION_NORMALS,
         key::SELECTED_FILLING,
@@ -903,51 +1013,69 @@ fn visibility_rows_edit_the_views_settings() {
     }
 }
 
+/// Jason, 2026-12-25: off shows the ground grid alone, on adds the work
+/// plane's grid, and the ground grid only hides when Show Grid says so.
 #[test]
-fn show_grid_and_show_work_plane_draw_one_grid_by_default() {
+fn show_grid_and_show_work_plane_are_separate_by_default() {
     let mut s = view_display::Settings::default();
     let d = s.drawing;
-    // Show Work Plane defaults to Always: the app-wide Show Work Plane
-    // switch (off by default) decides whether it draws at all.
-    assert!(d.work_plane_grid(false) && d.work_plane_grid(true));
-    // At rest: the floor grid. Moved: the work plane's grid takes over,
-    // but only when it is actually drawn.
-    assert!(d.floor_grid(false, true) && d.floor_grid(false, false));
-    assert!(
-        !d.floor_grid(true, true),
-        "the drawn work plane replaces it"
-    );
-    assert!(d.floor_grid(true, false), "work plane off keeps the floor");
+    assert!(!d.work_plane_grid(false) && d.work_plane_grid(true));
+    assert!(d.floor_grid(false, false) && d.floor_grid(true, true));
     let tabs = panel_tabs(false, &[]);
-    let values = panel_values(&all_rows(&tabs), &s, Some(View::Top), false);
-    assert_eq!(
-        names(&SHOW_GRID)[values.choice(key::GRID)],
-        "Inactive Work Plane"
-    );
-    assert_eq!(
-        names(&SHOW_WORK_PLANE)[values.choice(key::WORK_PLANE)],
-        "Always"
-    );
-    // Active: only once moved.
-    edit(&mut s, key::WORK_PLANE, Value::Choice(1));
-    assert!(!s.drawing.work_plane_grid(false) && s.drawing.work_plane_grid(true));
-    // Show Grid Always: the floor grid whatever the work plane does.
-    edit(&mut s, key::GRID, Value::Choice(0));
+    let label = |s: &view_display::Settings, k: &str| {
+        let values = panel_values(&all_rows(&tabs), s, Some(View::Top), false);
+        let choices = if k == key::GRID {
+            names(&SHOW_GRID)
+        } else {
+            names(&SHOW_WORK_PLANE)
+        };
+        choices[values.choice(k)].to_owned()
+    };
+    assert_eq!(label(&s, key::GRID), "Always");
+    assert_eq!(label(&s, key::WORK_PLANE), "Active");
+    // Inactive Work Plane: the drawn work plane replaces the ground grid.
+    edit(&mut s, key::GRID, Value::Choice(1));
+    assert_eq!(label(&s, key::GRID), "Inactive Work Plane");
+    assert!(s.drawing.floor_grid(false, true) && !s.drawing.floor_grid(true, true));
+    assert!(s.drawing.floor_grid(true, false), "no plane drawn: kept");
+    // Always: the automatic plane too.
     edit(&mut s, key::WORK_PLANE, Value::Choice(0));
-    assert!(s.drawing.floor_grid(true, true) && s.drawing.work_plane_grid(false));
+    assert!(s.drawing.work_plane_grid(false));
     // Never / Never: none.
     edit(&mut s, key::GRID, Value::Choice(2));
     edit(&mut s, key::WORK_PLANE, Value::Choice(2));
-    assert!(!s.drawing.grid && !s.drawing.floor_grid(false, false));
-    assert!(!s.drawing.work_plane_grid(true));
-    // The Display menu's grid toggle is the same setting: back on, it
-    // follows the work plane again.
+    assert!(!s.drawing.floor_grid(false, false) && !s.drawing.work_plane_grid(true));
+    assert_eq!(label(&s, key::GRID), "Never");
+    // Back on from the Display menu: always.
     s.drawing.grid = true;
-    let values = panel_values(&all_rows(&tabs), &s, Some(View::Top), false);
-    assert_eq!(
-        names(&SHOW_GRID)[values.choice(key::GRID)],
-        "Inactive Work Plane"
-    );
+    assert_eq!(label(&s, key::GRID), "Always");
+}
+
+/// Views saved with the old defaults load with the new ones; the same
+/// choices picked from now on are kept.
+#[test]
+fn saved_views_leave_the_old_grid_defaults_behind() {
+    use view_display::{Drawing, WorkPlaneShow};
+    let mut old = serde_json::to_value(Drawing::default()).unwrap();
+    old["grid_follows_work_plane"] = true.into();
+    old["work_plane"] = "Always".into();
+    let loaded: Drawing = serde_json::from_value(old).unwrap();
+    assert_eq!(loaded, Drawing::default());
+    for work_plane in [
+        WorkPlaneShow::Always,
+        WorkPlaneShow::Active,
+        WorkPlaneShow::Never,
+    ] {
+        for grid_follows_work_plane in [false, true] {
+            let picked = Drawing {
+                work_plane,
+                grid_follows_work_plane,
+                ..Default::default()
+            };
+            let text = serde_json::to_string(&picked).unwrap();
+            assert_eq!(serde_json::from_str::<Drawing>(&text).unwrap(), picked);
+        }
+    }
 }
 
 #[test]
@@ -978,7 +1106,7 @@ fn faded_grid_reaches_the_grid_shader() {
                 plane: 0,
                 turn: None,
                 center: DVec3::ZERO,
-                axes: false,
+                axes: crate::grid::Axes::Hidden,
                 workplane: false,
                 visible: true,
                 opacity: 1.,
@@ -1123,4 +1251,41 @@ fn backdrop_overlay_sits_beside_show_backdrop_and_greys_with_it() {
         s.drawing.backdrop_overlay,
         "kept for when Show Backdrop is back"
     );
+}
+
+/// Clicking the menu's Quality row from Performance really switches, and the
+/// Performance row goes back (Jason 2026-12-22: the menu had only Lux).
+#[test]
+fn the_display_menu_switches_between_performance_and_quality() {
+    // The topmost text reading `label`: the shading rows sit above the
+    // viewport presets, which repeat the names.
+    fn row(a: &mut Operandi, ctx: &Context, label: &str) -> Pos2 {
+        let output = draw(a, ctx, SIZE, vec![]);
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap_or_else(|| panic!("Missing {label:?}"))
+    }
+    let mut a = box_app();
+    let ctx = Context::default();
+    settle(&mut a, &ctx);
+    a.display = a.new_view_display();
+    a.execute("Viewport Preset Performance");
+    for (from, to) in [("Performance", "Quality"), ("Quality", "Performance")] {
+        assert_eq!(a.shading_button_label(), from);
+        let button = row(&mut a, &ctx, from);
+        click(&mut a, &ctx, button);
+        row(&mut a, &ctx, &format!("✔ {from}"));
+        let choice = row(&mut a, &ctx, &format!("    {to}"));
+        click(&mut a, &ctx, choice);
+        settle(&mut a, &ctx);
+        assert_eq!(a.shading_button_label(), to);
+    }
 }

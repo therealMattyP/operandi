@@ -75,7 +75,7 @@ fn source_ids_ignore_bones_nested_sections_and_plugin_payloads() {
     assert_eq!(shot.scene.item(a).unwrap().parent, None);
     assert_eq!(shot.scene.item(b).unwrap().parent, Some(a));
     assert_eq!(
-        shot.scene.animation.rig.pivots[&a].position,
+        shot.scene.pivot_of(a).unwrap().position,
         DVec3::new(1., 0., -2.)
     );
     assert!(shot.notes.iter().any(|n| n.contains("Bones")));
@@ -120,7 +120,9 @@ fn native_pivots_survive_save_and_two_file_export() {
         .scene;
     let native = crate::persistence::encode(&shot).unwrap();
     let reopened = crate::persistence::decode(&native).unwrap();
-    assert_eq!(shot.animation.rig.pivots, reopened.animation.rig.pivots);
+    for item in &shot.items {
+        assert_eq!(shot.pivot_of(item.id), reopened.pivot_of(item.id));
+    }
     interchange::export(&path, &reopened, ExportFormat::Lws).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("PivotPosition 1 2 3"));
@@ -155,8 +157,8 @@ fn different_scene_pivots_share_one_layer_without_changing_file_points() {
     let scene = shot.scene;
     let mesh = &scene.item(a).unwrap().mesh;
     assert!(MeshSlot::same(mesh, &scene.item(b).unwrap().mesh));
-    assert_eq!(scene.animation.rig.pivots[&a].position, DVec3::X * 2.);
-    assert_eq!(scene.animation.rig.pivots[&b].position, DVec3::X);
+    assert_eq!(scene.pivot_of(a).unwrap().position, DVec3::X * 2.);
+    assert_eq!(scene.pivot_of(b).unwrap().position, DVec3::X);
     let p = mesh.vertices[0];
     assert_eq!(p, obj.items[0].mesh.vertices[0] + DVec3::X * 2.);
     assert_eq!(
@@ -250,7 +252,12 @@ fn editor_import_is_one_undo_step_and_bad_input_changes_nothing() {
     fs::write(&path, keyed()).unwrap();
     e.import_into(&path).unwrap();
     let imported = e.scene.clone();
-    assert_eq!(imported.animation.rig.pivots.len(), 1);
+    assert_eq!(
+        (imported.items.iter())
+            .filter(|i| imported.pivot_of(i.id).is_some())
+            .count(),
+        1
+    );
     assert_eq!(imported.animation.channels.len(), 3);
     // TK-05 keeps the playhead where it was when Undo was pressed.
     original.time.current = imported.time.current;
@@ -331,7 +338,7 @@ fn layout_2025_rig_scene_probe() {
     let body = shot.items[&0x10000000];
     let scene = shot.scene;
     assert_eq!(scene.time.current_frame(), 6);
-    assert_eq!(scene.animation.rig.pivots[&body].position, DVec3::X);
+    assert_eq!(scene.pivot_of(body).unwrap().position, DVec3::X);
     assert_eq!(scene.item(body).unwrap().parent, None);
     let setups = 3 * crate::animation::TRANSFORM_CHANNELS.len();
     let ik = scene.animation.rig.pieces.first().unwrap();

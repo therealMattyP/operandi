@@ -85,6 +85,7 @@ fn format_1_material_point_chunks_still_read() {
         plastic: vec![1.0],
         rest: Vec::new(),
         rest_distortion: Vec::new(),
+        values: Default::default(),
     };
     let old = (
         frame.mpm,

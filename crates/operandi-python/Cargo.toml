@@ -10,6 +10,10 @@ links = "operandi_python"
 [dependencies]
 operandi-core = { path = "../operandi-core" }
 operandi-kit-api = { path = "../operandi-kit-api" }
+operandi-kit-worker = { path = "../operandi-kit-worker" }
+# A worker kit's calls into Operandi, packed (kit_wire.rs).
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde.workspace = true
 serde_json.workspace = true
 # CPython bindings (MIT OR Apache-2.0). Only with the `python` feature, so
 # builds without a Python to link against still compile.
@@ -21,6 +25,9 @@ pyo3-build-config = { version = "=0.30.1", optional = true }
 
 [dev-dependencies]
 glam.workspace = true
+tempfile = "3.27.0"
+# Reads back what operandi.write_vdb wrote (MIT, vendor/vdb-rs/OPERANDI.md).
+vdb-rs = { path = "../../vendor/vdb-rs" }
 
 [features]
 # Embed CPython (scripts/fetch-python.sh, or PYO3_PYTHON for development).

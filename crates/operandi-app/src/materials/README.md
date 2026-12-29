@@ -8,8 +8,11 @@ formula the viewport uses for each display style. The data is core's
 ## Start here
 
 - `shading_panel.rs` with `shading_panel/` (`events.rs`, `layer_rows.rs`,
-  `menus.rs`, `properties.rs`, `commands.rs`, `widgets.rs`): the Shading
-  tab, split by job.
+  `channel_rows.rs`, `locator_rows.rs`, `menus.rs`, `properties.rs`,
+  `commands.rs`, `widgets.rs`): the Shading tab, split by job.
+- `shading_panel/multi_layer.rs` and `shading_panel/gang.rs`: several
+  selected layers edited at once (shared block, a section per type,
+  "(mixed)", one undo step).
 - `display_shading.rs`: how each viewport display style colours a
   surface. One formula, written for the CPU and for the GPU.
 - `material_layout.rs`: where Material rows go in Properties.
@@ -19,8 +22,9 @@ formula the viewport uses for each display style. The data is core's
 
 ## Testing
 
-`shading_panel_tests.rs`, `display_shading_tests.rs`,
-`material_editing_tests.rs`, `polygon_material_tests.rs`,
+`shading_panel_tests.rs`, `multi_layer_edit_tests.rs`,
+`display_shading_tests.rs`, `material_editing_tests.rs`,
+`polygon_material_tests.rs`,
 `shading_panel/channel_light_tests.rs`.
 
 ## Gotchas

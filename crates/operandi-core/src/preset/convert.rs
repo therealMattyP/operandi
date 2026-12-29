@@ -26,6 +26,7 @@ use super::texture_set::{MapKind, MapName, ResolutionChoice, TextureSet, parse_m
 use super::{Preset, PresetCredit, PresetHeader, PresetKind};
 use crate::node_graph_reader::{GraphMaterial, GraphNode, SocketRef};
 use crate::shader_eval::SPECULAR_IOR;
+use crate::shader_eval::UvRead;
 use crate::shader_tree::{
     BlendMode, Filtering, GroupMask, ImageSettings, Layer, MaterialChannels, NewLayer, Node,
     NodeKind, ShaderTree, Swizzle, TextureEffect, TextureLayer, TextureSource,
@@ -980,6 +981,17 @@ pub fn material_channels(p: &GraphNode, notes: &mut Vec<String>) -> MaterialChan
     m
 }
 
+/// A UV Map locator with a graph's repeat and turn, which go about (0, 0).
+fn uv_locator(repeat: [f64; 2], rotation: f64, tiling: Tiling) -> TextureLocator {
+    TextureLocator {
+        repeat,
+        uv_rotation: rotation,
+        tiling: [tiling, tiling],
+        measured: UvRead::is_about_middle(repeat, rotation, [0., 0.]),
+        ..TextureLocator::new(crate::shader_tree::Projection::UvMap)
+    }
+}
+
 /// Layers from an analysed graph: group, image layers (top first), the
 /// material at the bottom, one shared Texture Locator.
 fn build(
@@ -992,11 +1004,12 @@ fn build(
     let mut scene = Scene {
         shader_tree: ShaderTree {
             node_views: Default::default(),
-            nodes: Vec::new(),
+            nodes: Default::default(),
             next_id: 1,
             outputs: Default::default(),
             node_graphs: Default::default(),
-        },
+        }
+        .into(),
         ..Scene::default()
     };
     let mut nodes = vec![node(1, None, name, NodeKind::Group(GroupMask::default()))];
@@ -1022,10 +1035,13 @@ fn build(
         if let Some((low, high)) = l.range {
             settings.low_value = low;
             settings.high_value = high;
+            settings.measured = false;
         }
         if l.multiply != 1. {
             if colour_space(l.effect) == ColourSpace::Srgb {
                 settings.brightness = l.multiply;
+                // A multiplier here, not an amount added.
+                settings.measured = false;
             } else {
                 settings.high_value *= l.multiply;
                 settings.low_value *= l.multiply;
@@ -1078,11 +1094,12 @@ fn build(
     next += 1;
     scene.shader_tree = ShaderTree {
         node_views: Default::default(),
-        nodes,
+        nodes: nodes.into(),
         next_id: next,
         outputs: Default::default(),
         node_graphs: Default::default(),
-    };
+    }
+    .into();
     // One locator per tiling (normally one for the whole material), with
     // the mapping's repeat and rotation.
     let mut next_item = scene.next_id.max(1);
@@ -1103,12 +1120,7 @@ fn build(
                 let l = scene.add_texture_locator(
                     &mut next_item,
                     name,
-                    TextureLocator {
-                        repeat: a.mapping.repeat,
-                        uv_rotation: a.mapping.rotation,
-                        tiling: [tiling, tiling],
-                        ..TextureLocator::new(crate::shader_tree::Projection::UvMap)
-                    },
+                    uv_locator(a.mapping.repeat, a.mapping.rotation, tiling),
                 )?;
                 locators.insert(key, l);
                 l

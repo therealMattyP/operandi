@@ -28,7 +28,7 @@ fn grid(n: u32) -> Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + n + 1, a + n + 2, a + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

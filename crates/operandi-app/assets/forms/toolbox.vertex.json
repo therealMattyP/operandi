@@ -60,7 +60,14 @@
       "command": "Make",
       "compactIcon": "vertex-make-face",
       "label": "Make Polygon",
-      "tooltip": "Make Polygon · poly.make{binding}"
+      "tooltip": "Make Polygon · poly.make auto{binding}\n{variants}",
+      "variants": {
+        "alt": {
+          "line": "poly.make",
+          "label": "Make Polygon...",
+          "tooltip": "Make Polygon... · choose the type (Face, Subdivs, Catmull-Clark, Curve, Bezier, Polyline) and Close Curve · poly.make\n{variants}"
+        }
+      }
     },
     {
       "command": "Show Vertices",

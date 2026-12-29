@@ -23,9 +23,9 @@ Use **(none)** or **Automatic** in the **Action Center** menu.
 6. Press **Q** (or **Esc**), or click **Capsule** again, to drop the tool
    and keep the capsule.
 
-To draw it the same size in every direction instead, hold **Control** before
-you start the drag: the press is the centre and the pointer sets the
-size.
+To draw it the same size in every direction instead, hold **Control**
+(or **Control+Shift**) before you start the drag. The press is the centre,
+and dragging left or right sets the size. Up and down do nothing.
 
 ## Handles
 
@@ -41,7 +41,8 @@ A handle that points straight at you is hidden; orbit the view to reach it.
 - **Shift**-click **Capsule** adds a 1 m capsule as a new mesh item at
   the scene's origin.
 - **Control**-click **Capsule** adds a 1 m capsule to the selected mesh, at
-  its origin.
+  its origin. With no mesh selected, it goes into the
+  mesh you selected last, or into a new **Mesh** item if there is none.
 
 ## Properties
 
@@ -50,9 +51,9 @@ A handle that points straight at you is hidden; orbit the view to reach it.
 | **Position** | Where the centre is (X, Y, Z). | 0 m |
 | **Radius** | Half the size along X, Y and Z; along the **Axis** it is half the length. | 0.25, 0.75, 0.25 m |
 | **Sides** | How many polygons go round the axis. | 24 |
-| **Segments** | How many rows of polygons the straight body has. | 1 |
+| **Segments** | How many rows of polygons the straight body has. No effect while there is no straight body. | 1 |
 | **End Segments** | How many rows each rounded end has. | 5 |
-| **End Size** | How long each rounded end is. | 0.25 m |
+| **End Size** | How long each rounded end is, up to half the capsule's length. What is left between the ends is straight, so a capsule no longer than two End Sizes is round all over. Drawing and resizing leave it as you set it. | 0.25 m |
 | **Ends** | **Polar**: each end closes in a point. **Quad Grid**: each end is filled with four-sided polygons only. | Polar |
 | **Bulge** | Swells the body. | 0 |
 | **Axis** | The axis from end to end. | Y |

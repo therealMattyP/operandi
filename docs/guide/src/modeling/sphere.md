@@ -21,22 +21,23 @@
 6. Press **Q** (or **Esc**), or click **Sphere** again, to drop the tool
    and keep the sphere.
 
-To draw it the same size in every direction instead, hold **Control** before
-you start the drag: the press is the centre and the pointer sets the
-size.
+To draw it the same size in every direction instead, hold **Control**
+(or **Control+Shift**) before you start the drag. The press is the centre,
+and dragging left or right sets the size. Up and down do nothing.
 
 ## Without a drag
 
 - **Shift**-click **Sphere** adds a 1 m sphere as a new mesh item at
   the scene's origin.
 - **Control**-click **Sphere** adds a 1 m sphere to the selected mesh, at
-  its origin.
+  its origin. With no mesh selected, it goes into the
+  mesh you selected last, or into a new **Mesh** item if there is none.
 
 ## Handles
 
 | Handle | Drag it to |
 |---|---|
-| Square on a side | Change the **Radius** along that axis; hold **Control** to move the sphere instead |
+| Square on a side | Change the **Radius** along that axis; hold **Ctrl** before you press to give all three axes the radius you drag to |
 | Arrows in the middle | Move the sphere |
 
 ## Properties

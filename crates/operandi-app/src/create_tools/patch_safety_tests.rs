@@ -68,49 +68,9 @@ const PATCH_KNOWN: &[(&str, Broken, &str)] = &[
         "not a bug: the registry example flips twice, so the scene ends as it began",
     ),
     (
-        "edge.split patch",
-        Broken::ChangeWithoutStep,
-        "changes the selection with no undo step when the selection splits nothing",
-    ),
-    (
-        "Edge Split patch",
-        Broken::ChangeWithoutStep,
-        "changes the selection with no undo step when the selection splits nothing",
-    ),
-    (
         "vert.merge patch",
         Broken::ChangeWithoutStep,
         "changes the selection with no undo step when there are no points to merge",
-    ),
-    (
-        "Vertices patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
-    ),
-    (
-        "Edges patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
-    ),
-    (
-        "Items patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
-    ),
-    (
-        "Materials patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
-    ),
-    (
-        "select.nextMode patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
-    ),
-    (
-        "Toggle Item Mode patch",
-        Broken::ChangeWithoutStep,
-        "registry marks it undoable, but a mode switch records no undo step",
     ),
 ];
 

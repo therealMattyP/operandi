@@ -12,7 +12,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| i.visible)
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Spike; empty items target nothing")?;
         let transform = &item.transform;
         let scaled = crate::scene::Transform {

@@ -6,9 +6,12 @@ use crate::*;
 
 const SIZE: Vec2 = vec2(420., 900.);
 
-fn frame(a: &mut Operandi, ctx: &Context, events: Vec<egui::Event>) {
+/// A panel too short for the list, so it can scroll.
+const SHORT: Vec2 = vec2(420., 220.);
+
+fn frame(a: &mut Operandi, ctx: &Context, size: Vec2, events: Vec<egui::Event>) {
     let input = egui::RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         events,
         ..Default::default()
     };
@@ -30,21 +33,21 @@ fn button(pos: Pos2, pressed: bool) -> egui::Event {
 }
 
 /// Draws twice, then drags from the name of the row for `channel` by
-/// `dx` pixels; returns the app and context with the drag still held.
-fn drag_row(channel: &str, select_first: bool, dx: f32) -> (Operandi, Context, u64) {
+/// `by` pixels in a panel of `size`; returns the app and context with the drag still held.
+fn drag_row(channel: &str, select_first: bool, by: Vec2, size: Vec2) -> (Operandi, Context, u64) {
     let mut a = box_app();
     a.run(Command::Mode(Mode::Item));
     let id = a.editor.scene.active().unwrap().id;
     a.execute(&format!("select.item item:{id}"));
     let ctx = Context::default();
     theme::install(&ctx);
-    frame(&mut a, &ctx, vec![]);
-    frame(&mut a, &ctx, vec![]);
+    frame(&mut a, &ctx, size, vec![]);
+    frame(&mut a, &ctx, size, vec![]);
     if select_first {
         a.execute(&format!(
             "operandi.channel.select channels:{id}:rot.Y,{id}:scl.Z"
         ));
-        frame(&mut a, &ctx, vec![]);
+        frame(&mut a, &ctx, size, vec![]);
     }
     let index = a
         .channels_list
@@ -61,21 +64,22 @@ fn drag_row(channel: &str, select_first: bool, dx: f32) -> (Operandi, Context, u
         .unwrap()
         .1;
     let start = pos2(rect.left() + 60., rect.center().y);
-    frame(&mut a, &ctx, vec![egui::Event::PointerMoved(start)]);
-    frame(&mut a, &ctx, vec![button(start, true)]);
-    let end = start + vec2(dx, 0.);
-    frame(&mut a, &ctx, vec![egui::Event::PointerMoved(end)]);
+    frame(&mut a, &ctx, size, vec![egui::Event::PointerMoved(start)]);
+    frame(&mut a, &ctx, size, vec![button(start, true)]);
+    let end = start + by;
+    frame(&mut a, &ctx, size, vec![egui::Event::PointerMoved(end)]);
     frame(
         &mut a,
         &ctx,
-        vec![egui::Event::PointerMoved(end + vec2(1., 0.))],
+        size,
+        vec![egui::Event::PointerMoved(end + by.normalized())],
     );
     (a, ctx, id)
 }
 
 #[test]
 fn dragging_a_channel_name_carries_it_for_the_schematic() {
-    let (_a, ctx, id) = drag_row("pos.X", false, 40.);
+    let (_a, ctx, id) = drag_row("pos.X", false, vec2(40., 0.), SIZE);
     let drag = egui::DragAndDrop::payload::<ChannelDrag>(&ctx).expect("a payload");
     assert_eq!(drag.channels, [format!("{id}:pos.X")]);
     assert!(!drag.selected, "an unselected row brings only itself");
@@ -83,7 +87,7 @@ fn dragging_a_channel_name_carries_it_for_the_schematic() {
 
 #[test]
 fn a_selected_row_brings_every_selected_channel() {
-    let (_a, ctx, id) = drag_row("rot.Y", true, 40.);
+    let (_a, ctx, id) = drag_row("rot.Y", true, vec2(40., 0.), SIZE);
     let drag = egui::DragAndDrop::payload::<ChannelDrag>(&ctx).expect("a payload");
     assert_eq!(drag.channels, [format!("{id}:rot.Y")]);
     assert!(drag.selected);
@@ -91,7 +95,7 @@ fn a_selected_row_brings_every_selected_channel() {
 
 #[test]
 fn a_press_with_no_move_is_a_click_not_a_drag() {
-    let (a, ctx, id) = drag_row("pos.X", false, 0.);
+    let (a, ctx, id) = drag_row("pos.X", false, Vec2::ZERO, SIZE);
     assert!(
         egui::DragAndDrop::payload::<ChannelDrag>(&ctx).is_none(),
         "inside the dead zone nothing is picked up"
@@ -101,7 +105,7 @@ fn a_press_with_no_move_is_a_click_not_a_drag() {
 
 #[test]
 fn letting_go_on_the_schematic_makes_ports() {
-    let (mut a, _ctx, id) = drag_row("pos.X", false, 40.);
+    let (mut a, _ctx, id) = drag_row("pos.X", false, vec2(40., 0.), SIZE);
     let drag = ChannelDrag {
         channels: vec![format!("{id}:pos.X")],
         selected: false,
@@ -112,4 +116,19 @@ fn letting_go_on_the_schematic_makes_ports() {
         line.is_some(),
         "the Schematic accepts a Channels-panel drag"
     );
+}
+
+/// #2605: a quick drag straight up or down has left the row before it
+/// counts as a drag; it still picks the channel up, in a list that can
+/// scroll as in one that can't.
+#[test]
+fn a_vertical_drag_carries_the_channel() {
+    for size in [SIZE, SHORT] {
+        for dy in [-40., 40.] {
+            let (_a, ctx, id) = drag_row("pos.X", false, vec2(0., dy), size);
+            let drag = egui::DragAndDrop::payload::<ChannelDrag>(&ctx)
+                .unwrap_or_else(|| panic!("no payload: moved {dy} in {size:?}"));
+            assert_eq!(drag.channels, [format!("{id}:pos.X")]);
+        }
+    }
 }

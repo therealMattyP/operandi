@@ -6,8 +6,10 @@
 use glam::DVec3;
 use operandi_core::channels::{self, Target};
 use operandi_core::item_list::AddItemKind;
+use operandi_core::vdb_write::{DenseGrid, write_vdb};
 use operandi_core::volume::Volume;
 use operandi_core::volume_bricks::{self, BRICK, EMPTY, LoadOptions};
+use operandi_core::volume_memory::{self, DenseVolume};
 use operandi_core::*;
 use std::path::PathBuf;
 
@@ -412,4 +414,71 @@ fn sequence_and_gamma_channels_save_at_version_79() {
         e.scene.item(id).unwrap().volume.as_ref().unwrap().gamma,
         1.0
     );
+}
+
+/// Two bricks along x, 16 x 8 x 8 voxels: smoke in the first when
+/// `smoke`, a flame in the second.
+fn flame_beside_smoke(name: &str, smoke: bool, fire_grid: &str) -> (PathBuf, PathBuf) {
+    let dims = [16u32, 8, 8];
+    let mut density = vec![0f32; 16 * 8 * 8];
+    let mut fire = density.clone();
+    let at = |x: usize| 4 * 16 * 8 + 4 * 16 + x;
+    density[at(4)] = if smoke { 1.0 } else { 0.0 };
+    for x in 10..14 {
+        fire[at(x)] = x as f32;
+    }
+    let dir = std::env::temp_dir().join(format!("operandi-fire-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("file.vdb");
+    let grid = |name, values| DenseGrid {
+        name,
+        dims,
+        values,
+        background: 0.0,
+    };
+    let grids = [grid("density", &density[..]), grid(fire_grid, &fire[..])];
+    write_vdb(&file, DVec3::ZERO, 0.1, &grids, 1.0e-4).unwrap();
+    let memory = dir.join("memory.vdb");
+    let volume = DenseVolume {
+        dims,
+        origin: DVec3::ZERO,
+        voxel_size: 0.1,
+        grids: vec![("density".into(), density), (fire_grid.into(), fire)],
+        cutoff: 1.0e-4,
+    };
+    volume_memory::serve_dense(name, memory.clone(), volume);
+    (file, memory)
+}
+
+#[test]
+fn fire_shows_without_smoke_and_outside_it() {
+    for smoke in [false, true] {
+        let name = format!("flame-{smoke}");
+        let (file, memory) = flame_beside_smoke(&name, smoke, "flame");
+        for path in [&file, &memory] {
+            let b = volume_bricks::load(path, &LoadOptions::default()).unwrap();
+            assert_eq!(b.bricks, 1 + usize::from(smoke), "{path:?}");
+            assert_eq!(b.temperature_grid.as_deref(), Some("flame"));
+            let [_, hot] = b.temperature_range;
+            assert!((12.0..=13.0).contains(&hot), "the flame's range: {hot}");
+            // Placed by a box it really fills, not an empty grid's.
+            let [lo, hi] = b.file_bounds;
+            assert!((lo - hi).max_element() < 0.0, "{lo} {hi}");
+            assert!(lo.min_element() >= -1e-9 && hi.max_element() <= 1.6 + 1e-9);
+        }
+    }
+}
+
+#[test]
+fn warm_air_without_smoke_stays_out() {
+    // A temperature grid is warm where nothing burns, so it shows only
+    // inside the smoke.
+    let (file, memory) = flame_beside_smoke("warm", true, "temperature");
+    for path in [&file, &memory] {
+        let b = volume_bricks::load(path, &LoadOptions::default()).unwrap();
+        assert_eq!(b.bricks, 1);
+    }
+    let (file, _) = flame_beside_smoke("warm-only", false, "temperature");
+    let e = volume_bricks::load(&file, &LoadOptions::default()).unwrap_err();
+    assert!(e.contains("no voxels"), "{e}");
 }

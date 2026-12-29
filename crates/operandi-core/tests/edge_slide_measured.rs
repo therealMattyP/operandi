@@ -71,7 +71,7 @@ fn check(o: &Value) -> std::result::Result<(), String> {
             .map(|p| Face {
                 vertices: list(p),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -185,7 +185,7 @@ fn full_slide_merges_selects_and_undoes() {
             .map(|p| Face {
                 vertices: list(p),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -299,7 +299,7 @@ fn add_loop_measured_cases() {
                 .map(|p| Face {
                     vertices: list(p),
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

@@ -166,10 +166,12 @@ pub fn duplicate(id: &str) -> Result<String, String> {
             format!("{label} Copy{}", if n == 1 { "" } else { " " }) + &suffix,
         )
     };
+    // One lock for the free name and the push: two copies made at once
+    // never get the same id.
+    let mut t = write();
     let (new_id, new_label) = (1..)
         .map(free)
         .find(|(i, l)| {
-            let t = read();
             !t.rows.iter().any(|r| {
                 r.row
                     .phrases()
@@ -184,8 +186,7 @@ pub fn duplicate(id: &str) -> Result<String, String> {
     table.insert("label".into(), new_label.into());
     table.remove("names");
     table.insert("group".into(), USER_GROUP.into());
-    let row = checked(&table, None)?;
-    let mut t = write();
+    let row = checked_against(&table, None, &t.rows)?;
     t.rows.push(UserRow { table, row });
     t.generation += 1;
     Ok(new_id)
@@ -249,6 +250,46 @@ pub fn intern(text: &str) -> &'static str {
     let k: &'static str = Box::leak(text.to_owned().into_boxed_str());
     kept.insert(k);
     k
+}
+
+/// User row `id` as written, and its place in the user's order (an undo
+/// step's record, NG-299).
+pub fn placed(id: &str) -> Option<(usize, toml::Table)> {
+    let t = read();
+    let at = t
+        .rows
+        .iter()
+        .position(|r| r.row.id.eq_ignore_ascii_case(id))?;
+    Some((at, t.rows[at].table.clone()))
+}
+
+/// Undo or redo of a step that turned row `from` into row `to` (`None`:
+/// no row, an add or a delete): only that row moves, so the other rows
+/// stay as they are (NG-299). A row put back that no longer checks (its
+/// names were taken since) is kept with the unread rows, never lost.
+pub fn apply_change(from: Option<&(usize, toml::Table)>, to: Option<&(usize, toml::Table)>) {
+    let mut t = write();
+    if let Some((_, gone)) = from
+        && let Some(at) = t.rows.iter().position(|r| r.table == *gone)
+    {
+        t.rows.remove(at);
+    }
+    if let Some((place, back)) = to {
+        match checked_against(back, None, &t.rows) {
+            Ok(row) => {
+                let at = (*place).min(t.rows.len());
+                t.rows.insert(
+                    at,
+                    UserRow {
+                        table: back.clone(),
+                        row,
+                    },
+                );
+            }
+            Err(_) => t.unread.push(back.clone()),
+        }
+    }
+    t.generation += 1;
 }
 
 /// The user rows as a file, in the factory table's format: the rows in

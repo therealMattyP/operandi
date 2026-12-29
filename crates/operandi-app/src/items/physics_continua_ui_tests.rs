@@ -217,3 +217,44 @@ fn a_growing_domain_shows_around_the_material() {
     assert!(hi.y < 0.0, "it fell past its first box: {lo} to {hi}");
     assert!((hi - lo).max_element() < 0.6, "only around the sand");
 }
+
+/// Take In (PHYS-Q51): a liquid lists Particles items, cloths and
+/// Material Bodies that aren't liquid, never itself, and each row is its
+/// own edit.
+#[test]
+fn a_liquid_takes_in_particles_cloth_and_material_but_no_liquid() {
+    use operandi_core::physics_continua::{ContinuumEdit, ContinuumSettings};
+    let (mut a, ctx, block) = app_with_sand();
+    a.run_command_line("operandi.physics.continuum.set attr:type value:liquid");
+    a.run_command_line("operandi.physics.particles.add position:[0,1,0]");
+    let particles = a.editor.scene.particle_systems().next().unwrap().id;
+    let sources = super::physics_liquid_take_ui::take_sources(&a.editor.scene, block);
+    let ids: Vec<Option<u64>> = sources.iter().map(|s| s.0).collect();
+    assert_eq!(sources[0], (None, "Nothing".to_string()));
+    assert!(ids.contains(&Some(particles)));
+    assert!(!ids.contains(&Some(block)), "not the liquid itself");
+    a.editor.scene.select_item(Some(block));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_continuum_tab(ui));
+    });
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let old = ContinuumSettings::default();
+    let mut next = old.clone();
+    next.fill_mesh = false;
+    assert_eq!(
+        physics_continua_ui::continuum_change(&old, &next),
+        Some(ContinuumEdit::FillMesh(false))
+    );
+    let mut next = old.clone();
+    next.take_from = Some(particles);
+    assert_eq!(
+        physics_continua_ui::continuum_change(&old, &next),
+        Some(ContinuumEdit::TakeFrom(Some(particles)))
+    );
+    let mut next = old.clone();
+    next.take_by = "pop".into();
+    assert_eq!(
+        physics_continua_ui::continuum_change(&old, &next),
+        Some(ContinuumEdit::TakeBy("pop".into()))
+    );
+}

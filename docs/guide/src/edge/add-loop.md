@@ -11,7 +11,9 @@
 3. Hold after the click and drag to move it along the edge.
 4. With **Add Loop**, click or drag again to move the current loop. To add
    another loop, **Shift**-click an edge.
-5. Click the tool button again to finish.
+5. To place the loop by number, change **Position** or any other option in
+   Tool Properties: the loop you just made changes with it.
+6. Click the tool button again to finish.
 
 ## Options
 

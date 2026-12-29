@@ -16,11 +16,13 @@
 //! Each mesh is read at its first sample, the `uv` parameter as Texture and
 //! the `N` parameter as the imported normal map (as OBJ `vn`, OI-14..20).
 //! Written: one polygon mesh per visible item, world space, with Texture
-//! UVs. Ogawa archives only; Alembic has no unit, so numbers are metres, Y
+//! UVs and a normal per corner (`surface_normals.rs`). Ogawa archives only; Alembic has no unit, so numbers are metres, Y
 //! up. Animation, curves, points, cameras, face sets and materials are not
 //! read or written.
 use super::import_steps::{BUILDING_MESHES, CANCELED, CHECKING, Steps};
-use super::{RawFace, RawMesh, WorldMesh, add_mesh_item, built_mesh, checked_scene};
+use super::{
+    RawFace, RawMesh, WorldMesh, add_mesh_item, built_mesh, checked_scene, surface_normals,
+};
 use crate::{Result, Scene, Transform, item_shear};
 use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +42,12 @@ pub(super) fn import(
     notes: &mut Vec<String>,
     steps: Steps,
 ) -> Result<Scene> {
-    let archive = operandi_alembic::read(path).map_err(|e| format!("Invalid Alembic file: {e}"))?;
+    // In a helper process: a damaged file can crash the library.
+    let archive = operandi_alembic::read_watched(path, &|| steps.canceled());
+    if steps.canceled() {
+        return Err(CANCELED.into());
+    }
+    let archive = archive.map_err(|e| format!("Invalid Alembic file: {e}"))?;
     steps.at(BUILDING_MESHES, "Building the meshes")?;
     let mut builder = Builder {
         scene: Scene::default(),
@@ -330,16 +337,21 @@ pub(super) fn write(path: &Path, meshes: &[WorldMesh], notes: &mut Vec<String>) 
             name = format!("{base} {n}");
             n += 1;
         }
+        let normals = surface_normals::written(m);
         let mut mesh = operandi_alembic::Mesh {
             name,
             points: m.mesh.vertices.iter().map(|p| p.to_array()).collect(),
             uvs: m.uvs.as_ref().map(|_| Vec::new()),
+            normals: normals.as_ref().map(|_| Vec::new()),
             ..Default::default()
         };
         for f in faces {
             let face = &m.mesh.faces[f];
             mesh.face_counts.push(face.vertices.len() as i32);
             mesh.indices.extend(face.vertices.iter().map(|&v| v as i32));
+            if let (Some(to), Some(from)) = (&mut mesh.normals, &normals) {
+                to.extend(from[f].iter().map(|n| n.as_vec3().to_array()));
+            }
             if let Some(uvs) = &mut mesh.uvs {
                 for c in 0..face.vertices.len() {
                     let t = m

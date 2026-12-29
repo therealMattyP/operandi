@@ -41,7 +41,7 @@ fn two_rows_of_five_become_four_quads() {
         faces: vec![Face {
             vertices: (0..10).collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             material_label: None,
             smooth: false,
             part: None,

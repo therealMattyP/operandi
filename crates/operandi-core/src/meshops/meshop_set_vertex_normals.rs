@@ -4,8 +4,8 @@
 //! on the chosen points' corners; other corners keep what they had.
 //!
 //! Provisional (MOQ-62): Tolerance, Method, Angle, Power and Color Map
-//! Name are kept, not shown or built (their meaning isn't specced); the
-//! normals use the Vertex Normal Options' defaults.
+//! Name are kept in files, hidden (UIC-117) and refused as edits (their
+//! meaning isn't specced); normals use the Vertex Normal Options' defaults.
 use crate::mesh_stack_tools::hidden;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
 use crate::meshop_vertex_map_common::chosen_points;
@@ -38,6 +38,9 @@ impl Default for SetVertexNormalsOp {
     }
 }
 impl TypedOp for SetVertexNormalsOp {
+    const UNSUPPORTED_FIELDS: &'static [&'static str] =
+        &["tolerance", "method", "angle", "power", "colorMapName"];
+
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let name = match self.map_name.trim() {
             "" => DEFAULT_MAP.to_owned(),
@@ -71,6 +74,13 @@ impl TypedOp for SetVertexNormalsOp {
 }
 
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
+    let mut fields = vec![Field::new("MapName", "Map Name", FieldKind::Text)];
+    fields.extend(
+        SetVertexNormalsOp::UNSUPPORTED_FIELDS
+            .iter()
+            .copied()
+            .map(hidden),
+    );
     crate::meshop_types::with_element(
         vec![Arc::new(Typed::<SetVertexNormalsOp>::new(
             "setvmap.vnorm.item",
@@ -78,14 +88,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
             "Vertex Map",
             // G5 (MFP-11): no Selection input; it sets every corner.
             false,
-            vec![
-                Field::new("MapName", "Map Name", FieldKind::Text),
-                hidden("tolerance"),
-                hidden("method"),
-                hidden("angle"),
-                hidden("power"),
-                hidden("colorMapName"),
-            ],
+            fields,
         ))],
         SelElement::Point,
     )

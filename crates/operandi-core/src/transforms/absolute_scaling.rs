@@ -243,7 +243,7 @@ impl Editor {
                 Some(ids) => ids,
                 None => scene
                     .active()
-                    .filter(|i| i.is_mesh() && scene.shows(i))
+                    .filter(|i| i.is_mesh() && scene.shows_to_edit(i))
                     .map(|i| i.id)
                     .into_iter()
                     .collect(),

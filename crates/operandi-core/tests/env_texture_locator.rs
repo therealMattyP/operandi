@@ -220,6 +220,7 @@ fn locator_saves_and_reopens() {
             item.transform.rotation = DVec3::ZERO;
         }
     }
+    e.scene.legacy_textures();
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(doc["version"], 43);
@@ -240,6 +241,7 @@ fn older_files_keep_the_sky_latitude_longitude() {
     let (mut e, env, locator) = scene_with_hdri();
     set_locator(&mut e, locator, |_, t| t.rotation.y = 45f64.to_radians());
     let before = sky_to_image(&e);
+    e.scene.legacy_textures();
     let mut doc: serde_json::Value =
         serde_json::from_slice(&persistence::encode(&e.scene).unwrap()).unwrap();
     for (version, saved) in [(42, "Spherical"), (42, "LightProbe"), (43, "LightProbe")] {
@@ -301,6 +303,7 @@ fn light_probe_is_a_mirror_ball_and_reopens() {
     // What the ball's centre showed (+Z) is now seen along +X.
     let seen = environment_probe_uv(sky.to_image, DVec3::X);
     assert!(uv_close(seen, [0.5, 0.5]), "{seen:?}");
+    e.scene.legacy_textures();
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(doc["version"], 44);

@@ -297,3 +297,22 @@ kept a stored surface: tens of gigabytes together.
   (`SubdivisionCache::prepare`): building them one after another was
   over half of an 8,500-item set's 38 seconds. Captured frames (a
   playblast, the test bridge) and tests build everything at once.
+
+## Pass 4 (2026-12-28): small meshes that move
+
+A mesh under `PATCH_MIN_PIECES` keeps its stored surface, which updates near
+the points that moved. When most of them move (a playing morph, rig or
+cloth) there is nothing to keep, and the whole surface was worked out, its
+corners and strokes built, and about 100 MB sent for every frame. Such a
+mesh now draws as patches from the first frame it moves so
+(`SubdivisionCache::moves`), at any size and of either kind.
+
+- It stays so until its polygons, kinds or settings change, so its picture
+  doesn't change as playback stops.
+- It must look the same as the stored surface. Its wire doesn't fade on
+  small polygons (`PatchNet::steady_wire`), and meshes whose patches look
+  different stay stored: creased ones, those with locked polygons, and any
+  in a scene with a procedural layer. `moving_patches_tests.rs` compares
+  the pictures.
+- `PatchState::update` works everything out again on every core when most
+  points moved, instead of finding what lies near them.

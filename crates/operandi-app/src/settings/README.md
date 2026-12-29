@@ -14,6 +14,7 @@ any preference.
 - `prefs_file.rs`: the one load/save path for small preference JSON files
   (size cap, parse, validity check).
 - `input_map_editor.rs`: view, search and rebind shortcuts.
+- `input_map_kits.rs`: the rows for the commands of the kits that are on.
 - `input_map_extra_keys.rs`: extra keys per command and the Add Key
   form; `key_commands.rs`: Map Command to Key and `operandi.key.*`.
 - `mouse_map.rs`: Custom mouse navigation; `mouse_actions.rs`: the 3D

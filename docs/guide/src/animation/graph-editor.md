@@ -72,9 +72,10 @@ Select a key to see its handles, then drag a handle end to change the slope. A l
 | Key or mouse | Does |
 |---|---|
 | A | Fit every shown key. |
-| Shift+A | Fit the selected keys. |
-| F | Fit time only. |
-| Shift+F | Fit values only. |
+| Shift+A | Fit the selected keys. With none selected, nothing changes. |
+| F | Fit values to the keys in the time range you see. Time stays. |
+| Shift+F | Fit time to the keys in the time range you see. Values stay. |
+| Ctrl+F (Cmd+F on a Mac) | Fit both to the keys in the time range you see. |
 | N | Normalised on or off. |
 | Mouse wheel | Zoom at the pointer. |
 | Alt+middle-drag or Alt+right-drag | Pan. |

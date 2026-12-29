@@ -16,7 +16,7 @@ struct Params {
     dx: f32,
     // A point's share of a cell (its mass on the grid).
     share: f32,
-    // 0 liquid, 1 snow, 2 Drucker-Prager (sand, soil).
+    // 0 liquid, 1 snow, 2 Drucker-Prager (sand, soil), 3 elastic.
     law: u32,
     friction: f32,
     // The share of a liquid's symmetric displacement viscosity takes.
@@ -27,8 +27,11 @@ struct Params {
     law_a: f32,
     law_b: f32,
     nodes: u32,
-    pad0: u32,
-    pad1: u32,
+    // The adhesion: displacement (cells) taken off a node of unit mass
+    // leaving a body it touches (`stick` in mpm_world.rs).
+    grip: f32,
+    // Snow's hardening (0 for the other laws).
+    law_c: f32,
 };
 
 struct Step {
@@ -245,7 +248,7 @@ fn constrain(f: mat3x3<f32>, plastic: f32, d_in: mat3x3<f32>) -> mat3x3<f32> {
     }
     let trial = (ident() + d) * f;
     let svd = svd3(trial);
-    if (params.law == 1u) {
+    if (params.law == 1u || params.law == 3u) {
         return relax_toward(svd.u * transpose(svd.v), f, d);
     }
     var s = svd.s;
@@ -277,10 +280,18 @@ fn settle(f: mat3x3<f32>, plastic: f32, d: mat3x3<f32>) -> Settled {
     var s = clamp(svd.s, vec3<f32>(smallest), vec3<f32>(MAX_SIGMA));
     var p = plastic;
     if (params.law == 1u) {
-        let clamped = clamp(s, vec3<f32>(1.0 - params.law_a), vec3<f32>(1.0 + params.law_b));
+        // Packed snow's tensile strength doesn't harden (`snow_yield`).
+        let packed = exp(params.law_c * (1.0 - clamp(plastic, SNOW_JP_MIN, SNOW_JP_MAX)));
+        let stretch = params.law_b / max(packed, 1.0);
+        let clamped = clamp(s, vec3<f32>(1.0 - params.law_a), vec3<f32>(1.0 + stretch));
         let ratio = (s.x * s.y * s.z) / (clamped.x * clamped.y * clamped.z);
-        p = clamp(plastic * ratio, SNOW_JP_MIN, SNOW_JP_MAX);
-        s = clamped;
+        let jp = plastic * ratio;
+        p = clamp(jp, SNOW_JP_MIN, SNOW_JP_MAX);
+        // Past the plastic ratio's range the rest stays elastic
+        // (`snow_yield` in mpm_material.rs).
+        s = clamped * pow(jp / p, 1.0 / 3.0);
+    } else if (params.law == 3u) {
+        // Elastic: nothing is given up.
     } else {
         let alpha = params.law_a;
         let cohesion = params.law_b;
@@ -445,6 +456,28 @@ fn coulomb_gap(v: vec3<f32>, surface: vec3<f32>, n: vec3<f32>, gap: f32, frictio
     return surface - n * room + kept;
 }
 
+// `coulomb_gap` for a node on or inside a surface that holds it: up to
+// `pull` of its displacement away from it is taken off, that hold presses
+// like a normal force for the friction, and what it doesn't spend pulling
+// back holds the node against sliding (`stick` in mpm_world.rs).
+fn stick_gap(v: vec3<f32>, surface: vec3<f32>, n: vec3<f32>, gap: f32, friction: f32, pull: f32) -> vec3<f32> {
+    if (gap > 0.0 || pull <= 0.0) {
+        return coulomb_gap(v, surface, n, gap, friction);
+    }
+    let relative = v - surface;
+    let away = dot(relative, n);
+    let held = clamp(away, 0.0, pull);
+    let pressed = max(-away, 0.0);
+    let slide = relative - n * away;
+    let slide_len = length(slide);
+    let grip = friction * (held + pressed) + (pull - held);
+    var kept = vec3<f32>(0.0);
+    if (slide_len > grip && slide_len > TINY) {
+        kept = slide * (1.0 - grip / slide_len);
+    }
+    return surface + n * (max(away, 0.0) - held) + kept;
+}
+
 // Nodes next to bodies may not move into them.
 @compute @workgroup_size(64)
 fn collide(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -458,11 +491,12 @@ fn collide(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var v = node.xyz;
+    let pull = params.grip / node.w;
     if (any(c.n0.xyz != vec3<f32>(0.0))) {
-        v = coulomb_gap(v, c.s0.xyz, c.n0.xyz, c.n0.w, params.friction);
+        v = stick_gap(v, c.s0.xyz, c.n0.xyz, c.n0.w, params.friction, pull);
     }
     if (any(c.n1.xyz != vec3<f32>(0.0))) {
-        v = coulomb_gap(v, c.s1.xyz, c.n1.xyz, c.n1.w, params.friction);
+        v = stick_gap(v, c.s1.xyz, c.n1.xyz, c.n1.w, params.friction, pull);
     }
     grid[c.node] = vec4<f32>(v, node.w);
 }

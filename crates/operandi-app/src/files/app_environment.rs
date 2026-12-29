@@ -203,11 +203,7 @@ impl AppPaths {
         windows: bool,
         has_documents: bool,
     ) -> Self {
-        let data_base = if windows {
-            local_data.unwrap_or_else(|| home.join("AppData").join("Local"))
-        } else {
-            home.join("Library").join("Application Support")
-        };
+        let default_root = operandi_files::data_folder(&home, local_data, windows);
         let document_dir = if has_documents {
             home.join("Documents")
         } else {
@@ -217,9 +213,7 @@ impl AppPaths {
         if !open_dialog.ends_with(std::path::MAIN_SEPARATOR) {
             open_dialog.push(std::path::MAIN_SEPARATOR);
         }
-        let data_root = data_override
-            .map(PathBuf::from)
-            .unwrap_or_else(|| data_base.join("Operandi-milestone1"));
+        let data_root = data_override.map(PathBuf::from).unwrap_or(default_root);
         Self {
             library: data_root.join("Library"),
             data_root,
@@ -279,6 +273,11 @@ impl AppPaths {
             return Some(PathBuf::from(dir));
         }
         bundled_kits_for_exe(&std::env::current_exe().ok()?)
+    }
+    /// What kits remember (`operandi.settings`), a file per kit. Beside
+    /// the Kits folder, where every folder is a kit.
+    pub fn kit_settings(&self) -> PathBuf {
+        self.data_root.join("kit-settings")
     }
     /// Which kits are on.
     pub fn kit_state(&self) -> PathBuf {
@@ -382,6 +381,15 @@ impl AppPaths {
     pub fn ui_preferences(&self) -> PathBuf {
         self.data_root.join("ui-preferences.json")
     }
+    /// The sizes toolbox popovers were dragged to (popover_size.rs).
+    pub fn popover_sizes(&self) -> PathBuf {
+        self.data_root.join("popover-sizes.json")
+    }
+    /// How far from the pointer toolbox popovers were dragged
+    /// (popover_offset.rs).
+    pub fn popover_offsets(&self) -> PathBuf {
+        self.data_root.join("popover-offsets.json")
+    }
     /// The chosen icon pack (icon_packs.rs).
     pub fn icon_pack_preference(&self) -> PathBuf {
         self.data_root.join("icon-pack.json")
@@ -389,6 +397,14 @@ impl AppPaths {
     /// The icon pack folders (icon_packs.rs).
     pub fn icon_packs(&self) -> PathBuf {
         self.data_root.join(crate::icon_packs::FOLDER)
+    }
+    /// The Analysis button's set (viewport_buttons/analysis.rs).
+    pub fn analysis_views(&self) -> PathBuf {
+        self.data_root.join("analysis-views.json")
+    }
+    /// The timeline's Auto Fit (action_preferences.rs).
+    pub fn action_preferences(&self) -> PathBuf {
+        self.data_root.join("action-preferences.json")
     }
     /// Defaults > Mesh Items (mesh_items_preferences.rs).
     pub fn mesh_items_preferences(&self) -> PathBuf {
@@ -425,6 +441,14 @@ impl AppPaths {
     /// Mesh Constraint settings and pinned popover (background_ui.rs).
     pub fn mesh_constraint_preferences(&self) -> PathBuf {
         self.data_root.join("mesh-constraint-preferences.json")
+    }
+    /// Where the Symmetry options are pinned (option_popovers.rs).
+    pub fn symmetry_popover(&self) -> PathBuf {
+        self.data_root.join("symmetry-popover.json")
+    }
+    /// Where Work Plane Settings is pinned (option_popovers.rs).
+    pub fn work_plane_popover(&self) -> PathBuf {
+        self.data_root.join("work-plane-popover.json")
     }
     /// Vertex Normal Tools options (vertex_normal_ui.rs, G9 VN-6).
     pub fn vertex_normal_preferences(&self) -> PathBuf {

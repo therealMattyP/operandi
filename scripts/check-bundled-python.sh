@@ -28,7 +28,7 @@ MCP="${OPERANDI_MCP_BIN:-target/qa/operandi-mcp}"
 T=$(mktemp -d /tmp/operandi-python-check.XXXXXX)
 trap 'kill "$PID" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/data"
-OPERANDI_MCP=1 OPERANDI_MCP_SOCKET="$T/s.sock" OPERANDI_DEV_DATA="$T/data" \
+OPERANDI_TIPS=0 OPERANDI_MCP=1 OPERANDI_MCP_SOCKET="$T/s.sock" OPERANDI_DEV_DATA="$T/data" \
     "$BIN" >"$T/app.log" 2>&1 &
 PID=$!
 i=0

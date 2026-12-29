@@ -568,7 +568,7 @@ fn par_t17_rotated_text_native_scale_ink_center_and_physical_origin() {
         let _ = ctx.run(raw, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
                 for label in ["Create", "Polygon"] {
-                    for color in [theme::chrome::active_text(), theme::chrome::text()] {
+                    for color in [theme::lit::toolbox_ink(), theme::chrome::text()] {
                         let rect = Rect::from_min_size(pos2(23.37, 81.23), vec2(18., 52.));
                         let text = toolbox::category_text(ui, label, rect, color);
                         assert_eq!(text.galley.pixels_per_point, ctx.pixels_per_point());

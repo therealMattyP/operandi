@@ -59,4 +59,5 @@ Over a 3D view, these shortcuts act on geometry.
 ## Related
 
 - [Fit UVs](fit-uvs.md)
+- [Select Error UVs](select-error-uvs.md)
 - [Flip U and Flip V](flip-uvs.md)

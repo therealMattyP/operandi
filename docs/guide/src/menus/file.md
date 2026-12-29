@@ -21,6 +21,8 @@ The entries of the **File** menu, in order. A **▸** opens a submenu. Keys in b
 - **Import…** · `scene.importReference`
 - **Reference…** · `reference.add`
 - **Import MaterialX…** · `operandi.materialx.import`
+- **Load Audio to Timeline…** · `operandi.audio.load`
+- **Remove Audio from Timeline** · `operandi.audio.remove`
 - **Export ▸**
   - **Wavefront OBJ…** · `scene.saveAs format:obj export:true`
   - **STL (Binary)…** · `scene.saveAs format:stl export:true`

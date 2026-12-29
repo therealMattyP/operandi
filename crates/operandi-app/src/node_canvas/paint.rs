@@ -4,16 +4,22 @@
 use super::dots::{Dot, Edge};
 use super::geometry::ScreenGeometry;
 use super::model::{CanvasBox, Display, DotShape, PortRef, Side};
+use super::port_icons::{ICON_SIDE, PortGlyph, paint_port_icon};
 use super::style::{
     CanvasStyle, HeaderCorners, PaintStyle, StubColour, StubRing, StubStyle, TitleAt,
 };
 use eframe::egui::epaint::{CornerRadius, CubicBezierShape};
 use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{
+    Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
+};
 
 /// Space between a box's edge and its title, in page units.
 const TEXT_PAD: f32 = 6.;
-/// Extra width of a selected wire and a selected box's outline, in points.
+/// How much wider than its wire a selected wire's accent band is, in points
+/// (NG-132).
+const BAND_EXTRA: f32 = 2.5;
+/// Extra width of a selected box's outline, in points.
 const SELECTED_EXTRA: f32 = 1.;
 /// How much wider the wire under the pointer is drawn, in points.
 const HOVER_EXTRA: f32 = 1.5;
@@ -69,6 +75,10 @@ const LINK_DASH: f32 = 9.;
 const LINK_GAP: f32 = 6.;
 const LINK_LIGHTER: f32 = 0.1;
 const LINK_STEPS: usize = 32;
+
+/// A dashed wire's dash and gap, in page units (NG-467).
+const WIRE_DASH: f32 = 6.;
+const WIRE_DASH_GAP: f32 = 4.;
 
 /// `c` a fraction `t` of the way to white, keeping its tint.
 fn lighter(c: Color32, t: f32) -> Color32 {
@@ -133,6 +143,9 @@ pub(crate) fn paint(
     if let Some(bg) = p.background {
         painter.rect_filled(painter.clip_rect(), 0., bg);
     }
+    if let Some(dots) = p.card.and_then(|c| c.grid) {
+        super::paint_card::paint_grid(painter, geo.transform(), dots);
+    }
     if p.drag_under {
         paint_overlay(painter, geo, p, overlay);
     }
@@ -144,11 +157,20 @@ pub(crate) fn paint(
         after_box(b, r);
     }
     paint_links(painter, geo, style);
-    paint_wires(painter, geo, p);
-    paint_stubs(painter, geo, style);
-    for (b, r) in geo.boxes().filter(|(b, _)| !b.hidden && !frame(b)) {
-        paint_box(painter, geo, p, b, r);
-        after_box(b, r);
+    // The boxes last dragged come after the rest, over their wires
+    // (NG-76b).
+    let lifted = geo.lifted();
+    for up in [false, true] {
+        if up && lifted.is_empty() {
+            break;
+        }
+        paint_wires(painter, geo, p, up);
+        paint_stubs(painter, geo, style, up);
+        let here = |b: &CanvasBox| !b.hidden && !frame(b) && lifted.contains(&b.id) == up;
+        for (b, r) in geo.boxes().filter(|(b, _)| here(b)) {
+            paint_box(painter, geo, p, b, r);
+            after_box(b, r);
+        }
     }
     // No ✕ while a wire is drawn (NG-128b).
     let removes = !matches!(overlay, Overlay::Wire { .. });
@@ -159,27 +181,43 @@ pub(crate) fn paint(
     marks
 }
 
-fn paint_wires(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle) {
+/// The wires that end on a lifted box (`up`), or the others.
+fn paint_wires(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, up: bool) {
     let zoom = geo.transform().zoom;
     let width = p.wire_width.at(zoom);
     for (w, pieces) in geo.wire_curves() {
-        let hovered = geo.hovered_wire() == Some(w.id.as_str());
-        let stroke = match (w.selected, hovered) {
-            (true, false) => Stroke::new(width + SELECTED_EXTRA, p.accent),
-            (true, true) => Stroke::new(width + HOVER_EXTRA, p.accent),
-            (false, true) => Stroke::new(
+        if super::lift::wire_lifted(w, geo.lifted()) != up {
+            continue;
+        }
+        let stroke = if geo.hovered_wire() == Some(w.id.as_str()) {
+            Stroke::new(
                 width + HOVER_EXTRA,
                 w.colour.lerp_to_gamma(Color32::WHITE, HOVER_LIGHTEN),
-            ),
-            (false, false) => Stroke::new(width, w.colour),
+            )
+        } else {
+            Stroke::new(width, w.colour)
         };
-        for pts in &pieces {
-            painter.add(CubicBezierShape::from_points_stroke(
-                *pts,
-                false,
-                Color32::TRANSPARENT,
-                stroke,
-            ));
+        // Selected: an accent band under the wire, which keeps its type
+        // colour (NG-132).
+        let band = Stroke::new(stroke.width + BAND_EXTRA, p.accent);
+        for stroke in w.selected.then_some(band).into_iter().chain([stroke]) {
+            for pts in &pieces {
+                if w.dashed {
+                    painter.extend(eframe::egui::Shape::dashed_line(
+                        &curve_points(*pts, LINK_STEPS),
+                        stroke,
+                        WIRE_DASH * zoom,
+                        WIRE_DASH_GAP * zoom,
+                    ));
+                    continue;
+                }
+                painter.add(CubicBezierShape::from_points_stroke(
+                    *pts,
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ));
+            }
         }
         // One arrow, on the middle piece (NG-130a).
         if p.wire_arrows {
@@ -244,9 +282,11 @@ pub(crate) fn paint_arrow(painter: &Painter, pts: [Pos2; 4], zoom: f32, colour: 
     ));
 }
 
-fn paint_stubs(painter: &Painter, geo: &ScreenGeometry, style: &CanvasStyle) {
+/// The stubs on lifted boxes (`up`), or on the others.
+fn paint_stubs(painter: &Painter, geo: &ScreenGeometry, style: &CanvasStyle, up: bool) {
     let zoom = geo.transform().zoom;
-    for s in &geo.model().stubs {
+    let here = |s: &&super::model::Stub| geo.lifted().contains(&s.at.node) == up;
+    for s in geo.model().stubs.iter().filter(here) {
         let colour = match style.paint.stub_colour {
             StubColour::Style => style.paint.stub,
             StubColour::Wire => geo.stub_colour(s).unwrap_or(style.paint.stub),
@@ -313,6 +353,10 @@ fn paint_box(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canvas
         }
         return;
     }
+    if let Some(card) = p.card {
+        paint_card_box(painter, geo, p, &card, b, r);
+        return;
+    }
     painter.rect_filled(r, corner, fade(b.look.fill));
     if b.display == Display::Compact {
         paint_compact(painter, geo, p, b, r, &fade);
@@ -349,7 +393,12 @@ fn paint_box(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canvas
                 (r.min + vec2(inset[0], inset[1]) * zoom, Align2::LEFT_TOP)
             }
         };
-        painter.text(at, align, &b.title, FontId::proportional(size), b.look.text);
+        let galley =
+            painter.layout_no_wrap(b.title.clone(), FontId::proportional(size), b.look.text);
+        let text = align.anchor_size(at, galley.size());
+        // NG-90a: the icon first, at the title's start, the title after it.
+        let shift = paint_icon(painter, b, pos2(text.left(), text.center().y), zoom);
+        painter.galley(text.min + vec2(shift, 0.), galley, b.look.text);
     }
     if b.opens {
         paint_go_in(
@@ -375,6 +424,77 @@ fn paint_box(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canvas
     if b.display == Display::Frame {
         super::paint_banks::paint_bank_labels(painter, geo, p, b, r);
     }
+}
+
+/// A box in the card look (`PaintStyle::card`): the card or frame from
+/// `paint_card`, then the marks and ports every look puts on it.
+fn paint_card_box(
+    painter: &Painter,
+    geo: &ScreenGeometry,
+    p: &PaintStyle,
+    card: &super::style::CardLook,
+    b: &CanvasBox,
+    r: Rect,
+) {
+    let zoom = geo.transform().zoom;
+    let frame = b.display == Display::Frame;
+    if frame {
+        super::paint_card::paint_frame(painter, geo, p, card, b, r);
+    } else {
+        super::paint_card::paint_node(painter, zoom, p, card, b, r);
+    }
+    if b.opens {
+        // The open-in-its-graph button: the same orange square on every
+        // closed group and folded stack as in an open one's title chip
+        // (NG-90b; Sylvain, 2026-12-21).
+        let mark = super::geometry::go_in_mark(r, b.header_h * zoom);
+        paint_go_in(painter, mark, card.mark);
+    }
+    if b.look.pinned {
+        paint_pin_outline(painter, r, zoom, b.look.text);
+    }
+    if b.look.locked {
+        let mid = super::paint_card::header_rect(b, r, zoom).center().y;
+        paint_lock(painter, pos2(r.right() - TEXT_PAD * zoom, mid), b.look.text);
+    }
+    if b.display == Display::Compact {
+        paint_compact_dots(painter, geo, p, b, &|c| c);
+    } else {
+        paint_ports(painter, geo, p, b);
+    }
+    if frame {
+        super::paint_banks::paint_bank_labels(painter, geo, p, b, r);
+    }
+    if let Some(badge) = b.look.badge {
+        super::paint_card::paint_badge(painter, zoom, card.mark, b, r, badge);
+    }
+}
+
+/// A header icon's side and the space after it, in page units (NG-90a:
+/// "at the label's height, 16 points").
+const ICON_SIZE: f32 = 16.;
+const ICON_GAP: f32 = 4.;
+
+/// How much room box `b`'s icon takes before its title, on screen.
+fn icon_room(b: &CanvasBox, zoom: f32) -> f32 {
+    if b.icon.is_some() {
+        (ICON_SIZE + ICON_GAP) * zoom
+    } else {
+        0.
+    }
+}
+
+/// Box `b`'s icon with its left edge's middle at `at` (NG-90a), in the
+/// tint its level chose; how far the title moves right for it.
+fn paint_icon(painter: &Painter, b: &CanvasBox, at: Pos2, zoom: f32) -> f32 {
+    let Some(icon) = b.icon else {
+        return 0.;
+    };
+    let side = ICON_SIZE * zoom;
+    let rect = Rect::from_min_size(pos2(at.x, at.y - side / 2.), vec2(side, side));
+    let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+    painter.image(icon.texture, rect, uv, icon.tint);
+    icon_room(b, zoom)
 }
 
 /// The family strip's height at zoom 1, in points (NG-92).
@@ -423,11 +543,28 @@ fn paint_compact(
             FontId::proportional(size),
             fade(b.look.text),
         );
-        job.wrap = TextWrapping::truncate_at_width((r.width() - 2. * TEXT_PAD * zoom).max(1.));
+        let icon = icon_room(b, zoom);
+        job.wrap =
+            TextWrapping::truncate_at_width((r.width() - 2. * TEXT_PAD * zoom - icon).max(1.));
         let galley = painter.layout_job(job);
-        let at = r.center() - galley.size() / 2.;
-        painter.galley(at, galley, b.look.text);
+        // The icon and the name centred together (NG-90a).
+        let at = r.center() - (galley.size() + vec2(icon, 0.)) / 2.;
+        let shift = paint_icon(painter, b, pos2(at.x, r.center().y), zoom);
+        painter.galley(at + vec2(shift, 0.), galley, b.look.text);
     }
+    paint_compact_dots(painter, geo, p, b, fade);
+}
+
+/// A compact box's dots, each where its wires go (NG-77), with their
+/// live values.
+fn paint_compact_dots(
+    painter: &Painter,
+    geo: &ScreenGeometry,
+    p: &PaintStyle,
+    b: &CanvasBox,
+    fade: &dyn Fn(Color32) -> Color32,
+) {
+    let zoom = geo.transform().zoom;
     let radius = (p.port_radius * zoom).max(p.port_min);
     for dot in geo.own_dots(&b.id) {
         let Some(port) = b.port(&dot.port.port, dot.port.side) else {
@@ -436,6 +573,13 @@ fn paint_compact(
         // An input takes one wire (Sylvain, 2026-12-17): once it has one
         // it shows as taken, filled in the text colour inside its type's
         // outline.
+        if let DotShape::Icon(g) = port.shape {
+            paint_icon_dot(painter, dot.pos, zoom, p, g, !dot.wired);
+            if let Some(value) = port.value.as_deref().filter(|_| dot.wired && !dot.fan) {
+                paint_value(painter, dot, radius, zoom, value, fade(b.look.text));
+            }
+            continue;
+        }
         let taken = dot.wired && dot.port.side == Side::Input;
         let fill = if taken { b.look.text } else { port.colour };
         paint_dot(painter, dot.pos, radius, port.shape, fade(fill), dot.wired);
@@ -479,11 +623,25 @@ fn paint_value(painter: &Painter, dot: &Dot, radius: f32, zoom: f32, value: &str
     painter.text(at, align, value, FontId::proportional(size), colour);
 }
 
+/// A port's type icon (NG-110) at `at`: 14 page units square, never
+/// smaller than a dot; `free` (no wire) draws it faded (NG-111).
+fn paint_icon_dot(
+    painter: &Painter,
+    at: Pos2,
+    zoom: f32,
+    p: &PaintStyle,
+    g: PortGlyph,
+    free: bool,
+) {
+    let side = (ICON_SIDE * zoom).max(2. * p.port_min);
+    paint_port_icon(painter, at, side, g, free);
+}
+
 /// Outline width of a hollow (unconnected) dot, in points (NG-111).
 const HOLLOW_STROKE: f32 = 1.5;
 
-/// One port dot in its type's shape (NG-110): filled when wired, a
-/// hollow outline of the same shape when not (NG-111).
+/// One port dot (NG-110): a type's icon, or a plain dot filled when wired
+/// and a hollow ring when not (NG-111).
 pub(crate) fn paint_dot(
     painter: &Painter,
     at: Pos2,
@@ -492,54 +650,14 @@ pub(crate) fn paint_dot(
     colour: Color32,
     filled: bool,
 ) {
-    use eframe::egui::Shape;
-    let (fill, stroke) = if filled {
-        (colour, Stroke::NONE)
-    } else {
-        (Color32::TRANSPARENT, Stroke::new(HOLLOW_STROKE, colour))
-    };
-    let poly = |pts: Vec<Pos2>| {
-        if filled {
-            Shape::convex_polygon(pts, fill, stroke)
-        } else {
-            Shape::closed_line(pts, stroke)
-        }
-    };
-    let ring = |n: usize, turn: f32| -> Vec<Pos2> {
-        (0..n)
-            .map(|k| {
-                let a = turn + k as f32 * std::f32::consts::TAU / n as f32;
-                at + vec2(a.cos(), a.sin()) * radius
-            })
-            .collect()
-    };
-    let square = Rect::from_center_size(at, vec2(radius, radius) * 1.8);
     match shape {
+        DotShape::Circle if filled => {
+            painter.circle_filled(at, radius, colour);
+        }
         DotShape::Circle => {
-            if filled {
-                painter.circle_filled(at, radius, fill);
-            } else {
-                painter.circle_stroke(at, radius, stroke);
-            }
+            painter.circle_stroke(at, radius, Stroke::new(HOLLOW_STROKE, colour));
         }
-        DotShape::Square | DotShape::SquareCross => {
-            painter.rect(square, 1., fill, stroke, StrokeKind::Middle);
-            if shape == DotShape::SquareCross {
-                let cross = Stroke::new(1_f32, if filled { Color32::BLACK } else { colour });
-                let inner = square.shrink(radius * 0.35);
-                painter.line_segment([inner.left_top(), inner.right_bottom()], cross);
-                painter.line_segment([inner.right_top(), inner.left_bottom()], cross);
-            }
-        }
-        DotShape::Diamond => {
-            painter.add(poly(ring(4, 0.)));
-        }
-        DotShape::Hexagon => {
-            painter.add(poly(ring(6, 0.)));
-        }
-        DotShape::Triangle => {
-            painter.add(poly(ring(3, -std::f32::consts::FRAC_PI_2)));
-        }
+        DotShape::Icon(g) => paint_port_icon(painter, at, 2. * radius, g, !filled),
     }
 }
 
@@ -613,13 +731,18 @@ fn paint_ports(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canv
             painter.circle_stroke(at, radius + extra, Stroke::new(STUB_WIDTH, colour));
         }
         let wired = geo.port_dot(&r).is_some_and(|d| d.wired);
+        if let DotShape::Icon(g) = port.shape {
+            paint_icon_dot(painter, at, zoom, p, g, !wired);
+        }
         let filled = !p.hollow_unwired || wired;
         // A wired input is drawn taken, as on compact boxes.
         let taken = wired && port.side == Side::Input;
         let fill = if taken { b.look.text } else { port.colour };
-        paint_dot(painter, at, radius, port.shape, fill, filled);
-        if taken {
-            paint_dot(painter, at, radius, port.shape, port.colour, false);
+        if !matches!(port.shape, DotShape::Icon(_)) {
+            paint_dot(painter, at, radius, port.shape, fill, filled);
+            if taken {
+                paint_dot(painter, at, radius, port.shape, port.colour, false);
+            }
         }
         // A frame's names sit in its banks (paint_banks).
         let (Some(label), Some(size), false) =
@@ -627,9 +750,10 @@ fn paint_ports(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, b: &Canv
         else {
             continue;
         };
+        let pad = (p.label_pad + port.indent) * zoom;
         let (offset, align) = match port.side {
-            Side::Input => (p.label_pad * zoom, Align2::LEFT_CENTER),
-            Side::Output => (-p.label_pad * zoom, Align2::RIGHT_CENTER),
+            Side::Input => (pad, Align2::LEFT_CENTER),
+            Side::Output => (-pad, Align2::RIGHT_CENTER),
         };
         painter.text(
             at + vec2(offset, 0.),
@@ -687,22 +811,41 @@ fn paint_overlay(painter: &Painter, geo: &ScreenGeometry, p: &PaintStyle, overla
     }
 }
 
-/// The go-in mark (NG-81): a small open square with an arrow pointing
-/// into it, "this box holds a level".
+/// The go-in mark (NG-81), "open this in its own tab" (Sylvain's icon,
+/// 2026-12-21; drawn by the canvas like the port icons, issue #1804): a
+/// square with a thick outline and an arrow from its middle out to its
+/// top-right corner, with a solid head. Points are shares of the side.
 pub(crate) fn paint_go_in(painter: &Painter, mark: Rect, colour: Color32) {
-    let stroke = Stroke::new(GO_IN_STROKE, colour);
-    painter.rect_stroke(mark, 1., stroke, StrokeKind::Inside);
-    let inner = mark.shrink(mark.width() * 0.25);
-    painter.line_segment([inner.left_top(), inner.right_bottom()], stroke);
-    painter.line_segment(
-        [inner.right_bottom(), pos2(inner.center().x, inner.bottom())],
-        stroke,
+    let side = mark.width();
+    let stroke = Stroke::new((side * GO_IN_WEIGHT).max(GO_IN_STROKE), colour);
+    // Not snapped to pixels on its own, so the square and its arrow move
+    // together while the page zooms.
+    painter.add(
+        eframe::egui::epaint::RectShape::stroke(
+            mark,
+            side * GO_IN_ROUND,
+            stroke,
+            StrokeKind::Inside,
+        )
+        .with_round_to_pixels(false),
     );
-    painter.line_segment(
-        [inner.right_bottom(), pos2(inner.right(), inner.center().y)],
-        stroke,
-    );
+    let at = |[x, y]: [f32; 2]| mark.min + vec2(x, y) * side;
+    painter.line_segment([at(GO_IN_TAIL), at(GO_IN_NECK)], stroke);
+    painter.add(Shape::convex_polygon(
+        GO_IN_HEAD.into_iter().map(at).collect(),
+        colour,
+        Stroke::NONE,
+    ));
 }
+
+/// The go-in icon's outline weight and corner, as shares of its side, and
+/// its arrow: the tail, where the shaft meets the head, and the head's
+/// three corners (Sylvain's drawing).
+const GO_IN_WEIGHT: f32 = 0.1;
+const GO_IN_ROUND: f32 = 0.06;
+const GO_IN_TAIL: [f32; 2] = [0.32, 0.68];
+const GO_IN_NECK: [f32; 2] = [0.6, 0.4];
+const GO_IN_HEAD: [[f32; 2]; 3] = [[0.45, 0.25], [0.75, 0.25], [0.75, 0.55]];
 
 /// The cut line's width in screen points (NG-135: drawn like a wire in
 /// the refusal colour, so it reads as "these go").

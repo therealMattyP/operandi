@@ -724,7 +724,11 @@ fn maps_scene() -> Scene {
         "maps",
     );
     assert_eq!(imported.scene.images.len(), 1);
-    crate::persistence::decode(&crate::persistence::encode(&imported.scene).unwrap()).unwrap()
+    let mut scene =
+        crate::persistence::decode(&crate::persistence::encode(&imported.scene).unwrap()).unwrap();
+    // Repeats and turns set on these go about (0, 0), as LightWave's do.
+    scene.legacy_textures();
+    scene
 }
 
 fn exported_maps(scene: &Scene, keep: bool) -> Vec<u8> {
@@ -834,4 +838,43 @@ fn moving_a_texture_effect_keeps_the_other_sockets() {
     assert!(has_link(&raw, "Normal", "tangent", "Normal"));
     assert!(has_link(&raw, "Bump", "swatch", "Bump"));
     assert!((input(&import_bytes(&raw, "moved").scene, Input::Roughness) - 0.2).abs() < 1e-5);
+}
+
+#[test]
+fn coat_sheen_subsurface_and_anisotropy_reach_a_new_principled_graph() {
+    let mut scene = import_bytes(&object(&surface("paint", false)), "wired").scene;
+    edit_material(&mut scene, |m| {
+        m.clearcoat_amount = 0.6;
+        m.clearcoat_roughness = 0.25;
+        m.sheen = 0.4;
+        m.subsurface_amount = 0.3;
+        m.anisotropy = 0.5;
+        m.dissolve = 0.5;
+    });
+    // As if made in Operandi: no original LightWave network to keep.
+    for node in &mut scene.shader_tree.nodes {
+        node.extras
+            .edit_tags(|tags| tags.retain(|t| !t.kind.starts_with("LWO3.")));
+    }
+    let path = scratch("principled_layers").join("object.lwo");
+    let report = export(&path, &scene, ExportFormat::Lwo3).unwrap();
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("Alpha") && n.contains("omitted, LightWave")),
+        "{:?}",
+        report.notes
+    );
+    let read = import(&path).unwrap().scene;
+    for (key, want) in [
+        (Input::CoatWeight, 0.6),
+        (Input::CoatRoughness, 0.25),
+        (Input::SheenWeight, 0.4),
+        (Input::SubsurfaceWeight, 0.3),
+        (Input::Anisotropic, 0.5),
+    ] {
+        let got = input(&read, key);
+        assert!((got - want).abs() < 1e-5, "{key:?}: {got}");
+    }
 }

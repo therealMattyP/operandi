@@ -1,8 +1,10 @@
 //! The Tool Presets panel's form (node graph plan 5.1, #1409; NG-294):
 //! one preset's recipe as written (a TOML table, core
 //! tool_preset_user.rs), in recipe order: the preset, its layers in pipe
-//! order, then the tool and its values. It edits the table in place; the
-//! panel saves it (tool_presets_panel.rs).
+//! order, then the tool and its values, then which values are exposed
+//! (plan 5.2, NG-292). It edits the table in place; the panel saves it
+//! (tool_presets_panel.rs). The Schematic's preset graph edits the same
+//! table (`rigging/preset_canvas.rs`), with this form's choices.
 //!
 //! The choices are the factory table's own words
 //! (`presets/factory-tool-presets.toml`). Values only a few factory rows
@@ -13,47 +15,7 @@ use crate::unavailable::Gate;
 use eframe::egui::{self, Ui};
 use operandi_core::Tool;
 
-/// A layer slot: its word, its heading, and a new layer's values.
-struct Slot {
-    key: &'static str,
-    title: &'static str,
-    fresh: &'static [(&'static str, Fresh)],
-}
-
-#[derive(Clone, Copy)]
-enum Fresh {
-    Text(&'static str),
-    Number(f64),
-}
-
-const SLOTS: [Slot; 4] = [
-    Slot {
-        key: "action_center",
-        title: "Action Center",
-        fresh: &[("center", Fresh::Text("selection"))],
-    },
-    Slot {
-        key: "action_axis",
-        title: "Action Axis",
-        fresh: &[("axis", Fresh::Text("selection"))],
-    },
-    Slot {
-        key: "falloff",
-        title: "Falloff",
-        fresh: &[
-            ("kind", Fresh::Text("linear")),
-            ("shape", Fresh::Text("linear")),
-        ],
-    },
-    Slot {
-        key: "snapping",
-        title: "Snapping",
-        fresh: &[
-            ("target", Fresh::Text("points")),
-            ("radius_px", Fresh::Number(20.)),
-        ],
-    },
-];
+use operandi_core::tool_preset_graph::{self as pg, SLOTS};
 
 const CENTERS: [(&str, &str); 9] = [
     ("automatic", "Automatic"),
@@ -87,6 +49,20 @@ const SHAPES: [(&str, &str); 4] = [
     ("ease_out", "Ease Out"),
     ("smooth", "Smooth"),
 ];
+const TARGETS: [(&str, &str); 1] = [("points", "Points")];
+
+/// The words value `key` takes (`center`, `shape`, …), for the graph's
+/// value editor (NG-297); `None` for a number or an on/off.
+pub(crate) fn choices(key: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match key {
+        "center" => Some(&CENTERS),
+        "axis" => Some(&AXES),
+        "kind" => Some(&KINDS),
+        "shape" => Some(&SHAPES),
+        "target" => Some(&TARGETS),
+        _ => None,
+    }
+}
 /// The tool's on/off values the form edits.
 const TOOL_CHECKS: [(&str, &str, &str); 3] = [
     (
@@ -129,6 +105,42 @@ pub(crate) fn form(ui: &mut Ui, table: &mut operandi_core::tool_preset_user::Tab
     rows::section(ui, "Preset", false, |ui| preset_rows(ui, table));
     rows::section(ui, "Layers", false, |ui| layer_rows(ui, table));
     rows::section(ui, "Tool", false, |ui| tool_rows(ui, table));
+    rows::section(ui, "Exposed", false, |ui| exposed_rows(ui, table));
+    pg::prune_exposed(table);
+}
+
+/// NG-292: every value of the preset, on when it shows on the preset's
+/// own panel when it runs.
+fn exposed_rows(ui: &mut Ui, table: &mut operandi_core::tool_preset_user::Table) {
+    let graph = pg::build_from("", table, true);
+    let values: Vec<_> = graph.nodes.iter().flat_map(|n| n.rows.clone()).collect();
+    if values.is_empty() {
+        rows::note(
+            ui,
+            "No values to expose: the tool runs as the preset sets it.",
+        );
+    }
+    for v in values {
+        let part = v.key.split_once('.').map_or("", |(p, _)| p);
+        let owner = if part == "tool" {
+            "Tool"
+        } else {
+            pg::slot_name(part)
+        };
+        let mut on = v.exposed;
+        let label = format!("{} ({owner})", v.label);
+        if rows::check_d(
+            ui,
+            &label,
+            &mut on,
+            false,
+            "Exposed: shown on the preset's own panel when it runs; the others are fixed by the preset",
+        )
+        .changed()
+        {
+            pg::toggle_exposed(table, &v.key);
+        }
+    }
 }
 
 fn text(table: &operandi_core::tool_preset_user::Table, key: &str) -> String {
@@ -219,10 +231,7 @@ fn layer_rows(ui: &mut Ui, table: &mut operandi_core::tool_preset_user::Table) {
     let mut removed = None;
     for (i, layer) in layers.iter_mut().enumerate() {
         let slot = text(layer, "slot");
-        let title = SLOTS
-            .iter()
-            .find(|s| s.key == slot)
-            .map_or(slot.as_str(), |s| s.title);
+        let title = pg::slot_name(&slot);
         ui.push_id(("tool_preset_layer", i), |ui| {
             ui.horizontal(|ui| {
                 ui.strong(format!("{}. {title}", i + 1));
@@ -263,18 +272,18 @@ fn layer_rows(ui: &mut Ui, table: &mut operandi_core::tool_preset_user::Table) {
     if let Some(i) = removed {
         layers.remove(i);
     }
-    let unused: Vec<&Slot> = SLOTS
+    let unused: Vec<&(&str, &str)> = SLOTS
         .iter()
-        .filter(|s| !layers.iter().any(|l| text(l, "slot") == s.key))
+        .filter(|(key, _)| !layers.iter().any(|l| text(l, "slot") == *key))
         .collect();
     if layers.is_empty() {
         rows::note(ui, "No layers: the tool starts with the user's own pipe.");
     }
     if !unused.is_empty() {
         ui.menu_button("Add Layer", |ui| {
-            for s in unused {
-                if ui.button(s.title).clicked() {
-                    layers.push(fresh_layer(s));
+            for (key, title) in unused {
+                if ui.button(*title).clicked() {
+                    layers.extend(pg::fresh_layer(key));
                     ui.close();
                 }
             }
@@ -294,19 +303,6 @@ fn layer_rows(ui: &mut Ui, table: &mut operandi_core::tool_preset_user::Table) {
             );
         }
     }
-}
-
-fn fresh_layer(s: &Slot) -> operandi_core::tool_preset_user::Table {
-    let mut t = operandi_core::tool_preset_user::Table::new();
-    t.insert("slot".into(), s.key.into());
-    for (key, v) in s.fresh {
-        let value = match *v {
-            Fresh::Text(w) => operandi_core::tool_preset_user::Value::from(w),
-            Fresh::Number(n) => operandi_core::tool_preset_user::Value::from(n),
-        };
-        t.insert((*key).into(), value);
-    }
-    t
 }
 
 /// A choice row over the table's words.

@@ -68,7 +68,7 @@ pub enum UnwrapSolver {
 pub enum SeamSource {
     #[default]
     SelectedEdges,
-    /// A seam map. Operandi has no seam maps yet, so this cuts nothing.
+    /// A seam map (uv_seams.rs); an empty name is "UV Seam".
     SeamMap(String),
     /// An edge selection set.
     SelectionSet(String),
@@ -150,12 +150,12 @@ pub fn target_uv_map(mesh: &Mesh, preferred: Option<&str>) -> String {
     {
         return c.to_owned();
     }
-    if mesh.uv_maps.contains_key(DEFAULT_UV_MAP) || mesh.uv_maps.is_empty() {
-        return DEFAULT_UV_MAP.into();
+    let default = crate::user_defaults::texture_map();
+    if mesh.uv_maps.contains_key(&default) || mesh.uv_maps.is_empty() {
+        return default;
     }
     // VMO-05: the first map in list order.
-    crate::scene_items::vertex_map_order::first_uv_map(mesh)
-        .unwrap_or_else(|| DEFAULT_UV_MAP.into())
+    crate::scene_items::vertex_map_order::first_uv_map(mesh).unwrap_or(default)
 }
 
 fn mesh_face(scene: &crate::Scene, f: usize) -> Vec<u32> {
@@ -175,6 +175,9 @@ fn seam_edges(
 ) -> BTreeSet<(u32, u32)> {
     let mut seams: BTreeSet<(u32, u32)> = match &options.seams {
         SeamSource::SelectedEdges => selected.iter().map(|&(a, b)| edge_key(a, b)).collect(),
+        SeamSource::SeamMap(name) if name.trim().is_empty() => {
+            crate::uv_seams::seam_edges(mesh, crate::uv_seams::DEFAULT_SEAM_MAP)
+        }
         SeamSource::SeamMap(name) => crate::uv_seams::seam_edges(mesh, name),
         SeamSource::SelectionSet(name) => mesh
             .attributes
@@ -452,7 +455,20 @@ pub fn unwrap_mesh(
     selected_edges: &[(u32, u32)],
     options: &UnwrapOptions,
 ) -> Result<Mesh> {
+    unwrap_mesh_counting(mesh, map, hidden, selected_edges, options).map(|(mesh, _)| mesh)
+}
+
+/// `unwrap_mesh`, and how many polygons became islands of their own because
+/// nothing cut their closed shape (UVW-10).
+pub(crate) fn unwrap_mesh_counting(
+    mesh: &Mesh,
+    map: &str,
+    hidden: &[bool],
+    selected_edges: &[(u32, u32)],
+    options: &UnwrapOptions,
+) -> Result<(Mesh, usize)> {
     options.validate()?;
+    let mut torn = 0;
     let mut out = mesh.clone();
     let nf = mesh.faces.len();
     let used: Vec<bool> = (0..nf)
@@ -489,11 +505,12 @@ pub fn unwrap_mesh(
             aspect_y: 1.0,
         };
         // A closed piece with no seam to open it: every polygon becomes its
-        // own island (UVW-10).
+        // own island (UVW-10); `uv_run::torn_note` says so.
         let probe = uv::Param::new(&build(&seams), construct).map_err(|e| e.to_string())?;
         if probe.failed_chart_count() > 0 {
             for (k, chart) in probe.face_charts().iter().enumerate() {
                 if chart.is_none() {
+                    torn += 1;
                     let v = &mesh.faces[used_faces[k]].vertices;
                     for i in 0..v.len() {
                         seams.insert(edge_key(v[i], v[(i + 1) % v.len()]));
@@ -561,11 +578,11 @@ pub fn unwrap_mesh(
     }
     finish_map(&mut out, map);
     out.validate()?;
-    Ok(out)
+    Ok((out, torn))
 }
 
 /// Keeps the map's per-corner records consistent after its UVs changed.
-fn finish_map(mesh: &mut Mesh, map: &str) {
+pub(crate) fn finish_map(mesh: &mut Mesh, map: &str) {
     mesh.attributes.point_uvs.remove(map);
     if mesh.attributes.uv_records.contains_key(map) {
         let records = crate::corner_uv::records_from_uvs(&mesh.faces, &mesh.uv_maps[map]);
@@ -724,7 +741,7 @@ impl PackOptions {
     }
 
     /// Lower-left corner and size of the target region.
-    fn region_rect(&self) -> (DVec2, DVec2) {
+    pub(crate) fn region_rect(&self) -> (DVec2, DVec2) {
         match self.region {
             PackRegion::Udim => {
                 let t = self.udim - 1001;
@@ -784,7 +801,7 @@ pub fn pack_mesh_with(
     }
     let target = if options.write_new {
         let name = if options.new_name.trim().is_empty() {
-            crate::uv_maps::free_name(mesh, DEFAULT_UV_MAP)
+            crate::uv_maps::free_name(mesh, &crate::user_defaults::texture_map())
         } else {
             options.new_name.trim().to_owned()
         };
@@ -832,16 +849,15 @@ pub fn pack_mesh_with(
             let tag = |f: usize| -> String {
                 let face = &mesh.faces[f];
                 match options.polygon_tag {
-                    PackTag::Material => face.material.clone(),
-                    PackTag::Part => face.part.clone().unwrap_or_default(),
+                    PackTag::Material => face.material.to_string(),
+                    PackTag::Part => face.part.map(String::from).unwrap_or_default(),
                     PackTag::SmoothingGroup => face.smooth.to_string(),
-                    PackTag::SelectionSet => mesh
-                        .attributes
-                        .polygon_sets
-                        .iter()
-                        .find(|(_, set)| set.contains(&(f as u32)))
-                        .map(|(n, _)| n.clone())
-                        .unwrap_or_default(),
+                    PackTag::SelectionSet => {
+                        crate::workplane_bookmarks::named_polygon_sets(&mesh.attributes)
+                            .find(|(_, set)| set.contains(&(f as u32)))
+                            .map(|(n, _)| n.clone())
+                            .unwrap_or_default()
+                    }
                 }
             };
             let mut by_tag: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -1118,30 +1134,6 @@ impl crate::Editor {
         Ok(())
     }
 
-    /// UV Unwrap (UVW-01..13): every visible polygon of the active mesh,
-    /// whatever polygons are selected (UVW-12).
-    pub(crate) fn uv_unwrap(&mut self, options: UnwrapOptions) -> Result<()> {
-        self.edge_insert_target("UV Unwrap")?;
-        options.validate()?;
-        *self.presets.get_mut::<crate::uv_tools::UvUnwrapPreset>() = UnwrapOptions {
-            uv_map: None,
-            ..options.clone()
-        };
-        let hidden = self.uv_hidden_faces();
-        let edges = if self.scene.selection.mode == crate::Mode::Edge {
-            self.scene.selection.edges.clone()
-        } else {
-            Default::default()
-        };
-        let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
-        let map = match &options.uv_map {
-            Some(name) if !name.trim().is_empty() => name.trim().to_owned(),
-            _ => target_uv_map(mesh, None),
-        };
-        let out = unwrap_mesh(mesh, &map, &hidden, &edges, &options)?;
-        self.publish_uv_edit(out, "UV Unwrap")
-    }
-
     /// Select Connected in a UV view (UVV-04): every polygon (or its
     /// points or edges, by mode) of the UV islands holding the selection.
     pub(crate) fn select_uv_islands(&mut self, map: Option<String>) -> Result<()> {
@@ -1254,92 +1246,6 @@ impl crate::Editor {
             return Ok(());
         }
         self.publish_uv_edit(out, "UV Relax")
-    }
-
-    /// Pack UVs (UVP-01..09): the selected polygons' islands, or all.
-    pub(crate) fn pack_uvs(&mut self, options: PackOptions) -> Result<()> {
-        self.edge_insert_target("Pack UVs")?;
-        options.validate()?;
-        *self.presets.get_mut::<crate::uv_tools::UvPackPreset>() = options.clone();
-        let hidden = self.uv_hidden_faces();
-        let selected = if self.scene.selection.mode == crate::Mode::Polygon {
-            self.scene.selection.faces.clone()
-        } else {
-            Default::default()
-        };
-        let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
-        if mesh.uv_maps.is_empty() {
-            return Err("Select a UV map to pack".into());
-        }
-        let map = target_uv_map(mesh, None);
-        if options.region == PackRegion::ByItem {
-            return self.pack_by_item(&map, &options);
-        }
-        // Background Constraint: the other shown meshes' islands in a map
-        // of this name are obstacles (UVP-P03).
-        let active = self.scene.active().map(|i| i.id);
-        let obstacles: Vec<Vec<DVec2>> = if options.background {
-            self.scene
-                .shown_active_meshes()
-                .into_iter()
-                .chain(self.scene.items.iter().map(|i| i.id))
-                .collect::<BTreeSet<u64>>()
-                .into_iter()
-                .filter(|&id| Some(id) != active)
-                .filter_map(|id| self.scene.item(id))
-                .filter(|i| i.visible)
-                .filter_map(|i| i.mesh.uv_maps.get(&map))
-                .flat_map(|rows| {
-                    rows.iter()
-                        .filter_map(|r| r.iter().copied().collect::<Option<Vec<DVec2>>>())
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
-        let out = pack_mesh_with(mesh, &map, &hidden, &selected, &options, &obstacles)?;
-        self.publish_uv_edit(out, "Pack UVs")
-    }
-
-    /// Pack Region By Item: each active mesh's islands to their own UDIM
-    /// tile, from 1001 in the order the meshes are listed; with Pack UVs to
-    /// New Map each mesh's new map is named after it. One undo step.
-    fn pack_by_item(&mut self, map: &str, options: &PackOptions) -> Result<()> {
-        let mut ids = self.scene.active_meshes();
-        if ids.is_empty() {
-            ids.extend(self.scene.active().map(|i| i.id));
-        }
-        let before = self.scene.clone();
-        for (k, id) in ids.iter().enumerate() {
-            let Some(item) = self.scene.item(*id) else {
-                continue;
-            };
-            if !item.mesh.uv_maps.contains_key(map) {
-                continue;
-            }
-            let hidden = crate::Protection::of(&item.mesh, &item.elements)
-                .map(|p| p.face_hidden)
-                .unwrap_or_default();
-            let o = PackOptions {
-                region: PackRegion::Udim,
-                udim: 1001 + k as u32,
-                new_name: if options.write_new && options.new_name.trim().is_empty() {
-                    item.name.clone()
-                } else {
-                    options.new_name.clone()
-                },
-                ..options.clone()
-            };
-            let out = pack_mesh(&item.mesh, map, &hidden, &[], &o)?;
-            self.scene.item_mut(*id).ok_or("Missing mesh")?.mesh = out.into();
-        }
-        if let Err(e) = self.scene.validate() {
-            self.scene = before;
-            return Err(e);
-        }
-        self.record("Pack UVs".into(), before);
-        Ok(())
     }
 }
 

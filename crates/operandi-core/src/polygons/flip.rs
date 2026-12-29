@@ -36,7 +36,7 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     }
     let item = scene
         .active()
-        .filter(|i| scene.shows(i))
+        .filter(|i| scene.shows_to_edit(i))
         .ok_or("Select a visible mesh for Flip")?;
     let mesh = &item.mesh;
     // Nothing selected, or Item mode: every polygon (FL05, FL06).

@@ -82,8 +82,15 @@
           {
             "command": "operandi.paint.linearGradient",
             "label": "Linear Gradient",
-            "tooltip": "Linear Gradient \u00b7 operandi.paint.linearGradient\nDrag: the image ramps from FG to BG across the line.\nAlt+click: Radial Gradient",
-            "icon": "paint-linear-gradient"
+            "tooltip": "Linear Gradient \u00b7 operandi.paint.linearGradient\nDrag: the image ramps from FG to BG across the line.\n{variants}",
+            "icon": "paint-linear-gradient",
+            "variants": {
+              "alt": {
+                "line": "operandi.paint.radialGradient",
+                "label": "Radial Gradient",
+                "icon": "paint-radial-gradient"
+              }
+            }
           },
           {
             "command": "operandi.paint.radialGradient",

@@ -31,6 +31,11 @@ pub type SceneGraph = EvalGraph<Value>;
 
 /// Whether a channel's value can change with time.
 fn time_dependent(curve: &crate::anim_curve::Curve) -> bool {
+    if let Some(mix) = &curve.mix
+        && mix.curves().any(time_dependent)
+    {
+        return true;
+    }
     let Some(first) = curve.keys.first() else {
         return false;
     };
@@ -95,7 +100,7 @@ pub fn build(scene: &Scene) -> SceneGraph {
         let own = g.node(NodeKey::Transform(item.id));
         let _ = g.connect(own, shown);
         for op in stack.ops.iter().filter(|op| op.live()) {
-            if op.kind.uses_time() {
+            if op.uses_time(&scene.selection_items) {
                 let _ = g.connect(time, shown);
             }
             for link in op.kind.links(scene) {
@@ -137,7 +142,7 @@ pub fn structure(scene: &Scene) -> u64 {
         if let Some(stack) = &item.mesh_stack {
             item.id.hash(&mut h);
             for op in stack.ops.iter().filter(|op| op.live()) {
-                op.kind.uses_time().hash(&mut h);
+                op.uses_time(&scene.selection_items).hash(&mut h);
                 op.kind.links(scene).hash(&mut h);
             }
         }

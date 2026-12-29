@@ -210,12 +210,12 @@ fn mixed_polygons_tags_and_sparse_uvs_round_trip() {
     tri.uv = Some(vec![DVec2::new(0.0, -0.0), DVec2::X, DVec2::Y]);
     tri.part = Some("Lid".into());
     let mut quad = face(vec![2, 3, 4, 5]);
-    quad.material = String::new();
+    quad.material = Default::default();
     quad.smooth = false;
     quad.material_label = Some("Painted".into());
     let mut ngon = face(vec![0, 2, 4, 6, 7]);
     ngon.material = "Lid".into(); // same text as a part name: shares one table entry
-    ngon.part = Some(String::new());
+    ngon.part = Some(Default::default());
     let line = face(vec![6, 7]);
     mesh.faces = vec![tri, quad, ngon, line].into();
     let sparse = vec![
@@ -281,8 +281,8 @@ fn more_than_65535_names_use_wide_indices() {
         faces: (0..70_000)
             .map(|i| {
                 let mut f = face(vec![0, 1, 2]);
-                f.material = format!("M{i}");
-                f.part = (i % 2 == 0).then(|| format!("P{i}"));
+                f.material = format!("M{i}").into();
+                f.part = (i % 2 == 0).then(|| format!("P{i}").into());
                 f
             })
             .collect(),

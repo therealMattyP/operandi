@@ -5,11 +5,11 @@ use crate::tests::{draw, face, key, pointer};
 use crate::*;
 use operandi_core::{TweakElement, TweakGrab};
 
-const SIZE: Vec2 = vec2(1200., 800.);
+pub(super) const SIZE: Vec2 = vec2(1200., 800.);
 
 /// The spec's fixture: a 4×4 grid of 1 m quads in the XY plane, here
 /// centered on the origin (points at whole metres from −2 to 2).
-fn grid_app(view: View) -> (Operandi, Context) {
+pub(super) fn grid_app(view: View) -> (Operandi, Context) {
     let mut a = Operandi::empty();
     a.run(Command::NewMesh);
     let mut mesh = operandi_core::Mesh::default();
@@ -40,15 +40,15 @@ fn grid_app(view: View) -> (Operandi, Context) {
 }
 
 /// Index of the grid point at (x, y).
-fn point(x: i32, y: i32) -> u32 {
+pub(super) fn point(x: i32, y: i32) -> u32 {
     ((y + 2) * 5 + x + 2) as u32
 }
 
-fn screen(a: &Operandi, world: DVec3) -> Pos2 {
+pub(super) fn screen(a: &Operandi, world: DVec3) -> Pos2 {
     a.camera.project(world, a.viewport_rect).unwrap().0
 }
 
-fn world_point(a: &Operandi, v: u32) -> DVec3 {
+pub(super) fn world_point(a: &Operandi, v: u32) -> DVec3 {
     let item = a.editor.scene.active().unwrap();
     a.editor
         .scene
@@ -56,7 +56,7 @@ fn world_point(a: &Operandi, v: u32) -> DVec3 {
 }
 
 /// Hover, press, move in a few steps and release, as a hand would.
-fn drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
+pub(super) fn drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
     draw(a, ctx, SIZE, vec![Event::PointerMoved(from)]);
     draw(a, ctx, SIZE, vec![pointer(from, true, Modifiers::NONE)]);
     for k in 1..=4 {
@@ -67,7 +67,7 @@ fn drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
 }
 
 /// World metres per screen pixel in an orthographic view.
-fn metres_per_pixel(a: &Operandi) -> f64 {
+pub(super) fn metres_per_pixel(a: &Operandi) -> f64 {
     a.camera.distance / (a.viewport_rect.height() as f64 * 0.9)
 }
 
@@ -142,7 +142,8 @@ fn auto_picks_a_point_then_an_edge_then_the_polygon() {
 fn dragging_a_point_moves_only_it_and_keeps_it_under_the_pointer() {
     let (mut a, ctx) = grid_app(View::Front);
     a.run(Command::Mode(Mode::Polygon));
-    a.editor.scene.selection.faces = vec![0, 1].into();
+    // Polygon 10 holds the dragged point (EMV-40).
+    a.editor.scene.selection.faces = vec![0, 10].into();
     a.activate(Tool::Tweak);
     let before = a.editor.scene.clone();
     let v = point(1, 1);
@@ -1082,27 +1083,33 @@ fn find_text(out: &egui::FullOutput, want: &str) -> Option<Pos2> {
     found
 }
 
-fn click(a: &mut Operandi, ctx: &Context, at: Pos2) -> egui::FullOutput {
-    draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
-    draw(a, ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
-    draw(a, ctx, SIZE, vec![pointer(at, false, Modifiers::NONE)]);
-    draw(a, ctx, SIZE, vec![])
+/// A click at `at` in a window `size` big, then a settled frame.
+fn click_in(a: &mut Operandi, ctx: &Context, at: Pos2, size: Vec2) -> egui::FullOutput {
+    draw(a, ctx, size, vec![Event::PointerMoved(at)]);
+    draw(a, ctx, size, vec![pointer(at, true, Modifiers::NONE)]);
+    draw(a, ctx, size, vec![pointer(at, false, Modifiers::NONE)]);
+    draw(a, ctx, size, vec![])
 }
 
-/// The Symmetry button's Toggle row and a bound shortcut both work with a
-/// tool open, and the tool stays open.
+/// A click on the Symmetry button (it toggles, Jason 2026-12-21) and a
+/// bound shortcut both work with a tool open, and the tool stays open.
 #[test]
 fn symmetry_button_and_shortcut_work_with_a_tool_open() {
+    // Wide enough for the whole mode bar: since it shares its one row with
+    // the tool sets again (2026-12-21), a 1200-wide window sends Symmetry
+    // into the "»" menu.
+    const WIDE: Vec2 = vec2(2000., 800.);
     for tool in [Tool::Move, Tool::Rotate, Tool::Tweak, Tool::Bevel] {
         let (mut a, ctx) = grid_app(View::Front);
         a.run(Command::Mode(Mode::Polygon));
         a.run(Command::Selection(SelectionOperation::All));
         a.activate(tool);
-        let out = draw(&mut a, &ctx, SIZE, vec![]);
+        // The centred bar settles once its parts have been measured.
+        draw(&mut a, &ctx, WIDE, vec![]);
+        let out = draw(&mut a, &ctx, WIDE, vec![]);
         let button = find_text(&out, "Symmetry: Off").expect("Symmetry button");
-        let out = click(&mut a, &ctx, button);
-        let toggle = find_text(&out, "Toggle Symmetry").expect("menu open");
-        click(&mut a, &ctx, toggle);
+        let out = click_in(&mut a, &ctx, button, WIDE);
+        assert!(find_text(&out, "Toggle Symmetry").is_none(), "no menu");
         assert_eq!(a.editor.symmetry.axis, Some(0), "{tool:?}: {}", a.status);
         assert_eq!(a.editor.session.live.as_ref().map(|l| l.tool), Some(tool));
 
@@ -1113,8 +1120,8 @@ fn symmetry_button_and_shortcut_work_with_a_tool_open() {
             .unwrap();
         a.bindings.insert("Toggle Symmetry".into(), free.into());
         let c = a.viewport_rect.center();
-        draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(c)]);
-        draw(&mut a, &ctx, SIZE, vec![key(Key::from_name(free).unwrap())]);
+        draw(&mut a, &ctx, WIDE, vec![Event::PointerMoved(c)]);
+        draw(&mut a, &ctx, WIDE, vec![key(Key::from_name(free).unwrap())]);
         assert_eq!(a.editor.symmetry.axis, None, "{tool:?}: {}", a.status);
         assert_eq!(a.editor.session.live.as_ref().map(|l| l.tool), Some(tool));
     }
@@ -1143,4 +1150,98 @@ fn symmetry_toggles_with_every_session_open() {
         assert_eq!(a.editor.symmetry.axis, Some(0), "{word}: {}", a.status);
         assert_eq!(a.editor.session.active_task(), task, "{word}");
     }
+}
+
+/// Points the drag moved, with how far each went along x as a share of `dx`.
+fn moved_weights(a: &Operandi, before: &[DVec3], dx: f64) -> Vec<(u32, f64)> {
+    let after = &a.editor.scene.active().unwrap().mesh.vertices;
+    let moves = before.iter().zip(after).enumerate();
+    moves
+        .filter(|(_, (b, now))| b != now)
+        .map(|(v, (b, now))| (v as u32, (now.x - b.x) / dx))
+        .collect()
+}
+
+/// EMV-40: a selected polygon moves; dragging another one moves nothing,
+/// though it still lights up as what a press would grab.
+#[test]
+fn emv40_only_the_selected_polygon_moves() {
+    // Polygon 10's corners are (0, 0) to (1, 1); polygon 0 is far from it.
+    for (x, y, expected) in [(0.5, 0.5, 4), (-1.5, -1.5, 0)] {
+        let (mut a, ctx) = grid_app(View::Front);
+        a.run(Command::Mode(Mode::Polygon));
+        a.editor.scene.selection.faces = vec![10].into();
+        a.activate(Tool::Tweak);
+        let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+        let from = screen(&a, DVec3::new(x, y, 0.));
+        assert!(a.tweak_pick(from, a.viewport_rect).is_some());
+        drag(&mut a, &ctx, from, from + vec2(50., 0.));
+        let dx = 50. * metres_per_pixel(&a);
+        assert_eq!(moved_weights(&a, &before, dx).len(), expected);
+        assert_eq!(a.editor.scene.selection.faces.to_vec(), [10]);
+        assert_eq!(a.status.contains("only what is selected"), expected == 0);
+    }
+}
+
+/// EMV-40: with Range, only selected points follow, with their usual
+/// weights, also when the dragged point itself isn't selected.
+#[test]
+fn emv40_range_reaches_only_selected_points() {
+    let selected = [point(0, 0), point(1, 0), point(2, 0)];
+    for (dragged, expected) in [
+        (0, vec![(point(0, 0), 1.), (point(1, 0), 0.5)]),
+        (-1, vec![(point(0, 0), 0.5)]),
+    ] {
+        let (mut a, ctx) = grid_app(View::Front);
+        a.run(Command::Mode(Mode::Vertex));
+        a.editor.scene.selection.vertices = selected.to_vec().into();
+        a.activate(Tool::Tweak);
+        set_options(&mut a, |o| o.range = 2.);
+        let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+        let from = screen(&a, DVec3::new(dragged as f64, 0., 0.));
+        drag(&mut a, &ctx, from, from + vec2(50., 0.));
+        let got = moved_weights(&a, &before, 50. * metres_per_pixel(&a));
+        assert_eq!(got.len(), expected.len(), "{got:?}");
+        for ((v, w), (ev, ew)) in got.iter().zip(&expected) {
+            assert_eq!(v, ev);
+            assert!((w - ew).abs() < 1e-6, "{got:?}");
+        }
+    }
+}
+
+/// With Symmetry on, a selected point's counterpart still follows it.
+#[test]
+fn emv40_keeps_a_symmetric_mesh_symmetric() {
+    let (mut a, ctx) = grid_app(View::Front);
+    a.run(Command::Symmetry(operandi_core::Symmetry::x()));
+    a.run(Command::Mode(Mode::Vertex));
+    a.editor.scene.selection.vertices = vec![point(1, 1)].into();
+    a.activate(Tool::Tweak);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let from = screen(&a, DVec3::new(1., 1., 0.));
+    drag(&mut a, &ctx, from, from + vec2(50., 0.));
+    let got = moved_weights(&a, &before, 50. * metres_per_pixel(&a));
+    let points: Vec<u32> = got.iter().map(|m| m.0).collect();
+    assert_eq!(points, [point(-1, 1), point(1, 1)]);
+    assert!((got[0].1 + got[1].1).abs() < 1e-6, "{got:?}");
+}
+
+/// Drag Snap still drags anything, whatever is selected.
+#[test]
+fn drag_snap_ignores_the_selection() {
+    let (mut a, ctx) = grid_app(View::Front);
+    a.run(Command::Mode(Mode::Vertex));
+    a.editor.scene.selection.vertices = vec![point(-2, -2)].into();
+    a.activate_snap_preset(crate::snaps_panel::SnapPreset::DragSnap);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
+    let from = screen(&a, DVec3::new(1., 1., 0.));
+    drag(&mut a, &ctx, from, from + vec2(50., 20.));
+    let after = &a.editor.scene.active().unwrap().mesh.vertices;
+    assert_ne!(after[point(1, 1) as usize], before[point(1, 1) as usize]);
+    // Element Move picked afterwards keeps to the selection again.
+    a.run(Command::Drop);
+    a.activate(Tool::Tweak);
+    let live = a.editor.session.live.as_ref().unwrap();
+    assert!(!live.params.tweak_ignores_selection);
 }

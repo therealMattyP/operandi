@@ -64,6 +64,12 @@ impl Operandi {
         if name.eq_ignore_ascii_case(crate::window_layout::tool_tab_order::COMMAND) {
             return self.tab_order_query(line.trim_start().get(name.len()..)?);
         }
+        if name == crate::project_query::PROJECT_PATHS {
+            return Some(self.project_paths_answer());
+        }
+        if name == crate::project_query::SCENE_FILE {
+            return Some(self.scene_file_answer());
+        }
         (name == VIEW_CAMERA).then(|| self.view_camera_answer().to_string())
     }
 

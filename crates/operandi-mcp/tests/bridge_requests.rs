@@ -246,6 +246,40 @@ fn primitive_slice_cuts_its_shape() {
     assert_eq!(faces(&mut b), 6);
 }
 
+/// SSF-01..03: the solid operations, their depths and Exponent by script; an
+/// outline that encloses nothing is refused and changes nothing.
+#[test]
+fn slices_subtract_a_solid() {
+    let mut b = Bridge::new();
+    cube(&mut b, [0.; 3]);
+    let pocket = json!({"slice": {
+        "center": [0, 0.5, 0], "half_size": [0.2, 0.2], "operation": "subtract",
+        "negative_depth": 0.1, "positive_depth": 0.3, "corner_radius": 0.1,
+        "corner_segments": 1, "exponent": 2,
+    }});
+    tool(&mut b, "Primitive Slice", pocket).unwrap();
+    // The top in two pieces, five more sides, eight walls and a floor.
+    assert_eq!(faces(&mut b), 16);
+    call(&mut b, "undo", json!({})).unwrap();
+    refused(
+        tool(
+            &mut b,
+            "Curve Slice",
+            json!({"slice": {"points": [[-1, 0.5, 0], [1, 0.5, 0]], "operation": "subtract"}}),
+        ),
+        "encloses nothing",
+    );
+    refused(
+        tool(
+            &mut b,
+            "Primitive Slice",
+            json!({"slice": {"center": [0, 0.5, 0], "exponent": -1}}),
+        ),
+        "exponent",
+    );
+    assert_eq!(faces(&mut b), 6);
+}
+
 /// BRQ-02: command_help lists the new commands and their options.
 #[test]
 fn help_lists_the_new_commands() {
@@ -260,7 +294,7 @@ fn help_lists_the_new_commands() {
     }
     let tools = Bridge::tool_definitions();
     let run = tools.iter().find(|t| t["name"] == "tool_run").unwrap();
-    let ids = run["inputSchema"]["properties"]["tool"]["enum"].to_string();
+    let ids = run["inputSchema"]["properties"]["tool"]["anyOf"][0]["enum"].to_string();
     for id in ["Curve Slice", "Primitive Slice", "poly.julienne"] {
         assert!(ids.contains(id), "{id}");
     }
@@ -593,10 +627,14 @@ fn edge_slide_takes_percent_and_distance() {
     let xs = loop_xs(&mut b, &before);
     assert!(xs.iter().all(|x| (x.abs() - 0.1).abs() < 1e-9), "{xs:?}");
     call(&mut b, "undo", json!({})).unwrap();
-    // BF-05: a Distance with the reset (Percent) Interpolation changes
-    // nothing.
+    // BF-05: a Distance while Interpolation is Percent changes nothing.
     let steps = undo_len(&mut b);
-    tool(&mut b, "edge.slide", json!({"slide": {"distance": 0.1}})).unwrap();
+    tool(
+        &mut b,
+        "edge.slide",
+        json!({"slide": {"interpolation": "percent", "distance": 0.1}}),
+    )
+    .unwrap();
     assert_eq!(mesh(&mut b), before);
     if undo_len(&mut b) > steps {
         call(&mut b, "undo", json!({})).unwrap();
@@ -661,6 +699,29 @@ fn edge_slide_takes_percent_and_distance() {
         tool(&mut b, "TransformMove", json!({"slide": {"percent": 0.5}})),
         "no slide options",
     );
+}
+
+/// Issue #2222: a lone distance selects Distance interpolation.
+#[test]
+fn edge_slide_distance_only_moves_loop() {
+    let mut b = Bridge::new();
+    cube_with_loop(&mut b);
+    let before = mesh(&mut b);
+    tool(&mut b, "edge.slide", json!({"slide": {"distance": 0.2}})).unwrap();
+    let xs = loop_xs(&mut b, &before);
+    assert_eq!(xs.len(), 4);
+    assert!(xs.iter().all(|x| (x.abs() - 0.2).abs() < 1e-9), "{xs:?}");
+    let implicit = mesh(&mut b);
+
+    let mut explicit = Bridge::new();
+    cube_with_loop(&mut explicit);
+    tool(
+        &mut explicit,
+        "edge.slide",
+        json!({"slide": {"interpolation": "distance", "distance": 0.2}}),
+    )
+    .unwrap();
+    assert_eq!(implicit, mesh(&mut explicit));
 }
 
 /// BRQ-60: Mesh Cleanup with each switch its own option.

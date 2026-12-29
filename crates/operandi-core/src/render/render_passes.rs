@@ -355,18 +355,50 @@ pub struct PassRun {
     pub label: String,
     /// (group, pass) to activate before rendering.
     pub activate: Vec<(u64, u64)>,
+    /// A shot list run (shots/shot_render.rs): the shot to enter, with
+    /// `activate` as its pass combination; its file name is the label
+    /// alone.
+    pub shot: Option<u64>,
+    /// This run's own frames, instead of the batch's.
+    pub frames: Option<Vec<i64>>,
 }
 
 impl PassBatch {
+    /// The frames run `r` renders (empty: one picture at the current time).
+    fn run_frames<'a>(&'a self, r: &'a PassRun) -> &'a [i64] {
+        r.frames.as_deref().unwrap_or(&self.frames)
+    }
+
     /// Pictures in all: one per run, or one per run and frame.
     pub fn pictures(&self) -> usize {
-        self.runs.len() * self.frames.len().max(1)
+        self.runs
+            .iter()
+            .map(|r| self.run_frames(r).len().max(1))
+            .sum()
     }
 
     /// Picture `k`'s run and frame (`None`: the current time).
     pub fn picture(&self, k: usize) -> (&PassRun, Option<i64>) {
-        let per = self.frames.len().max(1);
-        (&self.runs[k / per], self.frames.get(k % per).copied())
+        let (r, i) = self.place(k);
+        let run = &self.runs[r];
+        (run, self.run_frames(run).get(i).copied())
+    }
+
+    /// Picture `k` as (run index, picture index inside the run).
+    fn place(&self, mut k: usize) -> (usize, usize) {
+        for (r, run) in self.runs.iter().enumerate() {
+            let n = self.run_frames(run).len().max(1);
+            if k < n {
+                return (r, k);
+            }
+            k -= n;
+        }
+        (self.runs.len().saturating_sub(1), 0)
+    }
+
+    /// Whether picture `k` is its run's first (where passes switch).
+    pub fn first_of_run(&self, k: usize) -> bool {
+        self.place(k).1 == 0
     }
 
     /// The file picture `k` writes: `<name>_<pass>.<format>`, with
@@ -378,6 +410,13 @@ impl PassBatch {
             let sign = if f < 0 { "-" } else { "" };
             format!("_{sign}{:04}", f.unsigned_abs())
         });
+        if run.shot.is_some() {
+            return folder.join(format!(
+                "{}{frame}.{}",
+                safe_file_part(&run.label),
+                self.format
+            ));
+        }
         folder.join(format!(
             "{}_{}{frame}.{}",
             safe_file_part(&self.name),
@@ -1578,7 +1617,8 @@ fn pass_capture_commands(e: &mut Editor, name: &str, a: &Map<String, Value>) -> 
         "operandi.passGroup.exportCsv" => {
             let gid = group_arg(&e.scene, a)?;
             let path = req(a, "path")?;
-            let text = csv_export(&e.scene, gid);
+            let semicolon = bool_arg(a, "semicolon")?.unwrap_or(false);
+            let text = csv_export(&e.scene, gid, semicolon);
             std::fs::write(path, text).map_err(|err| format!("{path}: {err}"))?;
             e.anim.note = Some(format!("Exported to {path}"));
         }
@@ -1790,6 +1830,8 @@ fn pass_runs(scene: &Scene, a: &Map<String, Value>) -> Result<Vec<PassRun>> {
             Ok(PassRun {
                 label: p.name.clone(),
                 activate: vec![(gid, id)],
+                shot: None,
+                frames: None,
             })
         })
         .collect()
@@ -1886,6 +1928,8 @@ fn combination_runs(scene: &Scene) -> Result<Vec<PassRun>> {
             Ok(activate) => runs.push(PassRun {
                 label: combination_name(scene, c),
                 activate,
+                shot: None,
+                frames: None,
             }),
             Err(e) => skipped.push(e),
         }
@@ -2327,8 +2371,8 @@ fn snapshot(e: &mut Editor, group: &str, name: &str, list: &[ChannelAddr]) -> Re
 
 // ------------------------------------------------------------ CSV
 
-fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) || s.starts_with(' ') || s.ends_with(' ') {
+fn csv_field(s: &str, sep: char) -> String {
+    if s.contains([sep, '"', '\n', '\r']) || s.starts_with(' ') || s.ends_with(' ') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_owned()
@@ -2337,6 +2381,53 @@ fn csv_field(s: &str) -> String {
 
 /// Splits CSV text into rows of fields (quotes as RFC 4180).
 pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    csv_rows_by(text, ',')
+}
+
+/// The field separator of `text`: `;` when its header line has
+/// semicolons and no commas (what a spreadsheet set to German saves),
+/// else `,`. `#` lines are skipped.
+pub fn csv_separator(text: &str) -> char {
+    let header = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or("");
+    if header.contains(';') && !header.contains(',') {
+        ';'
+    } else {
+        ','
+    }
+}
+
+/// A number written with a decimal comma (`0,5`, `1 0,5 0,2`) with
+/// decimal points instead; anything else as it is.
+fn decimal_points(cell: &str) -> String {
+    let token = |t: &str| {
+        let swapped = t.replacen(',', ".", 1);
+        if t.contains(',') && !t.contains('.') && swapped.parse::<f64>().is_ok() {
+            swapped
+        } else {
+            t.to_owned()
+        }
+    };
+    cell.split(' ').map(token).collect::<Vec<_>>().join(" ")
+}
+
+/// [`decimal_points`] the other way: plain numbers get a decimal comma.
+fn decimal_commas(cell: &str) -> String {
+    let token = |t: &str| {
+        if t.contains('.') && t.parse::<f64>().is_ok() {
+            t.replacen('.', ",", 1)
+        } else {
+            t.to_owned()
+        }
+    };
+    cell.split(' ').map(token).collect::<Vec<_>>().join(" ")
+}
+
+/// [`csv_rows`] with `sep` between fields.
+pub fn csv_rows_by(text: &str, sep: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
@@ -2351,7 +2442,7 @@ pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
             (true, '"') => quoted = false,
             (true, c) => field.push(c),
             (false, '"') if field.is_empty() => quoted = true,
-            (false, ',') => row.push(std::mem::take(&mut field)),
+            (false, c) if c == sep => row.push(std::mem::take(&mut field)),
             (false, '\r') => {}
             (false, '\n') => {
                 row.push(std::mem::take(&mut field));
@@ -2369,45 +2460,98 @@ pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
 
 /// The group as CSV: a `#` line naming it, a header (`channel`,
 /// `label`, then the passes), one row per channel. A cell holds what the
-/// pass stores; empty means it inherits.
-pub fn csv_export(scene: &Scene, gid: u64) -> String {
+/// pass stores; empty means it inherits. With `semicolon` the fields are
+/// separated by `;` and numbers have a decimal comma, which is what a
+/// spreadsheet set to German (and other comma-decimal languages) opens
+/// as columns.
+pub fn csv_export(scene: &Scene, gid: u64, semicolon: bool) -> String {
     let Some(g) = scene.pass_group(gid) else {
         return String::new();
     };
-    let mut out = format!("# Operandi render passes,{}\n", csv_field(&g.name));
+    let sep = if semicolon { ';' } else { ',' };
+    let field = |s: &str| csv_field(s, sep);
+    let value = |s: &str| {
+        if semicolon {
+            field(&decimal_commas(s))
+        } else {
+            field(s)
+        }
+    };
+    // A byte order mark, so the spreadsheet reads names as UTF-8.
+    let bom = if semicolon { "\u{feff}" } else { "" };
+    let mut out = format!("{bom}# Operandi render passes{sep}{}\n", field(&g.name));
     let mut header = vec!["channel".to_owned(), "label".to_owned()];
-    header.extend(g.passes.iter().map(|p| csv_field(&p.name)));
-    out.push_str(&header.join(","));
+    header.extend(g.passes.iter().map(|p| field(&p.name)));
+    out.push_str(&header.join(&sep.to_string()));
     out.push('\n');
     for a in &g.channels {
-        let mut row = vec![csv_field(&a.text()), csv_field(&a.label(scene))];
+        let mut row = vec![field(&a.text()), field(&a.label(scene))];
         for p in &g.passes {
-            row.push(p.values.get(a).map(|v| csv_field(v)).unwrap_or_default());
+            row.push(p.values.get(a).map(|v| value(v)).unwrap_or_default());
         }
-        out.push_str(&row.join(","));
+        out.push_str(&row.join(&sep.to_string()));
         out.push('\n');
     }
     out
+}
+
+/// A CSV row's channel: its `channel` cell (`3:pos.X`). When that names
+/// no item of this scene (a CSV from another copy of the scene, or typed
+/// by hand), the item is found by name instead, from the `label` cell
+/// (`Cube › pos.X`) or a `Cube:pos.X` channel cell; `Scene › fps` is the
+/// scene's. A name two items share finds neither.
+fn csv_channel(scene: &Scene, row: &[String], has_label: bool) -> Result<ChannelAddr> {
+    let cell = row.first().map_or("", String::as_str);
+    let parsed = ChannelAddr::parse(cell);
+    if parsed.as_ref().is_ok_and(|a| a.exists(scene)) {
+        return parsed;
+    }
+    let mut tries: Vec<(&str, &str)> = Vec::new();
+    if has_label && let Some(pair) = row.get(1).and_then(|l| l.split_once('›')) {
+        tries.push(pair);
+    }
+    if let Some(pair) = cell.split_once(':') {
+        tries.push(pair);
+    }
+    for (owner, name) in tries {
+        let (owner, name) = (owner.trim(), name.trim());
+        if name.is_empty() {
+            continue;
+        }
+        if owner.eq_ignore_ascii_case("scene") {
+            return Ok(ChannelAddr::scene(name));
+        }
+        let mut hits = scene.items.iter().filter(|i| i.name == owner);
+        if let (Some(i), None) = (hits.next(), hits.next()) {
+            return Ok(ChannelAddr::item(i.id, name));
+        }
+    }
+    parsed
 }
 
 /// Reads CSV back as a patch: an empty cell or `~` leaves a value alone,
 /// `!` clears it (the pass inherits). Unknown pass columns are made when
 /// `create`, else refused. `dry` only reports. One undo step.
 fn csv_import(e: &mut Editor, gid: u64, text: &str, create: bool, dry: bool) -> Result<String> {
-    let rows: Vec<Vec<String>> = csv_rows(text)
+    // A spreadsheet set to German saves `;` and decimal commas.
+    let text = text.trim_start_matches('\u{feff}');
+    let sep = csv_separator(text);
+    let rows: Vec<Vec<String>> = csv_rows_by(text, sep)
         .into_iter()
         .filter(|r| !r.first().is_some_and(|f| f.starts_with('#')))
         .filter(|r| r.iter().any(|f| !f.trim().is_empty()))
+        .map(|r| {
+            if sep == ';' {
+                r.iter().map(|f| decimal_points(f)).collect()
+            } else {
+                r
+            }
+        })
         .collect();
     let Some(header) = rows.first() else {
         return Err("The CSV is empty".into());
     };
     if header.first().map(|h| h.trim()) != Some("channel") {
-        if header.len() == 1 && header[0].contains(';') {
-            return Err(
-                "The CSV uses semicolons; save it as \"CSV (comma delimited)\" first".into(),
-            );
-        }
         return Err("The CSV's first column must be \"channel\"".into());
     }
     let skip = if header.get(1).map(|h| h.trim()) == Some("label") {
@@ -2436,7 +2580,7 @@ fn csv_import(e: &mut Editor, gid: u64, text: &str, create: bool, dry: bool) -> 
     let mut changes: Vec<(usize, ChannelAddr, Option<String>)> = Vec::new();
     let mut new_channels = Vec::new();
     for row in &rows[1..] {
-        let a = ChannelAddr::parse(row.first().map_or("", String::as_str))?;
+        let a = csv_channel(&e.scene, row, skip == 2)?;
         if !g.channels.contains(&a) {
             if !carriable(&e.scene, &a) {
                 return Err(format!("No channel {}", a.text()));

@@ -103,7 +103,7 @@ fn check(case: &Value) -> std::result::Result<(), String> {
         mesh.faces.push(Face {
             vertices: p.into_iter().map(|i| i as u32).collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

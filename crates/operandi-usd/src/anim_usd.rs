@@ -127,8 +127,55 @@ fn group_animated(scene: &Scene, id: u64, group: &str) -> bool {
     })
 }
 
+/// Whether `id` or anything above it moves in the posed scenes.
+fn moves_in_world(frames: &Frames, scene: &Scene, id: u64) -> bool {
+    let Some(posed) = frames.posed.first() else {
+        return false;
+    };
+    let mut at = Some(id);
+    // Acyclic (Scene::validate); the bound only guards a corrupt scene.
+    for _ in 0..=posed.items.len() {
+        let Some(id) = at else { return false };
+        if frames.rigged.contains(&id) || scene.animation.item_is_animated(id) {
+            return true;
+        }
+        at = posed.item(id).and_then(|i| i.parent);
+    }
+    false
+}
+
+/// The samples of an item written without the parent it has in the
+/// document (Export Selected Layers): where it is in the world at every
+/// sample time, so it moves as it does in the scene. `None` for others.
+fn left_parent_samples(frames: &Frames, scene: &Scene, id: u64) -> Option<Box<Samples>> {
+    let item = scene.item(id)?;
+    let was_child = frames.posed.first()?.item(id)?.parent.is_some();
+    if item.parent.is_some() || !was_child || !moves_in_world(frames, scene, id) {
+        return None;
+    }
+    let mut s = own_samples(frames, scene, id).unwrap_or_default();
+    s.times.clone_from(&frames.times);
+    let (mut t, mut r, mut k) = (Vec::new(), Vec::new(), Vec::new());
+    for posed in &frames.posed {
+        let world = posed.world_matrix(id).ok()?;
+        let (scale, rotation, translation) = world.to_scale_rotation_translation();
+        let angles = item.transform.angles_for(rotation);
+        t.push(translation.to_array());
+        r.push(angles.to_array().map(f64::to_degrees));
+        k.push(scale.to_array());
+    }
+    unwrap_degrees(&mut r);
+    (s.translate, s.rotate, s.scale) = (Some(t), Some(r), Some(k));
+    Some(s)
+}
+
 /// Item `id`'s samples, or `None` when nothing of it is animated.
 pub(crate) fn item_samples(frames: &Frames, scene: &Scene, id: u64) -> Option<Box<Samples>> {
+    left_parent_samples(frames, scene, id).or_else(|| own_samples(frames, scene, id))
+}
+
+/// [`item_samples`] from the item's own channels.
+fn own_samples(frames: &Frames, scene: &Scene, id: u64) -> Option<Box<Samples>> {
     let rigged = frames.rigged.contains(&id);
     if !scene.animation.item_is_animated(id) && !rigged {
         return None;

@@ -801,6 +801,16 @@ impl crate::Shared<MeshIdentity> {
     }
 }
 impl IdentityScene {
+    /// Lets every identity block here let go of the open form of a mesh
+    /// whose content is now packed (`LazyIdentity::shed_open_copy`).
+    /// Blocks are shared with every copy of this table, so one walk frees
+    /// them for all. Says how many it let go of.
+    pub fn shed_open_copies(&self) -> usize {
+        self.meshes
+            .values()
+            .filter(|ids| ids.shed_open_copy())
+            .count()
+    }
     pub fn validate(&self, scene: &Scene) -> Result<()> {
         // Reads the items and nothing else of the scene, so a table that
         // passed against this item list passes (identity_map.rs).
@@ -829,7 +839,7 @@ impl IdentityScene {
             if ids.scope().item != item.id {
                 return Err("Wrong identity item scope".into());
             }
-            ids.validate_shared(identity_mesh(item))?;
+            ids.validate_slot(identity_mesh(item))?;
         }
         Ok(())
     }
@@ -839,13 +849,14 @@ impl IdentityScene {
 /// edges or polygons anyone can select or edit (static_mesh.rs, HS-13),
 /// so it is numbered as an empty mesh: its real one stays packed, and a
 /// 47-million-triangle import isn't opened (and its edges counted) by
-/// the first command.
-fn identity_mesh(item: &crate::Item) -> &crate::Shared<Mesh> {
-    static NONE: std::sync::OnceLock<crate::Shared<Mesh>> = std::sync::OnceLock::new();
+/// the first command. Any other mesh is numbered from its slot, which
+/// answers counts and checks without opening a packed mesh (E3b).
+fn identity_mesh(item: &crate::Item) -> &crate::MeshSlot {
+    static NONE: std::sync::OnceLock<crate::MeshSlot> = std::sync::OnceLock::new();
     if item.is_static_mesh() {
         NONE.get_or_init(|| Mesh::default().into())
     } else {
-        item.mesh.shared()
+        &item.mesh
     }
 }
 
@@ -884,7 +895,16 @@ impl IdentityRuntime {
         // even when validation/allocation returns Err. No unsafe delegation.
         f(&mut m.next)
     }
-    fn allocate_mesh(&self, mesh: &crate::Shared<Mesh>, item: u64) -> Result<crate::LazyIdentity> {
+    /// Fresh identities for a mesh that is not in the scene yet, such as a
+    /// tool's intermediate stage (Extrude's swept curves, CM-05).
+    pub(crate) fn fresh_for(
+        &self,
+        mesh: &crate::MeshSlot,
+        item: u64,
+    ) -> Result<crate::LazyIdentity> {
+        self.allocate_mesh(mesh, item)
+    }
+    fn allocate_mesh(&self, mesh: &crate::MeshSlot, item: u64) -> Result<crate::LazyIdentity> {
         let mut m = self
             .allocation
             .0
@@ -985,8 +1005,10 @@ impl IdentityRuntime {
         let fixed = item.is_static_mesh() && before.is_some_and(|i| i.is_static_mesh());
         let retyped = before.is_some_and(|i| i.is_static_mesh() != item.is_static_mesh());
         let compare = !fixed && !retyped;
-        let moved_only = compare && before.is_some_and(|i| positions_only(&i.mesh, &item.mesh));
         let unchanged = fixed || (compare && before.is_some_and(|i| i.mesh == item.mesh));
+        let moved_only = !unchanged
+            && compare
+            && before.is_some_and(|i| crate::MeshSlot::same_polygons(&i.mesh, &item.mesh));
         if !(unchanged || moved_only) {
             return self.allocate_mesh(identity_mesh(item), item.id);
         }
@@ -1046,7 +1068,7 @@ impl IdentityRuntime {
         for (k, ids) in &fresh {
             let item = &scene.items[*k as usize];
             if passed && ids.scope().item == item.id {
-                ids.validate_shared(identity_mesh(item))?;
+                ids.validate_slot(identity_mesh(item))?;
             }
         }
         let checked = passed
@@ -1099,6 +1121,21 @@ impl IdentityRuntime {
             }
         }
         Ok(())
+    }
+    /// The scenes the runtime keeps (the last one observed and the last
+    /// one that passed validation), for `Editor::shed_open_copies`, which
+    /// swaps in item lists without spare open copies.
+    pub(crate) fn kept_scenes(&mut self) -> impl Iterator<Item = &mut Scene> {
+        self.observed.iter_mut().chain(self.passed.0.iter_mut())
+    }
+    /// Lets the identity blocks of the current table and the one kept
+    /// for the step being recorded let go of packed meshes' open forms.
+    pub(crate) fn shed_open_copies(&self) -> usize {
+        self.current.shed_open_copies()
+            + self
+                .record_before
+                .as_ref()
+                .map_or(0, IdentityScene::shed_open_copies)
     }
     pub(crate) fn observe(&mut self, scene: &Scene) -> Result<()> {
         self.validate_current(scene)?;
@@ -1190,21 +1227,6 @@ fn serialize_edges<S: serde::Serializer>(
         .map(|((a, b), id)| (a, b, id))
         .collect::<Vec<_>>()
         .serialize(s)
-}
-
-/// True when `b` differs from `a` at most in point positions: the same
-/// points, the same polygons with the same corners in the same order, and
-/// the same element kinds (an open line has one edge fewer), so every point,
-/// polygon, corner and edge identity names the same component.
-fn positions_only(a: &Mesh, b: &Mesh) -> bool {
-    a.vertices.len() == b.vertices.len()
-        && a.faces.len() == b.faces.len()
-        && a.attributes.representations == b.attributes.representations
-        && (crate::Shared::same(&a.faces, &b.faces)
-            || a.faces
-                .iter()
-                .zip(&b.faces)
-                .all(|(x, y)| x.vertices == y.vertices))
 }
 
 #[cfg(test)]

@@ -129,10 +129,14 @@ impl SelectionItems {
 }
 
 impl SelKind {
-    /// The kind as it is stored: a group without its read rows.
+    /// The kind as it is stored: a group without its read rows, a kit's
+    /// rule without the kit.
     pub fn stored(mut self) -> Self {
         if let SelKind::Group { resolved, .. } = &mut self {
             resolved.clear();
+        }
+        if let SelKind::Kit(pick) = &mut self {
+            pick.forget();
         }
         self
     }
@@ -238,6 +242,9 @@ impl SelLink {
                 .filter_map(|l| l.view_at(items, depth + 1))
                 .collect();
         }
+        if let SelKind::Kit(pick) = &mut kind {
+            pick.find();
+        }
         Some(SelOp {
             enable: self.enable,
             invert: self.invert,
@@ -255,6 +262,13 @@ impl MeshOp {
     /// for a row whose item is gone.
     pub fn selection_rows(&self, items: &SelectionItems) -> Vec<Option<SelOp>> {
         self.selection.iter().map(|l| l.view(items)).collect()
+    }
+    /// Whether its result depends on the scene time: its own, or that of a
+    /// kit's rule on its Selection.
+    pub fn uses_time(&self, items: &SelectionItems) -> bool {
+        self.kind.uses_time()
+            || !self.selection.is_empty()
+                && crate::meshop_selection::uses_time(&self.selection_rows(items))
     }
     /// The numbers of its bottom-most Select by Index row (the one the
     /// Set / Add / Remove / Clear buttons edit, MSS-43); `None` without one.
@@ -464,7 +478,8 @@ pub fn settle(scene: &mut Scene, before: &Scene) {
 }
 
 /// The kind check for a selection row on op `i` of `ops` (PG-02): a
-/// Select by Previous Operation must name an op lower in the same stack.
+/// Select by Previous Operation must name an op lower in the same stack,
+/// and a kit's rule must accept its values.
 pub(crate) fn check_on(ops: &[MeshOp], i: usize, kind: &SelKind) -> crate::Result<()> {
     if let SelKind::Previous { source, .. } = kind
         && *source != 0
@@ -473,6 +488,9 @@ pub(crate) fn check_on(ops: &[MeshOp], i: usize, kind: &SelKind) -> crate::Resul
         return Err(
             "Select by Previous Operation needs an operation lower in the same stack".into(),
         );
+    }
+    if let SelKind::Kit(pick) = kind {
+        pick.check()?;
     }
     Ok(())
 }

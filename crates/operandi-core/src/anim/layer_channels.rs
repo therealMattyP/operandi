@@ -247,6 +247,85 @@ pub fn write(scene: &mut Scene, id: NodeId, name: &str, value: f64) -> Result<()
     replace_quietly(scene, node)
 }
 
+/// `item.channel` on a layer by a Properties setting name, as
+/// `material_get` and the keys name them (`thin_walled`, `diffuse_color`,
+/// `diffuse_color.r`), when the layer's stored field names don't match
+/// (#1961): the value now as text. `None` when the layer has no such
+/// setting.
+pub fn setting_text(scene: &Scene, id: NodeId, name: &str) -> Option<String> {
+    let (base, part) = split(name);
+    let mut node = node(scene, id)?;
+    let channels = node.channels();
+    let (_, c) = channels
+        .iter()
+        .find(|(label, _)| setting_name(label) == base)?;
+    Some(match (c, part) {
+        (Channel::Color(rgb), None) => format!("{},{},{}", rgb[0], rgb[1], rgb[2]),
+        (Channel::Bool(b), None) => b.to_string(),
+        _ => setting_value(c, part)?.to_string(),
+    })
+}
+
+/// The one command that sets layer `id`'s Properties setting `name` (see
+/// [`setting_text`]) to `value`: a number, true/false, or `r,g,b` for a
+/// whole colour. `None` when the layer has no such setting.
+pub fn setting_command(
+    scene: &Scene,
+    id: NodeId,
+    name: &str,
+    value: &str,
+) -> Option<Result<Command>> {
+    let (base, part) = split(name);
+    let mut node = node(scene, id)?;
+    let text = value.trim();
+    let number = || {
+        text.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{name} takes a number, not \"{value}\""))
+    };
+    let mut found = None;
+    for (label, c) in node.channels() {
+        if setting_name(label) != base {
+            continue;
+        }
+        found = Some(match (c, part) {
+            (Channel::Color(rgb), None) => {
+                let parts: Vec<f64> = text
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .filter_map(|p| p.trim().parse().ok())
+                    .collect();
+                match parts.as_slice() {
+                    [r, g, b] => {
+                        *rgb = [r.clamp(0., 1.), g.clamp(0., 1.), b.clamp(0., 1.)];
+                        Ok(())
+                    }
+                    _ => Err(format!("{name} takes r,g,b, not \"{value}\"")),
+                }
+            }
+            (Channel::Color(rgb), Some(i)) => number().map(|v| rgb[i] = v.clamp(0., 1.)),
+            (Channel::Bool(b), None) => crate::command_args::boolean(name, text).map(|v| *b = v),
+            (Channel::Percent(v), None) => number().map(|n| *v = n.clamp(0., 1.)),
+            (Channel::PercentIn(v, lo, hi) | Channel::Number(v, lo, hi), None) => {
+                number().map(|n| *v = n.clamp(lo, hi))
+            }
+            (Channel::Distance(v), None) => number().map(|n| *v = n.clamp(0., 1e6)),
+            (Channel::Angle(v), None) => number().map(|n| *v = n.clamp(0., 180.)),
+            _ => Err(format!(
+                "{name} can't be set this way; shader_layer_set sets it"
+            )),
+        });
+        break;
+    }
+    Some(found?.map(|()| {
+        Command::ShaderTree(ShaderTreeEdit::Replace {
+            node,
+            continuing: false,
+        })
+    }))
+}
+
 /// The commands layer setters make that posing can apply.
 pub(crate) fn posable(c: &Command) -> bool {
     matches!(
@@ -280,7 +359,7 @@ fn replace_quietly(scene: &mut Scene, node: Node) -> Result<()> {
     if scene.shader_tree.get(node.id).is_none()
         && let std::borrow::Cow::Owned(tree) = scene.render_shader_tree()
     {
-        scene.shader_tree = tree;
+        scene.shader_tree = tree.into();
     }
     scene.shader_tree.replace(node)
 }

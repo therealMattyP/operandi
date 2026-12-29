@@ -1,8 +1,11 @@
-//! Position-only kit Mesh Stack batches. The worker binding owns transport;
+//! Kit Mesh Stack steps that run in a worker. A step either moves points
+//! (`effect = "positions"`, a batch of its own) or returns a whole mesh
+//! (`effect = "mesh"`, `mesh_packet.rs`). The worker binding owns transport;
 //! the stack owns the input mesh, selection, falloff and validated result.
 
 use super::kit_manifest::MeshOpDecl;
-use super::kit_meshop::{KitOp, kit_on};
+use super::kit_meshop::{KitOp, kit_on, step_result};
+use super::mesh_packet::{self, Outgoing};
 use crate::meshop_types::{OpContext, OpDef, register_replacing_legacy, unregister_batch};
 use crate::{Mesh, Result};
 use glam::DVec3;
@@ -11,16 +14,44 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+/// What a step's callback returns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Effect {
+    /// A new place for each input point.
+    Positions,
+    /// A whole mesh.
+    Mesh,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerMeshOp {
     pub(super) decl: MeshOpDecl,
     callback: String,
+    effect: Effect,
 }
 
 impl WorkerMeshOp {
     /// Name to resolve in the worker before publishing the contribution.
     pub fn callback(&self) -> &str {
         &self.callback
+    }
+
+    pub fn effect(&self) -> Effect {
+        self.effect
+    }
+
+    /// The values the step declares, in the manifest's order.
+    pub fn fields(&self) -> &[super::kit_manifest::MeshOpField] {
+        &self.decl.fields
+    }
+
+    /// A step that returns a whole mesh (a tool with `meshop = true`).
+    pub(super) fn whole_mesh(decl: MeshOpDecl, callback: String) -> Self {
+        Self {
+            decl,
+            callback,
+            effect: Effect::Mesh,
+        }
     }
 
     pub(super) fn parse(mut table: toml::Table) -> Result<Self> {
@@ -37,23 +68,39 @@ impl WorkerMeshOp {
                 ));
             }
         };
-        if !matches!(table.remove("effect"), Some(toml::Value::String(effect)) if effect == "positions")
+        let effect = match table
+            .remove("effect")
+            .as_ref()
+            .and_then(toml::Value::as_str)
         {
-            return Err(format!(
-                "Mesh operation {name} needs effect = \"positions\""
-            ));
-        }
+            Some("positions") => Effect::Positions,
+            Some("mesh") => Effect::Mesh,
+            _ => {
+                return Err(format!(
+                    "Mesh operation {name} needs effect = \"positions\" or effect = \"mesh\""
+                ));
+            }
+        };
         let decl: MeshOpDecl = toml::Value::Table(table)
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
         if decl.function.is_some() {
             return Err(format!("Mesh operation {name} uses callback in API 4"));
         }
-        Ok(Self { decl, callback })
+        if decl.data.is_some() {
+            return Err(format!(
+                "Mesh operation {name} uses effect = \"mesh\" in API 4, not data"
+            ));
+        }
+        Ok(Self {
+            decl,
+            callback,
+            effect,
+        })
     }
 }
 
-fn is_callback_name(name: &str) -> bool {
+pub(super) fn is_callback_name(name: &str) -> bool {
     name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
         && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
@@ -140,10 +187,28 @@ pub struct PositionCall<'a> {
 /// checks worker identity and request basis before returning owned positions.
 pub type PositionRunner = dyn Fn(PositionCall<'_>) -> Result<Vec<[f64; 3]>> + Send + Sync;
 
+pub struct MeshCall<'a> {
+    pub callback: &'a str,
+    /// The input, selection, falloff and linked items (mesh_packet.rs).
+    pub packet: Vec<u8>,
+    pub values: &'a Value,
+    /// Seconds. Absent when the step does not declare time.
+    pub time: Option<f64>,
+}
+
+/// As [`PositionRunner`], for whole meshes: the reply's packet.
+pub type MeshRunner = dyn Fn(MeshCall<'_>) -> Result<Box<dyn AsRef<[u8]>>> + Send + Sync;
+
+/// How a worker runs each kind of step.
+pub struct Runners {
+    pub positions: Box<PositionRunner>,
+    pub mesh: Box<MeshRunner>,
+}
+
 pub(super) struct WorkerBinding {
     generation: u64,
     active: AtomicBool,
-    runner: Box<PositionRunner>,
+    runners: Runners,
 }
 
 impl WorkerBinding {
@@ -154,6 +219,7 @@ impl WorkerBinding {
 
     pub(super) fn run(
         &self,
+        effect: Effect,
         callback: &str,
         uses_time: bool,
         ctx: &OpContext<'_>,
@@ -167,6 +233,42 @@ impl WorkerBinding {
         {
             return Err("Mesh operation worker changed during evaluation".into());
         }
+        let time = uses_time.then(|| ctx.time.seconds());
+        let mesh = match effect {
+            Effect::Positions => self.move_points(callback, time, ctx, values),
+            Effect::Mesh => self.whole_mesh(callback, time, ctx, values),
+        }?;
+        if !self.active.load(Ordering::Acquire) {
+            return Err("Mesh operation worker stopped during evaluation".into());
+        }
+        Ok(mesh)
+    }
+
+    fn whole_mesh(
+        &self,
+        callback: &str,
+        time: Option<f64>,
+        ctx: &OpContext<'_>,
+        values: &Value,
+    ) -> Result<Mesh> {
+        let outgoing = Outgoing::step(ctx)?;
+        let reply = (self.runners.mesh)(MeshCall {
+            callback,
+            packet: outgoing.encode()?,
+            values,
+            time,
+        })?;
+        let reply = (*reply).as_ref();
+        step_result(ctx, mesh_packet::apply(reply, ctx.input, outgoing.basis)?)
+    }
+
+    fn move_points(
+        &self,
+        callback: &str,
+        time: Option<f64>,
+        ctx: &OpContext<'_>,
+        values: &Value,
+    ) -> Result<Mesh> {
         let mesh = MeshBatch::read(ctx.input)?;
         let links = ctx
             .sources()?
@@ -183,20 +285,16 @@ impl WorkerBinding {
             return Err("Mesh operation falloffs produced an invalid weight".into());
         }
         let fixed: Vec<_> = weights.iter().map(|&weight| weight == 0.0).collect();
-        let reply = (self.runner)(PositionCall {
+        let reply = (self.runners.positions)(PositionCall {
             callback,
             mesh,
             links,
             values,
-            time: uses_time.then(|| ctx.time.seconds()),
+            time,
             selection: ctx.selection,
             weights,
         })?;
-        let patch = position_patch(ctx.input, &fixed, reply)?;
-        if !self.active.load(Ordering::Acquire) {
-            return Err("Mesh operation worker stopped during evaluation".into());
-        }
-        Ok(patch)
+        position_patch(ctx.input, &fixed, reply)
     }
 }
 
@@ -259,9 +357,18 @@ pub struct WorkerMeshOps {
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 impl WorkerMeshOps {
+    /// For a worker whose steps only move points.
     pub fn register(
         contract: &super::kit_contract::KitContract,
-        runner: Box<PositionRunner>,
+        positions: Box<PositionRunner>,
+    ) -> Result<Self> {
+        let mesh = Box::new(|_: MeshCall<'_>| Err("This worker returns no whole meshes".into()));
+        Self::register_all(contract, Runners { positions, mesh })
+    }
+
+    pub fn register_all(
+        contract: &super::kit_contract::KitContract,
+        runners: Runners,
     ) -> Result<Self> {
         let generation = GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -269,7 +376,7 @@ impl WorkerMeshOps {
         let binding = Arc::new(WorkerBinding {
             generation,
             active: AtomicBool::new(true),
-            runner,
+            runners,
         });
         let kit = &contract.kit;
         let defs: Vec<Arc<dyn OpDef>> = contract

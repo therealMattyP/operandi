@@ -409,7 +409,9 @@ impl Operandi {
                 || b.on
                     .as_deref()
                     .is_some_and(|k| info_true(info_doc.as_ref(), k));
-            if crate::kit_ui::kit_button(child, b, b.icon.is_some(), on).clicked() {
+            let own = self.kit_button_state(&b.command).unwrap_or_default();
+            let (on, off) = (on || own.on, own.unavailable.as_deref());
+            if crate::kit_ui::kit_button(child, b, b.icon.is_some(), on, off).clicked() {
                 if b.pick {
                     state.pick = (state.pick != Some(i)).then_some(i);
                     state.region_mode = false;

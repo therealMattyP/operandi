@@ -1,0 +1,3 @@
+interface:
+  display_name: "Test Build"
+  short_description: "Build, open, check, publish on a yes"

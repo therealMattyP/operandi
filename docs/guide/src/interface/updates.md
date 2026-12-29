@@ -23,8 +23,11 @@ build again (Help > Check for Updates still shows it).
 
 With **Install Updates** on (the default):
 
-1. Click **OK** on **Update Available**. The download starts; the status line
-   shows how far it has got. You can keep working.
+1. Click **OK** on **Update Available**. The download starts, and a small
+   window shows how far it has got. You can keep working: drag the window out
+   of the way, or click **Hide** and the status line counts instead (**Help >
+   Check for Updates** shows the window again). **Cancel** stops the download
+   and changes nothing.
 2. Operandi checks that the file is the one published on GitHub, byte for
    byte, then unpacks it. On a Mac it also checks the app's signature.
 3. **Update Ready** asks what to do next:

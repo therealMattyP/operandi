@@ -85,6 +85,52 @@ fn keys_hide_and_lock() {
     assert!(a.editor.scene.active().unwrap().elements.locked.is_empty());
 }
 
+/// #1803: Shift+H hides the other meshes in Item mode; U shows them again.
+#[test]
+fn unhide_other_meshes_with_item_selected() {
+    let mut a = box_app();
+    let other = a.editor.scene.active().unwrap().id;
+    a.run(Command::NewMesh);
+    a.activate(Tool::Box);
+    a.run(Command::Preview(Parameters {
+        size: DVec3::ONE,
+        ..Default::default()
+    }));
+    a.run(Command::Apply);
+    a.run(Command::Drop);
+    a.run(Command::Mode(Mode::Item));
+    let selected = a.editor.scene.active().unwrap().id;
+    assert_ne!(selected, other);
+    a.run(Command::SelectItem(Some(selected)));
+
+    let ctx = Context::default();
+    draw(&mut a, &ctx, SIZE, vec![]);
+    draw(&mut a, &ctx, SIZE, vec![key_with(Key::H, Modifiers::SHIFT)]);
+    assert!(
+        !a.editor
+            .scene
+            .item(other)
+            .unwrap()
+            .elements
+            .hidden
+            .is_empty()
+    );
+    assert!(a.editor.scene.active().unwrap().elements.hidden.is_empty());
+
+    draw(&mut a, &ctx, SIZE, vec![key(Key::U)]);
+    assert!(
+        a.editor
+            .scene
+            .item(other)
+            .unwrap()
+            .elements
+            .hidden
+            .is_empty()
+    );
+    assert_eq!(a.editor.scene.selection.item, Some(selected));
+    assert!(a.editor.scene.selection.also.is_empty());
+}
+
 /// HID-12: Hide Invert is the real Control key; on macOS Cmd+H is left to
 /// the system (it hides the app).
 #[test]

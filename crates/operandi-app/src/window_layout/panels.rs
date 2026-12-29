@@ -1,5 +1,6 @@
 use crate::link_mode::LinkMode;
 use crate::unavailable::Gate;
+use crate::window_layout::mode_bar_overflow::ModeBarPart;
 use crate::*;
 
 /// The kinds of Tool Properties panel, each a declared field list
@@ -33,6 +34,36 @@ fn links_radial_primitive_radii(tool: Option<Tool>, base: &str, mode: LinkMode) 
         && matches!(mode, LinkMode::Relative | LinkMode::Proportional)
 }
 
+/// The least room between the last tool set button and the centred mode
+/// bar buttons (Jason, 2026-12-21: they must never be squeezed into the
+/// tool sets). It only matters when the toolbox column is narrow: the
+/// buttons may otherwise come left as far as the column's right edge.
+const TOOL_SET_GAP: f32 = 8.;
+
+/// A number field's text box. UIC-90: the value reads from the left, unit
+/// after it. In the value strip a field that isn't open (or refused) shows
+/// a short copy of its text (UIC-332).
+fn number_text_edit<'a>(
+    text: &'a mut String,
+    key: &'a str,
+    kind: scrub::Kind,
+    refused: bool,
+) -> impl Widget + 'a {
+    move |ui: &mut Ui| {
+        let id = ui.make_persistent_id(key);
+        let open = refused || ui.memory(|m| m.has_focus(id));
+        let mut short = (!open).then(|| scrub::short_text(text, kind)).flatten();
+        let response = ui.add(
+            crate::controls::field_edit::singleline(short.as_mut().unwrap_or(text))
+                .horizontal_align(scrub::text_align())
+                .id(id),
+        );
+        // Tab and Shift+Tab move between these fields (UIC-51).
+        crate::numeric_tab::register(ui, &response, Some(text));
+        response
+    }
+}
+
 impl Operandi {
     pub(crate) fn number(
         &mut self,
@@ -58,6 +89,9 @@ impl Operandi {
             .as_ref()
             .map(|(base, _)| self.link_modes.get(base).copied().unwrap_or_default());
         let mut link_clicked = None;
+        let live = self.editor.session.live.as_ref().map(|l| l.tool);
+        let kind = self.scrub_kind(key, unit, live);
+        let refused = self.field_errors.contains_key(key);
         let text = self.fields.entry(key.into()).or_insert(initial);
         let mut handle = None;
         let response = option_row::row(ui, label, |ui| {
@@ -69,8 +103,11 @@ impl Operandi {
                 let (handle_rect, field_rect) = scrub::split(ui.max_rect());
                 handle = Some(scrub::handle(ui, handle_rect, key, scrubbing));
                 // Every row of a group gives up the button's width so the
-                // three fields line up; only the first row draws it.
-                let field_rect = match (&link, link_mode) {
+                // three fields line up; only the first row draws it. Side
+                // by side (the value strip) there is none: the group's link
+                // still counts, and its button stays in the panel.
+                let button = link.as_ref().filter(|_| !crate::form::captions::on());
+                let field_rect = match (button, link_mode) {
                     (Some((_, axis)), Some(mode)) => {
                         let (link_rect, rest) = crate::link_mode::LinkMode::split(field_rect);
                         if *axis == 0 {
@@ -80,13 +117,7 @@ impl Operandi {
                     }
                     _ => field_rect,
                 };
-                ui.put(
-                    field_rect,
-                    // UIC-90: the value reads from the left, unit after it.
-                    crate::controls::field_edit::singleline(text)
-                        .horizontal_align(Align::LEFT)
-                        .id_salt(key),
-                )
+                ui.put(field_rect, number_text_edit(text, key, kind, refused))
             });
             // Min/max labels (an approved change to UIC-90); the row grows.
             if let Some(limits) = crate::form::range_labels::shown(min, max) {
@@ -108,10 +139,6 @@ impl Operandi {
         }
         self.field_rects.insert(key.into(), response.rect);
         self.text_editors.insert(response.id);
-        // Tab and Shift+Tab move between these fields (UIC-51).
-        if let Some(text) = self.fields.get(key) {
-            crate::numeric_tab::register(ui, &response, Some(text));
-        }
         // Dragging the value itself scrubs too; a still click types.
         let shown = self.fields.get(key).cloned().unwrap_or_default();
         let body = scrub::body(ui, &response, &shown);
@@ -508,6 +535,9 @@ impl Operandi {
         if let Some(tool) = self.edge_click {
             return tool.label();
         }
+        if self.dimensions.on {
+            return "Dimensions";
+        }
         "Tool Properties"
     }
 
@@ -549,6 +579,9 @@ impl Operandi {
             }
         } else if self.edge_click.is_some() {
             ToolPanel::EdgeInsert
+        } else if self.dimensions.on {
+            // Beside the other tools: its option shows when no tool's do.
+            ToolPanel::Utility
         } else {
             ToolPanel::None
         }
@@ -667,7 +700,7 @@ impl Operandi {
         // The logo's collapse (UIC-16) went with its row; the saved
         // `top_collapsed` is still read and written but no longer used.
         if !self.layouts.mode_bar_bottom {
-            TopBottomPanel::top("top").show(ctx, |ui| self.mode_bar(ui));
+            TopBottomPanel::top("top").show(ctx, |ui| self.mode_bar_top(ui));
         }
         // Jason, 2026-11-19: the mode bar docks at the top or the bottom
         // of the window only (it is too wide for a side); the shipped
@@ -680,7 +713,7 @@ impl Operandi {
         }
     }
 
-    /// The mode bar: the tool sets (over the toolbox column), then
+    /// The single-row mode bar (docked at the bottom): the tool sets, then
     /// Selection modes, Action Center, Falloff, Symmetry, constraints,
     /// snapping, Work Plane, Drop Action, Render and Preview, and the zone
     /// toggles at its right end. Its grip moves it between the window's
@@ -707,6 +740,76 @@ impl Operandi {
             .response
             .rect;
         self.mode_bar_grip(ui, row);
+    }
+
+    /// The mode bar docked at the top: one row (Jason, 2026-12-21; the
+    /// two-row bar of 2026-12-20 cost a strip of the views for seven
+    /// small buttons). The tool sets keep the row's left end, over the
+    /// toolbox column; the selection switches through the zone toggles
+    /// are centred in the window, but come no further left than the toolbox
+    /// column's right edge (nor within `TOOL_SET_GAP` of the last set), so
+    /// in a narrower window they sit right of centre. Docked at the bottom the bar keeps its plain
+    /// single row beside the message line.
+    pub(crate) fn mode_bar_top(&mut self, ui: &mut Ui) {
+        let window = ui.max_rect().x_range();
+        let row = ui
+            .horizontal(|ui| {
+                let buttons_end = self.tool_set_segment(ui);
+                // Jason, 2026-12-21: the centred buttons may come left as
+                // far as the toolbox column's edge, where the segment
+                // ends, but never closer than the gap to the last set.
+                let floor = buttons_end + TOOL_SET_GAP;
+                let here = ui.cursor().min.x;
+                if floor > here {
+                    ui.add_space(floor - here);
+                }
+                self.mode_bar_centred_row(ui, window.min);
+            })
+            .response
+            .rect;
+        // The whole width: the stretches beside the centred group are the
+        // bar's empty space too (its grip menu, UIC-71).
+        let row = Rect::from_x_y_ranges(window, row.y_range());
+        self.mode_bar_grip(ui, row);
+    }
+
+    /// The rest of the top bar after the tool sets. The timeline clock
+    /// and the zone toggles keep the window's right edge (Jason,
+    /// 2026-12-21: they show and hide parts of the window, so they stay
+    /// put and never go into "»"). The other parts are centred in the
+    /// window (whose left edge is `window_left`) while they all fit
+    /// between the tool sets and that corner; when they don't, they start
+    /// at the left and the ones that don't fit go into the "»" menu
+    /// (#445, UIC-323).
+    fn mode_bar_centred_row(&mut self, ui: &mut Ui, window_left: f32) {
+        let parts = &ModeBarPart::ALL[..ModeBarPart::ALL.len() - 1];
+        debug_assert_eq!(ModeBarPart::ALL.last(), Some(&ModeBarPart::Timeline));
+        let window_right = ui.max_rect().right();
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            self.zone_toggles(ui);
+            let clock = ui.scope(|ui| self.mode_bar_part(ui, ModeBarPart::Timeline));
+            #[cfg(test)]
+            self.layouts.mode_bar_rects.insert(
+                format!("part:{}", ModeBarPart::Timeline.name()),
+                clock.response.rect,
+            );
+            #[cfg(not(test))]
+            let _ = clock;
+            ui.separator();
+            ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                ui.shrink_clip_rect(ui.max_rect());
+                let start = ui.cursor().min.x;
+                let available = ui.available_width().min(ui.clip_rect().right() - start);
+                let before = (start - window_left).max(0.);
+                let after = (window_right - (start + available)).max(0.);
+                if let Some(offset) =
+                    self.mode_bar_centre_offset(ui, parts, available, before, after)
+                {
+                    ui.add_space(offset);
+                }
+                self.mode_bar_parts_of(ui, parts);
+            });
+        });
     }
 
     /// UIC-71/72: the mode bar uses the hover grip and shortcut, with its
@@ -811,7 +914,9 @@ impl Operandi {
     pub(crate) fn sidebars(&mut self, ctx: &Context) {
         if self.layouts.mixed_dock {
             if self.layouts.bottom_collapsed
-                && !crate::views::bottom_row_tiles(&self.views.main).is_empty()
+                && crate::views::bottom_row_tiles(&self.views.main)
+                    .into_iter()
+                    .any(|tile| !self.holds_zone(&self.views.main, tile))
             {
                 self.collapsed_bottom(ctx);
             }

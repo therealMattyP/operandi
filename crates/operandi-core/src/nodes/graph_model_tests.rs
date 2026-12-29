@@ -215,16 +215,11 @@ fn pos_in() -> Port {
 }
 
 #[test]
-fn a_channel_has_one_direction_per_node() {
+fn ng17b_a_channel_maps_once_per_direction_on_a_node() {
     let g = graph(vec![camera("item:5", vec![pos_in()])], vec![]);
     let k = key("item:5");
-    let err = g.check_map(&k, "pos", Direction::Output).unwrap_err();
-    assert_eq!(
-        err.0,
-        "pos is already an input here: reading it back would make a loop"
-    );
-    let err = g.check_map(&k, "pos.Y", Direction::Output).unwrap_err();
-    assert!(err.0.contains("reading it back"), "{err}");
+    assert!(g.check_map(&k, "pos", Direction::Output).is_ok());
+    assert!(g.check_map(&k, "pos.Y", Direction::Output).is_ok());
     assert_eq!(
         g.check_map(&k, "pos.X", Direction::Input).unwrap_err().0,
         "pos is already mapped here"

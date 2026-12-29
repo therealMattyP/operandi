@@ -6,7 +6,9 @@
 #![cfg(feature = "physics")]
 use glam::{DVec3, dvec3};
 use operandi_core::evaluate::Purpose;
-use operandi_core::physics_continua::{CONTINUUM_PRESETS, ContinuumKind, ContinuumSettings};
+use operandi_core::physics_continua::{
+    CONTINUUM_PRESETS, ContinuumKind, ContinuumSettings, NEW_SNOW_HARDENING,
+};
 use operandi_core::physics_smoke::{OLD_CFL, OLD_MAX_SUBSTEPS};
 use operandi_core::*;
 use serde_json::Value;
@@ -47,8 +49,10 @@ fn body(kind: &str) -> (Editor, u64) {
             "operandi.physics.continuum.set item:{id} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
         ),
     );
-    // Pushing bodies and a liquid's capped steps would need a newer file.
+    // Pushing bodies and a liquid's capped steps would need a newer file;
+    // the coarse grains keep the run short.
     for old in [
+        "resolution value:0.05",
         "pushBodies value:off",
         "cfl value:2",
         "maxSubsteps value:64",
@@ -84,8 +88,13 @@ fn a_body_without_the_new_values_saves_as_before() {
     for kind in ["sand", "snow", "soil", "slurry", "liquid"] {
         let (e, id) = body(kind);
         let c = settings(&e, id);
-        assert!(!c.has_fine_material_settings(), "{kind}");
-        assert_eq!(version(&e), 106, "{kind}: no reason for a newer file");
+        // New snow is made with its hardening written (NEW_SNOW_HARDENING),
+        // so it writes that one value, and the
+        // file needs the version that holds material values.
+        let snow = kind == "snow";
+        assert_eq!(c.has_fine_material_settings(), snow, "{kind}");
+        let expected = if snow { 116 } else { 106 };
+        assert_eq!(version(&e), expected, "{kind}: no reason for a newer file");
         let text = serde_json::to_string(&c).unwrap();
         for name in [
             "poissonRatio",
@@ -94,14 +103,21 @@ fn a_body_without_the_new_values_saves_as_before() {
             "hardening",
             "bulkModulus",
         ] {
-            assert!(!text.contains(name), "{kind} wrote {name}: {text}");
+            let written = snow && name == "hardening";
+            assert_eq!(text.contains(name), written, "{kind} and {name}: {text}");
         }
-        // The solver gets the type's own numbers.
+        // The solver gets the type's own numbers, new snow's hardening
+        // aside.
         let own = c.kind.own_values();
         let v = c.material_values();
+        let hardening = if snow {
+            NEW_SNOW_HARDENING
+        } else {
+            own.hardening
+        };
         assert_eq!(
             (v.poisson_ratio, v.hardening, v.bulk_modulus),
-            (own.poisson_ratio, own.hardening, own.bulk_modulus)
+            (own.poisson_ratio, hardening, own.bulk_modulus)
         );
     }
 }
@@ -121,6 +137,8 @@ fn an_old_material_body_reads_unchanged() {
         push_bodies: false,
         cfl: OLD_CFL,
         max_substeps: OLD_MAX_SUBSTEPS,
+        // and the type's own hardening, not new snow's softer one.
+        hardening: None,
         ..ContinuumSettings::of(ContinuumKind::Snow)
     };
     assert_eq!(c, held);
@@ -204,7 +222,7 @@ fn every_preset_applies_and_its_type_presets_are_the_types_own() {
     }
     let refused = err(
         &mut e,
-        "operandi.physics.continuum.set attr:preset value:jelly",
+        "operandi.physics.continuum.set attr:preset value:lava",
     );
     assert!(refused.contains("drySand"), "{refused}");
 }

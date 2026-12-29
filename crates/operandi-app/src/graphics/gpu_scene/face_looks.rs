@@ -30,7 +30,7 @@ impl<'m, 'a> FaceLooks<'m, 'a> {
         let materials = self.materials;
         self.looked
             .entry((item.id, key))
-            .or_insert_with(|| materials.look(item.id, key.0, key.1, key.2))
+            .or_insert_with(|| materials.look(super::shade_id(item), key.0, key.1, key.2))
             .unwrap_or_else(palette::solid)
     }
 }

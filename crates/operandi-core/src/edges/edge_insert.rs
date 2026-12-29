@@ -798,7 +798,7 @@ impl crate::Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or_else(|| format!("Select a visible mesh before {what}"))?;
         Ok(item.id)
     }

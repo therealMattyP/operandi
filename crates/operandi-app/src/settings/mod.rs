@@ -2,6 +2,7 @@
 //! from the crate root with `#[path]`; the root re-exports them, so
 //! `crate::<module>` paths still work.
 
+pub(crate) mod action_preferences;
 pub(crate) mod color_filter;
 pub(crate) mod color_management_preferences;
 pub(crate) mod color_scheme_xml;
@@ -24,6 +25,9 @@ pub(crate) mod input_map_extra_keys_tests;
 pub(crate) mod input_map_files;
 #[cfg(test)]
 pub(crate) mod input_map_files_tests;
+pub(crate) mod input_map_kits;
+#[cfg(test)]
+pub(crate) mod input_map_kits_tests;
 pub(crate) mod input_map_modifiers;
 pub(crate) mod input_map_views;
 #[cfg(test)]
@@ -39,6 +43,8 @@ pub(crate) mod mouse_map;
 #[cfg(test)]
 pub(crate) mod mouse_map_tests;
 pub(crate) mod navigation_preferences;
+pub(crate) mod node_graph_preferences;
+pub(crate) mod pref_query;
 pub(crate) mod preferences;
 #[cfg(test)]
 pub(crate) mod preferences_tier1_tests;

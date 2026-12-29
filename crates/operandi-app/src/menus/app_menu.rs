@@ -402,6 +402,9 @@ impl Operandi {
         entries: &[Entry],
         drag_release: Option<Pos2>,
     ) -> Option<Action> {
+        // A menu remembers the size it had; without this, entries renamed to
+        // something longer wrap inside the old width instead of widening it.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let mut chosen = None;
         for entry in entries {
             match entry {
@@ -533,6 +536,53 @@ mod tests {
             .find(|i| i.action == action)
             .unwrap()
             .clone()
+    }
+    /// #1990: a key AppKit runs by itself (a menu entry's real key
+    /// equivalent) skips the input map's mode, tool and panel rules, so
+    /// only File's fixed keys may be one, in every mode and tool state,
+    /// and no other key may share their chords. Every other drawn shortcut
+    /// is display-only and the input map runs it (native_menu.rs).
+    #[test]
+    fn only_files_fixed_keys_are_run_by_the_mac_menu() {
+        let ctx = Context::default();
+        for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+            for live in [false, true] {
+                let mut a = crate::tests::box_app();
+                a.run(Command::Mode(mode));
+                if live {
+                    a.activate(Tool::Move);
+                }
+                for menu in a.menu_model(&ctx) {
+                    for item in menu.leaves() {
+                        if item.command_key.is_empty() {
+                            continue;
+                        }
+                        assert_eq!(
+                            menu.id, "menu.file",
+                            "{mode:?} live {live}: {} runs from the menu bar by itself",
+                            item.title
+                        );
+                        let key = item.command_key.to_ascii_uppercase();
+                        let chord = if item.command_key.chars().any(char::is_uppercase) {
+                            format!("Shift+Cmd+{key}")
+                        } else {
+                            format!("Cmd+{key}")
+                        };
+                        let sharing: Vec<_> = a
+                            .bindings
+                            .iter()
+                            .filter(|(_, b)| crate::input::same_chord(b, &chord))
+                            .map(|(action, _)| action.clone())
+                            .collect();
+                        assert!(
+                            sharing.len() <= 1,
+                            "{chord} ({}) is shared with {sharing:?}",
+                            item.title
+                        );
+                    }
+                }
+            }
+        }
     }
     /// #67: the app menu's Preferences… runs the Edit menu's line, which
     /// opens Preferences, and takes ⌘, natively only while the input map
@@ -901,10 +951,11 @@ mod tests {
         a.fields.insert("delta0".into(), "0.125 m".into());
         a.run(Command::Mode(Mode::Edge));
         assert_ne!(a.editor.scene, before.scene);
-        // The confirmed Move is dropped as its own step, then Edge mode.
+        // The confirmed Move is dropped as its own step, then Edge mode is
+        // another (UDM-01).
         assert!(a.editor.session.live.is_none());
         assert_eq!(a.editor.scene.selection.mode, Mode::Edge);
-        assert_eq!(a.editor.history.undo.len(), before.history.undo.len() + 1);
+        assert_eq!(a.editor.history.undo.len(), before.history.undo.len() + 2);
     }
     #[test]
     fn mode_availability_native_readiness_checks_and_remapping() {
@@ -1053,6 +1104,10 @@ mod tests {
                 "Freeze Scale",
                 "Freeze Shear",
                 "Freeze All",
+                "Zero Position",
+                "Zero Rotation",
+                "Zero Scale",
+                "Zero All",
             ]
         );
         assert!(transform.leaves().iter().all(|i| i.enabled));

@@ -1,0 +1,31 @@
+# A test kit: keeps what operandi.on tells it (kit_changes_tests.rs).
+[kit]
+id = "hears_kit"
+name = "Hears"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Test kit: keeps what it hears."
+
+[python]
+
+[[python.command]]
+name = "make"
+label = "Make"
+
+[[python.command]]
+name = "listenFewer"
+label = "Listen Fewer"
+
+[[python.command]]
+name = "keep"
+label = "Keep"
+
+[[setting]]
+key = "speed"
+label = "Speed"
+kind = "count"
+default = 1
+min = 0
+max = 10

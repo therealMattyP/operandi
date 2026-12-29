@@ -465,3 +465,160 @@ fn performance_and_volume_rows_save_and_reopen() {
     let err = persistence::decode(&as_version(&bytes, 124)).unwrap_err();
     assert!(err.contains("version 125"), "{err}");
 }
+
+#[test]
+fn placement_spec_cycles_rows_save_and_reopen() {
+    use operandi_core::render_settings::{CyclesExtras, DirectLightSampling, SamplingPattern};
+    let mut e = new_scene();
+    let tuned = RenderSettings {
+        cycles: CyclesExtras {
+            sampling_pattern: SamplingPattern::BlueNoise,
+            scrambling_distance: 0.25,
+            min_bounces: 2,
+            min_transparent_bounces: 3,
+            volume_biased: true,
+            direct_light_sampling: DirectLightSampling::NextEventEstimation,
+            transparent_background: true,
+            transparent_glass: true,
+            transparent_roughness: 0.1,
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 167);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 166)).unwrap_err();
+    assert!(err.contains("version 167"), "{err}");
+    for bad in [
+        CyclesExtras {
+            scrambling_distance: 2.0,
+            ..tuned.cycles.clone()
+        },
+        CyclesExtras {
+            transparent_roughness: f64::NAN,
+            ..tuned.cycles.clone()
+        },
+    ] {
+        let bad = RenderSettings {
+            cycles: bad,
+            ..tuned.clone()
+        };
+        assert!(e.dispatch(Command::SetRenderSettings(bad)).is_err());
+    }
+}
+
+#[test]
+fn denoise_rows_save_and_reopen() {
+    use operandi_core::render_settings::{
+        CyclesExtras, DenoiseGuides, DenoisePrefilter, DenoiseQuality,
+    };
+    let mut e = new_scene();
+    let tuned = RenderSettings {
+        denoise: true,
+        cycles: CyclesExtras {
+            denoise_quality: DenoiseQuality::Balanced,
+            denoise_guides: DenoiseGuides::Albedo,
+            denoise_prefilter: DenoisePrefilter::Fast,
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 168);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 167)).unwrap_err();
+    assert!(err.contains("version 168"), "{err}");
+}
+
+/// CP-05..CP-08: the Geometry rows save, reopen, and need version 172.
+#[test]
+fn geometry_rows_save_and_reopen() {
+    use operandi_core::render_settings::CyclesExtras;
+    let mut e = new_scene();
+    let tuned = RenderSettings {
+        cycles: CyclesExtras {
+            dicing_rate: 2.5,
+            offscreen_dicing_scale: 4.0,
+            max_subdivisions: 8,
+            dicing_camera: Some(7),
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 172);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 171)).unwrap_err();
+    assert!(err.contains("version 172"), "{err}");
+    // Out of range is refused, and leaves the scene as it was.
+    let bad = RenderSettings {
+        cycles: CyclesExtras {
+            max_subdivisions: 17,
+            ..Default::default()
+        },
+        ..tuned.clone()
+    };
+    assert!(e.dispatch(Command::SetRenderSettings(bad)).is_err());
+    assert_eq!(e.scene.render, tuned);
+}
+
+/// CP-11..CP-15: Fast GI and Light Paths save, reopen, and need version
+/// 175.
+#[test]
+fn fast_gi_and_light_paths_save_and_reopen() {
+    use operandi_core::render_settings::CyclesExtras;
+    let mut e = new_scene();
+    let mut cycles = CyclesExtras {
+        fast_gi: true,
+        fast_gi_bounces: 2,
+        fast_gi_ao_distance: 3.5,
+        ..Default::default()
+    };
+    cycles.light_paths.glossy = false;
+    let tuned = RenderSettings {
+        cycles,
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 175);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 174)).unwrap_err();
+    assert!(err.contains("version 175"), "{err}");
+    e.dispatch(Command::Undo).unwrap();
+    assert!(!e.scene.render.cycles.has_gi_rows());
+}
+
+/// CP-18..CP-20: Persistent Data and the Acceleration rows save, reopen,
+/// need version 176 and undo in one step.
+#[test]
+fn performance_rows_save_and_reopen() {
+    use operandi_core::render_settings::CyclesExtras;
+    let mut e = new_scene();
+    let tuned = RenderSettings {
+        cycles: CyclesExtras {
+            persistent_data: true,
+            bvh_spatial_splits: true,
+            bvh_compact: false,
+            ..Default::default()
+        },
+        ..e.scene.render.clone()
+    };
+    e.dispatch(Command::SetRenderSettings(tuned.clone()))
+        .unwrap();
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), 176);
+    assert_eq!(persistence::decode(&bytes).unwrap().render, tuned);
+    let err = persistence::decode(&as_version(&bytes, 175)).unwrap_err();
+    assert!(err.contains("version 176"), "{err}");
+    e.dispatch(Command::Undo).unwrap();
+    assert!(!e.scene.render.cycles.has_performance_rows());
+}

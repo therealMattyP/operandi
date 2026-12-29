@@ -45,11 +45,14 @@ int main(int argc, char **argv) {
     const auto open = reinterpret_cast<decltype(&op_kit_open)>(dlsym(library, "op_kit_open"));
 #endif
     assert(open);
-    FutureHost host = { {{sizeof(FutureHost), OP_API_MAJOR, 1}, query}, 0 };
-    FutureKit kit = { {{sizeof(FutureKit), OP_API_MAJOR, 1}}, 0 };
+    FutureHost host = { {{sizeof(FutureHost), OP_API_MAJOR, 1}, query, nullptr, nullptr}, 0 };
+    FutureKit kit = { {{sizeof(FutureKit), OP_API_MAJOR, 1}, 0, 0}, 0 };
     assert(open(&host.previous, &kit.previous) == OP_OK);
-    assert(kit.previous.header.byte_size == sizeof(OpKitV4));
+    // The 4.0 kit says how much of the table it knows: the header.
+    assert(kit.previous.header.byte_size == sizeof(OpTableHeader));
     assert(kit.previous.header.api_minor == 0 && kit.appended == 0);
+    // It leaves what 4.1 appended alone, so it names no evaluator revision.
+    assert(kit.previous.mesh_evaluate_revision == 0 && kit.previous.reserved == 0);
     assert(!op_v4_supports(kit.previous.header, 1, OP_FIELD_END(FutureKit, appended)));
 
     constexpr uint64_t canary = UINT64_C(0xa55a5aa5a55a5aa5);

@@ -227,6 +227,9 @@ A few things that trip up a first pull request from Windows:
    your change makes or breaks one. A departure needs the maintainer's
    OK, but that OK comes in review: build it, say in the pull request
    which rule you departed from and why, and carry on.
+   A new kind of saved data doesn't pick a scene file version: add a small
+   file for it, and it gets its number when it lands
+   ([scene-features/README.md](crates/operandi-core/scene-features/README.md)).
    Anything a user can see or do needs its User Guide page in the same
    pull request (UIC-300; [docs/guide/RULES.md](docs/guide/RULES.md)).
 6. Run the checks with the pinned toolchain:
@@ -285,13 +288,17 @@ A few things that trip up a first pull request from Windows:
    their changes don't clash. Tests check the sorted lists and name any
    entry that's out of place; [AGENTS.md](AGENTS.md) ("Code") lists which
    lists are sorted and which keep a user-visible order.
-9. If an AI coding tool helped, end each commit message with a
+9. Say what changed in one new file in `docs/notes/`
+   ([how to write it](docs/notes/README.md)). Leave `CHANGELOG.md` and
+   `docs/PROGRESS.md` alone: everyone used to edit the same lines there, so
+   pull requests kept clashing.
+10. If an AI coding tool helped, end each commit message with a
    `Co-Authored-By` line for it (for example
    `Co-Authored-By: Claude <noreply@anthropic.com>`) and name the tool in
    the pull request.
-10. Open a pull request and fill in its checklist. Jason reviews and merges;
-   `main` only changes through pull requests. Exception: area owners
-   (below) merge their own area's pull requests once the checks are green.
+11. Open a pull request and fill in its checklist. Jason reviews and merges;
+   `main` only changes through pull requests. Pull requests by the
+   area owners (below) in their own area don't wait for Jason's review.
 
 ### What you don't need to wait for
 
@@ -305,8 +312,8 @@ Make the call yourself, note it in the pull request, and keep going:
 - placeholder icons (see step 7);
 - pushing your branch to your own fork.
 
-What does need the maintainer: merging into `main` (only the maintainer
-can push there, apart from the area owners below), adding a dependency or code whose licence isn't clearly
+What does need the maintainer: merging into `main` (see the area
+owners below for the one exception), adding a dependency or code whose licence isn't clearly
 GPL-3.0-compatible, and anything touching the Modo rules above. Those
 limits don't bend: GPL-3.0-or-later with a DCO sign-off on every commit,
 nothing from reverse engineering Modo or copied from it, and no Foundry
@@ -314,21 +321,27 @@ material.
 
 ### Area owners
 
-Two contributors own an area and merge their own pull requests there
-without waiting for Jason, once the cloud checks are green and the Mac
-merge check (`scripts/merge-check.sh`, see
-[docs/agents/CHECKS.md](docs/agents/CHECKS.md)) has passed with zero
-failures on their own Mac. Put its last lines in the pull request.
+Two contributors own an area:
 
 - **Leo** (`@Hesekiel2517`): physics and kits.
 - **Sylvain** (`@SylvainBergeon`): the Schematic view.
 
+Their job ends at the pull request. For one that stays in its owner's area,
+the maintainer's side brings it up to date with `main`, fixes the clashes,
+runs the cloud checks and the Mac merge check, and merges it, without
+waiting for Jason's review. You don't need to keep it up to date yourself.
+Clashes are fixed on a separate branch, not on yours, and a note on the
+pull request says what was changed. If a fix means choosing how your code
+should behave, you're asked first. Mark a pull request as a draft to keep
+it out.
+
 The folders are listed in [.github/CODEOWNERS](.github/CODEOWNERS), and
-reviews for them go to the owner. Small hooks into shared code (a
-command, an item, a menu entry) count as part of the area. Changes to how
-other tools behave, the scene file format version, rendering outside the
-area, new dependencies or licences, and anything touching the Modo rules
-still go to Jason.
+reviews for them go to the owner. Lines that only add your feature to a
+shared list (a command, an item, a menu entry) count as part of the area,
+up to 50 lines in total, and so do your feature's docs, guide pages and
+tests. Changes to the scene file format version, how other tools behave or
+look, rendering, layouts, dependencies or licences, and anything touching
+the Modo rules still go to Jason.
 
 **Making a kit** (an optional add-on, such as an importer for a new file
 type, a renderer, a new kind of item or a renderer's own material) doesn't need a change to Operandi at all: a kit lives in its own

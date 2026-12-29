@@ -27,20 +27,16 @@ use theme::workspace as palette;
 
 /// An item picker: "(none)" plus `list` (id, name); a missing id shows
 /// "(missing)".
+/// "(mixed)" while several selected layers disagree (MLE-04).
 fn item_combo(ui: &mut Ui, salt: &str, slot: &mut Option<u64>, list: &[(u64, String)]) {
     let shown = slot.map_or("(none)".to_owned(), |id| {
         list.iter()
             .find(|(i, _)| *i == id)
             .map_or("(missing)".to_owned(), |(_, n)| n.clone())
     });
-    ComboBox::from_id_salt(salt)
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(slot, None, "(none)");
-            for (id, name) in list {
-                ui.selectable_value(slot, Some(*id), name);
-            }
-        });
+    let choices = std::iter::once((None, "(none)"))
+        .chain(list.iter().map(|(id, name)| (Some(*id), name.as_str())));
+    properties::mixed_pick(ui, salt, shown, slot, choices);
 }
 
 const BLEND: f32 = 34.;
@@ -92,7 +88,7 @@ impl ShadingFilter {
             Self::OnSelection => "Filter on Selection",
         }
     }
-    fn shows(self, node: &Node) -> bool {
+    pub(super) fn shows(self, node: &Node) -> bool {
         match self {
             Self::None | Self::OnSelection => true,
             Self::Material => matches!(node.kind, NodeKind::Material(_)),
@@ -109,14 +105,6 @@ impl ShadingFilter {
 /// The name of a texture layer's second Properties tab (UIC-100: it sits
 /// in the panel's vertical strip, after the layer's own tab; #140).
 pub(crate) const LOCATOR_TAB: &str = "Texture Locator";
-
-/// A texture layer's Properties sub-tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LayerTab {
-    #[default]
-    Layer,
-    TextureLocator,
-}
 
 /// A row of the Shader Tree list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -258,12 +246,11 @@ pub(crate) struct ShadingPanel {
     /// The open Rename Material… dialog (#299).
     pub(crate) rename_material:
         Option<crate::materials::material_rename_dialog::RenameMaterialDialog>,
-    pub(crate) layer_tab: LayerTab,
     /// Selected rows, in click order.
     pub(crate) selected: Vec<NodeId>,
-    anchor: Option<NodeId>,
+    pub(crate) anchor: Option<NodeId>,
     collapsed: BTreeSet<NodeId>,
-    render_collapsed: bool,
+    pub(super) render_collapsed: bool,
     /// The Render row is selected (RI-02); it counts only while no layer
     /// or environment row is (`Operandi::render_item_selected`).
     pub(crate) render_selected: bool,
@@ -308,9 +295,79 @@ pub(crate) struct ShadingPanel {
     pub(crate) graph: Option<u64>,
     /// The graph whose shared default is being dragged (one undo step).
     pub(crate) graph_drag: Option<u64>,
+    /// Rows Esc dropped, for Undo and Redo (ESC-10).
+    dropped_rows: Vec<DroppedRows>,
+}
+
+/// The Shader Tree's selected rows of every kind.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ShaderRows {
+    layers: Vec<NodeId>,
+    render: bool,
+    environment: Option<crate::environment_ui::EnvironmentRow>,
+    graph: Option<u64>,
+}
+
+impl ShaderRows {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The rows one undo step dropped: the step's mark in that scene tab.
+struct DroppedRows {
+    scene: u64,
+    mark: u64,
+    rows: ShaderRows,
 }
 
 impl ShadingPanel {
+    pub(crate) fn selected_rows(&self) -> ShaderRows {
+        ShaderRows {
+            layers: self.selected.clone(),
+            render: self.render_selected,
+            environment: self.environment,
+            graph: self.graph,
+        }
+    }
+    fn select_rows(&mut self, rows: ShaderRows) {
+        self.selected = rows.layers;
+        self.render_selected = rows.render;
+        self.environment = rows.environment;
+        self.graph = rows.graph;
+    }
+    pub(crate) fn has_selected_rows(&self) -> bool {
+        !self.selected_rows().is_empty()
+    }
+    /// Deselects every row and remembers them under the undo step `mark` of
+    /// the scene tab `scene`, for `follow_dropped_rows`.
+    pub(crate) fn drop_rows(&mut self, scene: u64, mark: Option<u64>) {
+        let rows = self.selected_rows();
+        self.select_rows(ShaderRows::default());
+        if let Some(mark) = mark {
+            // A new step replaces any undone one with the same mark.
+            self.dropped_rows
+                .retain(|d| (d.scene, d.mark) != (scene, mark));
+            self.dropped_rows.push(DroppedRows { scene, mark, rows });
+        }
+    }
+    /// The step `mark` was just undone or redone: its rows come back, or go
+    /// again.
+    pub(crate) fn follow_dropped_rows(&mut self, scene: u64, mark: Option<u64>, undone: bool) {
+        let Some(dropped) = self
+            .dropped_rows
+            .iter()
+            .find(|d| d.scene == scene && Some(d.mark) == mark)
+        else {
+            return;
+        };
+        let rows = if undone {
+            dropped.rows.clone()
+        } else {
+            ShaderRows::default()
+        };
+        self.select_rows(rows);
+    }
     pub(crate) fn environments_closed_contains(&self, id: u64) -> bool {
         self.environments_closed.contains(&id)
     }
@@ -337,6 +394,13 @@ impl ShadingPanel {
     #[cfg(test)]
     pub(crate) fn is_collapsed(&self, id: NodeId) -> bool {
         self.collapsed.contains(&id)
+    }
+    /// Makes a node graph under Nodes the selected row.
+    pub(crate) fn pick_graph(&mut self, id: u64) {
+        self.environment = None;
+        self.selected.clear();
+        self.anchor = None;
+        self.graph = Some(id);
     }
     /// Show environment `id`'s rows (section open, row expanded).
     pub(crate) fn environments_open(&mut self, id: u64) {
@@ -438,6 +502,11 @@ mod image_colorspace_row;
 mod menus;
 #[cfg(test)]
 pub(crate) use menus::effect_cell_text;
+
+mod channel_rows;
+mod gang;
+mod locator_rows;
+mod multi_layer;
 
 #[path = "shading_panel/layer_rows.rs"]
 mod layer_rows;

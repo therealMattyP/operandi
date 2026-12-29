@@ -11,10 +11,20 @@ renderer: [`operandi-cycles`](../../../operandi-cycles/README.md).
 
 ## Start here
 
-- `render_ui.rs`: Render > Render Viewport.
+- `render_ui.rs`: Render > Render Viewport; `render_finish.rs`: the
+  render thread's work around the renderer (helper render, background,
+  output cache, saving); `render_motion.rs`: scene states across the
+  shutter for motion blur; `camera_motion_ui.rs`: the Motion Blur rows
+  (camera) and a mesh item's Render section; `render_selected.rs`: Render
+  Selected and Render Visible.
 - `preview.rs`, `preview_ui.rs`: the Preview window; `preview_kit.rs`:
   the Preview drawing with a kit's live renderer (Storm, other Hydra
   renderers).
+- `render_bake_items.rs`: runs bake items (bakes of render outputs into
+  textures) in the Render window; their data and commands are core
+  `render/bake_items/`. `bake_items_panel.rs`, `bake_items_form.rs`: the
+  Bake Items panel and its settings rows. `render_texture_bakes.rs`: bakes
+  into the images of Shader Tree textures.
 - `render_passes_ui.rs`, `pass_group_tree_ui.rs`, `render_item_ui.rs`,
   `post_effects_ui.rs`, `exr_multilayer.rs`, `lpe_rows.rs`.
 - `camera_light_ui.rs` (+ `camera_light_handles.rs`, `camera_props_ui.rs`,
@@ -27,6 +37,8 @@ renderer: [`operandi-cycles`](../../../operandi-cycles/README.md).
 - `cycles_view.rs`: live Cycles in one Perspective view, using the Preview
   worker and raster depth. Camera changes reuse the prepared mesh export and
   render at reduced resolution until the view settles.
+- `cycles_view/plain.rs`: its plain step (Cmd+Numpad 1, second press): no
+  textures or bump, nothing see-through or reflective, no bounced light.
 - `cycles_view_settings.rs`: the viewport's saved quality controls and
   Fast/Full presets. Texture-cap changes reload textures in the Cycles session.
 - `storm_view.rs`: Storm shading mode (only offered with the Hydra kit).

@@ -469,7 +469,7 @@ fn immutable_read_view_keeps_distinct_coincident_and_unused_points() {
     let face = |vertices: Vec<u32>| operandi_core::mesh::Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

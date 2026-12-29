@@ -344,6 +344,31 @@ fn consistent_pair_is_a_no_change_with_zero_count() {
     assert_eq!(e.history.undo.len(), before.history.undo.len());
 }
 
+#[test]
+fn align_with_no_selection_repairs_flipped_sphere() {
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    e.dispatch(Command::Activate(Tool::Sphere)).unwrap();
+    let params = e.session.live.as_ref().unwrap().params.clone();
+    e.dispatch(Command::Preview(params)).unwrap();
+    e.dispatch(Command::Apply).unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    e.dispatch(Command::ClearSelection).unwrap();
+    let expected = e.scene.clone();
+    e.scene.selection.faces = vec![1].into();
+    e.dispatch(Command::FlipPolygons).unwrap();
+    e.dispatch(Command::ClearSelection).unwrap();
+    assert_ne!(e.scene, expected);
+    align_and_check_history(&mut e, 1);
+    assert_eq!(e.scene, expected);
+    let before = e.clone();
+    assert_eq!(e.align_flip_count().unwrap(), 0);
+    e.dispatch(Command::AlignPolygons).unwrap();
+    assert_eq!(e.scene, before.scene);
+    assert_eq!(e.history.undo.len(), before.history.undo.len());
+}
+
 fn pair() -> Editor {
     let vertices = vec![
         DVec3::new(0., 0., 0.),
@@ -375,13 +400,12 @@ fn refuses(e: &mut Editor) {
 
 #[test]
 fn unsupported_selections_refuse_atomically() {
-    // Single polygons, larger and disconnected selections are supported since
-    // the fix pass; empty and stale selections still refuse.
-    for faces in [vec![], vec![0, 9]] {
-        let mut e = pair();
-        e.scene.selection.faces = faces.into();
-        refuses(&mut e);
-    }
+    // An empty mesh and stale selections still refuse.
+    let mut e = editor(vec![], vec![], vec![]);
+    refuses(&mut e);
+    let mut e = pair();
+    e.scene.selection.faces = vec![0, 9].into();
+    refuses(&mut e);
     let mut e = pair();
     e.scene.selection.mode = Mode::Item;
     refuses(&mut e);
@@ -412,7 +436,9 @@ fn redo_and_active_owner_are_not_consumed_by_refusal() {
     e.dispatch(Command::Undo).unwrap();
     assert!(!e.history.redo.is_empty());
     e.scene.selection.faces = Default::default();
+    e.scene.selection.mode = Mode::Item;
     refuses(&mut e);
+    e.scene.selection.mode = Mode::Polygon;
     e.scene.selection.faces = vec![0, 1].into();
     e.dispatch(Command::Redo).unwrap();
     assert_eq!(loops(&e)[1], vec![1, 2, 5, 4]);
@@ -542,7 +568,7 @@ fn one_selected_polygon_aligns_its_whole_piece() {
     let face = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         material_label: None,
         smooth: false,
         part: None,

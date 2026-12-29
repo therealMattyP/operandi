@@ -35,7 +35,7 @@ fn cube() -> (Mesh, Vec<(u32, u32)>) {
                 .map(|x| x.as_u64().unwrap() as u32)
                 .collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

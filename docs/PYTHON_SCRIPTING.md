@@ -52,6 +52,13 @@ m = operandi.mesh_get()                              # {"item", "points", "polyg
 operandi.mesh_set([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [[0, 1, 2]])
 flat = operandi.mesh_get(flat=True)["points"]        # memoryview of doubles
 operandi.mesh_set(array.array("d", flat))            # points only, same count
+d = operandi.mesh_get(data=True)                    # + materials, parts, kinds, uvs,
+                                                     #   weights, colors, morphs, creases
+operandi.mesh_set(d["points"], d["polygons"], uvs=d["uvs"])  # write back what you read
+f = operandi.file_meshes("/path/model.lwo")        # a file's meshes, not imported
+operandi.export_file("/path/two.obj", items=[3, 5])  # only these items
+m = operandi.material_group("Red")                 # a material's layers
+operandi.set_material_group("Red", {"layers": m["layers"]})  # write back
 
 operandi.set_time(24); operandi.set_channel(1, "pos.Y", 0); operandi.set_key(1, "pos.Y")
 operandi.undo(); operandi.redo()                     # CommandError when there's nothing to undo/redo
@@ -91,8 +98,25 @@ in the bridge's `python_run`, refused elsewhere):
 operandi.item_get(item)                    # name, kind, parent, local transform, Mesh Operations
 operandi.select("edge", item=cube, edges=[[4, 5], [5, 6]])
 operandi.tool_run("edge.chamfer", {"chamfer": {"offset": 0.01}})
+operandi.tool_run("poly.loopSlice", {"slice": {"rings": [[4, 5]], "count": 3}})  # three loops at once
 operandi.selection_op("loop"); operandi.meshop_set("op:2:1", {"inset": 0.02})
+operandi.material_set("Concrete", roughness=0.8)   # makes the Material when the tag has none
+operandi.material_get("Concrete"); operandi.shader_tree_get()
+operandi.light_set(key, intensity=4); operandi.camera_set(cam, angle_of_view=1.0)
+operandi.environment_set(intensity=0.5); operandi.subdivision_set(cube, toggle="subdivision")
 ```
+
+Keys in bulk and Instancer settings in part:
+
+```python
+operandi.keys_set(chair, {"pos.Y": [(0, 0), (12, 0.4), (18, 0.32)]}, slope="auto")  # one undo step
+operandi.item_get(instancer)["replicator"]          # point_source, prototype, seed, time ...
+operandi.run("operandi.replicator.set", item=instancer, merge=True,
+             settings={"time": {"offset": 2.0}})   # only the fields given change
+```
+
+A dict or a list holding one as a `run()` argument is passed whole (it
+gets the extra pair of braces a typed line needs).
 
 They run the same functions as the MCP tools of the same names, so a
 script reaches transforms, component selection and interactive tools
@@ -135,7 +159,10 @@ the user's site-packages, and installs no signal handlers.
 MCP: `python_run {code}` runs a script on the bridge's editor (headless
 commands) and returns what it printed; a Python exception is an error with
 its traceback and leaves the scene as it was. In the running app it needs
-the switch on.
+the switch on. A script sent while another still runs in the app waits for
+it on later frames, up to a minute, so the window stays live; after that it
+is refused with "A script is already running". A job in a kit's own process
+doesn't hold it up.
 
 ## Building
 

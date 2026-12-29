@@ -243,7 +243,7 @@ fn m15_lasso_selects_unobstructed_polygons_whichever_way_they_face() {
             mesh.faces.push(Face {
                 vertices,
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -319,7 +319,7 @@ fn m15_lasso_skips_polygons_hidden_behind_a_surface() {
         mesh.faces.push(Face {
             vertices: vec![first, first + 1, first + 2, first + 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -461,6 +461,123 @@ fn m15_up_arrow_selects_more_and_shift_cmd_click_fills() {
     assert!(a.editor.history.undo.len() > history);
     a.run(Command::Undo);
     assert_eq!(a.editor.scene.selection.faces, band);
+}
+
+#[test]
+fn held_select_more_key_extends_component_selection() {
+    let size = vec2(1440., 900.);
+    for mode in [Mode::Polygon, Mode::Edge, Mode::Vertex] {
+        let mut a = grid_app();
+        let ctx = Context::default();
+        for _ in 0..2 {
+            draw(&mut a, &ctx, size, vec![]);
+        }
+        let selection = &mut a.editor.scene.selection;
+        selection.mode = mode;
+        let faces = [4, 5, 6, 7];
+        let edges = [(5, 10), (6, 11), (7, 12), (8, 13)];
+        let vertices = [5, 6, 7, 8];
+        match mode {
+            Mode::Polygon => selection.faces = faces[..2].to_vec().into(),
+            Mode::Edge => selection.edges = edges[..2].to_vec().into(),
+            Mode::Vertex => selection.vertices = vertices[..2].to_vec().into(),
+            _ => unreachable!(),
+        }
+        let at = a.viewport_rect.center();
+        for count in 3..=4 {
+            // No intervening release: egui marks the second press as a repeat.
+            draw(
+                &mut a,
+                &ctx,
+                size,
+                vec![Event::PointerMoved(at), key(Key::ArrowUp)],
+            );
+            let selection = &a.editor.scene.selection;
+            match mode {
+                Mode::Polygon => assert_eq!(&selection.faces[..], &faces[..count]),
+                Mode::Edge => assert_eq!(&selection.edges[..], &edges[..count]),
+                Mode::Vertex => assert_eq!(&selection.vertices[..], &vertices[..count]),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+/// #2619: held Down takes elements away one after another, as held Up adds
+/// them, with no tool on, with a tool on, and while the Drop key is held
+/// too (sticky keys, `drop_hold.rs`).
+#[test]
+fn held_select_less_key_keeps_shrinking_the_selection() {
+    let size = vec2(1440., 900.);
+    for mode in [Mode::Polygon, Mode::Edge, Mode::Vertex] {
+        for (tool, drop_held) in [(false, false), (true, false), (true, true)] {
+            let mut a = grid_app();
+            let ctx = Context::default();
+            for _ in 0..2 {
+                draw(&mut a, &ctx, size, vec![]);
+            }
+            let selection = &mut a.editor.scene.selection;
+            selection.mode = mode;
+            match mode {
+                Mode::Polygon => selection.faces = vec![4, 5, 6, 7].into(),
+                Mode::Edge => {
+                    selection.edges = vec![(5, 10), (6, 11), (7, 12), (8, 13)].into();
+                }
+                Mode::Vertex => selection.vertices = vec![5, 6, 7, 8].into(),
+                _ => unreachable!(),
+            }
+            let at = a.viewport_rect.center();
+            draw(&mut a, &ctx, size, vec![Event::PointerMoved(at)]);
+            if tool {
+                a.activate(Tool::Move);
+            }
+            if drop_held {
+                draw(&mut a, &ctx, size, vec![key(Key::Q)]);
+                assert!(a.drop_hold.is_some(), "Q suspended the tool");
+            }
+            for left in [3, 2, 1, 0] {
+                // No release between: egui marks the later presses as repeats.
+                draw(&mut a, &ctx, size, vec![key(Key::ArrowDown)]);
+                let selection = &a.editor.scene.selection;
+                let count = match mode {
+                    Mode::Polygon => selection.faces.len(),
+                    Mode::Edge => selection.edges.len(),
+                    _ => selection.vertices.len(),
+                };
+                assert_eq!(count, left, "{mode:?}, tool {tool}, Q held {drop_held}");
+            }
+        }
+    }
+}
+
+#[test]
+fn held_select_more_key_follows_the_remapped_shortcut() {
+    let mut a = grid_app();
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    a.bindings.insert("Select More".into(), "F12".into());
+    a.bindings.insert("Invert".into(), "ArrowUp".into());
+    a.editor.scene.selection.mode = Mode::Polygon;
+    a.editor.scene.selection.faces = vec![4, 5].into();
+    for _ in 0..2 {
+        draw(&mut a, &ctx, size, vec![]);
+    }
+    let at = a.viewport_rect.center();
+    draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![Event::PointerMoved(at), key(Key::F12)],
+    );
+    draw(&mut a, &ctx, size, vec![key(Key::F12)]);
+    assert_eq!(a.editor.scene.selection.faces, vec![4, 5, 6, 7]);
+
+    // Up Arrow now inverts once; repeating it must not invert again.
+    draw(&mut a, &ctx, size, vec![key(Key::ArrowUp)]);
+    let inverted = a.editor.scene.selection.faces.clone();
+    assert_eq!(inverted.len(), 12);
+    draw(&mut a, &ctx, size, vec![key(Key::ArrowUp)]);
+    assert_eq!(a.editor.scene.selection.faces, inverted);
 }
 
 // Jason decision 2026-11-01 (SEL-U01): Shift+click adds in every mode, and
@@ -848,18 +965,6 @@ fn slow_second_click_and_other_modes_do_not_select_a_loop() {
     click(&mut a, &ctx, at, Modifiers::CTRL);
     click(&mut a, &ctx, at, Modifiers::CTRL);
     assert!(a.editor.scene.selection.edges.is_empty());
-
-    // Point 6 (a Polygon double-click selects the connected piece; see
-    // polygon_double_click_selects_the_connected_piece).
-    let r = a.viewport_rect;
-    a.editor.scene.selection.mode = Mode::Vertex;
-    a.run(Command::ClearSelection);
-    let at = a.camera.project(DVec3::new(-1., 0., -1.), r).unwrap().0;
-    click(&mut a, &ctx, at, Modifiers::NONE);
-    click(&mut a, &ctx, at, Modifiers::NONE);
-    let s = &a.editor.scene.selection;
-    assert_eq!(s.vertices.len(), 1, "Vertex: one pick");
-    assert!(s.edges.is_empty());
 }
 
 // Jason, 2026-11-10: in Polygons mode a double-click selects every polygon

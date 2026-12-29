@@ -666,9 +666,9 @@ impl Operandi {
         } else {
             Popup::menu(&response)
         };
-        let inputs = self.editor.scene.shader_tree.node_inputs_for(node.id);
         popup.show(|ui| {
             self.menu_owned_input = true;
+            let inputs = self.editor.scene.shader_tree.node_inputs_for(node.id);
             if let Some(edited) = effect_menu(ui, node, &inputs) {
                 self.replace_layer(edited, false);
                 ui.close();
@@ -823,6 +823,46 @@ impl Operandi {
         Some(format!("item.channel {path} {} layer:{id}", brace(text)))
     }
 
+    /// What a layer's Properties start with, above its rows: its type, how
+    /// many layers are selected and, for an instance (layer menu §3), its
+    /// source with Revert All to Source. True when that button ran.
+    fn layer_title_rows(
+        &mut self,
+        ui: &mut Ui,
+        node: &Node,
+        selected: usize,
+        overridden: bool,
+    ) -> bool {
+        if selected > 1 {
+            // Gang-editing several layers of one type comes later.
+            ui.weak(format!(
+                "{selected} layers selected · showing {}",
+                node.name
+            ));
+        }
+        ui.strong(node.type_label());
+        let tree = &self.editor.scene.shader_tree;
+        let Some(source) = tree.instance_source(node.id) else {
+            return false;
+        };
+        let name = tree
+            .get(source)
+            .map_or("(missing)".to_owned(), |n| n.name.clone());
+        ui.weak(format!("Instance of {name}"));
+        let revert = overridden
+            && ui
+                .button("Revert All to Source")
+                .on_hover_text("Drop every override: follow the source again")
+                .clicked();
+        if revert {
+            self.run(Command::ShaderTree(ShaderTreeEdit::RevertToSource {
+                node: node.id,
+                paths: None,
+            }));
+        }
+        revert
+    }
+
     /// Properties for the selected shader tree layer(s).
     pub(crate) fn shading_properties(&mut self, ui: &mut Ui) {
         match self.shading.environment {
@@ -879,41 +919,18 @@ impl Operandi {
         if self.properties_tab == crate::material_layout::TAGS_TAB {
             return self.layer_tags_tab(ui, node.id);
         }
-        if nodes.len() > 1 {
-            // Gang-editing several layers of one type comes later.
-            ui.weak(format!(
-                "{} layers selected · showing {}",
-                nodes.len(),
-                node.name
-            ));
-        }
-        ui.strong(node.type_label());
-        // An instance (layer menu §3): its source, and its overridden
-        // settings marked in italics with Revert to Source.
         let overridden = operandi_core::shader_instances::overridden_labels(&node);
-        if let Some(source) = self.editor.scene.shader_tree.instance_source(node.id) {
-            let name = self
-                .editor
-                .scene
-                .shader_tree
-                .get(source)
-                .map_or("(missing)".to_owned(), |n| n.name.clone());
-            ui.weak(format!("Instance of {name}"));
-            if !overridden.is_empty()
-                && ui
-                    .button("Revert All to Source")
-                    .on_hover_text("Drop every override: follow the source again")
-                    .clicked()
-            {
-                self.run(Command::ShaderTree(ShaderTreeEdit::RevertToSource {
-                    node: node.id,
-                    paths: None,
-                }));
-                return;
-            }
+        // Once, on the first of several tabs on show (PT-10).
+        if !self.property_pages.shared_rows_elsewhere
+            && self.layer_title_rows(ui, &node, nodes.len(), !overridden.is_empty())
+        {
+            return;
         }
         // A reference has no settings of its own (layer menu §4).
         if let Some(target) = node.extras.reference {
+            if self.property_pages.shared_rows_elsewhere {
+                return;
+            }
             let tree = &self.editor.scene.shader_tree;
             let name = tree
                 .get(target)
@@ -936,7 +953,7 @@ impl Operandi {
         }
         // A locked Library item's fields are read-only (layer menu §4).
         let locked = self.editor.scene.shader_tree.is_locked(node.id);
-        if locked {
+        if locked && !self.property_pages.shared_rows_elsewhere {
             ui.weak("Locked Library item: Unlock Preset to edit it");
         }
         crate::form::rows::mark_overridden(

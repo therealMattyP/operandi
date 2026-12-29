@@ -36,7 +36,7 @@ fn arnold_kit() -> Option<PathBuf> {
 
 /// A Kits folder with the built Hydra kit and the Arnold kit, when both
 /// are built.
-fn kit_with_arnold() -> Option<PathBuf> {
+pub(super) fn kit_with_arnold() -> Option<PathBuf> {
     let hydra = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../development/hydra/kit/hydra");
     let helper = hydra.join(format!(
         "bin/{}/operandi-hydra{}",
@@ -74,7 +74,7 @@ fn link(from: &std::path::Path, to: &std::path::Path) {
     let _ = std::os::windows::fs::symlink_dir(from, to);
 }
 
-fn arnold(kits: &std::path::Path, caches: &std::path::Path) -> KitRenderer {
+pub(super) fn arnold(kits: &std::path::Path, caches: &std::path::Path) -> KitRenderer {
     let mut state = KitState::default();
     state.enabled.insert("hydra".into());
     state.enabled.insert("arnold".into());
@@ -103,7 +103,7 @@ fn turning_the_arnold_kit_off_removes_arnold() {
     let _ = std::fs::remove_dir_all(&caches);
 }
 
-fn temp(tag: &str) -> PathBuf {
+pub(super) fn temp(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oc-arnold-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -232,7 +232,7 @@ fn a_live_arnold_session_draws_the_red_cube_and_follows_the_camera() {
     };
     let view = View::perspective(DVec3::new(0., 0., 4.), DVec3::X, DVec3::Y, -DVec3::Z, 0.4);
     let mut s = LiveSession::start(&renderer).unwrap();
-    s.send_scene(snapshot::live(&e.scene, view, 64, 48).unwrap())
+    s.send_scene(snapshot::live(&e.scene, view, 64, 48).unwrap().0)
         .unwrap();
     s.send_view(&view_from(0.));
     let first = frame_for(&mut s, 1, &Vec::new());

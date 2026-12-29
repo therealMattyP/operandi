@@ -140,3 +140,18 @@ fn torus_and_capsule_min_max_rows_move_position_and_size() {
     a.fields.insert("cap_max1".into(), "-5 m".into());
     assert!(!a.confirm_fields(), "Max below Min is refused");
 }
+
+/// CH-03: with Radius 0 there's no rounding to shape, so Radius Segments,
+/// Sharp and Bulge are greyed; a Radius wakes them. A script may still set
+/// Radius Segments and Sharp first.
+#[test]
+fn cube_rounding_rows_wait_for_a_radius() {
+    const ROWS: [&str; 3] = ["Radius Segments", "Sharp", "Bulge"];
+    let mut a = live(Tool::Box);
+    assert!(greyed(&a, &ROWS).iter().all(Option::is_some));
+    a.execute("tool.attr prim.cube radius_segments 5");
+    assert_eq!(params(&a).cube_rounding.segments, 5, "{}", a.status);
+    enter(&mut a, "cube_radius", "0.1");
+    assert!(greyed(&a, &ROWS).iter().all(Option::is_none));
+    assert_eq!(params(&a).cube_rounding.segments, 5);
+}

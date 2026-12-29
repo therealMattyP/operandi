@@ -51,7 +51,14 @@
       "command": "operandi.topology.tool \"Smooth\"",
       "label": "Smooth",
       "icon": "smooth",
-      "tooltip": "Smooth · with Constrain to Background on · operandi.topology.tool"
+      "tooltip": "Smooth · with Constrain to Background on · operandi.topology.tool\n{variants}",
+      "variants": {
+        "ctrl": {
+          "line": "operandi.topology.tool \"Smooth Brush\"",
+          "label": "Smooth Brush",
+          "tooltip": "Smooth Brush · paint over the mesh to smooth it there, with Constrain to Background on; right-drag sizes the brush\n{variants}"
+        }
+      }
     },
     {
       "divider": ""

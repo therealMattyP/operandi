@@ -56,8 +56,8 @@ impl Axes {
 
     // In measured LWSC 8 object space, Layout composes column vectors as
     // Position + PivotHPB(degrees) * MotionHPB(radians) * Scale * (p - pivot).
-    // A native pivot instead conjugates the rotation and scale. Put the
-    // preceding turn in the static rotation so scale stays on the right.
+    // A native pivot instead turns the axes the rotation is about. Put the
+    // preceding turn in the static rotation.
     fn source_turn(&self, entry: &Entry) -> Result<Option<glam::DQuat>> {
         let Some(raw) = entry.slots.pivot_rotation.filter(|p| *p != DVec3::ZERO) else {
             return Ok(None);
@@ -92,13 +92,11 @@ impl Axes {
         // LW stores the pivot's location as Position. Operandi stores the
         // item's translation, then applies T(pivot) R S T(-pivot).
         if pivot != DVec3::ZERO {
-            scene.animation.rig.pivots.insert(
-                id,
-                crate::rig::Pivot {
-                    position: pivot,
-                    ..Default::default()
-                },
-            );
+            let pivot = crate::rig::Pivot {
+                position: pivot,
+                ..Default::default()
+            };
+            scene.set_pivot_of(id, pivot)?;
         }
         let mut values = [DVec3::ZERO, DVec3::ZERO, DVec3::ONE];
         for (src, channel) in e.channels.iter().enumerate() {
@@ -175,43 +173,43 @@ pub(super) fn place_items(
     Ok(())
 }
 
-/// Convert Operandi's known rig pivot conjugation to ordinary channels,
-/// keeping the pivot point. A source Layout pivot turn is handled
-/// separately by Axes::source_turn.
+/// Put a pivot's turn into the item's ordinary rotation, keeping the pivot
+/// point. A source Layout pivot turn is handled separately by
+/// Axes::source_turn.
 pub(super) fn fold_pivot(
     scene: &Scene,
     item: &crate::Item,
     pivot: crate::rig::Pivot,
 ) -> Result<Transform> {
-    if TRANSFORM_CHANNELS[3..].iter().any(|name| {
+    if TRANSFORM_CHANNELS[3..6].iter().any(|name| {
         scene
             .animation
             .channels
             .contains_key(&ChannelKey::new(item.id, name))
     }) {
-        return Err("Rotated pivots with animated rotation or scale need baking first".into());
+        return Err("Rotated pivots with animated rotation need baking first".into());
     }
-    let p = pivot.rotation;
-    let basis = glam::DQuat::from_euler(glam::EulerRot::XYZ, p.x, p.y, p.z);
-    let turn = DMat3::from_quat(basis);
     let t = &item.transform;
-    let scaled = turn * DMat3::from_diagonal(t.scale) * turn.transpose();
     let mut folded = t.clone();
-    folded.scale = DVec3::new(scaled.x_axis.x, scaled.y_axis.y, scaled.z_axis.z);
-    let rotation = basis * t.rotation_quat() * basis.inverse();
-    folded.rotation = t.angles_for(rotation);
+    let turned = DMat3::from_mat4(scene.local_matrix(item))
+        * crate::item_shear::shape(t.shear, t.scale).inverse();
+    if !turned.is_finite() {
+        return Err("A flat item with a rotated pivot needs baking first".into());
+    }
+    folded.rotation = t.angles_for(glam::DQuat::from_mat3(&turned).normalize());
     let plain = crate::rig::Pivot {
         rotation: DVec3::ZERO,
+        rotation_compensation: DVec3::ZERO,
         ..pivot
     };
-    // A rotated nonuniform scale can introduce shear. Compare the entire
-    // matrix with the original, allowing only f64 roundoff.
+    let mut stack = crate::transform_stack::TransformStack::default();
+    stack.set_pivot(plain);
     const PLACEMENT_EPS: f64 = 1e-10;
-    if !plain
-        .apply(folded.matrix())
+    if !stack
+        .matrix(&folded)
         .abs_diff_eq(scene.local_matrix(item), PLACEMENT_EPS)
     {
-        return Err("The pivot introduces shear that Layout motion cannot represent".into());
+        return Err("Cannot preserve the rotated pivot in Layout motion".into());
     }
     Ok(folded)
 }

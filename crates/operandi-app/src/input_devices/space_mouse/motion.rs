@@ -8,7 +8,7 @@
 //! doesn't depend on the frame rate.
 use super::decode::{FULL_SCALE, RawAxes};
 use super::prefs::{AxisLock, SpaceMousePreferences, ZoomWith};
-use crate::camera::{Camera, View};
+use crate::camera::Camera;
 
 /// Orbit rate at full deflection, radians per second (provisional).
 pub const ROTATE_RATE: f64 = 2.;
@@ -55,12 +55,6 @@ impl Step {
             && self.up == 0.
             && self.zoom == 1.
     }
-}
-
-/// Whether `view` is one of the fixed views (Top, Front ...), which the
-/// puck pans and zooms but never turns.
-pub fn is_fixed(view: View) -> bool {
-    !matches!(view, View::Perspective | View::Orthographic)
 }
 
 /// The view change for `axes` held for `dt` seconds. In a `fixed` view
@@ -119,7 +113,7 @@ pub fn step(axes: RawAxes, prefs: &SpaceMousePreferences, dt: f64, fixed: bool) 
 /// that view (Jason, 2026-11-10). Perspective and the free orthographic
 /// view turn as before. Returns whether anything moved.
 pub fn apply(camera: &mut Camera, mut s: Step) -> bool {
-    if is_fixed(camera.view) {
+    if camera.is_fixed() {
         s.yaw = 0.;
         s.pitch = 0.;
         s.roll = 0.;
@@ -148,6 +142,7 @@ pub fn apply(camera: &mut Camera, mut s: Step) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::View;
 
     fn axes(t: [i16; 3], r: [i16; 3]) -> RawAxes {
         RawAxes { t, r }

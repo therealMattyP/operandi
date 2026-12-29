@@ -293,7 +293,7 @@ fn instanced_scene(path: &Path, scale: f64) -> std::io::Result<()> {
             mesh.faces.push(Face {
                 vertices: p.clone(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

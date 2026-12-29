@@ -204,8 +204,11 @@ impl Editor {
                 placed_centre: None,
                 main_axis: None,
                 preview_error: None,
+                kit_waiting: Vec::new(),
+                kit_events: Default::default(),
                 point_copy_drag: false,
                 pivots: Default::default(),
+                morph_on_base: false,
             })
         };
         self.extrude_moved_caps = if cursor == 0 {
@@ -232,7 +235,7 @@ impl Editor {
             || l.params.extrude_mode != ExtrudeMode::Shift
             || l.params.extrude_uvs != ExtrudeUvs::None
             || l.params.extrude_sides != 1
-            || l.params.extrude_uv_map.as_deref() != Some("Texture")
+            || l.params.extrude_uv_map != Some(crate::user_defaults::texture_map())
             || !l.params.extrude_uv_selected
             || !l.params.extent.is_finite()
             || l.params.extent.x != 0.
@@ -604,8 +607,11 @@ impl Editor {
                 params: p,
                 applied: false,
                 preview_error: None,
+                kit_waiting: Vec::new(),
+                kit_events: Default::default(),
                 point_copy_drag: false,
                 pivots: Default::default(),
+                morph_on_base: false,
                 action_frame: Some(self.pivot_request(&self.scene, Tool::Extrude).frame()?),
                 placed_centre: None,
                 main_axis: None,
@@ -627,8 +633,11 @@ impl Editor {
             params,
             applied: false,
             preview_error: None,
+            kit_waiting: Vec::new(),
+            kit_events: Default::default(),
             point_copy_drag: false,
             pivots: Default::default(),
+            morph_on_base: false,
             action_frame: frame,
             placed_centre: None,
             main_axis: None,

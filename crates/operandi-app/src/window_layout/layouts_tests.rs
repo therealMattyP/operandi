@@ -391,10 +391,50 @@ fn every_way_in_runs_layout_restore() {
     a.execute("layout.restore Nowhere");
     assert_eq!(a.layouts.current, "Model");
     assert!(a.status.contains("No layout named"), "{}", a.status);
-    // A tool open: switching waits.
+    // A held tool drag still blocks switching (UIC-195).
     a.activate(Tool::Move);
+    a.hold_pointer();
     a.execute("layout.restore UV");
     assert_eq!(a.layouts.current, "Model");
+    a.release_pointer();
+    a.execute("layout.restore UV");
+    assert_eq!(a.layouts.current, "UV", "{}", a.status);
+    assert_eq!(
+        a.editor.session.live.as_ref().map(|l| l.tool),
+        Some(Tool::Move)
+    );
+}
+
+#[test]
+fn layout_switches_with_idle_transform_gizmos() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut a = box_app();
+    frames(&mut a, &ctx, 2);
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale, Tool::Transform] {
+        a.activate(tool);
+        frames(&mut a, &ctx, 1);
+        assert_eq!(a.editor.session.live.as_ref().map(|l| l.tool), Some(tool));
+        assert!(!a.handles(a.viewport_rect).is_empty(), "{tool:?}");
+        let scene = a.editor.scene.clone();
+        let session = a.editor.session.clone();
+        let history = a.editor.history_mark();
+
+        a.execute("layout.restore UV");
+        assert_eq!(a.layouts.current, "UV", "{tool:?}: {}", a.status);
+        frames(&mut a, &ctx, 2);
+        a.execute("layout.restore Model");
+        assert_eq!(a.layouts.current, "Model", "{tool:?}: {}", a.status);
+        frames(&mut a, &ctx, 2);
+        assert_eq!(a.editor.scene, scene);
+        assert!(
+            a.editor.session == session,
+            "{tool:?}: tool session changed"
+        );
+        assert_eq!(a.editor.history_mark(), history);
+        assert!(!a.handles(a.viewport_rect).is_empty(), "{tool:?}");
+        a.run(Command::Drop);
+    }
 }
 
 /// LAY-70 / UIC-190: a third layout is a file and nothing else.
@@ -660,18 +700,21 @@ fn lay40_view_cameras_survive_restart_and_layout_switching() {
         (center, zoom)
     );
     reopened.activate_view(view);
-    assert_eq!(reopened.camera, front);
+    // The angle and zoom are the default ones after a restart; the view
+    // type stays (view_home.rs).
+    assert_eq!(reopened.camera, front.at_home());
+    assert_eq!(reopened.camera.view, camera::View::Front);
 
     reopened.execute("layout.restore Model");
     let [left, right]: [u32; 2] = reopened.views.viewports().try_into().unwrap();
     reopened.activate_view(left);
-    assert_eq!(reopened.camera, perspective);
+    assert_eq!(reopened.camera, Camera::default());
     assert_eq!(
         reopened.display.settings.active.style,
         view_display::Style::Wireframe
     );
     reopened.activate_view(right);
-    assert_eq!(reopened.camera, top);
+    assert_eq!(reopened.camera, top.at_home());
 }
 
 /// A layout saved by an older build whose Maximise had scaled a
@@ -1220,7 +1263,9 @@ fn duplicate_panels_keep_their_first_slots_and_window_menu_recovers_missing_pane
         })
         .unwrap();
     let entries = panels.leaves();
-    assert_eq!(entries.len(), crate::panel_registry::REGISTRY.len());
+    // Every registry panel, plus Node View (the Schematic at a material,
+    // NG-453a).
+    assert_eq!(entries.len(), crate::panel_registry::REGISTRY.len() + 1);
     let entry = |name| entries.iter().find(|entry| entry.title == name).unwrap();
     assert!(entry("Items").checked);
     assert!(entry("UV Maps").checked);
@@ -1485,4 +1530,52 @@ fn wheel_zoom_writes_the_layout_once_it_settles() {
     assert_eq!(read(), before, "no layout writes while the wheel turns");
     frames(&mut a, &ctx, 60);
     assert_ne!(read(), before, "the zoomed view is saved once it settles");
+}
+
+/// NG-453a (#1953): a layout saved with a Node View tab opens the Schematic
+/// panel in its place, at the material level, and saves it as "Schematic";
+/// with both tabs it keeps one.
+#[test]
+fn ng453a_a_saved_node_view_tab_opens_the_schematic_at_the_material_level() {
+    use crate::panel_registry::PanelKind as K;
+    use operandi_layout::{DockPanel, Frame, Slot};
+
+    let mut a = box_app();
+    let mut doc = a.capture_layout().unwrap();
+    doc.windows.clear();
+    doc.frame = Frame::DockTabs {
+        children: vec![
+            Frame::DockPanel {
+                pane: DockPanel::Items,
+                frame: Box::new(Frame::Tabs {
+                    tabs: vec![Slot::new("Items")],
+                    active: 0,
+                    minimized: false,
+                }),
+            },
+            Frame::DockTab(Slot::new("Node View")),
+            Frame::DockTab(Slot::new("Schematic")),
+            Frame::Panel(Slot::new(operandi_layout::VIEW_3D)),
+        ],
+        active: 1,
+    };
+    a.apply_layout_doc(&doc).unwrap();
+    assert!(a.registry_panel_open(K::Schematic), "{}", a.status);
+    assert_eq!(a.views.dock_tabs.len(), 1, "one Schematic tab is kept");
+    assert!(a.schematic_panel_at_material(), "the material level shows");
+    let saved = serde_json::to_string(&a.capture_layout().unwrap()).unwrap();
+    assert!(!saved.contains("Node View"), "{saved}");
+    assert!(saved.contains("\"Schematic\""), "{saved}");
+}
+
+/// NG-453a: zones and other places that saved the panel kind `node_view`
+/// read it as the Schematic.
+#[test]
+fn ng453a_a_saved_node_view_kind_reads_as_the_schematic() {
+    let kind: PanelKind = serde_json::from_str("\"node_view\"").unwrap();
+    assert_eq!(kind, PanelKind::Schematic);
+    assert_eq!(
+        serde_json::to_string(&PanelKind::Schematic).unwrap(),
+        "\"schematic\""
+    );
 }

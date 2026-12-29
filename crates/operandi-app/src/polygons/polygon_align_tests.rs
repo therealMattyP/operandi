@@ -263,6 +263,19 @@ fn refusal_keeps_scene_history_redo_and_shows_no_acknowledgment() {
     a.execute("undo");
     assert!(!a.editor.history.redo.is_empty());
     a.editor.scene.selection.faces = Default::default();
+    // With nothing selected Align still refuses authored normals on a face
+    // it would need to reverse.
+    a.editor
+        .scene
+        .active_mut()
+        .unwrap()
+        .mesh
+        .attributes
+        .corner_normals
+        .insert(
+            "n".into(),
+            operandi_core::normal_rows_from_options(vec![vec![None; 4], vec![Some(DVec3::Z); 4]]),
+        );
     let scene = a.editor.scene.clone();
     let (undo, redo) = (a.editor.history.undo.len(), a.editor.history.redo.len());
     let p = button_by_line(&a, "Polygon Align").center();
@@ -273,15 +286,37 @@ fn refusal_keeps_scene_history_redo_and_shows_no_acknowledgment() {
         (undo, redo)
     );
     assert!(a.align_notice.is_none());
-    assert!(a.status.contains("Select polygons"), "{}", a.status);
+    assert!(a.status.contains("authored normals"), "{}", a.status);
     // UIC-307: an armed Reduction settles, Align runs, and Reduction arms
     // again.
+    a.editor
+        .scene
+        .active_mut()
+        .unwrap()
+        .mesh
+        .attributes
+        .corner_normals
+        .remove("n");
     a.editor.scene.selection.faces = vec![0, 1].into();
     a.run(Command::ArmReduction);
     assert!(a.editor.session.reduction.is_some(), "{}", a.status);
     a.execute("poly.align");
     assert!(a.editor.session.reduction.is_some(), "{}", a.status);
     assert!(a.align_notice.is_none());
+}
+
+#[test]
+fn align_with_no_selection_panel_matches_selected_all() {
+    let mut a = fixture();
+    a.editor.scene.selection.faces = Default::default();
+    let before = a.editor.scene.clone();
+    let c = context();
+    frame(&mut a, &c, vec![]);
+    let p = button_by_line(&a, "Polygon Align").center();
+    click(&mut a, &c, p);
+    assert_eq!(a.editor.scene, expected(&before), "{}", a.status);
+    assert!(a.editor.scene.selection.faces.is_empty());
+    assert_eq!(a.align_notice.as_ref().map(|n| n.flipped), Some(1));
 }
 
 #[test]

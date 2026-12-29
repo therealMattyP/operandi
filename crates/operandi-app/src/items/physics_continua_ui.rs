@@ -6,15 +6,19 @@
 //! Every edit goes through `Command::Physics(PhysicsCommand::Continuum)`,
 //! the same operations `operandi.physics.continuum.*` run (UIC-225).
 //! Labels and defaults are provisional (PHYS-Q20).
+use crate::physics_force_ui::RowLights;
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::physics_commands::PhysicsCommand;
 use operandi_core::physics_continua::{
     CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumMethod, ContinuumPreset,
-    ContinuumSettings, MAX_ITERATIONS, MAX_NARROW_BAND, MAX_POISSON_RATIO, MAX_SURFACE_TENSION,
+    ContinuumSettings, MAX_ITERATIONS, MAX_LIQUID_DENSITY, MAX_LIQUID_VISCOSITY, MAX_NARROW_BAND,
+    MAX_POISSON_RATIO, MAX_SURFACE_TENSION, MIN_LIQUID_DENSITY, RESOLUTION_RANGE,
 };
 use operandi_core::physics_continua_commands::ContinuumCommand;
+use operandi_core::physics_estimate::{self, Estimate};
 use operandi_core::physics_smoke::{MAX_CFL, MAX_SUBSTEPS, MIN_CFL};
+use operandi_core::physics_values::SLEEP;
 
 /// The Properties tab of a sand, snow, soil or liquid mesh.
 pub(crate) const MATERIAL_TAB: &str = "Material Body";
@@ -26,6 +30,7 @@ const NOT_SOLID: &str = "Liquids have no stiffness";
 const NOT_SLURRY: &str = "Only slurry has these";
 const NOT_LIQUID: &str = "Only Liquid (FLIP) has these";
 const KEEPS_SWIRLS: &str = "Switch Keep Swirls off first";
+const NOT_KEPT_FULL: &str = "Switch Keep Full on first";
 const NOT_SNOW: &str = "Only snow has these";
 const NOT_MPM: &str = "Liquid (FLIP) has no material values yet";
 const FLIP_HAS_NO_METHOD: &str = "Liquid (FLIP) has its own solver";
@@ -56,22 +61,55 @@ impl Operandi {
         // "the type's own", that value is filled in (an edit writes it).
         let old = old.resolved();
         let mut next = old.clone();
+        // UIC-112: each row that is a channel shows its key light
+        // (physics/*_channels.rs).
+        let light = |names: &[&str], changed: bool| self.physics_row_light(names, changed);
         let mut preset = None;
         crate::form::rows::section(ui, "Material", false, |ui| {
-            material_rows(ui, item.id, &mut next, &solvers);
-            method_rows(ui, item.id, &mut next);
+            material_rows(ui, item.id, &mut next, &solvers, &light);
+            let estimate = paced(ui, (item.id, "estimate"), || {
+                physics_estimate::material(&self.editor.scene, &item)
+            });
+            estimate_row(ui, estimate, "Resolution");
+            method_rows(ui, item.id, &mut next, &light);
             preset = preset_row(ui, item.id, &old);
         });
         crate::form::rows::section(ui, "Material Values", false, |ui| {
             material_value_rows(ui, &mut next);
         });
+        crate::form::rows::section(ui, "Melting", false, |ui| {
+            super::physics_continua_melting_ui::melting_rows(ui, &mut next);
+        });
         crate::form::rows::section(ui, "Domain", false, |ui| {
-            domain_rows(ui, &mut next, bounds);
+            domain_rows(ui, &mut next, bounds, &light);
         });
         crate::form::rows::section(ui, "Behaviour", false, |ui| {
-            behaviour_rows(ui, &mut next);
+            behaviour_rows(ui, &mut next, &light);
+        });
+        if old.kind.is_flip() {
+            let sources = super::physics_liquid_take_ui::take_sources(&self.editor.scene, item.id);
+            crate::form::rows::section(ui, "Take In", false, |ui| {
+                super::physics_liquid_take_ui::take_rows(ui, item.id, &mut next, &sources);
+            });
+        }
+        crate::form::rows::section(ui, "Display", false, |ui| {
+            super::physics_color_by_ui::rows(
+                ui,
+                egui::Id::new(("material color by", item.id)),
+                &mut next.color_by,
+            );
+        });
+        let mut value = None;
+        crate::form::rows::section(ui, "Values", false, |ui| {
+            let known: &super::physics_values_ui::Known = if old.kind.is_flip() {
+                &operandi_core::physics_values::LIQUID_KNOWN
+            } else {
+                &operandi_core::physics_values::KNOWN
+            };
+            value = self.sim_value_rows(ui, item.id, &old.values, known, None);
         });
         self.add_particle_surface_button(ui);
+        self.add_whitewater_button(ui, old.kind.is_flip());
         if crate::option_row::button(ui, "Remove Material")
             .on_hover_text("Take the sand, snow, soil or liquid off this mesh")
             .clicked()
@@ -85,6 +123,7 @@ impl Operandi {
         }
         if let Some(edit) = preset
             .map(ContinuumEdit::Preset)
+            .or_else(|| value.map(|(name, v)| ContinuumEdit::Value(name, v)))
             .or_else(|| continuum_change(&old, &next))
         {
             self.run(Command::Physics(PhysicsCommand::Continuum(
@@ -146,6 +185,52 @@ impl Operandi {
     }
 }
 
+/// The answer of `work`, worked out again every frame while that is quick.
+/// It goes over whole meshes: when that takes long, the last answer stands
+/// for [`REST`] times as long, so a heavy mesh doesn't slow the window.
+pub(crate) fn paced<T: Clone + Send + Sync + 'static>(
+    ui: &Ui,
+    key: impl std::hash::Hash,
+    work: impl FnOnce() -> T,
+) -> T {
+    /// Takes at most a thirtieth of the time.
+    const REST: u32 = 30;
+    /// Quicker than this is worked out every frame.
+    const QUICK: std::time::Duration = std::time::Duration::from_micros(500);
+    let id = egui::Id::new(("paced", key));
+    let start = std::time::Instant::now();
+    if let Some((answer, next)) = ui.data(|d| d.get_temp::<(T, std::time::Instant)>(id))
+        && start < next
+    {
+        return answer;
+    }
+    let answer = work();
+    let took = start.elapsed();
+    if took > QUICK {
+        let next = std::time::Instant::now() + took * REST;
+        ui.data_mut(|d| d.insert_temp(id, (answer.clone(), next)));
+    }
+    answer
+}
+
+/// How much there will be to simulate, before it is: in the error colour
+/// past what the solver takes, where a larger `setting` helps.
+pub(crate) fn estimate_row(ui: &mut Ui, estimate: Option<Estimate>, setting: &str) {
+    let Some(estimate) = estimate else {
+        return;
+    };
+    if estimate.too_many() {
+        let text = format!("That is {}. Use a larger {setting}", estimate.text());
+        ui.colored_label(ui.visuals().error_fg_color, text);
+        return;
+    }
+    crate::option_row::value(ui, "Estimate", &estimate.amount()).on_hover_text(format!(
+        "About how much there is at the start. Half the {setting} is eight times as much",
+    ));
+    crate::option_row::value(ui, "Frame Size", &estimate.frame_size())
+        .on_hover_text("About how much memory each simulated frame takes");
+}
+
 /// The mesh's world bounds, for the automatic domain shown in the rows.
 fn world_bounds(scene: &operandi_core::Scene, item: &operandi_core::Item) -> (DVec3, DVec3) {
     let Ok(world) = scene.world_matrix(item.id) else {
@@ -190,7 +275,10 @@ fn material_rows(
     id: u64,
     next: &mut ContinuumSettings,
     solvers: &[(Option<u64>, String)],
+    light: RowLights,
 ) {
+    let new = ContinuumSettings::default();
+    light(&["continuumEnable"], next.enabled != new.enabled);
     crate::option_row::check(ui, "Enable", &mut next.enabled)
         .on_hover_text("Off leaves the mesh as it is without simulating it");
     let choices: Vec<(Option<u64>, &str)> = solvers.iter().map(|(i, n)| (*i, n.as_str())).collect();
@@ -205,6 +293,7 @@ fn material_rows(
     .on_hover_text("The Dynamics Solver that simulates this material");
     let kinds: Vec<(ContinuumKind, &str)> =
         ContinuumKind::ALL.iter().map(|k| (*k, k.label())).collect();
+    light(&["continuumType"], next.kind != new.kind);
     crate::option_row::choice(
         ui,
         &format!("continuum-kind-{id}"),
@@ -214,14 +303,23 @@ fn material_rows(
     )
     .response
     .on_hover_text(
-        "Sand, Snow, Soil and Slurry run on the material-point solver; Liquid on the FLIP solver",
+        "Sand, Snow, Soil, Slurry and Jelly run on the material-point solver; Liquid on the FLIP solver",
     );
+    light(&["continuumResolution"], next.resolution != new.resolution);
     distance(
         ui,
         "Resolution",
         &mut next.resolution,
-        (0.001, 10.0),
+        RESOLUTION_RANGE,
         "Distance between grains (Liquid: voxel size). Half the size is eight times the points and much slower",
+    );
+    light(
+        &[
+            "continuumVelocityX",
+            "continuumVelocityY",
+            "continuumVelocityZ",
+        ],
+        next.velocity != new.velocity,
     );
     crate::option_row::vector(
         ui,
@@ -237,6 +335,10 @@ fn material_rows(
             );
         },
     );
+    light(
+        &["continuumGravityScale"],
+        next.gravity_scale != new.gravity_scale,
+    );
     number(
         ui,
         "Gravity Scale",
@@ -250,12 +352,14 @@ fn material_rows(
 /// Method and Iterations: how the material-point solver solves the body
 /// (greyed for Liquid, which runs on FLIP; Iterations greyed with MLS,
 /// UIC-92).
-fn method_rows(ui: &mut Ui, id: u64, next: &mut ContinuumSettings) {
+fn method_rows(ui: &mut Ui, id: u64, next: &mut ContinuumSettings, light: RowLights) {
+    let new = ContinuumSettings::default();
     ui.gated_ui(next.kind.is_flip().then_some(FLIP_HAS_NO_METHOD), |ui| {
         let methods: Vec<(ContinuumMethod, &str)> = ContinuumMethod::ALL
             .iter()
             .map(|m| (*m, m.label()))
             .collect();
+        light(&["continuumMethod"], next.method != new.method);
         crate::option_row::choice(
             ui,
             &format!("continuum-method-{id}"),
@@ -271,6 +375,7 @@ fn method_rows(ui: &mut Ui, id: u64, next: &mut ContinuumSettings) {
         );
         let pb = next.method == ContinuumMethod::PositionBased;
         ui.gated_ui((!pb).then_some(MLS_HAS_NO_ITERATIONS), |ui| {
+            light(&["continuumIterations"], next.iterations != new.iterations);
             crate::option_row::field_row(ui, "Iterations", |ui| {
                 let mut n = f64::from(next.iterations);
                 ui.add(
@@ -425,7 +530,14 @@ fn optional_number(
 }
 
 /// Grow, or the box: Automatic with Margin, or its corners.
-fn domain_rows(ui: &mut Ui, next: &mut ContinuumSettings, bounds: (DVec3, DVec3)) {
+fn domain_rows(
+    ui: &mut Ui,
+    next: &mut ContinuumSettings,
+    bounds: (DVec3, DVec3),
+    light: RowLights,
+) {
+    let new = ContinuumSettings::default();
+    light(&["continuumGrow"], next.grow != new.grow);
     crate::option_row::check(ui, "Grow", &mut next.grow).on_hover_text(
         "The material moves freely and the solver follows it; off holds it in a box with walls",
     );
@@ -445,6 +557,10 @@ fn domain_rows(ui: &mut Ui, next: &mut ContinuumSettings, bounds: (DVec3, DVec3)
         next.domain_max = None;
     }
     if auto {
+        light(
+            &["continuumDomainMargin"],
+            next.domain_margin != new.domain_margin,
+        );
         distance(
             ui,
             "Margin",
@@ -469,12 +585,18 @@ fn domain_rows(ui: &mut Ui, next: &mut ContinuumSettings, bounds: (DVec3, DVec3)
 }
 
 /// Collision settings and the liquid-only controls.
-fn behaviour_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
+fn behaviour_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
+    let new = ContinuumSettings::default();
     let flip = next.kind.is_flip();
     let mpm = !flip;
+    light(&["continuumCollide"], next.collide != new.collide);
     crate::option_row::check(ui, "Collide", &mut next.collide)
         .on_hover_text("Bodies push the material aside");
     ui.gated_ui((!next.collide).then_some(COLLIDE_OFF), |ui| {
+        light(
+            &["continuumPushBodies"],
+            next.push_bodies != new.push_bodies,
+        );
         crate::option_row::check(ui, "Push Bodies", &mut next.push_bodies).on_hover_text(if flip {
             "The liquid pushes the Dynamic bodies it touches: they float, sink or are \
              carried along"
@@ -486,21 +608,93 @@ fn behaviour_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
     ui.gated_ui(
         (!next.collide || flip).then_some(if flip { NOT_LIQUID } else { COLLIDE_OFF }),
         |ui| {
+            light(&["continuumFriction"], next.friction != new.friction);
             number(ui, "Friction", &mut next.friction, 0.01, (0.0, 10.0), "");
         },
     );
-    ui.gated_ui(mpm.then_some(NOT_LIQUID), |ui| liquid_rows(ui, next));
+    ui.gated_ui(mpm.then_some(NOT_LIQUID), |ui| liquid_rows(ui, next, light));
 }
 
-/// Keep Swirls, Splashiness, Even Particles, Surface Tension, Narrow
-/// Band, Max Substeps, CFL Number, Sticky Walls, Open Top (Liquid).
-fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
+/// The liquid's own Viscosity and Density.
+fn thickness_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
+    let new = ContinuumSettings::default();
+    light(
+        &["continuumLiquidViscosity"],
+        next.liquid_viscosity != new.liquid_viscosity,
+    );
+    crate::option_row::field_row(ui, "Viscosity", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.liquid_viscosity)
+                .speed(0.01)
+                .range(0.0..=MAX_LIQUID_VISCOSITY)
+                .max_decimals(4)
+                .suffix(" Pa·s"),
+        )
+        .on_hover_text(
+            "How thick the liquid is: thick liquid flows slowly, folds and coils. \
+             Water is 0.001, maple syrup about 0.2, honey 2 to 10. 0 is none",
+        );
+    });
+    light(
+        &["continuumLiquidDensity"],
+        next.liquid_density != new.liquid_density,
+    );
+    crate::option_row::field_row(ui, "Density", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.liquid_density)
+                .speed(1.0)
+                .range(MIN_LIQUID_DENSITY..=MAX_LIQUID_DENSITY)
+                .suffix(" kg/m³"),
+        )
+        .on_hover_text(
+            "How heavy the liquid is: the same Viscosity slows a heavier liquid less, \
+             and bodies float higher in it. Water is 1000, syrup about 1330",
+        );
+    });
+}
+
+/// Start Asleep (Liquid): the `sleep` value on every particle, so the
+/// liquid stands in its shape until a moving body touches it.
+fn asleep_row(ui: &mut Ui, next: &mut ContinuumSettings) {
+    let mut asleep = next.values.get(SLEEP).is_some_and(|v| *v > 0.5);
+    let was = asleep;
+    crate::option_row::check(ui, "Start Asleep", &mut asleep).on_hover_text(
+        "The liquid holds still in its starting shape, even in the air, until a moving \
+         body touches it; then all of it flows. Sets the sleep value",
+    );
+    if asleep != was {
+        operandi_core::physics_values::set(&mut next.values, SLEEP, asleep.then_some(1.0));
+    }
+}
+
+/// Keep Full and the frames it fills in (Liquid): the mesh as a tap.
+fn source_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
+    light(&["continuumKeepFull"], next.keep_full);
+    crate::option_row::check(ui, "Keep Full", &mut next.keep_full).on_hover_text(
+        "The mesh stays full of liquid, and what leaves it at Start Velocity pours on: \
+         a tap or a nozzle. Off fills it once, at the start",
+    );
+    ui.gated_ui((!next.keep_full).then_some(NOT_KEPT_FULL), |ui| {
+        crate::physics_smoke_ui::frame_row(ui, "Keep Full Start", &mut next.keep_full_start);
+        crate::physics_smoke_ui::frame_row(ui, "Keep Full End", &mut next.keep_full_end);
+    });
+}
+
+/// Keep Full, Start Asleep, Keep Swirls, Splashiness, Even Particles,
+/// Surface Tension, Viscosity, Density, Narrow Band, Max Substeps, CFL
+/// Number, Sticky Walls, Open Top (Liquid).
+fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
+    let new = ContinuumSettings::default();
+    source_rows(ui, next, light);
+    asleep_row(ui, next);
+    light(&["continuumKeepSwirls"], next.apic != new.apic);
     crate::option_row::check(ui, "Keep Swirls", &mut next.apic).on_hover_text(
         "Carries the liquid's turning between particles and grid (APIC): \
          swirls and splashes keep their shape. Off: the older FLIP blend \
          that Splashiness sets",
     );
     ui.gated_ui(next.apic.then_some(KEEPS_SWIRLS), |ui| {
+        light(&["continuumSplashiness"], next.flip_ratio != new.flip_ratio);
         crate::option_row::field_row(ui, "Splashiness", |ui| {
             ui.add(
                 crate::numeric_tab::DragValue::new(&mut next.flip_ratio)
@@ -511,9 +705,14 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
             .on_hover_text("1 lively and splashy, 0 calm and thick");
         });
     });
+    light(&["continuumEvenParticles"], next.reseed != new.reseed);
     crate::option_row::check(ui, "Even Particles", &mut next.reseed).on_hover_text(
         "Refills the liquid where particles ran thin, thins out crowds and \
              keeps thin splashing sheets from tearing early",
+    );
+    light(
+        &["continuumSurfaceTension"],
+        next.surface_tension != new.surface_tension,
     );
     crate::option_row::field_row(ui, "Surface Tension", |ui| {
         ui.add(
@@ -525,6 +724,11 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
         )
         .on_hover_text("Pulls drops round and holds thin streams together; water is 0.073");
     });
+    thickness_rows(ui, next, light);
+    light(
+        &["continuumNarrowBand"],
+        next.narrow_band != new.narrow_band,
+    );
     crate::option_row::field_row(ui, "Narrow Band", |ui| {
         let mut band = f64::from(next.narrow_band);
         ui.add(
@@ -539,6 +743,10 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
         );
         next.narrow_band = narrow_band(next.narrow_band, band);
     });
+    light(
+        &["continuumMaxSubsteps"],
+        next.max_substeps != new.max_substeps,
+    );
     crate::option_row::field_row(ui, "Max Substeps", |ui| {
         let mut most = f64::from(next.max_substeps);
         ui.add(
@@ -553,6 +761,7 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
         );
         next.max_substeps = most.round() as u32;
     });
+    light(&["continuumCfl"], next.cfl != new.cfl);
     crate::option_row::field_row(ui, "CFL Number", |ui| {
         ui.add(
             crate::numeric_tab::DragValue::new(&mut next.cfl)
@@ -565,9 +774,11 @@ fn liquid_rows(ui: &mut Ui, next: &mut ContinuumSettings) {
              further than this many voxels. Higher is faster and coarser",
         );
     });
+    light(&["continuumNoSlip"], next.no_slip != new.no_slip);
     crate::option_row::check(ui, "Sticky Walls", &mut next.no_slip)
         .on_hover_text("The liquid sticks to bodies instead of sliding along them");
     if !next.grow {
+        light(&["continuumOpenTop"], next.open_top != new.open_top);
         crate::option_row::check(ui, "Open Top", &mut next.open_top)
             .on_hover_text("Liquid that leaves through the domain's top is gone");
     }
@@ -663,14 +874,33 @@ pub(crate) fn continuum_change(
         (old.reseed != new.reseed).then_some(ContinuumEdit::Reseed(new.reseed)),
         (old.surface_tension != new.surface_tension)
             .then_some(ContinuumEdit::SurfaceTension(new.surface_tension)),
+        (old.liquid_viscosity != new.liquid_viscosity)
+            .then_some(ContinuumEdit::LiquidViscosity(new.liquid_viscosity)),
+        (old.liquid_density != new.liquid_density)
+            .then_some(ContinuumEdit::LiquidDensity(new.liquid_density)),
+        (old.keep_full != new.keep_full).then_some(ContinuumEdit::KeepFull(new.keep_full)),
+        (old.keep_full_start != new.keep_full_start)
+            .then_some(ContinuumEdit::KeepFullStart(new.keep_full_start)),
+        (old.keep_full_end != new.keep_full_end)
+            .then_some(ContinuumEdit::KeepFullEnd(new.keep_full_end)),
         (old.narrow_band != new.narrow_band).then_some(ContinuumEdit::NarrowBand(new.narrow_band)),
         (old.max_substeps != new.max_substeps)
             .then_some(ContinuumEdit::MaxSubsteps(new.max_substeps)),
         (old.cfl != new.cfl).then_some(ContinuumEdit::Cfl(new.cfl)),
         (old.method != new.method).then_some(ContinuumEdit::Method(new.method)),
         (old.iterations != new.iterations).then_some(ContinuumEdit::Iterations(new.iterations)),
+        (old.fill_mesh != new.fill_mesh).then_some(ContinuumEdit::FillMesh(new.fill_mesh)),
+        (old.take_from != new.take_from).then_some(ContinuumEdit::TakeFrom(new.take_from)),
+        (old.take_by != new.take_by).then_some(ContinuumEdit::TakeBy(new.take_by.clone())),
+        (old.values.get(SLEEP) != new.values.get(SLEEP))
+            .then(|| ContinuumEdit::Value(SLEEP.into(), new.values.get(SLEEP).copied())),
+        super::physics_color_by_ui::change(&old.color_by, &new.color_by).map(ContinuumEdit::Color),
     ];
-    edits.into_iter().flatten().next()
+    edits
+        .into_iter()
+        .flatten()
+        .next()
+        .or_else(|| super::physics_continua_melting_ui::melting_change(old, new))
 }
 
 #[cfg(test)]

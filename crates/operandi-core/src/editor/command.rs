@@ -4,6 +4,16 @@ use super::*;
 #[derive(Clone)]
 pub enum Command {
     KitEdit(std::sync::Arc<super::kit_edit::EditPlan>),
+    /// Presses, drags and keys for the kit's event tool that is on
+    /// (kit_event_tool.rs), as a recorded line or an agent gives them.
+    KitToolEvents {
+        /// `kit.<kit id>.<tool id>`.
+        tool: String,
+        events: Vec<operandi_kit_api::tool_event::ToolEvent>,
+        /// Write them in the history too. A line that sends them is there
+        /// already.
+        record: bool,
+    },
     /// 3D painting: New Image, Add … Texture and the image commands.
     Paint(crate::paint::PaintEdit),
     FlipPolygons,
@@ -11,6 +21,9 @@ pub enum Command {
     ToggleSubdivision(crate::subdivision::Toggle),
     /// SDV-03: the active mesh's subdivision levels and rules.
     SetSubdivision(crate::subdivision::SubdivisionSettings),
+    /// The selected mesh's view level for one kind of smooth polygon, one
+    /// up (`true`) or down (subdivision/view_levels.rs).
+    StepSubdivisionLevel(crate::subdivision::Toggle, bool),
     /// FRZ-01..10 / SDV-12: freeze the active mesh's curves and (with
     /// Tessellation) its subdivision surfaces, one undo step.
     Freeze(crate::freeze::FreezeOptions),
@@ -72,6 +85,11 @@ pub enum Command {
     SurfaceStateRecall(Option<String>),
     SurfaceStateRename(String),
     SurfaceStateDelete,
+    /// Element Move's Tool States (tweak_states.rs, EMV-46..50).
+    TweakStateSave(String),
+    TweakStateRecall(Option<String>),
+    TweakStateRename(String),
+    TweakStateDelete,
 
     ArmBridge,
     ConfigureBridge(crate::BridgeParameters),
@@ -113,6 +131,9 @@ pub enum Command {
     /// Add an item to the item selection or take it out (Ctrl/Shift-click
     /// in the Scenes list).
     ToggleItemSelection(u64),
+    /// Makes an item the newest pick and the active one, beside the items
+    /// already selected. Each keeps its own points, edges and polygons.
+    AddItemSelection(u64),
     /// Align group (align_tools.rs).
     GroundAlign(crate::GroundAlign),
     /// Tack (TC-20..22): the selection onto a picked polygon, one step.
@@ -159,10 +180,43 @@ pub enum Command {
         item: u64,
         ids: Vec<u64>,
     },
+    /// Picks an Instancer's copies (instance ids) on their own, so the
+    /// transform tools move them (copy_pick.rs); `add` toggles them in
+    /// the current pick.
+    PickInstanceCopies {
+        item: u64,
+        ids: Vec<u64>,
+        add: bool,
+    },
     /// A Push Apart's settings (Properties, push_apart.rs).
     SetPushApart {
         item: u64,
         settings: Box<crate::duplication::push_apart::PushApart>,
+    },
+    /// A point operator's settings (Properties, point_op.rs).
+    SetPointOp {
+        item: u64,
+        settings: Box<crate::duplication::point_op::PointOp>,
+    },
+    /// Operators stack > Add: a new point operator just below an Instancer.
+    AddInstancerOperator {
+        item: u64,
+        kind: Box<crate::duplication::point_op::OpKind>,
+    },
+    /// Operators stack > Remove: a point operator out of its chains.
+    RemovePointOp {
+        item: u64,
+    },
+    /// Operators stack > Move Up / Move Down.
+    MovePointOp {
+        instancer: u64,
+        item: u64,
+        to: crate::duplication::point_op::StackMove,
+    },
+    /// Freeze Points: a generator's or operator's points as a points-only
+    /// mesh with its attributes as vertex maps (point_freeze.rs).
+    FreezePoints {
+        item: u64,
     },
     /// Vertex Normal Tools (vertex_normals.rs, G9 VN-1..VN-10).
     VertexNormals(Box<crate::vertex_normals::NormalCommand>),
@@ -205,6 +259,9 @@ pub enum Command {
     /// Put the active primitive back to its Reset values.
     ResetShape,
     ArmCone,
+    /// Pick a primitive tool on a new mesh item of its own
+    /// (new_item_primitive.rs); again on the same one: Drop it.
+    PrimitiveInNewItem(crate::NewItemPrimitive),
     ConfigureCone(crate::ConeParameters),
     InsertUnit {
         tool: Tool,
@@ -264,7 +321,7 @@ pub enum Command {
     /// zero. Nothing to continue (no drag yet, or the scene changed since)
     /// is not an error: the drag then starts fresh.
     ContinueTransformStep,
-    /// Refine the most recent 3D transform drag from its original base.
+    /// Refine the most recent transform drag from its original base.
     AdjustTransformStep(Parameters),
     /// HM-06 in Vertex/Edge/Polygon mode: copy the whole polygons the
     /// selection covers into the same mesh and select the copy, so a
@@ -388,12 +445,16 @@ pub enum Command {
         height: Option<f64>,
     },
     /// IL-03 Add Item: one new item of that type with factory defaults at
-    /// the origin, alone selected, placed directly after the selected item
-    /// as its sibling (end of the root list with nothing selected).
+    /// the origin, alone selected, as a sibling of the selected item (the
+    /// one picked first): directly before a child, directly after a
+    /// top-level item and its children (NI-13..16); at the end of the root
+    /// list with nothing selected.
     AddItem(crate::item_list::AddItemKind),
-    /// `item.create <kit>.<name>`: one new item of a turned-on kit's kind
-    /// (kits::kit_items), placed like Add Item's, alone selected.
-    AddKitItem(String),
+    /// `item.create` without a parent (Create Locator, L, the toolbox's
+    /// Camera, Light and Mesh): one new item of `kind`, as AddItemUnder's,
+    /// at the top level whatever is selected (NI-01..03) and alone
+    /// selected.
+    CreateItem(String),
     /// `item.create` from a script: one new item of `kind` (an Add Item
     /// key or a turned-on kit's item kind) as the last child of `parent`,
     /// or at the end of the root list without one, alone selected. Unlike
@@ -439,6 +500,12 @@ pub enum Command {
     /// CL-1/CL-2 Item > Create Light: a new light of that kind at the
     /// origin with an identity transform, alone selected (CL-Q03).
     NewLight(crate::camera_light::LightKind),
+    /// A Section Cut's settings (section_cut.rs), replaced whole, one undo
+    /// step.
+    EditSectionCut {
+        item: u64,
+        cut: Box<crate::scene_items::section_cut::SectionCut>,
+    },
     /// A Gaussian Splats item's settings (splat_item.rs), replaced whole,
     /// one undo step.
     EditSplats {
@@ -515,6 +582,13 @@ pub enum Command {
     /// transform baked into its points, nothing moving; one undo step
     /// (`transform.freeze`, item_transform_ops.rs).
     FreezeTransform {
+        items: Vec<u64>,
+        part: crate::camera_props::TransformReset,
+    },
+    /// ITS-41 Zero: part of every item's transform moved into a new entry
+    /// of its transform stack, nothing moving; one undo step
+    /// (zero_transform.rs).
+    ZeroTransform {
         items: Vec<u64>,
         part: crate::camera_props::TransformReset,
     },
@@ -612,8 +686,11 @@ pub enum Command {
     /// selected (transform_duplicate.rs).
     DuplicateForDrag(crate::transform_duplicate::TransformDuplicate),
     /// DX-38 Instance: an instance of each selected mesh item in the same
-    /// place (duplicate_items.rs); the instances end up selected.
+    /// place, with everything under it (duplicate_items.rs); the instances
+    /// end up selected.
     InstanceItems,
+    /// The same without the items under it, unless selected themselves.
+    InstanceItemsAlone,
     /// DX-51 Duplicate Hierarchy: each selected item copied with all its
     /// children, links kept (duplicate_hierarchy.rs). One undo step.
     DuplicateHierarchy,
@@ -725,11 +802,23 @@ pub enum Command {
         cancel: bool,
     },
     ClearSelection,
+    /// Deselect every item at once, as one undo step; the mode stays
+    /// (ESC-01, ESC-10). `rows`: Shader Tree rows were dropped with them, so
+    /// the step is recorded even when no item was selected.
+    DropItems {
+        rows: bool,
+    },
     Selection(crate::SelectionOperation),
     /// Polygon Selection Fill from a double-clicked polygon inside the perimeter.
     SelectionFill {
         item: u64,
         face: u32,
+    },
+    /// Shift + right-click on a point, edge or polygon: add it, and
+    /// everything between it and the last pick (select_between_click.rs).
+    SelectBetweenClick {
+        item: u64,
+        hit: crate::Component,
     },
     /// Edge-mode double-click: select edge `a`-`b` of `item` and its edge
     /// loop; `add` (Shift) adds the loop to the existing edge selection.
@@ -738,6 +827,12 @@ pub enum Command {
         a: u32,
         b: u32,
         add: bool,
+    },
+    /// Extend a UV edge click along its loop, following the picked side.
+    SelectUvEdgeLoop {
+        map: String,
+        edge: (u32, u32),
+        face: u32,
     },
     /// Polygon-mode double-click: select polygon `face` of `item` and every
     /// polygon connected to it; `add` (Shift) adds that piece to the
@@ -907,6 +1002,15 @@ pub enum Command {
     },
     /// ME-C01..C13 one-shot Edge command rows on the selected edges.
     EdgeCommand(crate::EdgeCommand),
+    /// MTS-03/04 Edge Split with its Gap (world metres) and Cap Sections;
+    /// `EdgeCommand::Split` is the plain one.
+    SplitEdges(crate::EdgeSplitOptions),
+    /// E2C-01..17 Edges To Curves (`pmodel.edgeToCurveCMD`) on the
+    /// selected edges: curves of `kind`, in place or in a new mesh item.
+    EdgesToCurves {
+        kind: crate::edges_to_curves::EdgeCurveType,
+        new_mesh: bool,
+    },
     /// CMD-B3-01 Subdivide with a Count (intervals, at least 2) or, with
     /// Count 1, a Percent along each edge.
     SubdivideEdges {
@@ -932,6 +1036,11 @@ pub enum Command {
     /// The UV map list (UVE-1 section 1): new, select, rename, delete,
     /// copy, paste.
     UvMap(crate::uv_maps::UvMapEdit),
+    /// Tangent basis maps for the UV maps named, or for every UV map when
+    /// empty (RVM-02, `operandi.tangentBasis.create`).
+    CreateTangentBasis {
+        uvs: Vec<String>,
+    },
     /// One island affine run (E7: Fit, Flip, Mirror, Axis Align).
     UvIsland(crate::uv_edit::IslandOp),
     /// One of the UV tab's other buttons (uv_ops.rs: align, orient,
@@ -1082,6 +1191,83 @@ pub enum Command {
         name: String,
         value: Option<f64>,
     },
+    /// Vertex Map Math into a weight map (WX-60..64,
+    /// `operandi.weightMap.math`) on the active meshes that have it.
+    WeightMapMath(Box<crate::weight_map_math::WeightMapMath>),
+    /// Clamp, Quantize, Jitter, Cull, Normalize or Smooth the selected weight map's
+    /// values (WX-01..83, `operandi.weightMap.*`) on the active meshes.
+    EditWeightMap(crate::weight_map_values::WeightMapEdit),
+    /// Falloff Weight (WX-130, `operandi.weightMap.falloff`): a weight map
+    /// filled from the selected points outwards, on the active meshes.
+    /// Selects it.
+    FalloffWeight(crate::weight_map_falloff::FalloffWeight),
+    /// Mirror weight map `source` into `dest` across the symmetry plane
+    /// (`operandi.weightMap.mirror`, WX-100..102; weight_map_mirror.rs).
+    MirrorWeightMap {
+        source: String,
+        dest: String,
+    },
+    /// Set Vertex Value (WX-110, `operandi.weightMap.setVertex`) on the
+    /// active mesh. A point or map it doesn't have: nothing happens.
+    SetVertexWeight {
+        name: String,
+        point: u32,
+        value: f64,
+    },
+    /// New morph map (MRF-10/11, `vertMap.new type:morf|spot`) on the
+    /// active meshes: relative starts empty; absolute holds every point's
+    /// position with `init` on and nothing with it off. It becomes the
+    /// picked morph.
+    NewMorph {
+        name: String,
+        kind: crate::morph_maps::MorphKind,
+        /// Init Value; a relative morph ignores it.
+        init: bool,
+    },
+    /// The picked morph maps, first-picked first (MRF-13,
+    /// `select.vertexMap type:morf`). Point-moving edits go to the first;
+    /// empty edits the base. Tool context, not scene data.
+    PickMorphs(Vec<String>),
+    /// Apply Morph (MRF-30, `operandi.morph.apply`): `amount` (1 = 100 %)
+    /// of morph `source` into the base, or into the picked morph.
+    ApplyMorph {
+        source: String,
+        amount: f64,
+    },
+    /// Set Value on the picked morph (MRF-18, `operandi.morph.setValue`):
+    /// component `axis` (0 X, 1 Y, 2 Z) of the selected points.
+    SetMorphValue {
+        axis: usize,
+        value: f64,
+    },
+    /// New colour map (CLR-01/02, `vertMap.new type:rgb|rgba`) on the
+    /// active meshes: empty, or `value` on every point (an RGB map keeps
+    /// alpha 1). It becomes the picked colour map.
+    NewColorMap {
+        name: String,
+        kind: crate::color_maps::ColorKind,
+        value: Option<glam::DVec4>,
+    },
+    /// The picked colour maps, first-picked first (CLR-10, CLR-29b,
+    /// `select.vertexMap type:rgb`). Tool context, not scene data.
+    PickColorMaps(Vec<String>),
+    /// Set Value on the picked colour map (CLR-30,
+    /// `operandi.colorMap.setValue`): component `component` (0 R, 1 G,
+    /// 2 B, 3 A) of the selection's points, or of every
+    /// point with nothing selected.
+    SetColorMapValue {
+        component: usize,
+        value: f64,
+    },
+    /// Clamp, Quantize, Jitter, Smooth or Unify the picked colour map's
+    /// values (WX-140..161, `operandi.colorMap.*`) on the active meshes.
+    EditColorMap(crate::color_map_edit::ColorMapEdit),
+    /// Mirror morph `source` into `dest` across the symmetry plane
+    /// (`operandi.morph.mirror`, MRF-34; morph_mirror.rs).
+    MirrorMorph {
+        source: String,
+        dest: String,
+    },
     /// MV-C16 Sync Index Order from a captured source item and two polygons
     /// to the active item's two selected polygons.
     SyncVertexOrder {
@@ -1118,6 +1304,17 @@ pub enum Command {
 }
 
 impl Command {
+    /// Whether this only changes which items are selected.
+    pub fn selects_items(&self) -> bool {
+        matches!(
+            self,
+            Self::SelectItem(_)
+                | Self::SelectItems(_)
+                | Self::ToggleItemSelection(_)
+                | Self::AddItemSelection(_)
+                | Self::SelectGroup(_)
+        )
+    }
     /// Build the shared falloff edit used by properties and channel setters.
     pub(crate) fn falloff_values(falloff: u64, layers: crate::ShapeWeights) -> Self {
         Self::MeshOpFalloff(Box::new(crate::meshop_tool_chain::FalloffEdit::Set {

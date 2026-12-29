@@ -8,6 +8,7 @@
 //! render time [`ShaderTree::resolved`] puts a copy of the group in the
 //! reference's place and leaves the Library out, so editing the Library
 //! group updates every reference.
+use crate::shader_layer_menu::LayerExtras;
 use crate::shader_tree::{Drop, Node, NodeId, NodeKind, ShaderTree};
 use crate::{Result, Scene};
 use std::borrow::Cow;
@@ -97,7 +98,7 @@ impl ShaderTree {
             return Cow::Borrowed(self);
         }
         let mut out = ShaderTree {
-            nodes: Vec::with_capacity(self.nodes.len()),
+            nodes: Default::default(),
             next_id: self.next_id,
             outputs: self.outputs.clone(),
             node_graphs: self.node_graphs.clone(),
@@ -126,7 +127,10 @@ impl ShaderTree {
             for b in branch {
                 let mut copy = b.clone();
                 copy.id = ids[&b.id];
-                copy.extras = Default::default();
+                copy.extras = LayerExtras {
+                    baked: b.extras.baked,
+                    ..Default::default()
+                };
                 if b.id == target {
                     copy.parent = n.parent;
                     copy.layer.enable &= n.layer.enable;
@@ -241,7 +245,7 @@ impl ShaderTree {
     }
 
     /// Refuse an edit that changed a locked Library item (§4): its
-    /// layers, their settings, names or order. Deleting the whole item and
+    /// layers, their settings, names, order or node graphs. Deleting the whole item and
     /// changing row colours are allowed.
     pub(crate) fn check_locks(&self, before: &ShaderTree) -> Result<()> {
         for root in before.library().filter(|r| r.extras.locked) {
@@ -262,7 +266,7 @@ impl ShaderTree {
                 return Err(format!("{} is locked: Unlock Preset to edit it", root.name));
             }
         }
-        Ok(())
+        self.check_locked_graphs(before)
     }
 
     /// References removed with `ids`: a Library item going takes its
@@ -293,10 +297,11 @@ impl Scene {
     /// The shader tree as renders and the viewport use it: older files'
     /// materials mapped in, the Library left out and references resolved.
     pub fn shading_tree(&self) -> Cow<'_, ShaderTree> {
-        match self.render_shader_tree() {
+        let tree = match self.render_shader_tree() {
             Cow::Borrowed(t) => t.resolved(),
             Cow::Owned(t) => Cow::Owned(t.resolved().into_owned()),
-        }
+        };
+        self.with_shown_images(tree)
     }
 
     /// References ▸ De-Reference (§4): each reference of `ids` becomes a

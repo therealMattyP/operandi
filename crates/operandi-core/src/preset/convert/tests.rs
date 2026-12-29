@@ -655,6 +655,7 @@ fn licence_and_credit_round_trip_and_older_presets_still_load() {
     let mut c = convert(&set, None, Some(credit.clone()), &size).unwrap();
     // A pre-OpenPBR material, so the older version is what is tested.
     c.preset.scene.shader_tree.legacy_openpbr();
+    c.preset.scene.legacy_textures();
     let path = dir.join("wood.oppreset");
     crate::persistence::save_preset(&path, &c.preset).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();

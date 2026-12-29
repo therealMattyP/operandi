@@ -135,3 +135,77 @@ fn simulated_smoke_stays_visible_while_the_next_playback_frame_loads() {
     let drawn = drawn_bricks(&mut cache).expect("ready frame 9 must be visible");
     assert!(std::sync::Arc::ptr_eq(&drawn, &current));
 }
+
+#[test]
+fn emit_from_lists_simulated_items_and_its_rows_draw() {
+    let (mut a, ctx, burner, _) = app_with_fire();
+    a.run(Command::NewMesh);
+    let flag = a.editor.scene.active().unwrap().id;
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::new(1., 1., 0.), DVec3::splat(0.5))
+            .unwrap()
+            .into();
+    a.run_command_line(&format!("operandi.physics.cloth.make item:{flag}"));
+    for label in ["Emit From", "Inherit Motion"] {
+        assert_eq!(
+            physics_ui::control_command(physics_smoke_ui::SOURCE_TAB, label),
+            Some("operandi.physics.smoke.sourceSet")
+        );
+    }
+    for emit_from in [None, Some(flag)] {
+        let value = emit_from.map_or("none".to_string(), |id| id.to_string());
+        a.run_command_line(&format!(
+            "operandi.physics.smoke.sourceSet item:{burner} attr:emitFrom value:{value}"
+        ));
+        let source = a.editor.scene.item(burner).unwrap().smoke_source().unwrap();
+        assert_eq!(source.emit_from, emit_from);
+        a.editor.scene.select_item(Some(burner));
+        let _ = Context::default().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| a.smoke_source_tab(ui));
+        });
+    }
+    draw(&mut a, &ctx, SIZE, vec![]);
+}
+
+/// A domain that grows with its smoke (the default) no longer draws its
+/// Size box once it shows smoke: the box the smoke fills, and its floor.
+/// Before any smoke, and with Grow off, it draws as before.
+#[test]
+fn a_grown_domain_outlines_its_smoke_not_its_start_box() {
+    let (mut a, ctx, _, domain) = app_with_fire();
+    let item = |a: &Operandi| a.editor.scene.item(domain).unwrap().clone();
+    let painter = egui::Painter::new(
+        ctx.clone(),
+        egui::LayerId::background(),
+        Rect::from_min_size(Pos2::ZERO, SIZE),
+    );
+    let r = Rect::from_min_size(Pos2::ZERO, SIZE);
+    assert!(
+        !a.draw_grown_smoke_domain(&painter, r, &item(&a)),
+        "no smoke yet"
+    );
+    a.run_command_line("operandi.physics.simulate frame:8");
+    a.run_command_line("operandi.time.set frame:8");
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let file = a
+        .editor
+        .scene
+        .smoke_files
+        .get(domain)
+        .expect("frame 8")
+        .clone();
+    let volume = item(&a).volume.as_deref().unwrap().clone();
+    let shown = operandi_core::physics_smoke::shown_volume(&volume, &file);
+    // What the view's draw reads (no graphics card in tests).
+    let Some(crate::volume_cache::VolumeState::Ready(_)) =
+        a.volumes.get_blocking(&shown.source_key())
+    else {
+        panic!("frame 8 did not load");
+    };
+    a.editor.scene.select_item(Some(domain));
+    assert!(a.draw_grown_smoke_domain(&painter, r, &item(&a)));
+    a.run_command_line(&format!(
+        "operandi.physics.smoke.set item:{domain} attr:grow value:off"
+    ));
+    assert!(!a.draw_grown_smoke_domain(&painter, r, &item(&a)));
+}

@@ -16,6 +16,18 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// The mode button's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vertex => "Vertices",
+            Self::Edge => "Edges",
+            Self::Polygon => "Polygons",
+            Self::Item => "Items",
+            Self::Center => "Center",
+            Self::Pivot => "Pivot",
+        }
+    }
+
     /// These modes select items and share their selection order.
     pub fn is_item_selection(self) -> bool {
         matches!(self, Self::Item | Self::Center | Self::Pivot)

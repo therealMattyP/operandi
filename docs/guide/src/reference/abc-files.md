@@ -26,4 +26,4 @@ An item needs a minimum scale on each axis. If a transform falls below that limi
 
 ## Export
 
-Export writes one polygon mesh per visible mesh item with surface polygons, in world space. It writes one UV set when available, preferring **Texture**. Normals, animation and materials aren't written.
+Export writes one polygon mesh per visible mesh item with surface polygons, in world space. It writes one UV set when available, preferring **Texture**. It also writes a normal per polygon corner, following the **Smoothing Angle**, smoothing groups and hard edges, so a box stays sharp and a tube smooth in other programs. A smoothed mesh written as its rough shape gets none. Animation and materials aren't written.

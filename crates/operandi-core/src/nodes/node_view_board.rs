@@ -13,6 +13,7 @@
 //!   which also takes the topmost Shader.
 //! - Free nodes come last, dimmed when they feed nothing (NE-14).
 use crate::node_view::{self, CHANNELS, GroupNodes, OUTPUT, Target, channel_type};
+use crate::nodes::material_parts as parts;
 use crate::shader_eval::{Ch, material_value};
 use crate::shader_tree::{BlendMode, MaterialChannels, NodeId, NodeKind, ShaderTree};
 
@@ -96,6 +97,31 @@ pub struct Board {
 impl Board {
     pub fn get(&self, name: &str) -> Option<&NodeBox> {
         self.boxes.iter().find(|b| b.name == name)
+    }
+
+    /// Why input `port` of box `node` takes no wire: it is a part of a port
+    /// that has a whole wire (NG-29a). `None` when it may be wired.
+    pub fn input_part_refusal(&self, node: &str, port: &str) -> Option<String> {
+        let whole = parts::split(port).1.map(|_| parts::split(port).0)?;
+        let blocked = |l: &Link| !l.locked && l.to == node && l.input == whole;
+        self.links.iter().any(blocked).then(|| {
+            let label = |name: &str| {
+                self.get(node)
+                    .and_then(|b| b.input(name)?.target.as_ref())
+                    .map_or(name.to_string(), ShaderTree::target_label)
+            };
+            parts::under_whole(&label(port), &label(whole))
+        })
+    }
+
+    /// [`Board::input_part_refusal`] for an output's part.
+    pub fn output_part_refusal(&self, node: &str, port: &str) -> Option<String> {
+        let whole = parts::split(port).1.map(|_| parts::split(port).0)?;
+        let blocked = |l: &Link| !l.locked && l.from == node && l.output == whole;
+        self.links
+            .iter()
+            .any(blocked)
+            .then(|| parts::under_whole(&format!("{node} {port}"), &format!("{node} {whole}")))
     }
 }
 
@@ -194,6 +220,7 @@ impl ShaderTree {
             .push(output_box(g, &below, &shader, &mut board.links));
         board.boxes.extend(free_boxes(g));
         board.links.extend(wire_links(g));
+        split_rows(&mut board, g);
         Some(board)
     }
 
@@ -333,7 +360,9 @@ impl ShaderTree {
                 };
                 let driven = g.wire_into(&to).is_some();
                 let v = material_value(m, *ch);
-                let show = ALWAYS.contains(ch) || driven || v != material_value(&fresh, *ch);
+                let parts = !g.part_wires(&to).is_empty();
+                let show =
+                    ALWAYS.contains(ch) || driven || parts || v != material_value(&fresh, *ch);
                 show.then(|| Socket {
                     name: (*key).to_string(),
                     label: (*label).to_string(),
@@ -472,8 +501,11 @@ fn free_boxes(g: &GroupNodes) -> Vec<NodeBox> {
     g.free
         .iter()
         .map(|n| {
-            let inputs = n
-                .declared()
+            let mut declared = n.declared();
+            declared.sort_by_key(|(input, _)| {
+                crate::nodes::material_values::port_rank(&n.category, &n.ty, input)
+            });
+            let inputs = declared
                 .into_iter()
                 .map(|(input, ty)| {
                     let to = Target::Free {
@@ -484,8 +516,13 @@ fn free_boxes(g: &GroupNodes) -> Vec<NodeBox> {
                         Some(v) => Value::Numbers(numbers(&v.value)),
                         None => Value::None,
                     };
+                    // NG-271: a shared value node shows the rig's port
+                    // names (A, Min...) for its saved MaterialX inputs.
+                    let label =
+                        crate::nodes::material_values::shown_port(&n.category, &n.ty, &input)
+                            .map_or_else(|| input.clone(), str::to_string);
                     Socket {
-                        label: input.clone(),
+                        label,
                         name: input,
                         ty,
                         value,
@@ -496,7 +533,9 @@ fn free_boxes(g: &GroupNodes) -> Vec<NodeBox> {
                 .collect();
             NodeBox {
                 name: n.name.clone(),
-                title: n.kind().map_or(n.category.clone(), |k| k.label.to_string()),
+                title: crate::nodes::material_values::title(&n.category, &n.ty)
+                    .or_else(|| n.kind().map(|k| k.label.to_string()))
+                    .unwrap_or_else(|| n.category.clone()),
                 role: Role::Free,
                 inputs,
                 outputs: vec!["out".into()],
@@ -505,6 +544,134 @@ fn free_boxes(g: &GroupNodes) -> Vec<NodeBox> {
                 dimmed: !g.feeds(&n.name),
                 hidden: g.hidden.contains(&n.name),
                 at: g.places.get(&n.name).copied(),
+            }
+        })
+        .collect()
+}
+
+/// Ports shown split (NG-28, plan 3.3) get a row per part under their
+/// own: inputs `fg.r`, `fg.g`... (a free node's inputs and a material's
+/// channels) and outputs `out.x`... (a free node's). A link to a part of
+/// a port shown whole lands on the port's own row (NG-122).
+fn split_rows(board: &mut Board, g: &GroupNodes) {
+    let splits = |owner: &str, port: &str| g.is_split(&format!("{owner}.{port}"));
+    for b in &mut board.boxes {
+        let free = b.role == Role::Free;
+        let material = matches!(b.role, Role::Layer(_));
+        let mut rows = Vec::new();
+        for s in std::mem::take(&mut b.inputs) {
+            let list = match &s.target {
+                Some(Target::Free { .. }) if free => parts::parts(&s.ty),
+                Some(Target::Layer { channel, .. })
+                    if material && CHANNELS.iter().any(|(_, k, _)| k == channel) =>
+                {
+                    parts::parts(&s.ty)
+                }
+                _ => None,
+            };
+            let part_rows = match (list, &s.target) {
+                (Some(list), Some(whole)) if splits(&b.name, &s.name) => {
+                    part_sockets(g, &s, whole, list)
+                }
+                _ => Vec::new(),
+            };
+            rows.push(s);
+            rows.extend(part_rows);
+        }
+        b.inputs = rows;
+        if free
+            && let Some(list) = b.output_type.as_deref().and_then(parts::parts)
+            && splits(&b.name, "out")
+        {
+            b.outputs.extend(list.iter().map(|p| format!("out.{p}")));
+        }
+    }
+    let shown = |board: &Board, owner: &str, port: &str, outputs: bool| {
+        board.get(owner).is_some_and(|b| {
+            if outputs {
+                b.outputs.iter().any(|o| o == port)
+            } else {
+                b.input(port).is_some()
+            }
+        })
+    };
+    for i in 0..board.links.len() {
+        let l = &board.links[i];
+        let input = if shown(board, &l.to, &l.input, false) {
+            l.input.clone()
+        } else {
+            parts::split(&l.input).0.to_string()
+        };
+        let output = if shown(board, &l.from, &l.output, true) {
+            l.output.clone()
+        } else {
+            parts::split(&l.output).0.to_string()
+        };
+        let l = &mut board.links[i];
+        l.input = input;
+        l.output = output;
+    }
+}
+
+/// Whether port `port` of box `b` splits into parts on the board (NG-27,
+/// plan 3.3): a free node's colour or vector inputs and output, and a
+/// material's colour channels.
+pub fn splits(b: &NodeBox, port: &str) -> bool {
+    if port == "out" {
+        return b.role == Role::Free && b.output_type.as_deref().and_then(parts::parts).is_some();
+    }
+    let Some(s) = b.input(port) else {
+        return false;
+    };
+    let target_ok = match (&b.role, &s.target) {
+        (Role::Free, Some(Target::Free { .. })) => true,
+        (Role::Layer(_), Some(Target::Layer { channel, .. })) => {
+            CHANNELS.iter().any(|(_, k, _)| k == channel)
+        }
+        _ => false,
+    };
+    target_ok && parts::parts(&s.ty).is_some()
+}
+
+/// Whether port `port` of box `b` shows split right now (its part rows
+/// are on the board).
+pub fn shown_split(b: &NodeBox, port: &str) -> bool {
+    let first = |name: &str| name.strip_prefix(port).is_some_and(|r| r.starts_with('.'));
+    if port == "out" {
+        b.outputs.iter().any(|o| first(o))
+    } else {
+        b.inputs.iter().any(|s| first(&s.name))
+    }
+}
+
+/// The part rows under split input `s` (whole target `whole`).
+fn part_sockets(g: &GroupNodes, s: &Socket, whole: &Target, list: &[&str]) -> Vec<Socket> {
+    let own = match &s.value {
+        Value::Numbers(v) => Some(v.clone()),
+        _ => None,
+    };
+    list.iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let to = match whole {
+                Target::Free { node, input } => Target::Free {
+                    node: node.clone(),
+                    input: format!("{input}.{p}"),
+                },
+                Target::Layer { layer, channel } => Target::Layer {
+                    layer: *layer,
+                    channel: format!("{channel}.{p}"),
+                },
+            };
+            Socket {
+                name: format!("{}.{p}", s.name),
+                label: (*p).to_string(),
+                ty: "float".into(),
+                value: own.as_ref().map_or(Value::None, |v| {
+                    Value::Numbers(vec![v.get(k).copied().unwrap_or(0.)])
+                }),
+                driven: s.driven || g.wire_into(&to).is_some(),
+                target: Some(to),
             }
         })
         .collect()

@@ -131,6 +131,10 @@ struct Run {
     shape: Shape,
     scale: f64,
     results: Vec<(String, Measured)>,
+    /// How long the idle packer's own steps took (`idle_pack`,
+    /// `orbit_packed`): reported on their own lines and left out of
+    /// `whole_run`, whose limit was set before they existed.
+    packer_steps_secs: f64,
 }
 
 impl Run {
@@ -279,6 +283,49 @@ impl Run {
     }
 }
 
+/// The longest the idle packer is given to pack the scene.
+const IDLE_PACK_MOST_SECS: f64 = 600.;
+
+/// Frames, a look apart, until the idle packer (items/idle_packer.rs,
+/// huge-scene E3e) has packed every mesh it may (`idle_pack`: its seconds
+/// include the 2 s quiet wait), then the memory readout and a second full
+/// orbit (`orbit_packed`): a packed mesh the view opened again would show
+/// there as slow frames and memory climbing back. The `PACKED` line says
+/// how many rest packed, and how many packed meshes were opened again to
+/// be read (on this thread).
+fn idle_pack(run: &mut Run, a: &mut Operandi) {
+    let began = Instant::now();
+    let opens = operandi_core::mesh_slot::read_opens();
+    run.measure(a, "idle_pack", |run, a| {
+        let t = Instant::now();
+        let mut frames = Vec::new();
+        while !a.idle_packer.has_nothing_left() && t.elapsed().as_secs_f64() < IDLE_PACK_MOST_SECS {
+            std::thread::sleep(FILL_LOOK);
+            frames.push(run.frame(a, vec![]));
+        }
+        (frames, 0)
+    });
+    run.readout(a, "idle_pack");
+    run.measure(a, "orbit_packed", |run, a| {
+        let frames = run.frames(a, ORBIT_FRAMES, |a, _| {
+            a.camera.yaw += std::f64::consts::TAU / ORBIT_FRAMES as f64;
+            Vec::new()
+        });
+        (frames, 0)
+    });
+    run.packer_steps_secs += began.elapsed().as_secs_f64();
+    let reopened = operandi_core::mesh_slot::read_opens() - opens;
+    let items = &a.editor.scene.items;
+    let packed = items.iter().filter(|i| i.mesh.is_packed()).count();
+    let (jobs, given_up) = a.idle_packer.counts();
+    println!(
+        "PACKED {} {packed} of {} items; packed by jobs {jobs}, given up {given_up}, reopens {reopened}",
+        run.scene,
+        items.len()
+    );
+    run.readout(a, "orbit_packed");
+}
+
 /// Each mesh item's world box corners (points' box through its placement),
 /// read once before a fill.
 fn item_bounds(a: &Operandi) -> std::collections::HashMap<u64, [DVec3; 8]> {
@@ -332,7 +379,8 @@ fn largest_item(a: &Operandi) -> Option<u64> {
         .items
         .iter()
         .filter(|i| i.instance_of.is_none())
-        .max_by_key(|i| i.mesh.faces.len())
+        // Counted without opening: a packed mesh stays packed.
+        .max_by_key(|i| i.mesh.polygon_count())
         .map(|i| i.id)
 }
 
@@ -442,6 +490,37 @@ fn save_bytes(scene: &Scene, dir: &std::path::Path) -> u64 {
 }
 
 /// Every action, in the order a user meets them.
+/// What the wire over the fills costs a turning view (asked for with
+/// `OPERANDI_HUGE_WIRES`; not part of the nightly, so `whole_run` keeps
+/// its meaning): the same full turn as `orbit` with Fade Wireframe on
+/// Small Polygons off (`orbit_no_fade`: every stroke drawn), then with no
+/// wire at all (`orbit_no_wire`). `orbit` less `orbit_no_wire` is the
+/// wire's share of a frame; a user's 47M-triangle scene turned at 13
+/// frames a second with its wire on (2026-12-23).
+fn wire_cost(run: &mut Run, a: &mut Operandi) {
+    let turn = |run: &Run, a: &mut Operandi| {
+        // The switch's own frame is not the turn's.
+        run.frame(a, vec![]);
+        let frames = run.frames(a, ORBIT_FRAMES, |a, _| {
+            a.camera.yaw += std::f64::consts::TAU / ORBIT_FRAMES as f64;
+            Vec::new()
+        });
+        (frames, 0)
+    };
+    let fade = a.viewport_preferences.fade_small_wire;
+    a.viewport_preferences.fade_small_wire = false;
+    run.measure(a, "orbit_no_fade", turn);
+    a.viewport_preferences.fade_small_wire = fade;
+    let shown = a.display.settings;
+    a.display.settings.active.overlay = crate::view_display::Overlay::None;
+    a.display.settings.inactive.overlay = crate::view_display::Overlay::None;
+    // Item mode's wire is this switch, whatever the overlay (VS-6).
+    a.display.settings.drawing.item_mode_wireframe = false;
+    run.measure(a, "orbit_no_wire", turn);
+    a.display.settings = shown;
+    run.frame(a, vec![]);
+}
+
 fn run_actions(run: &mut Run, a: &mut Operandi, path: &std::path::Path, scratch: &std::path::Path) {
     run.measure(a, "import", |_, a| {
         if path.extension().is_some_and(|e| e == "opscene") {
@@ -479,6 +558,9 @@ fn run_actions(run: &mut Run, a: &mut Operandi, path: &std::path::Path, scratch:
         });
         (frames, 0)
     });
+    if std::env::var_os("OPERANDI_HUGE_WIRES").is_some() {
+        wire_cost(run, a);
+    }
     polygon_mode(run, a);
     run.measure(a, "select_polygon", |run, a| {
         a.run(Command::Mode(Mode::Polygon));
@@ -507,12 +589,23 @@ fn run_actions(run: &mut Run, a: &mut Operandi, path: &std::path::Path, scratch:
     run.measure(a, "undo", |run, a| (run.command(a, "Undo"), 0));
     run.measure(a, "redo", |run, a| (run.command(a, "Redo"), 0));
     run.readout(a, "redo");
+    if crate::items::idle_packer::enabled() {
+        idle_pack(run, a);
+    }
     run.measure(a, "journal_write", |_, a| {
         (Vec::new(), journal_bytes(&a.editor.scene, scratch))
     });
     run.measure(a, "save", |_, a| {
         (Vec::new(), save_bytes(&a.editor.scene, scratch))
     });
+    // Every packed mesh opened again to be read since the scene came in
+    // (the `PACKED` line counts only the packing phase): an action or the
+    // save that unpacks meshes behind the packer's back shows here.
+    println!(
+        "REOPENS {} through_save {}",
+        run.scene,
+        operandi_core::mesh_slot::read_opens()
+    );
     if run.shape == Shape::ManyParts {
         fill_while_orbiting(run, a, path);
         fill_zoomed_in(run, a, path);
@@ -867,6 +960,14 @@ fn huge_scene_actions() {
     let scratch = dir.join(format!("scratch-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
 
+    // OPERANDI_HUGE_FULL_FILL: meshes hand their pixels everything,
+    // as before the lean outputs (gpu.rs `fill_entry`), for a before.
+    crate::gpu::FULL_FILL_TRIAL.set(std::env::var_os("OPERANDI_HUGE_FULL_FILL").is_some());
+    // OPERANDI_HUGE_FULL_CORNERS: plain meshes keep full corners, as a
+    // mesh with UVs has them, to time the full fill on these scenes.
+    crate::graphics::fill_slim::set_full_only(
+        std::env::var_os("OPERANDI_HUGE_FULL_CORNERS").is_some(),
+    );
     let state = crate::performance_tests::headless_gpu().expect("graphics device");
     println!(
         "HUGE {} machine os={} cpus={} ram_mb={:.0} memory_figure={} {}",
@@ -888,6 +989,7 @@ fn huge_scene_actions() {
         shape,
         scale,
         results: Vec::new(),
+        packer_steps_secs: 0.,
     };
     let mut a = fresh_app(&state);
     run.frame(&mut a, vec![]);
@@ -907,9 +1009,10 @@ fn huge_scene_actions() {
     });
     let _ = std::fs::remove_dir_all(&scratch);
     // The whole run after the scene was generated, and the most memory
-    // the process held at any time (the system's own count).
+    // the process held at any time (the system's own count). The idle
+    // packer's own steps are extra looks, not part of the user's run.
     let whole = Measured {
-        seconds: started.elapsed().as_secs_f64(),
+        seconds: started.elapsed().as_secs_f64() - run.packer_steps_secs,
         peak_mb: process_memory::read().peak as f64 / MB,
         ..Default::default()
     };
@@ -934,7 +1037,7 @@ fn huge_scene_actions() {
 
 #[test]
 fn the_limits_file_reads_and_names_real_actions() {
-    const ACTIONS: [&str; 24] = [
+    const ACTIONS: [&str; 30] = [
         "import",
         "polygon_mode",
         "first_edit",
@@ -959,6 +1062,13 @@ fn the_limits_file_reads_and_names_real_actions() {
         "save",
         "close",
         "whole_run",
+        // Scene b's material steps (`material_edits`).
+        "materials_create",
+        "material_edit",
+        "material_edit_again",
+        "base_material_edit",
+        "all_materials_edit",
+        "material_orbit",
     ];
     let metrics = Measured::default().metrics();
     for l in parse_limits(LIMITS) {

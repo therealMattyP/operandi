@@ -65,8 +65,9 @@ pub(crate) fn sets_that_fit(
 }
 
 impl Operandi {
-    /// The tool set segment at the start of the mode bar's row.
-    pub(crate) fn tool_set_segment(&mut self, ui: &mut Ui) {
+    /// The tool set segment at the start of the mode bar's row. Returns
+    /// the right edge of its last button.
+    pub(crate) fn tool_set_segment(&mut self, ui: &mut Ui) -> f32 {
         #[cfg(test)]
         self.layouts.tool_set_rects.clear();
         let start = ui.cursor().min.x;
@@ -99,6 +100,7 @@ impl Operandi {
                 self.tool_set_overflow(ui, &ToolSet::ALL[shown..]);
             }
         });
+        let buttons_end = ui.cursor().min.x - spacing;
         match room {
             Some(room) => {
                 let used = ui.cursor().min.x - start - spacing;
@@ -115,6 +117,7 @@ impl Operandi {
                 ui.max_rect().y_range(),
             ));
         }
+        buttons_end
     }
 
     /// A set's button: its glyph on the bar, its name in the tooltip
@@ -145,6 +148,7 @@ impl Operandi {
         if response.clicked() {
             self.execute(&line);
         }
+        self.pick_opener_menu(&response, &line);
     }
 
     /// The "▾" button with the sets that didn't fit, one per line (UIC-155).

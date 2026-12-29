@@ -14,9 +14,8 @@
 //!   loop.
 //!
 //! The whole path with no Slide gives exactly the path as before.
-use super::{Section, by_length, unit_or};
+use super::{PathShape, Section, by_length, unit_or};
 use crate::Result;
-use crate::curves::CurveKind;
 use glam::DVec3;
 
 /// The stretch of the path the tool follows (EC-21).
@@ -98,53 +97,40 @@ impl PathStretch {
 /// Curve parameters for length fractions `fractions`; on a closed path a
 /// fraction past 1 goes on round the loop (its parameter passes the last
 /// span, which the sections wrap).
-fn length_params(
-    points: &[DVec3],
-    kind: CurveKind,
-    closed: bool,
-    spans: usize,
-    fractions: &[f64],
-) -> Vec<f64> {
+fn length_params(shape: &PathShape, fractions: &[f64]) -> Vec<f64> {
     let laps: Vec<f64> = fractions
         .iter()
-        .map(|&f| if closed && f > 1. { f.floor() } else { 0. })
+        .map(|&f| {
+            if shape.closed() && f > 1. {
+                f.floor()
+            } else {
+                0.
+            }
+        })
         .collect();
     let inside: Vec<f64> = fractions.iter().zip(&laps).map(|(f, l)| f - l).collect();
-    by_length(points, kind, closed, spans, &inside)
+    let lap = shape.spans() as f64;
+    by_length(shape, &inside)
         .into_iter()
         .zip(laps)
-        .map(|(u, l)| u + l * spans as f64)
+        .map(|(u, l)| u + l * lap)
         .collect()
 }
 
 /// The curve parameters of a smooth path's sections in the run `from` ..
 /// `to`: `fractions` (0..1) spread over it evenly by length.
-pub(super) fn params(
-    points: &[DVec3],
-    kind: CurveKind,
-    closed: bool,
-    spans: usize,
-    (from, to): (f64, f64),
-    fractions: &[f64],
-) -> Vec<f64> {
+pub(super) fn params(shape: &PathShape, (from, to): (f64, f64), fractions: &[f64]) -> Vec<f64> {
     let wanted: Vec<f64> = fractions.iter().map(|f| from + f * (to - from)).collect();
-    length_params(points, kind, closed, spans, &wanted)
+    length_params(shape, &wanted)
 }
 
 /// Automatic Steps in the run `from` .. `to`: its ends plus every
 /// automatic step (`steps`, curve parameters over one lap) strictly
 /// between them.
-pub(super) fn automatic(
-    points: &[DVec3],
-    kind: CurveKind,
-    closed: bool,
-    spans: usize,
-    (from, to): (f64, f64),
-    steps: &[f64],
-) -> Vec<f64> {
-    let ends = length_params(points, kind, closed, spans, &[from, to]);
+pub(super) fn automatic(shape: &PathShape, (from, to): (f64, f64), steps: &[f64]) -> Vec<f64> {
+    let ends = length_params(shape, &[from, to]);
     let (ua, ub) = (ends[0], ends[1]);
-    let lap = spans as f64;
+    let lap = shape.spans() as f64;
     let mut out = vec![ua];
     // A closed path's run may cross the seam into a second lap.
     out.extend(
@@ -203,6 +189,7 @@ pub(super) fn pen_sections(
         Section {
             position: run[i].lerp(run[i + 1], t.clamp(0., 1.)),
             tangent: seg(i),
+            along: (i as f64 + t.clamp(0., 1.)) % points.len() as f64,
         }
     };
     let (la, lb) = (from * total, to * total);
@@ -213,6 +200,7 @@ pub(super) fn pen_sections(
             out.push(Section {
                 position: run[i],
                 tangent: unit_or(seg(i - 1) + seg(i), seg(i)),
+                along: (i % points.len()) as f64,
             });
         }
     }

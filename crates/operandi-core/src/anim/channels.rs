@@ -135,13 +135,28 @@ pub static TABLES: &[&[Channel]] = &[
     crate::scene_time::CHANNELS,
     crate::anim_camera_channels::CAMERA,
     crate::render::locator_shape_channels::ITEM,
+    crate::render::motion_blur_channels::CHANNELS,
     crate::volume_channels::ITEM,
+    crate::scene_items::section_cut_channels::ITEM,
     crate::splat_channels::ITEM,
     crate::muscle::CHANNELS,
     crate::anim::falloff_channels::ITEM,
     crate::physics::physics_body_channels::BODY,
     crate::physics::physics_emitter_channels::EMITTER,
     crate::physics::physics_channels::FORCE,
+    crate::physics::physics_cloth_channels::CLOTH,
+    crate::physics::physics_constraint_channels::CONSTRAINT,
+    &crate::physics::physics_constraint_axis_channels::MOVE_X,
+    &crate::physics::physics_constraint_axis_channels::MOVE_Y,
+    &crate::physics::physics_constraint_axis_channels::MOVE_Z,
+    &crate::physics::physics_constraint_axis_channels::TURN_X,
+    &crate::physics::physics_constraint_axis_channels::TURN_Y,
+    &crate::physics::physics_constraint_axis_channels::TURN_Z,
+    crate::physics::physics_continuum_channels::CONTINUUM,
+    crate::physics::physics_particles_channels::PARTICLES,
+    crate::physics::physics_smoke_channels::DOMAIN,
+    crate::physics::physics_smoke_channels::SOURCE,
+    crate::physics::physics_surface_channels::SURFACE,
     crate::physics::physics_channels::SOLVER,
 ];
 
@@ -395,6 +410,11 @@ pub fn get(scene: &Scene, target: Target, name: &str) -> Result<String> {
     if let Some(answer) = layer_field_get(scene, target, name) {
         return answer;
     }
+    if let Some(text) = layer_setting(scene, target, name)
+        .and_then(|id| crate::layer_channels::setting_text(scene, id, name))
+    {
+        return Ok(text);
+    }
     if let Some(answer) = output_field_get(scene, target, name) {
         return answer;
     }
@@ -457,10 +477,20 @@ pub fn command_for(scene: &Scene, target: Target, name: &str, value: &str) -> Re
     if let Some(command) = layer_field_command(scene, target, name, value) {
         return command;
     }
+    if let Some(command) = layer_setting(scene, target, name)
+        .and_then(|id| crate::layer_channels::setting_command(scene, id, name, value))
+    {
+        return command;
+    }
     if let Some(command) = output_field_command(scene, target, name, value) {
         return command;
     }
     if let Some(command) = scene.kit_value_command(target, name, value) {
+        return command;
+    }
+    if let Target::Item(id) = target
+        && let Some(command) = super::kit_channels::saved_field_command(scene, id, name, value)
+    {
         return command;
     }
     if find(scene, target, name).is_none()
@@ -491,6 +521,17 @@ pub fn command_for(scene: &Scene, target: Target, name: &str, value: &str) -> Re
 }
 
 // ------------------------------------------------------------ layer fields
+
+/// The layer whose Properties setting `name` may be (material_get's
+/// names): a layer target, for a name no channel table holds (the
+/// tables win, as they do over the stored field names).
+fn layer_setting(scene: &Scene, target: Target, name: &str) -> Option<crate::shader_tree::NodeId> {
+    let Target::Layer(id) = target else {
+        return None;
+    };
+    (find(scene, target, name).is_none() && find(scene, target, component(name).0).is_none())
+        .then_some(id)
+}
 
 /// A shader-tree layer's own settings (what its Properties tab edits
 /// beyond the common block): every field of the layer's kind, by its
@@ -581,6 +622,8 @@ pub fn layer_fields(scene: &Scene, target: Target) -> Vec<String> {
 fn payload_leaves(payload: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
     let mut out = Vec::new();
     json_leaves("", payload, &mut out);
+    // Which drawing rules a layer was made with is a marker, not a setting.
+    out.retain(|(path, _)| path.rsplit('.').next() != Some("measured"));
     for (path, _) in &mut out {
         if path.is_empty() {
             *path = "effect".into();

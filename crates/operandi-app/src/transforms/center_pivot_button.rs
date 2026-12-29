@@ -110,6 +110,7 @@ impl Operandi {
         // UIC-01 / UIC-23: lit in the accent while the mode is on.
         ui.painter()
             .rect_filled(rect, 2., theme::chrome::button_fill(&button, active));
+        theme::chrome::button_rim(ui, rect, 2., &button, active);
         icons::paint(
             ui,
             Rect::from_center_size(rect.center(), vec2(ICON_SIZE, ICON_SIZE)),

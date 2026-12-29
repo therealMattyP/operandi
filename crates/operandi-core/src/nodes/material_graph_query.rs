@@ -178,26 +178,28 @@ pub fn kinds() -> Value {
         "name": "Layer",
         "note": "A reference to a Shader Tree layer of this Material Group (NG-12): add the layer in the Shader Tree; its channels are the ports.",
     })];
-    for k in node_view::CATALOG {
-        let def = crate::materialx::stdlib::standard_def(k.nodedef);
-        let inputs: Vec<Value> = def
-            .map(|d| {
-                d.inputs
-                    .iter()
-                    .map(|p| json!({ "name": p.name, "type": material_graph::port_type(&p.ty).name() }))
-                    .collect()
-            })
-            .unwrap_or_default();
-        list.push(json!({
-            "kind": format!("free:{}:{}", k.category, k.ty),
-            "name": k.label,
-            "menu": k.menu,
-            "inputs": inputs,
-            "outputs": [{ "name": "out", "type": material_graph::port_type(k.ty).name() }],
-        }));
-    }
+    list.extend(node_view::CATALOG.iter().map(free_kind));
     list.extend(kit_kinds());
     Value::Array(list)
+}
+
+/// A free node of the Add menu, with the ports a new one has.
+pub(crate) fn free_kind(k: &node_view::Kind) -> Value {
+    let inputs: Vec<Value> = crate::nodes::graph_add_list::definition(k)
+        .map(|d| {
+            d.inputs
+                .iter()
+                .map(|p| json!({ "name": p.name, "type": material_graph::port_type(&p.ty).name() }))
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "kind": format!("free:{}:{}", k.category, k.ty),
+        "name": k.label,
+        "menu": k.menu,
+        "inputs": inputs,
+        "outputs": [{ "name": "out", "type": material_graph::port_type(k.ty).name() }],
+    })
 }
 
 /// The turned-on kits' material kinds (#1412): layers added with
@@ -232,11 +234,13 @@ fn kit_kinds() -> Vec<Value> {
         .collect()
 }
 
-/// A port address `<node>.<port>` as a board name and port.
+/// A port address `<node>.<port>` as a board name and port. The node ends
+/// at the first dot: a part follows its port (`free:Noise.out.g`), and a
+/// texture setting's key has a dot of its own (`layer:5.texture.color`).
 fn split(text: &str) -> Result<(String, String), String> {
     let (node, port) = text
         .trim()
-        .rsplit_once('.')
+        .split_once('.')
         .filter(|(n, p)| !n.is_empty() && !p.is_empty())
         .ok_or_else(|| format!("A port is <node>.<port>, such as free:Noise.out, not {text}"))?;
     Ok((view_name(node), port.to_owned()))

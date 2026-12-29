@@ -4,6 +4,12 @@ use super::*;
 pub(super) const COMMANDS: &[Entry] = &[
     // ---------------------------------------------------------- render
     script("render", Render, "Renders the scene (or brings the Render window forward).").ui().side_effect(),
+    action("Render Selected", Render, "Renders only the selected meshes and Instancers' copies, hidden ones too. The lights and the environment stay.")
+        .operandi().ui().side_effect(),
+    action("Render Visible", Render, "Renders the visible meshes whatever is selected, as Render does.")
+        .operandi().ui().side_effect(),
+    action("Load Image", Shading, "Opens the file panel and adds the picture you pick to the scene's images, without putting it on a layer.")
+        .operandi().ui(),
     action("Open Render Window", Render, "Opens the Render window.")
         .operandi().ui(),
     action("Preview", Render, "Opens Preview.")
@@ -17,6 +23,17 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[],
             crate::per_light_outputs::run,
         ),
+    // Scripts and kits add Render Outputs (add_output.rs).
+    script(crate::render::add_output::NAME, Render, "Adds a Render Output of type effect (as the Shader Tree names it: Depth, Shading Normal, Segment ID ...) on top of the Shader Tree, as Add Layer > Render Output does. One undo step.")
+        .operandi()
+        .undo()
+        .on_editor(
+            "Add a Render Output of type effect (its Shader Tree name, e.g. Depth or Shading Normal) on top of the Shader Tree.",
+            &[jreq("effect", "string", "The output's type, as the Shader Tree names it.")],
+            crate::render::add_output::run,
+        )
+        .args(&[arg("effect", TEXT, N)])
+        .example("operandi.render.addOutput effect:Depth"),
     // Renderer kits (render_renderer.rs, docs/guide/src/kits/renderers.md).
     script(crate::render_renderer::RENDERER, Render, "Sets the Render item's Renderer (name:cycles or name:<kit id>.<renderer>, one undo step), or reads it (name:?). A renderer from a kit that isn't on is kept, and Render then says so.")
         .operandi()

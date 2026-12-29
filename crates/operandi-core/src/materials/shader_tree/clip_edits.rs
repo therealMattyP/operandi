@@ -2,6 +2,7 @@
 //! issue #1743): rename, delete and replace an image for everything that
 //! uses it. Each is one undo step, through the shader tree's edit path.
 use super::*;
+use crate::render::image_sequence::{self, ImageSequence, SequenceSettings};
 
 /// One Images list edit on scene image `image`.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +24,20 @@ pub enum ClipEdit {
         width: u32,
         height: u32,
     },
+    /// IMS-01: a loaded image sequence as a new image. `path` is the picked
+    /// file. The files found are part of the edit, so doing it again gives
+    /// the same scene.
+    AddSequence {
+        path: String,
+        sequence: Box<ImageSequence>,
+        width: u32,
+        height: u32,
+    },
+    /// IMS-09: an image sequence's settings.
+    SetSequence {
+        image: u64,
+        settings: SequenceSettings,
+    },
 }
 
 /// Applies `edit`; returns the undo step's name.
@@ -42,7 +57,7 @@ pub(super) fn clip_edit(candidate: &mut crate::Scene, edit: ClipEdit) -> crate::
             height,
         } => {
             let old = find(candidate, image)?;
-            if old.path == path {
+            if old.path == path && old.sequence.is_none() {
                 return Ok("Replace Image".into());
             }
             // The old entry's name is freed first, so the new one may take
@@ -59,6 +74,19 @@ pub(super) fn clip_edit(candidate: &mut crate::Scene, edit: ClipEdit) -> crate::
             repoint(candidate, image, Some(new));
             candidate.images.retain(|i| i.id != image);
             Ok("Replace Image".into())
+        }
+        ClipEdit::AddSequence {
+            path,
+            sequence,
+            width,
+            height,
+        } => {
+            image_sequence::add(candidate, &path, *sequence, (width, height))?;
+            Ok("Load Image Sequence".into())
+        }
+        ClipEdit::SetSequence { image, settings } => {
+            image_sequence::set(candidate, image, settings)?;
+            Ok("Image Sequence Settings".into())
         }
     }
 }

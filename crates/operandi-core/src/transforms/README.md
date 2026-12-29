@@ -12,6 +12,7 @@ distance units.
 - `pivot_service.rs`: one place that answers "where is the centre and
   which way are the axes" for the active tool. Item mode uses the same
   rule table (`item_pivots.rs`).
+- Element Move in Items mode: `element_move_items.rs`.
 - `action_center.rs`, `element_center.rs`, `selection_axes.rs`,
   `part_action_center.rs`: the individual centre rules.
 - `center_placement.rs`: the placement press (C-AUTO, C-SCREEN): where a
@@ -19,10 +20,15 @@ distance units.
   the 5 mm step.
 - `symmetry.rs` (+ `symmetry_sides.rs`, `symmetry_support.rs`,
   `symmetry_fix.rs`, `symmetrize_tool.rs`): Symmetry and its tools.
+- `morph_mirror.rs`: Mirror Morph (copies morph values across the
+  Symmetry plane; it lives here because it needs Symmetry).
+- `weight_map_mirror.rs`: the same for weight maps.
 - `multi_transform.rs`, `multi_tools.rs`: tools on several active meshes.
 - `absolute_scaling.rs`, `set_position.rs`, `align_tools.rs`,
-  `workplane_fit.rs` (Align to Selection), `workplane_frame.rs` (the
-  work plane's own axes, turned or on a major plane),
+  `workplane_fit.rs` (Align to Selection), `workplane_mesh_fit.rs` (the
+  same for a whole mesh or several polygons), `workplane_edge_fit.rs` (the
+  same for edges), `workplane_frame.rs` (the work plane's own axes, turned
+  or on a major plane),
   `transform_repeat.rs`, `angle_snap.rs`.
 - `freeze.rs`: curves and subdivision surfaces to plain geometry.
 - `units.rs`: distance units and typed numbers.

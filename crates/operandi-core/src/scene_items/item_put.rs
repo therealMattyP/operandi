@@ -7,11 +7,12 @@
 //!
 //! Python's `operandi.put_items` comes here.
 use crate::script_mesh::MeshData;
-use crate::{Editor, Face, Mesh, MeshSlot, Result};
+use crate::{Editor, Face, Mesh, MeshSlot, Result, Scene};
 use glam::DVec3;
+use serde::{Deserialize, Serialize};
 
 /// What [`ItemPut::kind`] makes when [`ItemPut::item`] is `None`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PutKind {
     #[default]
     Mesh,
@@ -19,7 +20,7 @@ pub enum PutKind {
 }
 
 /// Where an item goes in the hierarchy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PutParent {
     /// At the top.
     Root,
@@ -30,7 +31,7 @@ pub enum PutParent {
 }
 
 /// An item a [`ItemPut::instance_of`] shows the mesh of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PutRef {
     /// An item that exists.
     Item(u64),
@@ -39,7 +40,7 @@ pub enum PutRef {
 }
 
 /// One item to create or change.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ItemPut {
     /// The item to change; `None` makes a new one of `kind`.
     pub item: Option<u64>,
@@ -55,15 +56,19 @@ pub struct ItemPut {
     /// Hard edges (lower point first): the mesh's `HardEdges` edge set,
     /// which Harden, Soften and normal recalculation use (with `mesh`).
     pub hard_edges: Option<std::collections::BTreeSet<(u32, u32)>>,
-    /// The material tag of every polygon, created when new.
+    /// The material tag of every polygon, created when new: of `mesh`, or of
+    /// the mesh the item already has (or copies with `mesh_from`).
     pub material: Option<String>,
     /// Tags set (an empty value removes the tag).
     pub tags: Vec<(String, String)>,
     pub visible: Option<bool>,
     /// The item's position (its translation), e.g. a welded mesh's centre.
     pub position: Option<[f64; 3]>,
-    /// Its rotation: radians about X, then Y, then Z (XYZ order).
+    /// Its rotation: radians about X, Y and Z, in the item's Rotation Order
+    /// (a new item's is XYZ).
     pub rotation: Option<[f64; 3]>,
+    /// Sets the item's Rotation Order. `None` keeps the one it has.
+    pub rotation_order: Option<crate::RotationOrder>,
     /// Its scale per axis (a negative one mirrors).
     pub scale: Option<[f64; 3]>,
     /// Makes the mesh item a Mesh Instance of this one (it shows and shares
@@ -89,7 +94,7 @@ fn built_mesh(
         .map(|vertices| Face {
             vertices,
             uv: None,
-            material: material.to_owned(),
+            material: material.into(),
             smooth: true,
             part: None,
             material_label: None,
@@ -127,7 +132,7 @@ fn built_mesh(
         attributes: crate::Shared::new(attributes),
         ..Default::default()
     };
-    mesh.validate()?;
+    mesh.validate_explained()?;
     Ok(mesh)
 }
 
@@ -206,144 +211,34 @@ impl Editor {
         if puts.is_empty() {
             return Ok(Vec::new());
         }
+        let filled: Vec<bool> = meshes.iter().map(Option::is_some).collect();
         let mut ids = Vec::with_capacity(puts.len());
         self.anim_step(label, |e| {
             // Items first, so entries can name later entries as parents.
             for (n, p) in puts.iter().enumerate() {
-                let id = match p.item {
-                    Some(id) => {
-                        e.scene.item(id).ok_or(format!("Entry {n}: no item {id}"))?;
-                        id
-                    }
-                    None => {
-                        e.scene.next_id = e.scene.next_id.max(e.next_item_id);
-                        let name = Some(p.name.clone().unwrap_or_else(|| "Item".into()));
-                        match p.kind {
-                            PutKind::Mesh => e.scene.new_mesh_named(name)?,
-                            PutKind::Group => {
-                                e.scene.add_group_locator_named(name)?;
-                            }
-                        }
-                        e.next_item_id = e.scene.next_id;
-                        e.scene.items.last().expect("just added").id
-                    }
-                };
-                ids.push(id);
+                ids.push(entry_item(e, n, p)?);
             }
             let mut materials = Vec::new();
             for ((p, mesh), &id) in puts.iter().zip(meshes).zip(&ids) {
-                let parent = match p.parent {
-                    None => None,
-                    Some(PutParent::Root) => Some(None),
-                    Some(PutParent::Item(pid)) => {
-                        e.scene.item(pid).ok_or(format!("No parent item {pid}"))?;
-                        Some(Some(pid))
-                    }
-                    Some(PutParent::Entry(k)) => Some(Some(ids[k])),
-                };
-                let item = e.scene.item_mut(id).expect("checked");
-                if let Some(name) = &p.name {
-                    item.name = name.clone();
+                if let Some(m) = p.material.as_ref().filter(|_| mesh.is_some())
+                    && !materials.contains(m)
+                {
+                    materials.push(m.clone());
                 }
-                if let Some(parent) = parent {
-                    if parent == Some(id) {
-                        return Err(format!("{} can't be its own parent", item.name));
-                    }
-                    item.parent = parent;
-                }
-                if let Some(v) = p.visible {
-                    item.visible = v;
-                }
-                if let Some(at) = p.position {
-                    if !at.iter().all(|c| c.is_finite()) {
-                        return Err(format!("{}: the position isn't finite", item.name));
-                    }
-                    item.transform.translation = DVec3::from_array(at);
-                }
-                if let Some(r) = p.rotation {
-                    if !r.iter().all(|c| c.is_finite()) {
-                        return Err(format!("{}: the rotation isn't finite", item.name));
-                    }
-                    item.transform.set_rotation_order(crate::RotationOrder::Xyz);
-                    item.transform.rotation = DVec3::from_array(r);
-                }
-                if let Some(k) = p.scale {
-                    if !k.iter().all(|c| c.is_finite() && *c != 0.0) {
-                        return Err(format!("{}: the scale must be finite and not 0", item.name));
-                    }
-                    item.transform.scale = DVec3::from_array(k);
-                }
-                if let Some(mesh) = mesh {
-                    if !item.is_mesh() {
-                        return Err(format!("{} isn't a mesh", item.name));
-                    }
-                    item.mesh = MeshSlot::from(mesh);
-                    item.instance_of = None;
-                    if let Some(m) = &p.material
-                        && !materials.contains(m)
-                    {
-                        materials.push(m.clone());
-                    }
-                }
-                for (kind, value) in &p.tags {
-                    let tags = &mut item.common.extras.tags;
-                    if value.is_empty() {
-                        tags.retain(|t| t.kind != *kind);
-                    } else if let Some(t) = tags.iter_mut().find(|t| t.kind == *kind) {
-                        t.value = value.clone();
-                    } else {
-                        tags.push(crate::item_extras::ItemTag {
-                            kind: kind.clone(),
-                            value: value.clone(),
-                        });
-                    }
-                }
+                fill_item(&mut e.scene, p, id, mesh, &ids)?;
             }
             // Copies, then instances: their sources have their meshes now.
-            for (p, &id) in puts.iter().zip(&ids) {
-                let Some(r) = p.mesh_from else {
-                    continue;
-                };
-                let source = match r {
-                    PutRef::Item(s) => s,
-                    PutRef::Entry(k) => ids[k],
-                };
-                let src = e
-                    .scene
-                    .item(source)
-                    .filter(|i| i.is_mesh())
-                    .ok_or(format!("No mesh item {source} to copy"))?;
-                let (mesh, transform) = (src.mesh.clone(), src.transform.clone());
-                let item = e.scene.item_mut(id).expect("checked");
-                if !item.is_mesh() {
-                    return Err(format!("{} isn't a mesh", item.name));
+            copy_meshes(&mut e.scene, &puts, &ids)?;
+            make_instances(&mut e.scene, &puts, &ids)?;
+            for ((p, &id), _) in
+                (puts.iter().zip(&ids).zip(&filled)).filter(|(_, filled)| !**filled)
+            {
+                if let Some(m) = &p.material
+                    && retag(&mut e.scene, p, id, m)?
+                    && !materials.contains(m)
+                {
+                    materials.push(m.clone());
                 }
-                item.mesh = mesh;
-                item.instance_of = None;
-                if p.position.is_none() && p.rotation.is_none() && p.scale.is_none() {
-                    item.transform = transform;
-                }
-            }
-            for (p, &id) in puts.iter().zip(&ids) {
-                let Some(r) = p.instance_of else {
-                    continue;
-                };
-                let source = match r {
-                    PutRef::Item(s) => s,
-                    PutRef::Entry(k) => ids[k],
-                };
-                let src = e
-                    .scene
-                    .item(source)
-                    .filter(|i| i.is_mesh() && i.instance_of.is_none())
-                    .ok_or(format!("No mesh item {source} to instance"))?;
-                let mesh = src.mesh.clone();
-                let item = e.scene.item_mut(id).expect("checked");
-                if !item.is_mesh() || id == source {
-                    return Err(format!("{} can't be an instance", item.name));
-                }
-                item.instance_of = Some(source);
-                item.mesh = mesh;
             }
             // The shader tree shows each material tag (ST-1).
             if !materials.is_empty() {
@@ -364,6 +259,190 @@ impl Editor {
         })?;
         Ok(ids)
     }
+}
+
+/// The item entry `n` changes, or the new one it makes.
+fn entry_item(e: &mut Editor, n: usize, p: &ItemPut) -> Result<u64> {
+    Ok(match p.item {
+        Some(id) => {
+            e.scene.item(id).ok_or(format!("Entry {n}: no item {id}"))?;
+            id
+        }
+        None => {
+            e.scene.next_id = e.scene.next_id.max(e.next_item_id);
+            let name = Some(p.name.clone().unwrap_or_else(|| "Item".into()));
+            match p.kind {
+                PutKind::Mesh => e.scene.new_mesh_named(name)?,
+                PutKind::Group => {
+                    e.scene.add_group_locator_named(name)?;
+                }
+            }
+            e.next_item_id = e.scene.next_id;
+            e.scene.items.last().expect("just added").id
+        }
+    })
+}
+
+/// Writes entry `p` to its item `id`: name, place, `mesh` and tags.
+fn fill_item(
+    scene: &mut Scene,
+    p: &ItemPut,
+    id: u64,
+    mesh: Option<Mesh>,
+    ids: &[u64],
+) -> Result<()> {
+    let parent = match p.parent {
+        None => None,
+        Some(PutParent::Root) => Some(None),
+        Some(PutParent::Item(pid)) => {
+            scene.item(pid).ok_or(format!("No parent item {pid}"))?;
+            Some(Some(pid))
+        }
+        Some(PutParent::Entry(k)) => Some(Some(ids[k])),
+    };
+    let item = scene.item_mut(id).expect("checked");
+    if let Some(name) = &p.name {
+        item.name = name.clone();
+    }
+    if let Some(parent) = parent {
+        if parent == Some(id) {
+            return Err(format!("{} can't be its own parent", item.name));
+        }
+        item.parent = parent;
+    }
+    if let Some(v) = p.visible {
+        item.visible = v;
+    }
+    if let Some(at) = p.position {
+        if !at.iter().all(|c| c.is_finite()) {
+            return Err(format!("{}: the position isn't finite", item.name));
+        }
+        item.transform.translation = DVec3::from_array(at);
+    }
+    if let Some(order) = p.rotation_order {
+        item.transform.set_rotation_order(order);
+    }
+    if let Some(r) = p.rotation {
+        if !r.iter().all(|c| c.is_finite()) {
+            return Err(format!("{}: the rotation isn't finite", item.name));
+        }
+        item.transform.rotation = DVec3::from_array(r);
+    }
+    if let Some(k) = p.scale {
+        if !k.iter().all(|c| c.is_finite() && *c != 0.0) {
+            return Err(format!("{}: the scale must be finite and not 0", item.name));
+        }
+        item.transform.scale = DVec3::from_array(k);
+    }
+    if let Some(mesh) = mesh {
+        if !item.is_mesh() {
+            return Err(format!("{} isn't a mesh", item.name));
+        }
+        item.mesh = MeshSlot::from(mesh);
+        item.instance_of = None;
+    }
+    for (kind, value) in &p.tags {
+        let tags = &mut item.common.extras.tags;
+        if value.is_empty() {
+            tags.retain(|t| t.kind != *kind);
+        } else if let Some(t) = tags.iter_mut().find(|t| t.kind == *kind) {
+            t.value = value.clone();
+        } else {
+            tags.push(crate::item_extras::ItemTag {
+                kind: kind.clone(),
+                value: value.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Entries with `mesh_from`: their own copy of another item's mesh.
+fn copy_meshes(scene: &mut Scene, puts: &[ItemPut], ids: &[u64]) -> Result<()> {
+    for (p, &id) in puts.iter().zip(ids) {
+        let Some(r) = p.mesh_from else {
+            continue;
+        };
+        let source = match r {
+            PutRef::Item(s) => s,
+            PutRef::Entry(k) => ids[k],
+        };
+        let src = scene
+            .item(source)
+            .filter(|i| i.is_mesh())
+            .ok_or(format!("No mesh item {source} to copy"))?;
+        let (mesh, transform) = (src.mesh.clone(), src.transform.clone());
+        let item = scene.item_mut(id).expect("checked");
+        if !item.is_mesh() {
+            return Err(format!("{} isn't a mesh", item.name));
+        }
+        item.mesh = mesh;
+        item.instance_of = None;
+        if p.position.is_none() && p.rotation.is_none() && p.scale.is_none() {
+            item.transform = transform;
+            if let Some(order) = p.rotation_order {
+                item.transform.set_rotation_order(order);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Entries with `instance_of`: instances of another item's mesh.
+fn make_instances(scene: &mut Scene, puts: &[ItemPut], ids: &[u64]) -> Result<()> {
+    for (p, &id) in puts.iter().zip(ids) {
+        let Some(r) = p.instance_of else {
+            continue;
+        };
+        let source = match r {
+            PutRef::Item(s) => s,
+            PutRef::Entry(k) => ids[k],
+        };
+        let src = scene
+            .item(source)
+            .filter(|i| i.is_mesh() && i.instance_of.is_none())
+            .ok_or(format!("No mesh item {source} to instance"))?;
+        let mesh = src.mesh.clone();
+        let item = scene.item_mut(id).expect("checked");
+        if !item.is_mesh() || id == source {
+            return Err(format!("{} can't be an instance", item.name));
+        }
+        item.instance_of = Some(source);
+        item.mesh = mesh;
+    }
+    Ok(())
+}
+
+/// Gives every polygon of the mesh item `id` already has the tag
+/// `material` ([`ItemPut::material`] without a mesh);
+/// false when there is nothing to tag.
+fn retag(scene: &mut Scene, p: &ItemPut, id: u64, material: &str) -> Result<bool> {
+    let item = scene.item_mut(id).expect("checked");
+    // An instance shows its source's polygons, and a new item or a group
+    // has none to tag.
+    let nothing = item.instance_of.is_some() || !item.is_mesh() || item.mesh.faces.is_empty();
+    if nothing {
+        if p.item.is_none() || p.instance_of.is_some() {
+            return Ok(false);
+        }
+        return Err(format!(
+            "{} has no polygons of its own to give a material{}",
+            item.name,
+            if item.instance_of.is_some() {
+                ": it is an instance, so give it to its source"
+            } else if item.mesh_stack.is_some() {
+                ": they come from its Mesh Stack, so add a Material Tag step \
+                 (meshop.create pmodel.materialTag.item)"
+            } else {
+                ""
+            }
+        ));
+    }
+    for face in item.mesh.faces.iter_mut() {
+        face.material = material.into();
+        face.material_label = None;
+    }
+    Ok(true)
 }
 
 /// One mesh's points as the matcher sees them: in the world (the item's
@@ -498,6 +577,7 @@ pub fn find_instances(puts: &mut [ItemPut]) -> usize {
                 p.instance_of = Some(PutRef::Entry(s));
                 p.position = Some((m * c + t).to_array());
                 p.rotation = Some(rotation);
+                p.rotation_order = Some(crate::RotationOrder::Xyz);
                 p.scale = Some(scale);
                 found += 1;
             }

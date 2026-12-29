@@ -121,6 +121,45 @@ print(len(operandi.mesh_get(cube)['points']))
     assert_eq!(b.editor.history.undo.len(), undo + 1, "one step");
 }
 
+/// The bridge's own answers, and reading adds no undo step.
+#[test]
+fn a_script_reads_the_render_settings_and_outputs() {
+    let mut b = Bridge::new();
+    let undo = b.editor.history.undo.len();
+    let code = "import json, operandi
+print(json.dumps([operandi.render_settings_get(), operandi.render_outputs_get()]))";
+    let out = call(&mut b, "python_run", json!({"code": code})).unwrap();
+    let read: Value = serde_json::from_str(out["output"].as_str().unwrap()).unwrap();
+    let settings = call(&mut b, "render_settings_get", json!({})).unwrap();
+    let outputs = call(&mut b, "render_outputs_get", json!({})).unwrap();
+    assert_eq!(read, json!([settings, outputs]));
+    assert!(read[0]["samples"].is_number(), "{read}");
+    assert_eq!(b.editor.history.undo.len(), undo);
+}
+
+/// A script checks its own result: a box left open at the top leaks
+/// there, and a closed one reports its volume (mesh_check.rs).
+#[cfg(feature = "python")]
+#[test]
+fn a_script_checks_its_meshes() {
+    let out = call(
+        &mut Bridge::new(),
+        "python_run",
+        json!({"code": "import operandi
+pts = [(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)]
+sides = [[0,3,2,1],[0,1,5,4],[2,3,7,6],[1,2,6,5],[0,4,7,3]]
+box, cup = operandi.put_items([
+    {'kind': 'mesh', 'name': 'Box', 'points': pts, 'polygons': sides + [[4,5,6,7]]},
+    {'kind': 'mesh', 'name': 'Cup', 'position': [3, 0, 0], 'points': pts, 'polygons': sides}])
+r = operandi.mesh_check()
+print(r['checked'], r['closed'], [m['name'] for m in r['meshes']])
+print(operandi.mesh_check([box])['meshes'][0]['volume'])
+"}),
+    )
+    .unwrap();
+    assert_eq!(out["output"], "2 1 ['Cup']\n1.0\n");
+}
+
 /// A call scripts can't make is refused with the list of those they can.
 #[cfg(feature = "python")]
 #[test]
@@ -132,4 +171,29 @@ fn a_script_cannot_make_other_bridge_calls() {
     )
     .unwrap_err();
     assert!(e.contains("scene_new isn't a bridge call"), "{e}");
+}
+
+/// GitHub #2219, as reported: 150 items with a cube in each are 300 steps,
+/// three times Max Undo Levels, and one undo takes them all back.
+#[test]
+fn one_undo_takes_back_a_script_of_300_steps() {
+    let mut b = Bridge::new();
+    call(
+        &mut b,
+        "python_run",
+        json!({"code": "import operandi
+for n in range(150):
+    operandi.create_item('mesh', name='B%d' % n)
+    operandi.tool_run('prim.cube', {'size': [1, 1, 1]})
+"}),
+    )
+    .unwrap();
+    let named = |b: &Bridge| {
+        let items = b.editor.scene.items.iter();
+        items.filter(|i| i.name.starts_with('B')).count()
+    };
+    assert_eq!(named(&b), 150);
+    assert_eq!(b.editor.history.undo.len(), 1);
+    call(&mut b, "undo", json!({})).unwrap();
+    assert_eq!(named(&b), 0);
 }

@@ -1,6 +1,6 @@
 # Node graphs: commands and scripting
 
-**Draft 15, 2026-12-14** (graph.openLevel, Jason; group A decided by Jason: Q27, Q28, Q29, Q31; Q30 settled; nodegraph port commands; graph.zoom; graph.pin; every button is a command; graph.delete on reference nodes; reparent details; groups; targets; channel mapping; orientation and display). Part of the node graph specification. Pages 02 to
+**Draft 20, 2026-12-27** (a double-click on a closed group no longer opens it; **Draft 19, 2026-12-26**: part wires and operandi.nodes.setSplit on materials, NG-270a; **Draft 18, 2026-12-25**: operandi.nodes.setOperation, NG-271; **Draft 17, 2026-12-25**: level address of a group on a Node Material graph, NG-360; **Draft 16, 2026-12-20**: graph.orientation: no default value, switching arranges, the domain default is a preference; graph.openLevel, Jason; group A decided by Jason: Q27, Q28, Q29, Q31; Q30 settled; nodegraph port commands; graph.zoom; graph.pin; every button is a command; graph.delete on reference nodes; reparent details; groups; targets; channel mapping; orientation and display). Part of the node graph specification. Pages 02 to
 05 say what a node graph is and what the user does with it. This page says
 which **commands** carry out every one of those rules, how they name
 levels, nodes, ports and wires, what the **query** returns, and how
@@ -68,7 +68,7 @@ command names here are *provisional*.
   | Domain | Level address | Example |
   |---|---|---|
   | Rigging | `rig` | `rig` |
-  | Materials | `material:<group item id>`, `mtlx:<graph id>`, `rendered:<group item id>` | `material:42` |
+  | Materials | `material:<group item id>`, `mtlx:<graph id>`, `rendered:<group item id>`, `mtlxgroup:<graph id>-<step>…` (a group on a Node Material graph, NG-311a: each step is `g<n>`, the graph's n-th Blender group, or `n<n>`, its n-th MaterialX nodegraph) | `material:42`, `mtlxgroup:7-n0` |
   | Mesh | `stack:<mesh item id>` | `stack:17` |
   | Tool | `preset:<preset id>` | `preset:xfrm.magnet` |
 
@@ -117,12 +117,12 @@ has an entry (AGENTS.md, COMMAND_NAMES.md).
 
 | Command | Arguments | Rules |
 |---|---|---|
-| `graph.add` | `level`, `kind` or `target`, optional `page`, `along`, `across`, `name` | NG-170..175. `target:item:13` makes a reference node (NG-12, NG-174). Returns the new key. |
+| `graph.add` | `level`, `kind` or `target`, optional `page`, `along`, `across`, `name` | NG-170..175. `target:item:13` makes a reference node (NG-12, NG-174). Returns the new key. On a MaterialX graph `kind` is `free:<node>:<type>`. |
 | `graph.delete` | `level`, `nodes` | NG-200, NG-203, NG-204. On a reference node it deletes the node only, never its target (NG-12). |
 | `graph.connect` | `level`, `from`, `to` | NG-180..187, NG-29a, NG-31 |
 | `graph.reorder` | `level`, `to` (an array input), `from:N`, `at:N` | NG-31a, NG-110a: moves one wire of an array input to another place |
-| `graph.disconnect` | `level`, `to` | NG-184 |
-| `graph.set` | `level`, `port` (an input), `value` | NG-24, NG-220: an input's own value. On a channel port it runs the same channel edit as Properties (NG-16), so the record shows that line. |
+| `graph.disconnect` | `level`, `to` | NG-184. On a MaterialX graph `to` can list several inputs, one undo step (a cut line). |
+| `graph.set` | `level`, `port` (an input), `value` | NG-24, NG-220: an input's own value. On a channel port it runs the same channel edit as Properties (NG-16), so the record shows that line. On a MaterialX graph (`mtlx:`) the value is MaterialX's (`{0.5,0.5,0.5}`, `true`, text), and `reset:true` puts the default back. |
 | `graph.setting` | `level`, `node`, `name`, `value` | NG-221, NG-223: a node setting (Math operation, Expression formula) |
 | `graph.paste` | `level`, `page`, `along`, `across`, `data` | NG-213, NG-214. `data` is the text `graph.copy` returned. |
 | `graph.enable` | `level`, `node`, `on` | NG-286 |
@@ -147,7 +147,7 @@ has an entry (AGENTS.md, COMMAND_NAMES.md).
 
 | Command | Arguments | Rules |
 |---|---|---|
-| `graph.group` | `level`, `nodes`, optional `name` | NG-59, NG-215. Returns the group key and the ports it made. |
+| `graph.group` | `level`, `nodes`, optional `name` | NG-59, NG-215. Returns the group key and the ports it made. On a MaterialX graph a group is a MaterialX node graph (NG-311), `group:<name>`: no groups inside groups, and the surface stays outside. |
 | `graph.ungroup` | `level`, `group` | NG-59, NG-215 |
 | `graph.groupRename` | `level`, `group`, `name` | NG-53 |
 | `graph.groupOpen` | `level`, `page`, `group`, `open` (true, false, toggle) | NG-127a: close or open in place. Page layout (NG-40). |
@@ -169,7 +169,8 @@ input sets its own value (NG-56).
 |---|---|---|
 | `graph.openLevel` | `level`, optional `page`, `frame` (nodes) | NG-153, NG-230. Not `graph.open`: that name belongs to the animation Graph Editor (Jason, 2026-12-14, #1283). The app's command is `operandi.graph.openLevel` (One Schematic step 5A, #1323). |
 | `graph.fit` | `selected` (true/false) | NG-152 |
-| `graph.orientation` | `value` (horizontal, vertical, toggle, default), `scope` (level, or a domain name) | NG-44, NG-156: with `scope:level` (the default) sets or clears this nodegraph's override, saved in the scene, one undo step; with a domain name sets that domain's default in the user's preferences |
+| `graph.orientation` | `value` (horizontal, vertical, toggle), `scope` (level, or a domain name) | NG-44, NG-156: with `scope:level` (the default) sets this nodegraph's orientation and arranges the whole graph along it, saved in the scene, one undo step; with a domain name sets that domain's default flow for new graphs in the user's preferences (Preferences › Node Graph), not an undo step. `value:default` is gone (Sylvain, 2026-12-20) |
+| `graph.unfold` | `workspace`, `nodes`, `on` (true, false, toggle) | NG-465, NG-212h: unfolds or folds Mesh Stacks on a rig page, arranging around the frame and putting back what it moved. Layout of the page, saved, one undo step. The app's command is `operandi.graph.unfold` (plan 4.9). |
 | `graph.portSides` | `value` (free, fixed, toggle) | NG-77: free sides on compact nodes, or always the orientation's sides. User preference. |
 | `graph.dotColours` | `value` (type, direction, toggle) | NG-110: dots coloured by type or by direction. User preference. |
 | `graph.tool` | `value` (box, lasso, cut) | NG-162, NG-184a: what a left-drag on empty space does. Box and lasso select; `cut` draws the cut line, so a trackpad user can bind it to a key. Back to the selection tool after one cut. |
@@ -201,7 +202,8 @@ mockup, with the command each runs.
 
 | Button or action | Command |
 |---|---|
-| Orientation: Horizontal / Vertical | `graph.orientation value:horizontal` / `vertical` |
+| Flow: → / ↓ | `graph.orientation value:horizontal` / `vertical` (also arranges the graph, NG-156) |
+| Preferences › Node Graph › Default flow | `graph.orientation scope:rig value:…` (or `mesh`, `material`, `tool`) |
 | Nodes: Compact / Expanded (page) | `graph.display display:compact` / `expanded` |
 | Double-click a node (expand / shrink) | `graph.display node:… display:toggle` |
 | Sides: Free / Fixed | `graph.portSides value:free` / `fixed` |
@@ -212,7 +214,6 @@ mockup, with the command each runs.
 | Port links button | `graph.portLinks on:toggle` |
 | Show values button | `graph.showValues on:toggle` |
 | Safe zone menu (next to Arrange) | `graph.arrangeSafeZone value:…` |
-| Orientation: Use domain default | `graph.orientation value:default` |
 | Drag the minimap's title strip / corner | `graph.minimap at:…` / `size:…` |
 | Click or drag in the minimap | `graph.centerView center:…` |
 | Mouse wheel, Alt+Shift+drag | `graph.zoom value:… at:…` |
@@ -223,11 +224,15 @@ mockup, with the command each runs.
 | Fit All / Fit Selected | `graph.fit selected:false` / `true` |
 | Delete | `graph.delete` (or `graph.disconnect` with a wire selected) |
 | Group (button, Cmd+G) / Ungroup | `graph.group` / `graph.ungroup` |
-| Group tab ▾ / ▸, double-click a closed group | `graph.groupOpen open:toggle` |
+| Group tab ▾ / ▸ | `graph.groupOpen open:toggle` |
 | Group name field | `graph.groupRename` |
 | Group port ✕ (panel, or next to an unused port's label, NG-128a) | `graph.groupPortRemove` |
 | Drop a wire on a group's + slot | `graph.groupPortAdd` + `graph.connect`, one step |
 | Mapping row: channel, In / Out, + Add port, ✕ | `graph.map` |
+| Node's + IN / + OUT, a channel picked | `graph.map … as:input` / `as:output` |
+| Drag from a channel menu row's dot to a port | `graph.map` plus `graph.connect`, one step (NG-178b) |
+| Drag from a port (or an unfolded frame's port) to a port on the rig | `graph.connect` (NG-180, NG-465) |
+| ▸ / ▾ on a mesh node or its frame | `graph.unfold nodes:… on:true` / `on:false` (NG-465, NG-212h) |
 | Math operation | `graph.setting name:operation` |
 | Disconnect (wire selected) | `graph.disconnect` |
 | Scene items: Add node | `graph.add target:…` |
@@ -321,6 +326,9 @@ spec.
 | `operandi.nodes.hide`, `show`, `showAll` | `graph.hide` |
 | `operandi.nodes.move` | `graph.place` |
 | `operandi.nodes.setValue` | `graph.set` |
+| `operandi.nodes.setOperation` (a Math node's Operation, NG-271) | `graph.setting` |
+| `operandi.nodes.setSplit` (a board port shown split or whole, NG-270a) | `graph.split` |
+| `operandi.nodes.connect … to:Mix.fg.r` / `output:out.x` (a part wire, NG-270a) | `graph.connect` with a component end |
 | `meshop.create`, Mesh Stack row edits | `graph.add level:stack:…`, `graph.connect` (reorder) |
 | `meshop.falloffAdd`, `falloffLink`, `falloffUnlink` | `graph.add` / `graph.connect` / `graph.disconnect` on a stack level |
 | `tool.set <id> on` | unchanged: starts a preset; editing it is `graph.*` on `preset:<id>` |

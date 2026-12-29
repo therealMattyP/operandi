@@ -305,10 +305,8 @@ fn reads_moved(scene: &Scene, moved: &BTreeSet<u64>) -> bool {
     scene.items.iter().any(|i| {
         i.generator
             .as_ref()
-            .is_some_and(|g| moved.contains(&g.source))
-            || i.push_apart
-                .as_ref()
-                .is_some_and(|p| moved.contains(&p.input))
+            .is_some_and(|g| g.inputs().any(|id| moved.contains(&id)))
+            || i.points_input().is_some_and(|input| moved.contains(&input))
     }) || (!copied.is_empty()
         && moved
             .iter()
@@ -418,7 +416,7 @@ mod tests {
     #[test]
     fn carried_copies_are_where_new_ones_would_be() {
         let mut m = made();
-        let first = expand_anew(&m.e.scene, true).unwrap();
+        let first = expand_anew(&m.e.scene, &m.e.scene, true).unwrap();
         let mut base = Base::new(m.e.scene.items.clone());
         for frame in 1..6 {
             let by = f64::from(frame);
@@ -427,7 +425,7 @@ mod tests {
                 t.translation += DVec3::new(0.3 * by, k as f64, -0.2);
                 t.rotation += DVec3::new(0.1, 0.2 * by, 0.05);
                 t.scale *= DVec3::splat(1.1);
-                let anew = expand_anew(&m.e.scene, true).unwrap();
+                let anew = expand_anew(&m.e.scene, &m.e.scene, true).unwrap();
                 let shown = kept(&mut base, &first, &m.e.scene).expect("carried");
                 assert_eq!(shown.items.stamp(), first.items.stamp());
                 same(&shown, &anew, &format!("frame {frame}, item {k}"));

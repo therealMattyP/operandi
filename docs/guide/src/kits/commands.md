@@ -70,9 +70,14 @@ entry naming one shows as missing (red, UIC-221) rather than vanishing.
   | `boolean` | `true`/`false`, `on`/`off`, `yes`/`no`, `1`/`0` |
   | `choice` | one of `choices`, in any case |
 
-  A missing argument with no default is refused: "`<name>`: Missing
-  required argument `<arg>`". An argument the command doesn't have is
-  refused too.
+  An argument the command doesn't have is refused.
+- **An argument with no default that is left out** opens the command's
+  dialog when a person runs it from a menu, a button, a key or the command
+  line. It has one row per argument, named by its `label`, and starts at
+  the values used last. OK runs the command with those values. End the
+  `label` of a menu entry that opens it with "…". A script or another
+  command gets a refusal instead: "`<name>`: Missing required argument
+  `<arg>`". Give every argument a default to never show the dialog.
 - A line that fails stops the rest and the **whole command is undone**;
   its message is the command's error.
 - **undo = true** (the default): the lines make one undo step named after
@@ -102,6 +107,59 @@ entry naming one shows as missing (red, UIC-221) rather than vanishing.
 Which command lines exist, with their arguments, is in `help`,
 `command.list`, and [COMMAND_REGISTRY.md](https://github.com/operandi3d/operandi/blob/main/docs/COMMAND_REGISTRY.md).
 
+## Run a function of the kit
+
+In an API 4 kit with a Python program ([`[runtime]`](api4-contract.md)), a
+command can name a function instead of command lines:
+
+```toml
+[[command]]
+name = "pairKit.add"
+help = "Adds pairs of meshes."
+label = "Add Pairs"
+callback = "add_pairs"
+
+[[command.arg]]
+name = "count"
+type = "integer"
+default = "1"
+```
+
+```python
+import operandi
+
+def add_pairs(count):
+    for _ in range(count):
+        operandi.run("mesh.new")
+        operandi.run("mesh.new")
+    return count * 2
+```
+
+- The function gets every argument by name, as a plain Python value: a
+  number, `True` or `False`, or text. A `distance` arrives in metres, an
+  `angle` in degrees and a `percent` as a fraction (`50%` is `0.5`). A
+  number typed without a unit is taken as metres or degrees. A `choice`
+  arrives spelled as the kit spells it.
+- `effect` says what the command does: `edit` (the default) changes the
+  scene, `ui` changes only the interface, `side_effect` acts outside
+  Operandi, and `query` changes nothing and answers.
+- Typed, or picked from a menu, the command waits for its turn like the
+  kit's other work, and Operandi stays usable. It is one undo step named by
+  `label`. The answer of a `query` shows on the status line.
+- `operandi.run("pairKit.add", count=2)` in a script waits for the function
+  and gets what it returned: text, numbers, `True`, `False`, `None`, lists
+  or dicts. It is part of that script's undo step.
+- A function that fails keeps what it changed before the error, as a script
+  does. Undo takes that back.
+- The command greys while the kit's program isn't running, and says why.
+  `needs` and `operandi.command_state` grey it too: see
+  [Grey out or light a button](python.md#grey-out-or-light-a-button).
+- It also runs without the window, in `operandi-mcp --kits`, once you have
+  approved the kit. An AI app gets the answer as `value`.
+- A kit's function can't call another function command of the same kit. Call
+  the Python function itself.
+- Another command of the kit may run it, but only as its single `run` line.
+
 ## Names
 
 Kit API 2 commands are named freely, not only after the kit's id
@@ -123,8 +181,8 @@ Kit API 2 commands are named freely, not only after the kit's id
 
 ## Managing kits: the operandi.kit commands
 
-There is no Kits window yet: kits are managed with these commands, typed
-or from a script. None of them is undoable.
+**System > Kits…** opens the Kit Manager. These commands do the same from
+the command line or a script. None of them is undoable.
 
 | Command | Arguments | Does |
 |---|---|---|
@@ -132,7 +190,7 @@ or from a script. None of them is undoable.
 | `operandi.kit.install` | `path:` a `.opkit` package, `.zip` or kit folder; `replace:true` to install over the same kit | Copies the kit into the Kits folder, **left off**. Without `replace:true`, an installed kit with the same id is refused. With no path it is **System > Install Kit…**: choose a package, then the install dialog. |
 | `operandi.kit.enable` | `id:` | Turns a kit on (the user's "I trust this kit" step). Its file types join File > Import and its commands are registered at once. |
 | `operandi.kit.disable` | `id:` | Turns it off. Its file types and commands go at once; scenes that used it still open. |
-| `operandi.kit.remove` | `id:` | Turns the kit off, deletes its folder from the Kits folder and forgets it in `kits.toml`. |
+| `operandi.kit.remove` | `id:`; `keepSettings:true` to keep what it remembers | Turns the kit off, deletes its folder from the Kits folder and forgets it in `kits.toml`, with its panel values and settings. |
 | `operandi.kit.manager` | none | Shows or hides the Kit Manager (**System > Kits…**). |
 | `operandi.kit.panelSet`, `operandi.kit.panelGet` | `panel:` `key:` `value:` | Set and read a kit panel's values ([Kit menus and panels](ui.md)). |
 | `operandi.kit.reload` | none | Reads the Kits folder again, after you change an installed kit by hand. |
@@ -141,36 +199,14 @@ or from a script. None of them is undoable.
 
 - The **Kits** folder is inside Operandi's data folder; QA builds use
   their own (`OPERANDI_DEV_DATA`). Which kits are on is kept in
-  `kits.toml` in the data folder, next to the Kits folder.
+  `kits.toml` in the data folder, next to the Kits folder. For an API 4
+  kit it keeps [the files you approved](api4-contract.md#try-the-echo-worker).
 - Values with spaces go in braces: `path:{/Users/me/My Kits/tri_import}`.
 - Over the MCP bridge, `operandi.kit.check` also runs headless through
   `command_run` (it's a query that needs no window).
 
-## Follow scene changes from a render bridge
+## Related
 
-Use `operandi.scene_snapshot(transforms=True)` in Python or run
-`operandi.scene.snapshot transforms:true` to read the document's camera,
-lights and mesh transforms during a move. This mode always reads the
-current document and ignores `time`, `geometry`, `matrices` and `lxo`.
-For a bridge that follows the 3D view, `operandi.view_camera()` also includes the `camera` item ID
-while you look through a scene camera. Its eye follows the view during
-navigation.
-
-To check Instancer changes, call `operandi.scene_snapshot(matrices="none")`
-or run `operandi.scene.snapshot matrices:none`. Each scatter still gives its
-`count` and `revision`. When a scatter's revision changes, pass its
-`<instancer>|<source>` ID to `matrices` to retrieve its world matrices.
-The default snapshot includes the matrices for every scatter.
-
-## Read the environment from a scene snapshot
-
-Call `operandi.scene_snapshot()` in Python or run `operandi.scene.snapshot`.
-The `environment` field describes the top visible environment. An image
-environment gives you its image path and intensity. A material environment
-gives you the gradient colours, `sky_exponent` and `ground_exponent`.
-
-For daylight, `sun_light` is the scene item ID of the assigned sun, or
-`null` if you have not assigned one. Read `sun` for the direction toward
-the sun. The material also supplies `haze`, `disc_size` (1 means 100%),
-`disc_color`, `disc_in_scatter`, `sky_gamma`, `clamp_sky_brightness`
-and `ground_albedo`. With all environments hidden, `environment` is `null`.
+- [Tutorial 1: your first kit](first-kit.md)
+- [The Python part of a kit](python.md), for commands that work something out
+- [Reading the scene](scene-data.md)

@@ -1,0 +1,40 @@
+[kit]
+id = "random_falloff"
+name = "Random Falloff Kit"
+version = "1.0.0"
+api_version = 4
+licence = "MPL-2.0"
+authors = ["Yoshiaki Tazaki", "Operandi contributors"]
+description = "Example kit: Yoshiaki Tazaki's RandomFalloff, a random weight for each element, piece or part."
+
+[runtime]
+python = "scatter.py"
+
+[[falloff]]
+id = "scatter"
+label = "Scatter"
+hint = "A random weight for each selected element, connected piece or part"
+weights = "scatter"
+# Where a point is doesn't matter, so moving the item asks nothing new.
+space = "none"
+# Bipolar goes down to -1.
+signed = true
+
+[[falloff.field]]
+key = "source"
+kind = "choice"
+choices = ["Element", "Selection Island", "Part Tag"]
+hint = "What shares one random weight"
+
+[[falloff.field]]
+key = "seed"
+kind = "count"
+default = 1074
+max = 1000000
+hint = "Another seed gives other weights"
+
+[[falloff.field]]
+key = "bipolar"
+kind = "check"
+default = false
+hint = "Weights from -1 to 1 instead of 0 to 1, so some points move the other way"

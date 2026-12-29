@@ -71,7 +71,7 @@ pub(crate) struct GpuParams {
     pub origin: [f32; 3],
     pub dx: f32,
     pub share: f32,
-    /// 0 liquid, 1 snow, 2 Drucker-Prager.
+    /// 0 liquid, 1 snow, 2 Drucker-Prager, 3 elastic.
     pub law: u32,
     pub friction: f32,
     pub viscous: f32,
@@ -79,6 +79,11 @@ pub(crate) struct GpuParams {
     pub gravity: [f32; 3],
     pub law_a: f32,
     pub law_b: f32,
+    /// The material's adhesion as the displacement (cells a substep) it
+    /// takes off a node of unit mass that leaves a body it touches.
+    pub grip: f32,
+    /// Snow's hardening (0 for the other laws).
+    pub law_c: f32,
 }
 
 /// One material body's frame.
@@ -293,8 +298,8 @@ fn params_bytes(p: &GpuParams, points: u32, nodes: u32) -> Vec<u8> {
         f(p.law_a),
         f(p.law_b),
         nodes,
-        0,
-        0,
+        f(p.grip),
+        f(p.law_c),
     ];
     u32_bytes(&words)
 }

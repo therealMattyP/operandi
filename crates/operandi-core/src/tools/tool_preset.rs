@@ -26,6 +26,23 @@ use crate::{
 use serde::Deserialize;
 use std::sync::OnceLock;
 
+/// SBR-02: Smooth Brush's starting brush radius, in screen pixels.
+const SMOOTH_BRUSH_SIZE: f64 = 100.;
+
+/// What Smooth Brush was last used with: its Smooth options and its brush.
+/// They come back on its next pick and never reach plain Smooth (SBR-04).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
+#[serde(default)]
+pub struct SmoothBrushValues {
+    pub smooth: Option<crate::SmoothOptions>,
+    pub brush: Option<crate::AirbrushFalloff>,
+}
+pub enum SmoothBrushPreset {}
+impl crate::PresetKey for SmoothBrushPreset {
+    const NAME: &str = "SmoothBrushPreset";
+    type Value = SmoothBrushValues;
+}
+
 pub(crate) const FACTORY_TOML: &str = include_str!("../../presets/factory-tool-presets.toml");
 
 /// Bend's row (bend-handles-2026-11-15 BN-01): `center.auto + axis.auto +
@@ -59,6 +76,20 @@ pub struct PresetRow {
     /// (`false`). Unset: the tool's own `[[tool]]` row, else on.
     #[serde(default)]
     pub auto_activate: Option<bool>,
+    /// NG-292: the values shown on the preset's own panel when it runs,
+    /// each `tool.<key>` or `<slot>.<key>` (`falloff.shape`); the others
+    /// are fixed by the recipe. Written by the Tool Presets graph.
+    #[serde(default)]
+    pub exposed: Vec<String>,
+    /// NG-296: where a user preset's graph nodes sit, by node key
+    /// (`tool`, `layer:falloff`, `falloff`, `preset`), in page units. A
+    /// node without one is laid out from the chain.
+    #[serde(default)]
+    pub layout: std::collections::BTreeMap<String, [f32; 2]>,
+    /// NG-135c: the elbows its graph's wires pass through, by the wire's
+    /// two ends, in page units.
+    #[serde(default)]
+    pub elbows: std::collections::BTreeMap<String, Vec<[f32; 2]>>,
 }
 
 /// CS-05: the Auto-Activate flag of a plain tool (one picked without a
@@ -143,6 +174,8 @@ pub enum FalloffKind {
     Element,
     /// Soft Drag (FO-43): the app centres the circle on each press.
     Screen,
+    /// Smooth Brush (SBR-02): painted by dragging, starting empty.
+    Airbrush,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -197,6 +230,10 @@ pub struct Actor {
     /// unset makes ordinary copies.
     #[serde(default)]
     pub copier: Option<crate::duplicate_copier::Copier>,
+    /// Smooth Brush (SBR-02): the Iterations Smooth starts with. The row
+    /// keeps its values apart from plain Smooth's ([`SmoothBrushPreset`]).
+    #[serde(default)]
+    pub iterations: Option<u32>,
     /// Smooth Shift / Thicken values.
     #[serde(default)]
     pub thicken: Option<bool>,
@@ -259,6 +296,12 @@ impl PresetRow {
             }
             FalloffKind::Element => return Ok(Some(Falloff::Element(Default::default()))),
             FalloffKind::Screen => return Ok(Some(Falloff::Screen(Default::default()))),
+            FalloffKind::Airbrush => {
+                return Ok(Some(Falloff::Airbrush(crate::AirbrushFalloff {
+                    size: SMOOTH_BRUSH_SIZE,
+                    ..Default::default()
+                })));
+            }
             FalloffKind::Cylinder => {
                 // FO-04 Auto Size, Axis Y (DP starting values).
                 let c = crate::CylinderFalloff {
@@ -403,6 +446,16 @@ impl Layer {
             Self::Snapping { .. } => Slot::Snapping,
         }
     }
+
+    /// The slot's word in the table (`slot = "falloff"`).
+    pub fn slot_key(&self) -> &'static str {
+        match self {
+            Self::ActionCenter { .. } => "action_center",
+            Self::ActionAxis { .. } => "action_axis",
+            Self::Falloff { .. } => "falloff",
+            Self::Snapping { .. } => "snapping",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -466,6 +519,17 @@ pub(crate) fn check_row(row: &PresetRow) -> std::result::Result<(), String> {
         }
         slots.push(layer.slot());
     }
+    for value in &row.exposed {
+        let known = value.split_once('.').is_some_and(|(part, key)| {
+            !key.is_empty() && (part == "tool" || row.layers.iter().any(|l| l.slot_key() == part))
+        });
+        if !known {
+            return Err(format!(
+                "preset {}: exposed {value} names no value of its tool or layers",
+                row.id
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -490,6 +554,9 @@ pub fn tool_flags() -> &'static [ToolFlag] {
 pub fn auto_activate(tool: Tool, preset: Option<&str>) -> bool {
     if let Some(flag) = preset.and_then(row).and_then(|r| r.auto_activate) {
         return flag;
+    }
+    if let Tool::Kit(tool) = tool {
+        return !tool.waits_for_click();
     }
     let name = format!("{tool:?}");
     tool_flags()
@@ -528,6 +595,9 @@ pub fn thicken_values() -> SmoothShiftParameters {
         .smooth_shift(SmoothShiftParameters::default())
 }
 
+/// Painted falloff weights, by layer and item (`Editor::falloff_stamps`).
+type Stamps = std::collections::BTreeMap<(usize, u64), std::sync::Arc<Vec<f64>>>;
+
 /// An open row: which one, and what to give back on drop (TP-10/12).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PresetSession {
@@ -538,6 +608,9 @@ pub struct PresetSession {
     /// The user's falloff, and the Linear / Radial values the falloff
     /// panel remembers, when the row names the falloff slot.
     pub previous_falloff: Option<(Option<Falloff>, LinearFalloff, RadialFalloff)>,
+    /// The painted weights under the user's falloff, when the row brings
+    /// a painted one of its own.
+    pub previous_stamps: Option<Stamps>,
     pub previous_center: Option<CenterMode>,
     pub previous_axis: Option<AxisOrientation>,
     /// Set once the row's tool has started, so a later plain pick of the
@@ -604,7 +677,11 @@ impl crate::Editor {
                 _ => return Err(format!("preset {}: path values on a non-path tool", row.id)),
             }
         }
-        let falloff = row.fitted_falloff(&staged.scene)?;
+        let mut falloff = row.fitted_falloff(&staged.scene)?;
+        let painted = matches!(falloff, Some(Falloff::Airbrush(_)));
+        if painted && let Some(brush) = staged.presets.get::<SmoothBrushPreset>().brush {
+            falloff = Some(Falloff::Airbrush(brush));
+        }
         // Axis Rotate in Item mode keeps the user's centre: items don't take
         // an Automatic centre yet.
         let action = if staged.scene.selection.mode == crate::Mode::Item && row.actor.single_ring {
@@ -621,6 +698,8 @@ impl crate::Editor {
                 staged.linear_falloff_preset,
                 staged.radial_falloff_preset,
             )),
+            // SBR-07: nothing is painted yet, so nothing moves yet.
+            previous_stamps: painted.then(|| std::mem::take(&mut staged.falloff_stamps)),
             previous_center: (action.is_some() && row.names_slot(Slot::ActionCenter))
                 .then_some(staged.action_context.center),
             previous_axis: row
@@ -717,6 +796,26 @@ impl crate::Editor {
         }
     }
 
+    /// The Smooth options the open row starts `tool` with: Smooth Brush's
+    /// last ones, else the row's Iterations over Smooth's defaults.
+    pub(crate) fn row_smooth_options(&self, tool: Tool) -> Option<crate::SmoothOptions> {
+        let session = self.session.preset.as_ref().filter(|p| p.tool == tool)?;
+        let iterations = session.row().actor.iterations?;
+        let last = self.presets.get::<SmoothBrushPreset>().smooth;
+        Some(last.unwrap_or(crate::SmoothOptions {
+            iterations,
+            ..Default::default()
+        }))
+    }
+
+    /// Whether Smooth Brush is the open row.
+    pub fn smooth_brush_open(&self) -> bool {
+        self.session
+            .preset
+            .as_ref()
+            .is_some_and(|p| p.row().actor.iterations.is_some())
+    }
+
     /// Give back every slot the open row took (TP-12) and close it.
     fn restore_preset_slots(&mut self) {
         let Some(session) = self.session.preset.take() else {
@@ -726,6 +825,9 @@ impl crate::Editor {
             self.spatial_falloff = falloff;
             self.linear_falloff_preset = linear;
             self.radial_falloff_preset = radial;
+        }
+        if let Some(stamps) = session.previous_stamps {
+            self.falloff_stamps = stamps;
         }
         if let Some(center) = session.previous_center {
             self.action_context.center = center;
@@ -756,6 +858,18 @@ impl crate::Editor {
                 pen.shape = t.shape;
                 pen.use_connectivity = t.connect == crate::TweakConnect::Connectivity;
                 self.topology_pen_memory = pen;
+            }
+            if session.row().actor.iterations.is_some() {
+                let values = SmoothBrushValues {
+                    smooth: Some(live.params.smooth),
+                    brush: match self.spatial_falloff {
+                        Some(Falloff::Airbrush(brush)) => Some(brush),
+                        _ => self.presets.get::<SmoothBrushPreset>().brush,
+                    },
+                };
+                if *self.presets.get::<SmoothBrushPreset>() != values {
+                    *self.presets.get_mut::<SmoothBrushPreset>() = values;
+                }
             }
             return;
         }

@@ -255,12 +255,19 @@ fn a_source_outside_the_domain_smokes_only_when_it_grows() {
 }
 
 #[test]
-fn a_growing_domain_stops_at_the_voxel_limit() {
-    // Two sources so far apart that the box around both is too big.
+fn a_growing_domain_follows_far_plumes_and_keeps_its_frame_in_tiles() {
+    // Two sources so far apart that the box around both is past 256³:
+    // each smokes in a box of its own, and the frame keeps only its tiles.
     let mut desc = domain(fire([0.0, 0.5, 0.0]));
     desc.sources.push(fire([50.0, 50.0, 50.0]));
     desc.grow = true;
     let f = smoke(&run(scene(desc, 4), 4), 4);
-    assert!(f.total(SmokeChannel::Density) > 0.0, "the near one smokes");
-    assert!(f.active_len() as u64 <= MAX_VOXELS);
+    assert!(f.active_len() as u64 > MAX_VOXELS && f.is_tiled());
+    assert!(f.density.len() as u64 <= MAX_VOXELS);
+    let near = |at: [f32; 3]| {
+        let v = [0, 1, 2].map(|a| ((at[a] - f.origin[a]) / f.voxel_size) as u32);
+        f.value(SmokeChannel::Density, v)
+    };
+    assert!(near([0.0, 0.5, 0.0]) > 0.0, "the near one smokes");
+    assert!(near([50.0, 50.0, 50.0]) > 0.0, "and so does the far one");
 }

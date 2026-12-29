@@ -14,6 +14,7 @@
 //! until the wire goes (`shader_eval`). Every change is a
 //! [`NodeEdit`] run through `ShaderTreeEdit::Nodes`, one undo step each
 //! (NE-15, UIC-224..227).
+use crate::nodes::material_parts as parts;
 use crate::shader_eval::Ch;
 use crate::shader_tree::{NodeId, NodeKind, ShaderTree};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,11 @@ pub struct GroupNodes {
     /// version 150.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub removed: BTreeSet<String>,
+    /// Ports shown split into their parts (`true`) or whole (`false`),
+    /// by `<box>.<port>` (NG-28, plan 3.3): layout only, never a result.
+    /// A port not listed is split while a part of it is wired (NG-29c).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub display: BTreeMap<String, bool>,
 }
 impl GroupNodes {
     pub fn is_empty(&self) -> bool {
@@ -71,6 +77,48 @@ impl GroupNodes {
             && self.places.is_empty()
             && self.hidden.is_empty()
             && self.removed.is_empty()
+            && self.display.is_empty()
+    }
+    /// The wires into parts of `to` (`to` whole), in part order as wired.
+    pub fn part_wires(&self, to: &Target) -> Vec<&Wire> {
+        self.wires
+            .iter()
+            .filter(|w| {
+                let (base, part) = split_target(&w.to);
+                part.is_some() && base == *to
+            })
+            .collect()
+    }
+    /// Each wired part of whole target `to` and what drives it
+    /// (`Noise`, `Noise out.g`), in part order: the badge on a port shown
+    /// whole (NG-122).
+    pub fn part_drivers(&self, to: &Target, ty: &str) -> Vec<(String, String)> {
+        let wires = self.part_wires(to);
+        parts::parts(ty)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| {
+                let w = wires
+                    .iter()
+                    .find(|w| split_target(&w.to).1.as_deref() == Some(*p))?;
+                let from = match parts::split(&w.output) {
+                    (o, Some(part)) => format!("{} {o}.{part}", w.from),
+                    _ => w.from.clone(),
+                };
+                Some(((*p).to_string(), from))
+            })
+            .collect()
+    }
+    /// Whether port `<box>.<port>` shows split into its parts (NG-28,
+    /// NG-29c).
+    pub fn is_split(&self, key: &str) -> bool {
+        self.display.get(key).copied().unwrap_or_else(|| {
+            self.wires.iter().any(|w| {
+                let (base, part) = split_target(&w.to);
+                (part.is_some() && port_key(&base) == key)
+                    || matches!(parts::split(&w.output), (o, Some(_)) if format!("{}.{o}", w.from) == key)
+            })
+        })
     }
     pub fn node(&self, name: &str) -> Option<&FreeNode> {
         self.free.iter().find(|n| n.name == name)
@@ -114,7 +162,9 @@ impl FreeNode {
     pub fn declared(&self) -> Vec<(String, String)> {
         let def = self
             .kind()
-            .and_then(|k| crate::materialx::stdlib::standard_def(k.nodedef));
+            .map(|k| k.nodedef.to_string())
+            .or_else(|| crate::nodes::material_values::nodedef(&self.category, &self.ty))
+            .and_then(|d| crate::materialx::stdlib::standard_def(&d));
         match def {
             Some(d) => d
                 .inputs
@@ -164,6 +214,38 @@ fn out() -> String {
 pub enum Target {
     Free { node: String, input: String },
     Layer { layer: NodeId, channel: String },
+}
+
+/// The input or channel a target names, with its part (`in1.r`).
+pub fn target_port(t: &Target) -> &str {
+    match t {
+        Target::Free { input, .. } => input,
+        Target::Layer { channel, .. } => channel,
+    }
+}
+
+/// A target without its part, and the part (NG-29, plan 3.3).
+pub fn split_target(t: &Target) -> (Target, Option<String>) {
+    let (port, part) = parts::split(target_port(t));
+    let base = match t {
+        Target::Free { node, .. } => Target::Free {
+            node: node.clone(),
+            input: port.into(),
+        },
+        Target::Layer { layer, .. } => Target::Layer {
+            layer: *layer,
+            channel: port.into(),
+        },
+    };
+    (base, part.map(str::to_string))
+}
+
+/// A whole target's port as the board keys it: `<box>.<port>`.
+pub fn port_key(t: &Target) -> String {
+    match t {
+        Target::Free { node, input } => format!("{node}.{input}"),
+        Target::Layer { layer, channel } => format!("layer:{layer}.{channel}"),
+    }
 }
 
 /// The material channels a wire can drive, with their keys (saved) and
@@ -334,33 +416,29 @@ pub const CATALOG: &[Kind] = &[
         "vector2",
         "ND_texcoord_vector2"
     ),
-    kind!("Add", "Math", "add", "color3", "ND_add_color3"),
+    kind!("Add", "Color", "add", "color3", "ND_add_color3"),
     kind!(
         "Subtract",
-        "Math",
+        "Color",
         "subtract",
         "color3",
         "ND_subtract_color3"
     ),
     kind!(
         "Multiply",
-        "Math",
+        "Color",
         "multiply",
         "color3",
         "ND_multiply_color3"
     ),
-    kind!(
-        "Multiply (Float)",
-        "Math",
-        "multiply",
-        "float",
-        "ND_multiply_float"
-    ),
-    kind!("Mix", "Math", "mix", "color3", "ND_mix_color3"),
-    kind!("Mix (Float)", "Math", "mix", "float", "ND_mix_float"),
-    kind!("Clamp", "Math", "clamp", "float", "ND_clamp_float"),
-    kind!("Power", "Math", "power", "float", "ND_power_float"),
-    kind!("Invert", "Math", "invert", "float", "ND_invert_float"),
+    kind!("Mix", "Color", "mix", "color3", "ND_mix_color3"),
+    // NG-271: the shared value nodes, saved as MaterialX float nodes (a
+    // Math node starts as add; its Operation picks the node).
+    kind!("Math", "Value", "add", "float", "ND_add_float"),
+    kind!("Clamp", "Value", "clamp", "float", "ND_clamp_float"),
+    kind!("Linear Blend", "Value", "mix", "float", "ND_mix_float"),
+    kind!("Switch", "Value", "switch", "float", "ND_switch_float"),
+    kind!("Invert", "Value", "invert", "float", "ND_invert_float"),
     kind!("Remap", "Adjust", "remap", "float", "ND_remap_float"),
     kind!(
         "Smooth Step",
@@ -420,6 +498,9 @@ pub enum NodeEdit {
     },
     /// Remove the wire into `to`: its own value applies again.
     Disconnect(Target),
+    /// Remove the wires into several inputs in one step (a cut line,
+    /// NG-184a).
+    Cut(Vec<Target>),
     /// A free node's input value (MaterialX text). `continuing` folds a
     /// drag into one step.
     SetValue {
@@ -440,6 +521,18 @@ pub enum NodeEdit {
     /// NG-201: take boxes off the page (their wires stay), or put them back.
     RemoveFromPage(Vec<String>),
     AddToPage(Vec<String>),
+    /// NG-271: a Math node's Operation (`subtract`), which picks the
+    /// MaterialX node it is saved as; values and wires stay.
+    SetOperation {
+        node: String,
+        op: String,
+    },
+    /// Show port `<box>.<port>` split into its parts or whole (NG-28,
+    /// plan 3.3): layout only, its wires stay.
+    SetSplit {
+        port: String,
+        split: bool,
+    },
 }
 
 /// What [`ShaderTree::edit_nodes`] did, for the undo name and folding.
@@ -453,6 +546,18 @@ pub struct Applied {
 
 impl ShaderTree {
     /// The node view of Material Group `group`, if it has one.
+    /// The Operation of free node `node` of Material Group `group` when it
+    /// is a Math node (NG-271), for the panel's menu.
+    pub fn free_math_op(
+        &self,
+        group: NodeId,
+        node: &str,
+    ) -> Option<&'static crate::nodes::value_nodes::MathOp> {
+        let n = self.group_nodes(group)?.node(node)?;
+        (n.ty == crate::nodes::material_values::TYPE)
+            .then(|| crate::nodes::material_values::math_op(&n.category))
+            .flatten()
+    }
     pub fn group_nodes(&self, group: NodeId) -> Option<&GroupNodes> {
         self.node_views.get(&group)
     }
@@ -510,6 +615,9 @@ impl ShaderTree {
 
     /// A wire target in undo names: "Diffuse Color", "Mix2 bg".
     pub fn target_label(to: &Target) -> String {
+        if let (whole, Some(part)) = split_target(to) {
+            return format!("{} {part}", Self::target_label(&whole));
+        }
         match to {
             Target::Free { node, input } => format!("{node} {input}"),
             Target::Layer { channel: key, .. } => CHANNELS
@@ -575,6 +683,7 @@ impl ShaderTree {
                 self.connect_wire(group, &mut g, from, output, to)?
             }
             NodeEdit::Disconnect(to) => disconnect_wire(&mut g, &to)?,
+            NodeEdit::Cut(targets) => cut_wires(&mut g, &targets)?,
             NodeEdit::SetValue {
                 node,
                 input,
@@ -596,6 +705,8 @@ impl ShaderTree {
             NodeEdit::ShowAll => show_all_boxes(&mut g)?,
             NodeEdit::RemoveFromPage(names) => self.remove_from_page(group, &mut g, names)?,
             NodeEdit::AddToPage(names) => add_to_page(&mut g, names)?,
+            NodeEdit::SetOperation { node, op } => set_math_operation(&mut g, &node, &op)?,
+            NodeEdit::SetSplit { port, split } => self.set_split(group, &mut g, port, split)?,
         };
         if g.is_empty() {
             self.node_views.remove(&group);
@@ -663,9 +774,20 @@ impl ShaderTree {
         output: String,
         to: Target,
     ) -> crate::Result<String> {
-        // A free node, or a kit node layer's output (#1412, kit_links.rs).
-        let src = self.source_type(group, g, &from, &output)?;
-        let want = self.target_type(group, g, &to)?;
+        // A free node, or a kit node layer's output (#1412, kit_links.rs);
+        // either end may name one part (plan 3.3, NG-29).
+        let (out_port, out_part) = parts::split(&output);
+        let src = self.source_type(group, g, &from, out_port)?;
+        let src = parts::end_type(&src, out_part, out_port)?;
+        let (whole, part) = split_target(&to);
+        let want = self.target_type(group, g, &whole)?;
+        let want = parts::end_type(&want, part.as_deref(), target_port(&whole))?;
+        if part.is_some() && !self.splits(&whole) {
+            return Err(format!(
+                "{} takes whole wires only",
+                Self::target_label(&whole)
+            ));
+        }
         if !compatible(&src, &want) {
             return Err(format!("A {src} output can't drive a {want} input"));
         }
@@ -673,10 +795,115 @@ impl ShaderTree {
         if into == from || reaches(g, &into, &from) {
             return Err("That wire would make a loop".into());
         }
-        let label = format!("Connect {from} > {}", Self::target_label(&to));
-        g.wires.retain(|w| w.to != to);
+        // NG-29a: under a whole wire, a port's parts take none on that side.
+        if part.is_some() && g.wires.iter().any(|w| w.to == whole) {
+            return Err(parts::under_whole(
+                &Self::target_label(&to),
+                &Self::target_label(&whole),
+            ));
+        }
+        let from_whole = |w: &Wire| w.from == from && w.output == out_port;
+        if out_part.is_some() && g.wires.iter().any(from_whole) {
+            return Err(parts::under_whole(
+                &format!("{from} {output}"),
+                &format!("{from} {out_port}"),
+            ));
+        }
+        // A whole wire replaces the part wires at both its ends.
+        let mut replaced = Vec::new();
+        g.wires.retain(|w| {
+            let (base, p) = split_target(&w.to);
+            let (w_port, w_part) = parts::split(&w.output);
+            let into_part = part.is_none() && p.is_some() && base == whole;
+            let from_part =
+                out_part.is_none() && w_part.is_some() && w.from == from && w_port == out_port;
+            if into_part || from_part {
+                replaced.push(format!(
+                    "{} {} > {}",
+                    w.from,
+                    w.output,
+                    Self::target_label(&w.to)
+                ));
+            }
+            w.to != to && !into_part && !from_part
+        });
+        let mut label = format!("Connect {from} > {}", Self::target_label(&to));
+        if !replaced.is_empty() {
+            label.push_str(&format!(" (replaces {})", replaced.join(", ")));
+        }
         g.wires.push(Wire { from, output, to });
         Ok(label)
+    }
+
+    /// Whether a whole target's parts take wires: free node inputs and
+    /// material channels do; kit ports and texture settings take whole
+    /// wires (their parts have no own value to keep, NG-24).
+    fn splits(&self, whole: &Target) -> bool {
+        match whole {
+            Target::Free { .. } => true,
+            Target::Layer { channel, .. } => channel_key_known(channel),
+        }
+    }
+
+    /// [`NodeEdit::SetSplit`] (NG-28): a port that splits shows split or
+    /// whole.
+    fn set_split(
+        &self,
+        group: NodeId,
+        g: &mut GroupNodes,
+        port: String,
+        split: bool,
+    ) -> crate::Result<String> {
+        let (owner, name) = port
+            .split_once('.')
+            .ok_or_else(|| format!("'{port}' is <node>.<port>"))?;
+        self.check_view_name(group, g, owner)?;
+        let ty = self.port_type(group, g, owner, name)?;
+        if parts::parts(&ty).is_none() {
+            return Err(format!("{port} is a {ty} and doesn't split"));
+        }
+        if g.is_split(&port) == split {
+            return Err(format!(
+                "{port} already shows {}",
+                if split { "split" } else { "whole" }
+            ));
+        }
+        g.display.insert(port.clone(), split);
+        Ok(format!(
+            "{} {}",
+            if split { "Split" } else { "Join" },
+            port.replace('.', " ")
+        ))
+    }
+
+    /// The type of port `name` on box `owner`: a free node's output
+    /// `out` or one of its inputs, or a layer's channel.
+    fn port_type(
+        &self,
+        group: NodeId,
+        g: &GroupNodes,
+        owner: &str,
+        name: &str,
+    ) -> crate::Result<String> {
+        if let Some(n) = g.node(owner) {
+            if name == "out" {
+                return Ok(n.ty.clone());
+            }
+            return n
+                .input_type(name)
+                .ok_or_else(|| format!("{owner} has no port {name}"));
+        }
+        match layer_of(owner) {
+            Some((layer, false)) => self.target_type(
+                group,
+                g,
+                &Target::Layer {
+                    layer,
+                    channel: name.into(),
+                },
+            ),
+            _ => Err(format!("{owner} has no port {name} that splits")),
+        }
     }
 
     /// [`NodeEdit::Move`] (NE-16).
@@ -830,6 +1057,17 @@ impl ShaderTree {
                 {
                     return Err(format!("A wire into a missing node '{node}'"));
                 }
+                // Part names (plan 3.3): one of a colour's or vector's.
+                let known = |p: Option<&str>| {
+                    p.is_none_or(|p| {
+                        ["color4", "vector2", "vector4"]
+                            .iter()
+                            .any(|t| parts::parts(t).is_some_and(|l| l.contains(&p)))
+                    })
+                };
+                if !known(parts::split(&w.output).1) || !known(parts::split(target_port(&w.to)).1) {
+                    return Err("A wire to a part that doesn't exist".into());
+                }
             }
         }
         Ok(())
@@ -886,6 +1124,11 @@ fn add_free_node(
     Ok(format!("Add Node {name}"))
 }
 
+/// Whether `key` is a material channel's key ([`CHANNELS`]).
+fn channel_key_known(key: &str) -> bool {
+    CHANNELS.iter().any(|(_, k, _)| *k == key)
+}
+
 /// [`NodeEdit::Disconnect`]: the input's own value applies again.
 fn disconnect_wire(g: &mut GroupNodes, to: &Target) -> crate::Result<String> {
     if g.wire_into(to).is_none() {
@@ -893,6 +1136,21 @@ fn disconnect_wire(g: &mut GroupNodes, to: &Target) -> crate::Result<String> {
     }
     g.wires.retain(|w| w.to != *to);
     Ok(format!("Disconnect {}", ShaderTree::target_label(to)))
+}
+
+/// [`NodeEdit::Cut`]: every wire named goes, or none does.
+fn cut_wires(g: &mut GroupNodes, targets: &[Target]) -> crate::Result<String> {
+    if targets.is_empty() {
+        return Err("No wires to cut".into());
+    }
+    let mut label = String::new();
+    for to in targets {
+        label = disconnect_wire(g, to)?;
+    }
+    Ok(match targets.len() {
+        1 => label,
+        n => format!("Cut {n} Wires"),
+    })
 }
 
 /// [`NodeEdit::SetValue`]: a free node's input value.
@@ -918,6 +1176,35 @@ fn set_free_value(
         }),
     }
     Ok(format!("Edit {node} {input}"))
+}
+
+/// [`NodeEdit::SetOperation`] (NG-271): a Math node becomes the MaterialX
+/// node of its new operation; its inputs (`in1`, `in2`) and wires stay.
+fn set_math_operation(g: &mut GroupNodes, node: &str, op: &str) -> crate::Result<String> {
+    use crate::nodes::material_values;
+    let n = g
+        .free
+        .iter_mut()
+        .find(|n| n.name == node)
+        .ok_or_else(|| format!("No node named {node}"))?;
+    if material_values::shared(&n.category, &n.ty).map(|v| v.id) != Some("math") {
+        return Err(format!("{node} isn't a Math node"));
+    }
+    let to = crate::nodes::value_nodes::MATH_OPS
+        .iter()
+        .find(|m| m.name == op)
+        .ok_or_else(|| {
+            let names: Vec<&str> = crate::nodes::value_nodes::MATH_OPS
+                .iter()
+                .map(|m| m.name)
+                .collect();
+            format!("'{op}' isn't a Math operation ({})", names.join(", "))
+        })?;
+    if n.category == to.materialx {
+        return Err(format!("{node} already does {op}"));
+    }
+    n.category = to.materialx.to_string();
+    Ok(format!("Edit {node} Operation"))
 }
 
 /// [`NodeEdit::Show`] (NE-07).
@@ -1038,7 +1325,34 @@ pub struct NodeOut {
     /// What the viewport draws: the nodes lowered to tree expressions, or
     /// mid grey for nodes it can't draw (provisional, as MXG-Q07).
     pub lowered: Expr,
+    /// What feeds the nodes' inputs from the tree: `FlatValue::Driven`
+    /// indexes them. Free nodes have none.
+    pub drivers: Vec<Expr>,
     key: String,
+}
+impl NodeOut {
+    /// Output `at` of a graph layer's nodes, for a tree value that reads a
+    /// graph (`shader_eval::GraphStack`). It has no MaterialX, so it never
+    /// goes into a saved material, and only the renderer reads it.
+    pub(crate) fn of_graph(flat: FlatGraph, at: (usize, String), drivers: Vec<Expr>) -> Self {
+        NodeOut {
+            key: format!("{flat:?}{at:?}{drivers:?}"),
+            elements: Vec::new(),
+            node: String::new(),
+            output: String::new(),
+            ty: String::new(),
+            flat,
+            at,
+            lowered: Expr::scalar(0.5),
+            drivers,
+        }
+    }
+
+    /// The same output fed by `drivers`; only for one [`Self::of_graph`]
+    /// made.
+    pub(crate) fn with_drivers(&self, drivers: Vec<Expr>) -> Self {
+        Self::of_graph(self.flat.clone(), self.at.clone(), drivers)
+    }
 }
 impl PartialEq for NodeOut {
     fn eq(&self, other: &Self) -> bool {
@@ -1094,11 +1408,19 @@ impl GroupNodes {
                 node: name.to_string(),
                 input: input.clone(),
             };
+            let split = !self.part_wires(&to).is_empty();
             let port = match (self.wire_into(&to), n.input(&input)) {
                 (Some(w), _) => Port {
                     name: input,
                     ty,
-                    nodename: Some(w.from.clone()),
+                    nodename: Some(source_node(w)),
+                    ..Port::default()
+                },
+                // Part wires go through a combine (plan 3.3, NG-270).
+                (None, _) if split => Port {
+                    nodename: Some(parts::combine_name(name, &input)),
+                    name: input,
+                    ty,
                     ..Port::default()
                 },
                 (None, Some(v)) => Port {
@@ -1120,12 +1442,82 @@ impl GroupNodes {
         })
     }
 
-    /// Every free node as an element, in list order.
+    /// Every free node as an element, in list order, then the extract
+    /// and combine nodes its part wires go through (plan 3.3, NG-270).
     pub fn elements(&self) -> Vec<Element> {
-        self.free
+        let mut out: Vec<Element> = self
+            .free
             .iter()
             .filter_map(|n| self.element(&n.name))
-            .collect()
+            .collect();
+        for w in &self.wires {
+            if let Some(el) = self.extract_for(w)
+                && !out.iter().any(|e| e.name == el.name)
+            {
+                out.push(el);
+            }
+        }
+        for n in &self.free {
+            for (input, ty) in n.declared() {
+                let to = Target::Free {
+                    node: n.name.clone(),
+                    input: input.clone(),
+                };
+                let own = n.input(&input).map(|v| v.value.clone()).or_else(|| {
+                    n.kind()
+                        .and_then(|k| crate::materialx::stdlib::standard_def(k.nodedef))
+                        .and_then(|d| d.inputs.iter().find(|p| p.name == input)?.value.clone())
+                });
+                if let Some(el) = self.combine_for(
+                    parts::combine_name(&n.name, &input),
+                    &to,
+                    &ty,
+                    &own.unwrap_or_default(),
+                ) {
+                    out.push(el);
+                }
+            }
+        }
+        out
+    }
+
+    /// The extract wire `w`'s output part goes through, if it names one.
+    fn extract_for(&self, w: &Wire) -> Option<Element> {
+        let (port, part) = parts::split(&w.output);
+        let ty = &self.node(&w.from)?.ty;
+        parts::extract(&w.from, port, ty, part?)
+    }
+
+    /// The combine named `name` building whole target `to` (of type `ty`,
+    /// own value `own`) from its part wires; `None` with none.
+    pub fn combine_for(&self, name: String, to: &Target, ty: &str, own: &str) -> Option<Element> {
+        let wires = self.part_wires(to);
+        if wires.is_empty() {
+            return None;
+        }
+        let list = parts::parts(ty)?;
+        let values = parts::numbers(own, list.len());
+        let made = list
+            .iter()
+            .zip(values)
+            .map(|(p, value)| parts::Part {
+                source: wires
+                    .iter()
+                    .find(|w| split_target(&w.to).1.as_deref() == Some(*p))
+                    .map(|w| source_node(w)),
+                value,
+            })
+            .collect();
+        Some(parts::combine(name, ty, made))
+    }
+}
+
+/// The node a wire reads: its source, or the extract of the part its
+/// output names (plan 3.3).
+pub fn source_node(w: &Wire) -> String {
+    match parts::split(&w.output) {
+        (port, Some(part)) => parts::extract_name(&w.from, port, part),
+        _ => w.from.clone(),
     }
 }
 
@@ -1192,6 +1584,7 @@ fn make_node_out(elements: Vec<Element>, node: &str, output: &str, key: String) 
         flat,
         at,
         lowered,
+        drivers: Vec::new(),
         key,
     })))
 }
@@ -1213,11 +1606,39 @@ impl ShaderTree {
         if self.node_views.is_empty() {
             return None;
         }
-        let (group, wire) = self.setting_driver(layer, key)?;
+        let group = self.material_group_of(layer)?;
         let g = self.group_nodes(group)?;
-        let all = g.elements();
-        let elements = collect(&wire.from, &|n| all.iter().find(|e| e.name == n));
-        node_out(elements, &wire.from, &wire.output)
+        let whole = Target::Layer {
+            layer,
+            channel: key.into(),
+        };
+        // Nothing wired: no elements to build (this runs per channel).
+        if g.wire_into(&whole).is_none() && g.part_wires(&whole).is_empty() {
+            return None;
+        }
+        let mut all = g.elements();
+        let start = match self.setting_driver(layer, key) {
+            Some((_, wire)) => source_node(wire),
+            // Part wires into a material channel (plan 3.3): a combine
+            // with the channel's own value in the undriven parts (NG-24).
+            None => {
+                let to = Target::Layer {
+                    layer,
+                    channel: key.into(),
+                };
+                let ch = channel(key)?;
+                let NodeKind::Material(m) = &self.get(layer)?.kind else {
+                    return None;
+                };
+                let v = crate::shader_eval::material_value(m, ch);
+                let own = v.map(|x| x.to_string()).join(",");
+                let name = parts::combine_name(&format!("layer{layer}"), key);
+                all.push(g.combine_for(name.clone(), &to, channel_type(ch), &own)?);
+                name
+            }
+        };
+        let elements = collect(&start, &|n| all.iter().find(|e| e.name == n));
+        node_out(elements, &start, "out")
     }
 }
 

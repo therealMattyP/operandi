@@ -360,6 +360,19 @@ fn cases() -> Vec<(String, Expr)> {
             Expr::mix(Mix::Add, Expr::scalar(1.), img(Tiling::Repeat), e),
         ));
     }
+    // Dots all over the test points, some overlapping (Stitch Holes).
+    let dots = (0..600).map(|i| {
+        let a = f64::from(i) * 0.37;
+        glam::DVec3::new(a.sin(), (a * 1.3).cos(), (a * 0.7).sin())
+    });
+    let field = operandi_core::dot_field::DotField::new(dots, 0.25);
+    out.push((
+        "dots".into(),
+        Expr::Dots {
+            of: b(locator()),
+            field: Arc::new(field.expect("dots with a size")),
+        },
+    ));
     // A procedural pattern rides in per corner (the slot).
     let pattern = Expr::Pattern(Box::new(se::PatternLookup {
         pattern: operandi_core::procedural::Procedural::new(
@@ -723,9 +736,9 @@ struct Pt {{ p: vec4<f32>, uv: vec4<f32>, n: vec4<f32>, slot: vec4<f32> }};
 
 /// The fixture's folder, relative to the repository root (the scene stores
 /// its image paths relative to it; `fixture_scene` makes them absolute).
-const FIXTURE_DIR: &str = "fixtures/viewport-image-textures";
+pub(crate) const FIXTURE_DIR: &str = "fixtures/viewport-image-textures";
 
-fn repo_root() -> std::path::PathBuf {
+pub(crate) fn repo_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -927,7 +940,10 @@ fn build_fixture_scene() -> operandi_core::Scene {
 }
 
 /// `scene` with its image paths made absolute under `root`.
-fn rooted(mut scene: operandi_core::Scene, root: &std::path::Path) -> operandi_core::Scene {
+pub(crate) fn rooted(
+    mut scene: operandi_core::Scene,
+    root: &std::path::Path,
+) -> operandi_core::Scene {
     for image in &mut scene.images {
         if std::path::Path::new(&image.path).is_relative() {
             image.path = root.join(&image.path).to_string_lossy().into_owned();

@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "id": "toolbox.materials",
+  "label": "Materials",
+  "exported": true,
+  "controls": [
+    {
+      "divider": "Assign",
+      "id": "materials-assign"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Set Material",
+            "label": "Set Material...",
+            "tooltip": "Set Material...{binding} · give the selected polygons a material (all of them when none are selected) · poly.setMaterial"
+          },
+          {
+            "command": "Set Part",
+            "label": "Set Part...",
+            "tooltip": "Set Part...{binding} · give the selected polygons a part name (all of them when none are selected) · poly.setPart"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Assign Selection Set",
+            "label": "Assign Selection Set...",
+            "tooltip": "Assign Selection Set...{binding} · save the selected polygons under a name · select.editSet"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Click Picks By",
+      "id": "materials-pick"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "operandi.select.polygonTagType type:material",
+            "label": "Material",
+            "tooltip": "Material · a click picks every polygon with the same material"
+          },
+          {
+            "command": "operandi.select.polygonTagType type:part",
+            "label": "Part",
+            "tooltip": "Part · a click picks every polygon with the same part"
+          },
+          {
+            "command": "operandi.select.polygonTagType type:selectionSet",
+            "label": "Selection Set",
+            "tooltip": "Selection Set · a click picks every polygon with the same selection set"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Select",
+      "id": "materials-select"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Select All",
+            "label": "All",
+            "tooltip": "All · select every polygon{andBinding}"
+          },
+          {
+            "command": "select.drop",
+            "label": "None",
+            "tooltip": "None · drop the selection{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Invert",
+            "label": "Invert",
+            "tooltip": "Invert · select the other polygons instead{andBinding}"
+          },
+          {
+            "command": "Boundary",
+            "label": "Outline",
+            "tooltip": "Outline · select the edges around the selected polygons, in Edges mode{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Show",
+      "id": "materials-show"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Hide Selected",
+            "label": "Hide Selected",
+            "tooltip": "Hide Selected{andBinding}"
+          },
+          {
+            "command": "Unhide",
+            "label": "Unhide",
+            "tooltip": "Unhide · show every hidden polygon again{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Hide Unselected",
+            "label": "Hide Unselected",
+            "tooltip": "Hide Unselected{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Edit",
+      "id": "materials-edit"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Cut Selection",
+            "label": "Cut",
+            "tooltip": "Cut · take the selected polygons into the clipboard{andBinding}"
+          },
+          {
+            "command": "Copy Selection",
+            "label": "Copy",
+            "tooltip": "Copy · copy the selected polygons to the clipboard{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Paste Selection",
+            "label": "Paste",
+            "tooltip": "Paste · add the clipboard where it was copied, selected{andBinding}"
+          },
+          {
+            "command": "Delete",
+            "label": "Delete",
+            "tooltip": "Delete · delete the selected polygons{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Shape",
+      "id": "materials-shape"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Bevel"
+          },
+          {
+            "command": "Extrude"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Smooth Shift"
+          },
+          {
+            "command": "Thicken"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Flip",
+            "label": "Flip",
+            "tooltip": "Flip · turn the selected polygons to face the other way{andBinding}"
+          }
+        ]
+      }
+    }
+  ]
+}

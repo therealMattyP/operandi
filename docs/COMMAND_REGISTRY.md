@@ -371,7 +371,8 @@ Wired so far:
   `specular`, `importance`, `opacity` (0–1), `usePrototypeTransform`,
   `blendMode`, `enable` (the light material). The map's own commands cover
   the rest: `item.setType` (light Type), `light.temperature` (Set
-  Temperature, kelvins) and `light.mesh` (Mesh Light Prototype). Every Light
+  Temperature, kelvins), `light.mesh` (Mesh Light Prototype) and
+  `light.photometryFile` (a Photometric light's IES file). Every Light
   Properties row runs its command (`camera_light_ui::run_light`): core
   builds the one `Command` from the line and the app runs it the usual
   way, so drags and colour picks still fold into one undo step. A test
@@ -384,7 +385,8 @@ Wired so far:
   it belongs to the image, so every layer showing it changes together.
 - **Environment items** (`environment_channels.rs`): `intensity` (float),
   `visCamera`, `visIndirect`, `visReflection`, `visRefraction` (bool),
-  `lpeLabel` (text).
+  `lpeLabel` (text), `mistStart`, `mistDepth` (distance), `mistFalloff`
+  (float).
 - **Environment Material** (`layer:<its id>`): `enable`, `invert`, `blend`,
   `opacity`; `type` (enum Constant | 2 Color Gradient | 4 Color Gradient |
   Overcast | Physically-based Daylight); `zenColor`, `skyColor`,
@@ -442,8 +444,10 @@ ranges are refused, and every one of them holds keys.
 - **Dynamics Solver:** `solverEnable` (bool), `solverSubsteps`,
   `solverIterations`, `solverSeed`, `solverCheckpoint` (int),
   `solverGravityX`, `solverGravityY`, `solverGravityZ` (float, m/s²),
-  `solverMethod` (enum rapier | avbd), `solverCompute` (enum cpu | gpu).
-  Keyed values are read at the solver's start frame. Start and End Frame
+  `solverTimeScale` (float, simulated time per frame), `solverMethod`
+  (enum rapier | avbd), `solverCompute` (enum cpu | gpu). Keyed values
+  are read at the solver's start frame, except Time Scale, which is read
+  on every frame. Start and End Frame
   aren't channels yet (they can follow the scene's range).
 - **Dynamics Force:** `forceType` (enum directional | wind | radial |
   newton | drag | vortex | turbulence), `forceStrength`, `forceSpeed`,
@@ -469,7 +473,9 @@ refused, and every one of them holds keys.
   capsule | convexHull | mesh | decomposition), `bodyMassMode` (enum
   density | mass), `bodyDensity`, `bodyMass`, `bodyFriction`,
   `bodyVelocityX/Y/Z`, `bodySpinX/Y/Z`, `bodyGoalStrength`,
-  `bodyGoalDamping` (float), `bodyMargin`, `bodySize` (distance),
+  `bodyGoalDamping`, `bodyLinearDamping`, `bodyAngularDamping`,
+  `bodyGravityScale` (float),
+  `bodyMargin`, `bodySize` (distance),
   `bodyBounce` (percent), `bodyMaySleep`, `bodyStartAsleep`,
   `bodyGoalTurns` (bool). Keyed values are read at the solver's start
   frame. Collision group and filter, the solver and the goal aren't
@@ -484,6 +490,67 @@ refused, and every one of them holds keys.
   (int). A keyed `emitterRate` is read on every frame of the solver's
   range; the others at its start frame. Start and End Frame and the
   system, surface and event-system links aren't channels.
+
+### Physics: Particles, constraints, cloth, Material Bodies, smoke, Particle Surfaces
+
+`physics/physics_particles_channels.rs`,
+`physics_constraint_channels.rs`, `physics_cloth_channels.rs`,
+`physics_continuum_channels.rs`, `physics_smoke_channels.rs` and
+`physics_surface_channels.rs` (provisional names, PHYS-Q24). Each set runs
+the Properties row's edit (`operandi.physics.particles.set`,
+`.constraint.set`, `.cloth.set`, `.continuum.set`, `.smoke.set`,
+`.smoke.sourceSet`, `.surface.set`), so the same ranges are refused, and
+every one of them holds keys. Keyed values are read at the solver's start
+frame, except a Particle Surface's, which are read on the shown frame.
+
+- **Particles:** `particlesEnable`, `particlesCollide`, `particlesRoll`,
+  `particlesDieOnHit`, `particlesKeepApart`, `particlesPushBodies` (bool),
+  `particlesRadius` (distance), `particlesMass`, `particlesDrag`,
+  `particlesGravityScale`,
+  `particlesFriction` (float), `particlesBounce` (percent),
+  `particlesMaxCount`, `particlesPrototypes`, `particlesSeed` (int).
+- **Constraint:** `constraintType` (enum fixed | ball | hinge | slider |
+  spring | bond), `constraintLimited`, `constraintMotor`,
+  `constraintCollide` (bool), `constraintLower`, `constraintUpper`,
+  `constraintMotorSpeed`, `constraintMotorForce`, `constraintStiffness`,
+  `constraintDamping` (float), `constraintSpringEndX/Y/Z` (distance). The
+  two bodies, the pivot, rest length and break force/torque aren't
+  channels.
+- **Cloth:** `clothEnable`, `clothTethers`, `clothCollide`,
+  `clothSelfCollide`, `clothPushBodies` (bool), `clothMethod` (enum xpbd | vbd),
+  `clothMassPerArea`, `clothMassPerLength`, `clothStretch`, `clothBend`,
+  `clothStrainLimit`, `clothPressure`, `clothDrag`, `clothDragAlong`,
+  `clothDamping`, `clothGravityScale`, `clothFriction`,
+  `clothVelocityX/Y/Z` (float),
+  `clothKeepShape` (percent), `clothThickness` (distance),
+  `clothSubsteps`, `clothPasses` (int).
+- **Material Body:** `continuumEnable`, `continuumGrow`,
+  `continuumCollide`, `continuumPushBodies`, `continuumNoSlip`,
+  `continuumOpenTop`, `continuumKeepSwirls`, `continuumEvenParticles`
+  (bool), `continuumType` (enum sand | snow | soil | slurry | liquid),
+  `continuumMethod` (enum mls | positionBased), `continuumResolution`,
+  `continuumDomainMargin` (distance), `continuumVelocityX/Y/Z`,
+  `continuumGravityScale`, `continuumFriction`, `continuumFrictionAngle`,
+  `continuumCohesion`, `continuumStiffness`, `continuumDensity`,
+  `continuumViscosity`, `continuumSurfaceTension`, `continuumCfl` (float),
+  `continuumSplashiness` (percent), `continuumNarrowBand`,
+  `continuumMaxSubsteps`, `continuumIterations` (int). Domain corners,
+  preset and the optional material values (Poisson's ratio, snow
+  hardening, bulk modulus) aren't channels.
+- **Smoke Domain:** `smokeEnable`, `smokeCollide`, `smokeClosedFloor`,
+  `smokeGrow` (bool), `smokeVoxelSize`, `smokeSizeX/Y/Z` (distance),
+  `smokeBuoyancy`, `smokeWeight`, `smokeFade`, `smokeCooling`,
+  `smokeSwirl`, `smokeIgnition`, `smokeBurnRate`, `smokeFlameHeat`,
+  `smokeFlameSmoke`, `smokeCfl` (float), `smokeSubsteps`,
+  `smokeMaxSubsteps` (int).
+- **Smoke Source:** `smokeSourceEnable` (bool), `smokeSourceDensity`,
+  `smokeSourceTemperature`, `smokeSourceFuel`,
+  `smokeSourceVelocityX/Y/Z` (float), `smokeSourceRadius`,
+  `smokeSourceThickness` (distance), `smokeSourceInherit` (percent). The
+  start and end frame, Emit From and its value aren't channels.
+- **Particle Surface:** `surfaceEnable`, `surfaceUseSizes` (bool),
+  `surfaceRadius`, `surfaceVoxelSize` (distance), `surfaceReach` (float),
+  `surfaceSmoothing` (int). The source and material aren't channels.
 
 ### Every item: Display, Assembly, targeting
 
@@ -560,6 +627,11 @@ every row of the group runs the command.
 **Colours:** `pref.value color.<key> <#rrggbb|default|?>`, one key per
 Display > Colors colour, generated from the colour table (`theme::COLORS`
 keys such as `color.viewport.background`).
+
+**Kits:** `pref.value kit.<kit id>.<key> <value|?>`, one key per
+`[[setting]]` of a kit that is on (`kits/kit_setting_page.rs`), in map
+units; a choice goes by its name. The kit's page runs it for every edit,
+once the press that makes the edit is over.
 
 Still click-only on the Preferences pages (15): the buttons (Choose…,
 Clear, Browse…, Default, Input Map…, the colour Scheme row) and five rows

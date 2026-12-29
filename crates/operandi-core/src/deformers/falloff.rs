@@ -2,6 +2,7 @@
 //! scales each point's share of a transform or a Bevel. Weights are sampled
 //! at world positions. Tool context, not scene data.
 use super::falloff_curve::FalloffCurve;
+use crate::kits::kit_falloff_decl::FalloffSpace;
 use crate::transforms::pivot_service::MirrorMap;
 use crate::{Mesh, Mode, Result, Scene, Selection, Symmetry};
 use glam::DVec3;
@@ -309,6 +310,8 @@ pub enum Falloff {
     /// Beyond Modo, after Taz's RandomFalloff kit: a random weight per
     /// element, connected piece or Part tag.
     Random(crate::falloff_random::RandomFalloff),
+    /// A falloff from a kit (`kits/kit_falloffs.rs`).
+    Kit(crate::kit_falloffs::KitFalloff),
 }
 
 /// The Selection falloff (SPEC-SELECTION-FALLOFF-FLEX §1, `falloff.selection`):
@@ -526,8 +529,14 @@ pub struct PointInputs<'a> {
     pub rings: Option<&'a [u32]>,
     /// Per-layer point weights worked out ahead (Soft Selection, Element,
     /// Coplanar), indexed like the stack: 0 the first layer, then the
-    /// added ones (`ActiveFalloff::prepare`).
+    /// added ones (`ActiveFalloff::prepare`). A kit's falloff without any
+    /// is left out of the stack: its kit is off.
     pub layers: &'a [Option<std::sync::Arc<Vec<f64>>>],
+}
+
+/// The weights worked out ahead for layer `i`.
+fn of_layer<'a>(inputs: PointInputs<'a>, i: usize) -> Option<&'a [f64]> {
+    inputs.layers.get(i)?.as_deref().map(Vec::as_slice)
 }
 
 /// What a stack reads per point of one item, worked out once
@@ -696,6 +705,19 @@ impl ActiveFalloff {
         map_point: u32,
         inputs: PointInputs<'_>,
     ) -> f64 {
+        self.weight_over(None, world, local, [point, map_point], inputs)
+    }
+    /// [`Self::weight_at_mirrored`] stacked on a weight the tool already
+    /// has, combined by the first falloff's own Mix Mode: a tool with a
+    /// falloff built in (Element Move) counts as the layer below (EMV-41).
+    fn weight_over(
+        &self,
+        under: Option<(f64, MixMode)>,
+        world: DVec3,
+        local: DVec3,
+        [point, map_point]: [u32; 2],
+        inputs: PointInputs<'_>,
+    ) -> f64 {
         let at = |on: bool| if on { world } else { local };
         let layer = |i: usize, f: &Falloff| -> f64 {
             match f {
@@ -727,24 +749,40 @@ impl ActiveFalloff {
                 | Falloff::Image(_)
                 | Falloff::Path(_)
                 | Falloff::Curvature(_)
-                | Falloff::Random(_) => inputs
-                    .layers
-                    .get(i)
-                    .and_then(Option::as_ref)
-                    .and_then(|w| w.get(point as usize).copied())
+                | Falloff::Random(_) => of_layer(inputs, i)
+                    .and_then(|w| w.get(point as usize))
+                    .copied()
                     .unwrap_or(0.),
+                Falloff::Kit(f) => {
+                    // One that reads places is read across the plane, like
+                    // Linear; its weights are the points', so at the
+                    // partner.
+                    let at = if f.reads_places() { map_point } else { point };
+                    of_layer(inputs, i)
+                        .and_then(|w| w.get(at as usize))
+                        .copied()
+                        .unwrap_or(0.)
+                }
                 Falloff::Invert => 1.,
             }
         };
+        let left_out =
+            |i: usize, f: &Falloff| matches!(f, Falloff::Kit(_)) && of_layer(inputs, i).is_none();
         let invert = |w: f64| 1. - w.clamp(0., 1.);
+        let below = under.map_or(1., |(w, _)| w);
         let mut w = match &self.first {
             // An Invert on its own inverts "no falloff" (1).
-            Falloff::Invert => invert(1.),
-            f => layer(0, f),
+            Falloff::Invert => invert(below),
+            f if left_out(0, f) => below,
+            f => match under {
+                Some((below, mix)) => mix.mix(below, layer(0, f)),
+                None => layer(0, f),
+            },
         };
         for (i, (f, mix)) in self.added.iter().enumerate() {
             w = match f {
                 Falloff::Invert => invert(w),
+                f if left_out(i + 1, f) => w,
                 f => mix.mix(w, layer(i + 1, f)),
             };
         }
@@ -787,7 +825,7 @@ impl ActiveFalloff {
                 || f.reaches()
                 || matches!(
                     f,
-                    Falloff::Path(_) | Falloff::Curvature(_) | Falloff::Random(_)
+                    Falloff::Path(_) | Falloff::Curvature(_) | Falloff::Random(_) | Falloff::Kit(_)
                 )
                 || matches!(f, Falloff::VertexMap(_))
                     && self.weight_map.as_deref().is_some_and(|m| {
@@ -820,6 +858,9 @@ impl ActiveFalloff {
                         .as_deref()
                         .and_then(|m| crate::falloff_pattern::vertex_map_values(&item.mesh, m, v))
                         .map(std::sync::Arc::new),
+                    (None, Falloff::Kit(f)) => {
+                        crate::kits::kit_falloff_weights::tool_weights(f, item, world, &selection)?
+                    }
                     (None, f) if f.stamped() => {
                         self.stamps.get(&(i, id)).filter(|w| w.len() == n).cloned()
                     }
@@ -875,6 +916,37 @@ impl ActiveFalloff {
     }
     /// Every point's weight on item `id` (world positions and the selection
     /// from `scene`).
+    /// The tool's own weight per point, `own`, with this falloff mixed on
+    /// top by `mix` (EMV-41/42). A point `across` the Symmetry plane is
+    /// weighed at its mirror position, so both sides move alike.
+    pub(crate) fn weights_over(
+        &self,
+        own: &[f64],
+        mix: MixMode,
+        scene: &Scene,
+        id: u64,
+        across: impl Fn(u32) -> Option<DVec3>,
+    ) -> Result<Vec<f64>> {
+        let to_world = scene.world_matrix(id)?;
+        let to_own = own_space(to_world);
+        let item = scene.item(id).ok_or("Missing falloff item")?;
+        let prepared = self.prepare(scene, id)?;
+        let inputs = prepared.inputs();
+        let points = item.mesh.vertices.iter().zip(own).enumerate();
+        Ok(points
+            .map(|(v, (&p, &w))| {
+                let v = v as u32;
+                let p = across(v).unwrap_or(p);
+                self.weight_over(
+                    Some((w, mix)),
+                    to_world.transform_point3(p),
+                    to_own.transform_point3(p),
+                    [v, v],
+                    inputs,
+                )
+            })
+            .collect())
+    }
     pub fn weights(&self, scene: &Scene, id: u64) -> Result<Vec<f64>> {
         let world = scene.world_matrix(id)?;
         let own = own_space(world);
@@ -938,6 +1010,7 @@ impl Falloff {
             Self::Path(f) => f.validate(),
             Self::Curvature(f) => f.validate(),
             Self::Random(_) => Ok(()),
+            Self::Kit(f) => f.validate(),
         }
     }
     /// The weight from position alone. Vertex Map and Invert need the
@@ -953,6 +1026,7 @@ impl Falloff {
             | Self::Path(_)
             | Self::Curvature(_)
             | Self::Random(_)
+            | Self::Kit(_)
             | Self::VertexMap(_)
             | Self::Invert
             | Self::Selection(_)
@@ -983,6 +1057,7 @@ impl Falloff {
             Self::Path(_) => "Path",
             Self::Curvature(_) => "Curvature",
             Self::Random(_) => "Random",
+            Self::Kit(f) => f.label(),
         }
     }
     /// Its weights are stamped from the view when drawn or painted
@@ -1008,6 +1083,7 @@ impl Falloff {
                 | Self::Path(_)
                 | Self::Curvature(_)
                 | Self::Random(_)
+                | Self::Kit(_)
         )
     }
     /// It gives weight to points outside the selection (FO-47, FO-48,
@@ -1018,9 +1094,18 @@ impl Falloff {
             Self::SoftSelection(_) | Self::Element(_) | Self::Coplanar(_)
         )
     }
-    /// Whether it has viewport handles (VMF-02: Vertex Map has none).
+    /// Whether a drag in the view draws it (FO-05). These have handles
+    /// too; a kit's falloff may, but isn't drawn.
     pub fn has_handles(self) -> bool {
         matches!(self, Self::Linear(_) | Self::Radial(_) | Self::Cylinder(_))
+    }
+    /// The same type, whatever its settings; two falloffs from kits are
+    /// only when they are the same one.
+    pub fn same_kind(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Kit(a), Self::Kit(b)) => a.same_kind(&b),
+            _ => std::mem::discriminant(&self) == std::mem::discriminant(&other),
+        }
     }
     /// FO-35: whether its positions are world positions (Use World
     /// Transforms on). Falloffs with no positions say true.
@@ -1031,6 +1116,7 @@ impl Falloff {
             Self::Cylinder(f) => f.world,
             Self::Noise(f) => f.world,
             Self::Path(f) => f.world,
+            Self::Kit(f) => f.space() != FalloffSpace::Item,
             _ => true,
         }
     }

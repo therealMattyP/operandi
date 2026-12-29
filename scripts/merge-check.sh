@@ -103,6 +103,9 @@ if [ -z "${OPERANDI_MERGE_CHECK_LOCKED:-}" ]; then
         echo "merge-check: green cloud CI is enough for this merge (OPERANDI_MERGE_CHECK_FORCE=1 runs it anyway)."
         exit 0
     fi
+    # New kinds of saved data get their scene file version when they land,
+    # from merge-train.sh; what is checked here must already have it.
+    python3 scripts/scene-features.py check --commit "$CHECK_SHA" --base main
     if [ "${OPERANDI_MERGE_CHECK_QUICK:-0}" = 1 ]; then
         NOT_UI=$(printf '%s\n' "$NOT_DOCS" | grep -v -E '^crates/operandi-app/(src|assets|tests)/' || true)
         HEAVY=$(printf '%s\n' "$NOT_DOCS" | grep -E '^crates/operandi-app/src/(render|graphics|viewport|files|materials|painting_ui)(/|\.rs$)' || true)
@@ -279,6 +282,33 @@ export PYO3_CONFIG_FILE OPERANDI_PYTHON_BUILD_HOME
 
 step "fmt"
 "$CARGO_BIN" fmt --check
+# The Hydra helper (Storm, and 3Delight and Arnold when their kits are next
+# to the checkouts), built from this commit: its tests skip themselves and
+# count as passed without it (issue 2696). Only a small CMake build; it uses
+# the library pack Cycles was built with, from here or the main checkout.
+case "$QUICK $SCOPE " in
+1*) ;;
+*--workspace* | *"-p operandi-cycles "*)
+    step "Hydra helper"
+    if [ -z "${OPERANDI_LIBRARY_PACK:-}" ]; then
+        for root in "$PWD" "$SRC" "$MAIN"; do
+            for pack in "$root"/development/cycles/src/lib/*/usd; do
+                [ -d "$pack" ] || continue
+                OPERANDI_LIBRARY_PACK=$(dirname "$pack")
+                break 2
+            done
+        done
+        export OPERANDI_LIBRARY_PACK="${OPERANDI_LIBRARY_PACK:-}"
+    fi
+    if [ -n "$OPERANDI_LIBRARY_PACK" ]; then
+        scripts/build-hydra-helper.sh
+    else
+        # Not last time's helper either: it isn't this commit's.
+        rm -rf development/hydra/kit
+        echo "merge-check: WARNING, no library pack (scripts/build-cycles.sh): the Hydra tests are SKIPPED."
+    fi
+    ;;
+esac
 # No new area link against the flow (docs/AREA_DEPENDENCIES.md); the same
 # strict check CI runs. Seconds, and it keeps a merge train honest.
 step "area dependencies"
@@ -332,10 +362,11 @@ if [ -z "$CI" ]; then
     echo "merge-check: cloud CI: no result found for $(git rev-parse --short "$CHECK_SHA") (not pushed yet, or no gh). Check it on GitHub before merging."
 else
     # The Mac half covers macOS, so the cloud macOS, Linux and Windows
-    # jobs are advisory: reported, never waited for (Jason, 2026-12-08;
+    # jobs (Linux's parts too: "Linux checks", "Linux tests (1 of 4)") are
+    # advisory: reported, never waited for (Jason, 2026-12-08;
     # AGENTS.md "Merge it"). The rest (USD conformance, sign-off, split
     # when touched) still gate.
-    ADVISORY='^(macOS|Linux|Windows)$'
+    ADVISORY='^(macOS|Linux|Windows)( .*)?$'
     GATE=$(printf '%s\n' "$CI" | awk -F'\t' -v adv="$ADVISORY" '$1 !~ adv')
     SIDE=$(printf '%s\n' "$CI" | awk -F'\t' -v adv="$ADVISORY" '$1 ~ adv')
     FAILS=$(printf '%s\n' "$GATE" | awk -F'\t' 'NF && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "neutral" { print $1 }' | sort -u | tr '\n' ' ')

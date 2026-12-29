@@ -1,16 +1,18 @@
 # Runs the same checks AGENTS.md asks for (fmt, clippy, tests) on every
 # pull request and every push to main, on macOS, Linux and Windows.
 #
-# Cycles is NOT built here: operandi-cycles only links it with the `cycles`
-# feature, which nothing turns on by default, so tests run without it.
+# Cycles and USD are NOT built here: their features link libraries that only
+# the Mac check has, and nothing turns them on by default, so tests run
+# without them. The Linux job does compile their code and tests (below).
 #
-# Machines (2026-12-08): the repo is public, so GitHub's machines cost no
-# minutes. macOS and Windows run on GitHub's machines. The macOS job used
-# to run on Jason's Mac, where it queued behind the Mac merge check on the
-# same machine (an hour on #812). Linux runs on Jason's Linux box for his
-# own pushes (warm build folder) and on GitHub's for everyone else's, so
-# other people's code never runs on his machines. A manual run can pick
-# GitHub's Linux machine instead.
+# Machines: all GitHub's. The repo is public, so they cost no minutes.
+#
+# Linux is split (2026-12-27; it took up to an hour on one machine, two
+# thirds of it running tests): the checks and clippy on one machine, the
+# test build on a second, then the built programs go to four machines that
+# each run a quarter of the tests (scripts/test-parts.py). The last job,
+# "Linux", is the result: it's green only if everything before it is and the
+# four parts add up to every test, each run once.
 #
 # Which jobs gate a merge (docs/CI.md, AGENTS.md "Merge it"): the Mac merge
 # check covers macOS, so the cloud macOS, Linux and Windows jobs are
@@ -42,16 +44,14 @@ on:
   schedule:
     - cron: "30 8 * * *"
   workflow_dispatch:
-    inputs:
-      github_linux:
-        description: "Run the Linux job on GitHub's Linux machine instead of the self-hosted one"
-        type: boolean
-        default: false
 
-# A newer push to the same branch or PR cancels the older run.
+# A newer push to the same branch or PR cancels the older run. Not on main:
+# there a run finishes, and of the pushes waiting behind it only the newest
+# runs. The nightly has a group of its own: sharing main's, the next push
+# cancelled it every night from 12-17 to 12-26.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -65,19 +65,10 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  check:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests: Linux only (see the top of this file).
-        name: ${{ fromJSON(github.event_name == 'pull_request' && '["Linux"]' || '["macOS", "Linux"]') }}
-    # Jason's Linux box only for runs Jason started himself (his pushes and
-    # PRs; github.actor stays the original pusher even on a re-run), unless
-    # a manual run ticked github_linux. Everything else runs on GitHub's
-    # machines, so other people's code never runs on Jason's.
-    runs-on: ${{ matrix.name == 'Linux' && ((inputs.github_linux || github.actor != github.repository_owner) && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "X64"]')) || 'macos-latest' }}
-    timeout-minutes: 60
+  linux-checks:
+    name: Linux checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,36 +76,20 @@ jobs:
           # test-scope.py can see what the pull request changed.
           fetch-depth: 2
 
-      # GitHub's Linux machine starts with about 14 GB free, and the test
-      # build no longer fits ("No space left on device"). Remove preinstalled
-      # SDKs we never use (.NET, Android, Haskell, CodeQL), which frees
-      # roughly 25-30 GB.
-      - name: Free disk space
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
-
-      # rustup is preinstalled (on the Mac, from rustup.rs); this installs the version pinned in
+      # rustup is preinstalled; this installs the version pinned in
       # rust-toolchain.toml (with clippy and rustfmt).
       - name: Install Rust from rust-toolchain.toml
         run: rustup toolchain install && rustup show active-toolchain
 
-      # A self-hosted runner keeps its target folder between runs, so only
-      # GitHub's machines need the cache.
       - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
         with:
           # Only main saves the cache; PRs reuse it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
-        if: runner.os == 'Linux'
         run: cargo fmt --check
 
       - name: Guide availability
-        if: runner.os == 'Linux'
         run: node --test tools/guide_theme_tests.cjs
 
       # Python scripting is a default feature (always on, 2026-11-30): link
@@ -128,16 +103,17 @@ jobs:
         run: |
           echo "PYO3_CONFIG_FILE=$PWD/development/python/pyo3-config.txt" >> "$GITHUB_ENV"
           echo "OPERANDI_PYTHON_BUILD_HOME=$PWD/development/python/python" >> "$GITHUB_ENV"
-          if [ "$RUNNER_OS" = Linux ]; then
-            echo "LD_LIBRARY_PATH=$PWD/development/python/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-          fi
+          echo "LD_LIBRARY_PATH=$PWD/development/python/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       # Who uses whom between the area folders (docs/AREA_DEPENDENCIES.md).
       # Strict: a new link against the flow inside a dependency cycle fails
       # the run (CONTRIBUTING.md, step 5, says what to do about one).
       - name: Area dependencies
-        if: runner.os == 'Linux'
         run: python3 scripts/area-deps.py --self-test && python3 scripts/area-deps.py --check --strict --no-report
+
+      # One note file per pull request (docs/notes/README.md).
+      - name: Pull request notes
+        run: python3 scripts/notes.py --self-test && python3 scripts/notes.py check
 
       # Which crates to build and test: on a pull request, only those the
       # change can break (scripts/test-scope.py); everywhere else, all.
@@ -151,26 +127,288 @@ jobs:
           fi
 
       # Function size (CONTRIBUTING.md, "Code style"): no function over 150
-      # code lines, and the allowlisted giants may only shrink. Main's copy
-      # of the allowlist is fetched so the check also fails when a branch
-      # adds or raises an allowlist line. Everyone's pull request runs it.
+      # code lines, and the allowlisted giants may only shrink. The check
+      # also fails when a branch adds or raises an allowlist line, compared
+      # with the main it was merged onto. On a pull request that is the
+      # merge commit's first parent (HEAD^1), not today's main: when a train
+      # lands and drops allowlist lines, an older merge would otherwise look
+      # like it adds them back. Pushes compare with main's tip.
+      # Everyone's pull request runs it.
       - name: Function size
-        if: runner.os == 'Linux'
         run: |
-          git fetch --no-tags --depth=1 origin main || echo "note: couldn't fetch main"
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            BASE=HEAD^1
+          else
+            git fetch --no-tags --depth=1 origin main || echo "note: couldn't fetch main"
+            BASE=FETCH_HEAD
+          fi
           python3 scripts/function-size.py --self-test
-          python3 scripts/function-size.py --check --base FETCH_HEAD
+          python3 scripts/function-size.py --check --base "$BASE"
+
+      # Scene file versions are given when a feature lands
+      # (crates/operandi-core/scene-features/README.md): a pull request
+      # leaves the list of numbers alone, and on a merge train and on main
+      # every feature has one.
+      - name: Scene file versions
+        env:
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 scripts/scene-features.py --self-test
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            case "$HEAD_BRANCH" in
+              merge-train/*) python3 scripts/scene-features.py check --base HEAD^1 ;;
+              *) python3 scripts/scene-features.py check --pull-request --base HEAD^1 ;;
+            esac
+          elif [ "$HEAD_BRANCH" = main ] || [ "${HEAD_BRANCH#merge-train/}" != "$HEAD_BRANCH" ]; then
+            git fetch --no-tags --depth=1 origin main
+            python3 scripts/scene-features.py check --base FETCH_HEAD
+          fi
 
       - name: Clippy
         run: cargo clippy --locked $SCOPE --all-targets -- -D warnings
 
-      # Jason's Linux runner hides its graphics card from the tests, so GPU
-      # tests skip there as on GitHub's machine: they're tuned to Apple's
-      # GPUs and run on the Mac job (docs/CI.md).
+      # Compiles the code and tests behind the `cycles` and `usd` features,
+      # so a change that breaks them fails here and not first in the Mac
+      # merge check (2026-12-24, #2303). Clippy never links, so an empty
+      # folder stands in for the libraries; the tests themselves run on the
+      # Mac. They are the app's features: without the app in the scope,
+      # nothing here can have changed them (as in scripts/merge-check.sh).
+      - name: Clippy with Cycles and USD
+        run: |
+          case " $SCOPE " in
+            *" --workspace "* | *" -p operandi-app "*) ;;
+            *) echo "The app isn't in this scope ($SCOPE): nothing to compile."; exit 0 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/no-libraries"
+          export OPERANDI_CYCLES_LIB_DIR="$RUNNER_TEMP/no-libraries"
+          export OPERANDI_USD_LIB_DIR="$RUNNER_TEMP/no-libraries"
+          cargo clippy --locked $SCOPE --all-targets --features operandi-app/cycles,operandi-app/usd -- -D warnings
+
+      # The app and its tests without Python and physics, which is how the
+      # nightly huge-scene test builds them on Windows
+      # (scripts/huge-scene-test.sh). Nothing else does, so a test that needed
+      # Python stopped that build for three nights before anyone saw it
+      # (2026-12-25 to 27).
+      - name: Clippy without Python and physics
+        run: |
+          case " $SCOPE " in
+            *" --workspace "* | *" -p operandi-app "*) ;;
+            *) echo "The app isn't in this scope ($SCOPE): nothing to compile."; exit 0 ;;
+          esac
+          cargo clippy --locked -p operandi-app --all-targets --no-default-features -- -D warnings
+
+  # Builds the test programs once for the four machines below, and runs what
+  # needs Cargo and the build folder: doc tests and the published kits.
+  linux-build:
+    name: Linux test build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR's merge commit and its first parent (the base), so
+          # test-scope.py can see what the pull request changed.
+          fetch-depth: 2
+
+      # The test build needs more than the 14 GB GitHub's Linux machine has
+      # free. Preinstalled SDKs we never use (.NET, Android, Haskell, CodeQL)
+      # go, which frees 25-30 GB. In the background: it takes 1-3 minutes,
+      # and the room is only needed towards the end of the build.
+      - name: Free disk space
+        run: |
+          df -h /
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+
+      # The app's and core's test programs take 8 GB each to compile, and the
+      # app itself 5. test-parts.py keeps them from all meeting; this is the
+      # room to spare, since GitHub stops a job that runs out without a word.
+      - name: Add swap
+        run: |
+          sudo fallocate -l 12G /mnt/build-swap
+          sudo chmod 600 /mnt/build-swap
+          sudo mkswap /mnt/build-swap
+          sudo swapon /mnt/build-swap
+          free -g
+          df -h / /mnt
+
+      # rustup is preinstalled; this installs the version pinned in
+      # rust-toolchain.toml (with clippy and rustfmt).
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main saves the cache; PRs reuse it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Python scripting is a default feature (always on, 2026-11-30): link
+      # the same pinned CPython the app bundles (scripts/fetch-python.sh),
+      # not whatever Python the runner has. Linux finds its libpython
+      # through LD_LIBRARY_PATH (the Mac library names its own path).
+      - name: Fetch the bundled Python
+        run: scripts/fetch-python.sh
+
+      - name: Python settings
+        run: |
+          echo "PYO3_CONFIG_FILE=$PWD/development/python/pyo3-config.txt" >> "$GITHUB_ENV"
+          echo "OPERANDI_PYTHON_BUILD_HOME=$PWD/development/python/python" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/development/python/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      # Which crates to build and test: on a pull request, only those the
+      # change can break (scripts/test-scope.py); everywhere else, all.
+      - name: Test scope
+        run: |
+          python3 scripts/test-scope.py --self-test
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            echo "SCOPE=$(python3 scripts/test-scope.py --base HEAD^1)" >> "$GITHUB_ENV"
+          else
+            echo "SCOPE=--workspace" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the tests
+        run: |
+          python3 scripts/test-parts.py --self-test
+          python3 scripts/test-parts.py pack "$RUNNER_TEMP/tests" $SCOPE
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-tests
+          path: ${{ runner.temp }}/tests
+          # Already packed.
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Doc tests
+        run: cargo test --locked $SCOPE --doc
+
+      # The published kits (Leo's and ours) at fixed commits: what each one
+      # registers and answers must match the saved report (docs/KITS.md,
+      # "Published kits"). The kits are parts of the app: without the app in
+      # the scope, nothing here can have changed them.
+      - name: Published kits
+        run: |
+          case " $SCOPE " in
+            *" --workspace "* | *" -p operandi-app "*) ;;
+            *) echo "The app isn't in this scope ($SCOPE): no kit can have changed."; exit 0 ;;
+          esac
+          KIT_COMPAT_SCOPE="$SCOPE" scripts/kit-compat.sh
+
+  linux-tests:
+    name: Linux tests (${{ matrix.part }} of 4)
+    needs: linux-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - name: Fetch the bundled Python
+        run: scripts/fetch-python.sh
+
+      - name: Python settings
+        run: |
+          echo "PYO3_CONFIG_FILE=$PWD/development/python/pyo3-config.txt" >> "$GITHUB_ENV"
+          echo "OPERANDI_PYTHON_BUILD_HOME=$PWD/development/python/python" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/development/python/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-tests
+          path: ${{ runner.temp }}/tests
+
       - name: Test
-        env:
-          OPERANDI_TEST_GPU: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && 'off' || '' }}
-        run: cargo test --locked $SCOPE
+        run: python3 scripts/test-parts.py run "$RUNNER_TEMP/tests" ${{ matrix.part }}/4 "$RUNNER_TEMP/results"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-results-${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          retention-days: 1
+
+  # The Linux result (merge-check.sh reads it by this name).
+  linux:
+    name: Linux
+    needs: [linux-checks, linux-build, linux-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything before this passed
+        run: |
+          echo "checks: ${{ needs.linux-checks.result }}, build: ${{ needs.linux-build.result }}, tests: ${{ needs.linux-tests.result }}"
+          [ "${{ needs.linux-checks.result }}${{ needs.linux-build.result }}${{ needs.linux-tests.result }}" = successsuccesssuccess ]
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-tests
+          path: ${{ runner.temp }}/tests
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - name: Every test ran once
+        run: python3 scripts/test-parts.py check "$RUNNER_TEMP/tests" 4 "$RUNNER_TEMP/results"
+
+  macos:
+    name: macOS
+    # Not on pull requests (see the top of this file).
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    # GitHub's Macs differ a lot: building the tests took 22 minutes on one and
+    # 68 on another the same day (2026-12-27).
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      # rustup is preinstalled; this installs the version pinned in
+      # rust-toolchain.toml (with clippy and rustfmt).
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main saves the cache; PRs reuse it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Also after a failure: a run that ran out of time used to leave
+          # nothing, so the next one started from nothing and did the same.
+          cache-on-failure: true
+
+      # Python scripting is a default feature: link the pinned CPython the app
+      # bundles. The Mac library names its own path.
+      - name: Fetch the bundled Python
+        run: scripts/fetch-python.sh
+
+      - name: Python settings
+        run: |
+          echo "PYO3_CONFIG_FILE=$PWD/development/python/pyo3-config.txt" >> "$GITHUB_ENV"
+          echo "OPERANDI_PYTHON_BUILD_HOME=$PWD/development/python/python" >> "$GITHUB_ENV"
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # Tests run even when clippy found something, so one unused import
+      # doesn't hide a real failure.
+      # The libraries' tests are built first, so the biggest programs don't all
+      # compile at once: this machine has 7 GB of memory (test-parts.py
+      # `build_rounds`). The limit is shorter than the job's, so there is
+      # time left to save the cache.
+      - name: Test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 120
+        run: |
+          cargo test --locked --workspace --lib --no-run
+          cargo test --locked --workspace
 
   # Windows on GitHub's machine, with painting, physics and the same
   # pinned Python as the release build. No Cycles or USD. Advisory for now
@@ -207,17 +445,19 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
+        # Also when clippy found something: an unused import kept every
+        # Windows test from running for days (2026-12-24 to 26).
+        if: ${{ !cancelled() }}
         run: cargo test --locked --workspace --no-fail-fast
 
   # Issue #226: the committed sample exports (fixtures/usd/conformance) pass
   # OpenUSD's validators and the extent rule, checked with pip's usd-core
   # (a newer OpenUSD than the app's, built by Pixar) off the Mac. The Mac's
   # merge check validates fresh exports with Operandi's own OpenUSD and
-  # fails when these copies are out of date. Same machine choice as the
-  # Linux check job.
+  # fails when these copies are out of date.
   usd-conformance:
     name: USD conformance
-    runs-on: ${{ (inputs.github_linux || github.actor != github.repository_owner) && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "X64"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

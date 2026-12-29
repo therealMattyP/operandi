@@ -107,6 +107,7 @@ pub(crate) struct PreviewState {
     applied_serial: u64,
     last_scene: Option<operandi_core::Scene>,
     last_check: Option<Instant>,
+    checked_revision: u64,
     /// A final render paused the preview; resume it when that ends.
     pub(crate) held_for_final: bool,
     /// Shift+wheel image zoom (picture pixels to screen pixels), `None` =
@@ -154,6 +155,7 @@ impl Default for PreviewState {
             applied_serial: 0,
             last_scene: None,
             last_check: None,
+            checked_revision: 0,
             held_for_final: false,
             image_zoom: None,
             image_pan: Vec2::ZERO,
@@ -245,7 +247,7 @@ impl PreviewState {
     }
 
     /// The picture's top-left pixel, linear RGBA (tests).
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn first_pixel(&self) -> Option<[f32; 4]> {
         let p = self.picture.as_ref()?;
         p.rgba.first_chunk::<4>().copied()
@@ -259,7 +261,8 @@ impl PreviewState {
         let renderer = self.renderer;
         let work = request.clone();
         self.start_cycles_job(request, None, move |control, publish_coarse| {
-            let meshes = operandi_cycles::scene_meshes_at(&scene, work.render_subdivision)?;
+            let mut meshes = operandi_cycles::scene_meshes_at(&scene, work.render_subdivision)?;
+            operandi_cycles::separate_overlaps(&mut meshes);
             let coarse = renderer(&meshes, &work.coarse(&scene), None, control)?;
             if !publish_coarse(coarse) {
                 return Err("Cancelled".into());
@@ -394,23 +397,6 @@ impl PreviewState {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn test_picture_sender(&mut self) -> impl Fn(Image) -> bool + use<> {
-        let (tx, rx) = mpsc::channel();
-        self.job = Some(Job {
-            control: Arc::new(RenderControl::default()),
-            rx,
-            full: true,
-            seen: 0,
-        });
-        move |image| tx.send(Message::Done(Ok(image))).is_ok()
-    }
-
-    #[cfg(test)]
-    pub(super) fn test_control(&self) -> Arc<RenderControl> {
-        Arc::clone(&self.job.as_ref().unwrap().control)
-    }
-
     /// Stop the render thread (it finishes on its own) and forget it.
     pub(super) fn drop_job(&mut self) {
         if let Some(job) = self.job.take() {
@@ -445,6 +431,8 @@ fn orbit_from(view: &operandi_cycles::View, distance: f64) -> Camera {
         near_depth: f64::INFINITY,
         near_distance: f64::INFINITY,
         own_view: None,
+        lock: None,
+        work_plane: None,
     }
 }
 
@@ -787,12 +775,13 @@ impl Operandi {
             return;
         }
         self.preview.kit = None;
-        let scene = preview::filtered_scene(
+        let mut scene = preview::filtered_scene(
             &self
                 .editor
                 .evaluated(operandi_core::evaluate::Purpose::Final),
             &self.preview.options,
         );
+        self.name_painted_files(&mut scene);
         self.preview.start_cycles(scene, request);
     }
 
@@ -867,13 +856,15 @@ impl Operandi {
         {
             self.save_preview_settings();
         }
-        // Scene changes.
-        if self
-            .preview
-            .last_check
-            .is_none_or(|t| now.duration_since(t) >= SCENE_CHECK)
+        // Scene changes. A brush stroke counts once it ends.
+        if !self.paint_stroke_running()
+            && self
+                .preview
+                .last_check
+                .is_none_or(|t| now.duration_since(t) >= SCENE_CHECK)
         {
             self.preview.last_check = Some(now);
+            self.preview.checked_revision = self.editor.revision;
             let changed = self
                 .preview
                 .last_scene
@@ -885,6 +876,12 @@ impl Operandi {
                 }
                 self.preview.last_scene = Some(self.editor.scene.clone());
             }
+        }
+        // A finished Preview stops polling. An edit inside SCENE_CHECK
+        // still needs a frame after the throttle expires, even if the
+        // pointer stops and there are no more events.
+        if self.preview.checked_revision != self.editor.revision && !self.paint_stroke_running() {
+            ctx.request_repaint_after(SCENE_CHECK);
         }
         // Start over when the wanted render differs, once it has settled.
         if self.preview.request.is_some()
@@ -937,15 +934,22 @@ impl Operandi {
         }
         p.error = None;
         let (options, editor) = (p.options, &self.editor);
+        let files = &mut self.painting.files;
+        let mut written = Ok(());
         if let Some(kit) = &mut p.kit {
             kit.push(request, || {
-                preview::filtered_scene(
+                let mut scene = preview::filtered_scene(
                     &editor.evaluated(operandi_core::evaluate::Purpose::Final),
                     &options,
-                )
+                );
+                written = files.name_in(editor, &mut scene);
+                scene
             });
         }
         p.elapsed.run(Instant::now());
+        if let Err(e) = written {
+            self.status = e;
+        }
     }
 
     /// Resume a paused kit preview where it was.
@@ -1785,10 +1789,13 @@ impl Operandi {
             self.render_key();
         }
         let preview = ui
-            .add(
+            .add(crate::theme::lit::button(
+                // UIC-01 / UIC-23: lit while the Preview window is open
+                // (Jason, 2026-12-21). A click still opens or raises it.
                 crate::icons::mode_bar_button(ui, crate::icons::Icon::RenderPreview, "Preview")
                     .wrap_mode(egui::TextWrapMode::Extend),
-            )
+                self.preview.open,
+            ))
             .on_hover_text(format!("Preview{}", self.shortcut_hint("Preview")));
         if preview.clicked() {
             self.open_preview();
@@ -1910,6 +1917,27 @@ mod tests {
         assert!(!a.preview.open && !a.preview.has_picture());
         a.open_preview();
         assert_eq!(a.preview.status(), Status::Paused);
+    }
+
+    #[test]
+    fn a_throttled_edit_gets_another_scene_check_when_idle() {
+        let (mut a, ctx) = app();
+        a.open_preview();
+        a.poll_preview(&ctx);
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        assert!(!ctx.has_requested_repaint());
+        let old = a.preview.checked_revision;
+        a.editor.revision = old.wrapping_add(1);
+        a.preview.last_check = Some(Instant::now());
+        a.poll_preview(&ctx);
+        assert_eq!(a.preview.checked_revision, old);
+        assert!(ctx.has_requested_repaint());
+        a.preview.last_check = Some(Instant::now() - SCENE_CHECK);
+        a.poll_preview(&ctx);
+        assert_eq!(a.preview.checked_revision, a.editor.revision);
     }
 
     #[test]

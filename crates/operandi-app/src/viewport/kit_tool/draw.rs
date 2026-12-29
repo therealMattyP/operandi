@@ -1,55 +1,36 @@
-//! Validate and draw one owned API 4 overlay list in the viewport.
+//! Validate and draw one owned API 4 overlay list in the viewport. The
+//! rules live in core (`kit_draw_check`), shared with widgets and items.
 use crate::{Camera, DVec3, Pos2, Rect, egui, gpu_scene, theme::viewport as palette};
+pub(crate) use operandi_core::kits::kit_draw_check::DrawError;
+use operandi_core::kits::kit_draw_check::{self, Profile};
 use operandi_kit_api::{
     identity::HandleId,
     interaction::{Depth, DrawPrimitive, Primitive, Space, ThemeRole},
 };
-use std::collections::HashSet;
+use std::sync::Arc;
 
-/// Initial host limits bound expansion and text layout in one paint pass.
-const MAX_PRIMITIVES: usize = 128;
-const MAX_LABEL_BYTES: usize = 256;
-const MAX_COORDINATE: f64 = 1e12;
-const RING_SEGMENTS: usize = 32;
 const HANDLE_RADIUS: f32 = 5.;
 const GUIDE_WIDTH: f32 = 1.5;
 const LABEL_SIZE: f32 = 12.;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DrawError {
-    Limit,
-    InvalidPrimitive,
-    UndeclaredHandle,
-    UnsupportedDepth,
-}
+/// A dashed overlay polyline's dash and gap, in points.
+const DASH: f32 = 4.;
+const GAP: f32 = 3.;
 
 #[derive(Default, Debug)]
-pub(crate) struct KitDraw(Vec<DrawPrimitive>);
+pub(crate) struct KitDraw(Arc<Vec<DrawPrimitive>>);
 
 impl KitDraw {
     pub(crate) fn validate(
         list: Vec<DrawPrimitive>,
         declared: &[HandleId],
     ) -> Result<Self, DrawError> {
-        if list.len() > MAX_PRIMITIVES {
-            return Err(DrawError::Limit);
-        }
-        let mut seen = HashSet::new();
-        for draw in &list {
-            if let Some(id) = draw.handle
-                && (!declared.contains(&id) || !seen.insert(id))
-            {
-                return Err(DrawError::UndeclaredHandle);
-            }
-            if draw.depth == Depth::Tested
-                && (draw.space == Space::LogicalPoints
-                    || matches!(draw.primitive, Primitive::Label { .. }))
-            {
-                return Err(DrawError::UnsupportedDepth);
-            }
-            validate_primitive(draw)?;
-        }
-        Ok(Self(list))
+        kit_draw_check::check(&list, &Profile::tool(declared))?;
+        Ok(Self(Arc::new(list)))
+    }
+
+    /// What a kit's event tool drew; core checked it when it came.
+    pub(crate) fn of_event_tool(list: &Arc<Vec<DrawPrimitive>>) -> Self {
+        Self(list.clone())
     }
 
     pub(crate) fn paint(&self, camera: &Camera, rect: Rect, painter: &egui::Painter) {
@@ -75,9 +56,19 @@ impl KitDraw {
                     }
                 }
                 primitive => {
+                    let dashed = kit_draw_check::dashed(primitive);
                     for segment in segments(primitive) {
                         if let Some((a, b)) = project_segment(draw.space, segment, camera, rect) {
-                            painter.line_segment([a, b], stroke);
+                            if dashed {
+                                painter.extend(egui::Shape::dashed_line(
+                                    &[a, b],
+                                    stroke,
+                                    DASH,
+                                    GAP,
+                                ));
+                            } else {
+                                painter.line_segment([a, b], stroke);
+                            }
                         }
                     }
                 }
@@ -151,37 +142,7 @@ impl KitDraw {
     }
 }
 
-fn validate_primitive(draw: &DrawPrimitive) -> Result<(), DrawError> {
-    let position = |p: &[f64; 3]| {
-        p.iter().all(|v| v.abs() <= MAX_COORDINATE)
-            && (draw.space == Space::WorldMetres || p[2] == 0.)
-    };
-    let valid = match &draw.primitive {
-        Primitive::Line { start, end } => position(start) && position(end),
-        Primitive::Ring {
-            center,
-            normal,
-            radius,
-        } => {
-            position(center)
-                && normal.iter().all(|v| v.abs() <= MAX_COORDINATE)
-                && DVec3::from(*normal).try_normalize().is_some()
-                && *radius > 0.
-                && *radius <= MAX_COORDINATE
-                && (draw.space == Space::WorldMetres || (normal[0] == 0. && normal[1] == 0.))
-        }
-        Primitive::Point { position: p } => position(p),
-        Primitive::Label { position: p, text } => {
-            if text.len() > MAX_LABEL_BYTES {
-                return Err(DrawError::Limit);
-            }
-            position(p) && !text.chars().any(char::is_control) && draw.handle.is_none()
-        }
-    };
-    valid.then_some(()).ok_or(DrawError::InvalidPrimitive)
-}
-
-fn color(role: ThemeRole) -> egui::Color32 {
+pub(crate) fn color(role: ThemeRole) -> egui::Color32 {
     match role {
         ThemeRole::Guide => palette::shaded_wireframe(),
         ThemeRole::Handle => palette::selection(),
@@ -192,7 +153,8 @@ fn color(role: ThemeRole) -> egui::Color32 {
 
 fn project(space: Space, p: [f64; 3], camera: &Camera, rect: Rect) -> Option<(Pos2, f64)> {
     match space {
-        Space::WorldMetres => camera.project(p.into(), rect),
+        // Item space never reaches a tool: the validator refuses it.
+        Space::WorldMetres | Space::ItemMetres => camera.project(p.into(), rect),
         Space::LogicalPoints => Some((rect.min + egui::vec2(p[0] as f32, p[1] as f32), 0.)),
     }
 }
@@ -204,7 +166,7 @@ fn project_segment(
     rect: Rect,
 ) -> Option<(Pos2, Pos2)> {
     match space {
-        Space::WorldMetres => camera.project_segment(a.into(), b.into(), rect),
+        Space::WorldMetres | Space::ItemMetres => camera.project_segment(a.into(), b.into(), rect),
         Space::LogicalPoints => Some((
             project(space, a, camera, rect)?.0,
             project(space, b, camera, rect)?.0,
@@ -212,29 +174,8 @@ fn project_segment(
     }
 }
 
-fn segments(primitive: &Primitive) -> impl Iterator<Item = [[f64; 3]; 2]> {
-    let count = match primitive {
-        Primitive::Ring { .. } => RING_SEGMENTS,
-        Primitive::Line { .. } => 1,
-        _ => 0,
-    };
-    (0..count).filter_map(move |index| match *primitive {
-        Primitive::Line { start, end } => Some([start, end]),
-        Primitive::Ring {
-            center,
-            normal,
-            radius,
-        } => {
-            let (u, v) = DVec3::from(normal).normalize().any_orthonormal_pair();
-            let at = |index| {
-                let (sin, cos) =
-                    (std::f64::consts::TAU * index as f64 / RING_SEGMENTS as f64).sin_cos();
-                (DVec3::from(center) + radius * (u * cos + v * sin)).to_array()
-            };
-            Some([at(index), at(index + 1)])
-        }
-        _ => None,
-    })
+fn segments(primitive: &Primitive) -> Vec<[[f64; 3]; 2]> {
+    kit_draw_check::segments(primitive)
 }
 
 fn proximity(
@@ -248,8 +189,9 @@ fn proximity(
         return Some((mark.distance(point), depth, mark));
     }
     segments(&draw.primitive)
+        .into_iter()
         .filter_map(|[a, b]| {
-            let (a, b) = if draw.space == Space::WorldMetres
+            let (a, b) = if draw.space != Space::LogicalPoints
                 && camera.view == crate::camera::View::Perspective
             {
                 let (eye, _, _, forward) = camera.basis();
@@ -271,7 +213,7 @@ fn proximity(
             let close = a_screen + span * t;
             let depth = match draw.space {
                 Space::LogicalPoints => 0.,
-                Space::WorldMetres => {
+                Space::WorldMetres | Space::ItemMetres => {
                     let along = crate::picking::span_world_parameter(camera, t, a_depth, b_depth);
                     a_depth + along * (b_depth - a_depth)
                 }

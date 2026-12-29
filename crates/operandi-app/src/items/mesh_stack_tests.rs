@@ -200,11 +200,33 @@ fn ab_5_add_operator_files_ops_in_the_mesh_operations_tree() {
         ("Flip Polygons", "Mesh Operations/Polygon"),
         ("UV Unwrap", "Mesh Operations/UV"),
         ("Vertex Bevel", "Mesh Operations/Vertex"),
+        ("Circle", "Mesh Operations/Create/Curves"),
+        ("UV Fit", "Mesh Operations/UV"),
+        ("UV Rectangle", "Mesh Operations/UV"),
+        ("Transfer Vertex Map", "Mesh Operations/Vertex Map"),
+        ("Edges to Curves", "Mesh Operations/Edge"),
+        ("UV Transform", "Mesh Operations/Deform"),
+        ("Bend", "Deformers"),
+        ("Lattice", "Deformers"),
     ] {
         assert_eq!(folder_of(label), folder, "{label}");
     }
-    // Empty roots (Deformers, Assemblies) don't show (AB-41).
-    assert!(c.folders().iter().all(|f| f[0] == "Mesh Operations"));
+    // The roots in order (AB-01); empty ones (Assemblies) don't show
+    // (AB-41).
+    let folders = c.folders();
+    let roots: Vec<_> = folders.iter().filter(|f| f.len() == 1).collect();
+    assert_eq!(roots, [&["Mesh Operations"], &["Deformers"]]);
+}
+
+/// A step's folder path is split by a plain `/`. A " / " or a "›" made a
+/// second UV folder and a "Create › Curves" folder beside Create.
+#[test]
+fn add_operator_folder_names_are_clean() {
+    let c = crate::mesh_stack_ui::operator_catalog();
+    for name in c.folders().iter().flatten() {
+        assert_eq!(name, name.trim(), "spaces around a folder's name");
+        assert!(!name.is_empty() && !name.contains('›'), "{name:?}");
+    }
 }
 
 #[test]

@@ -14,7 +14,8 @@ const SEGMENTS: usize = 64;
 /// Fill opacity (0-255) of the shaded inside.
 const FILL_ALPHA: u8 = 48;
 
-/// The footprint a radius drag sets, in world space.
+/// The footprint a radius drag sets, in the shapes' axes
+/// (`shape_plane.rs`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RadiusFeedback {
     /// The press point the drag started from (ties it to its gesture).
@@ -37,7 +38,7 @@ impl RadiusFeedback {
         }
     }
 
-    /// The outline's world points, on the plane whose normal is the axis
+    /// The outline's points, on the plane whose normal is the axis
     /// with zero radius.
     pub(crate) fn outline(&self) -> Vec<DVec3> {
         let normal = (0..3)
@@ -87,7 +88,7 @@ impl Operandi {
         let Some(points) = feedback
             .outline()
             .into_iter()
-            .map(|p| self.camera.project(p, r).map(|(s, _)| s))
+            .map(|p| self.project_shape(p, r))
             .collect::<Option<Vec<Pos2>>>()
         else {
             return;

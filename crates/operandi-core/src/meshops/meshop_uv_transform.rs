@@ -10,7 +10,6 @@
 //! and matched with barycentric weights; a point whose address is on no
 //! Target polygon stays where it was.
 use crate::mesh_stack_builtin::{check, choice, distance};
-use crate::meshop_deformer_common::FOLDER;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec2, DVec3};
@@ -200,10 +199,22 @@ impl TypedOp for UvTransformOp {
             return Err("UV Transform needs a Scale above 0%".into());
         }
         // TB-43: no Target or map leaves the mesh as it is.
+        let idle = |text: &str| {
+            ctx.note(crate::meshop_types::OpNote {
+                item: 0,
+                text: text.into(),
+                problem: true,
+            });
+        };
         let Some(source) = ctx.sources()?.into_iter().next() else {
+            idle(
+                "Pick a Target mesh: nothing moves without one (Transform UV Map moves UVs, this \
+                 step moves points)",
+            );
             return Ok(ctx.input.clone());
         };
         if self.target_uv_map.trim().is_empty() {
+            idle("Name the Target's UV map in Target UV Map: nothing moves without it");
             return Ok(ctx.input.clone());
         }
         let Some(index) = UvIndex::new(&source.mesh, &self.target_uv_map) else {
@@ -280,7 +291,8 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
     vec![Arc::new(Typed::<UvTransformOp>::new(
         UV_TRANSFORM_ID,
         "UV Transform",
-        FOLDER,
+        // AB §5 files it with the Deform steps, not the Deformers.
+        "Deform",
         true,
         vec![
             Field::new("target", "Target", FieldKind::Item),

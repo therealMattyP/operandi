@@ -26,6 +26,14 @@ use operandi_core::meshblend::MeshBlendCommand;
 use operandi_core::meshblend::corpus;
 use operandi_core::meshblend::op::{last_polygon_strips, last_strips};
 
+/// The op keeps what it last made by its settings, for the whole process:
+/// two tests with the same settings on different boxes would read each
+/// other's strips. Every test here that evaluates a blend takes its turn.
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn smooth(mut m: operandi_core::Mesh) -> operandi_core::Mesh {
     m.attributes.representations =
         vec![operandi_core::PolygonRepresentation::CatmullClark; m.faces.len()];
@@ -113,6 +121,7 @@ fn press(a: &mut Operandi, p: Pos2, r: Rect, mods: Modifiers, time: f64) -> bool
 
 #[test]
 fn a_press_on_a_strip_selects_it_and_its_hover_covers_the_whole_strip() {
+    let _turn = turn();
     let (mut a, blend, r) = two();
     let id = last_strips(&values(&a, blend))[0].id.clone();
     let on_strip = over(&a, blend, r, |s| s == Some(0));
@@ -147,6 +156,7 @@ fn a_press_on_a_strip_selects_it_and_its_hover_covers_the_whole_strip() {
 
 #[test]
 fn a_surface_polygon_or_empty_space_only_clears() {
+    let _turn = turn();
     let (mut a, blend, r) = two();
     a.strip_pick.picking = true;
     let on_strip = over(&a, blend, r, |s| s == Some(0));
@@ -168,6 +178,7 @@ fn a_surface_polygon_or_empty_space_only_clears() {
 
 #[test]
 fn a_double_click_selects_every_strip() {
+    let _turn = turn();
     let (mut a, blend, r) = blended(&[
         ([0.; 3], [1.; 3]),
         ([0.6, 0.3, 0.], [1., 0.6, 0.6]),
@@ -218,6 +229,7 @@ fn clicks_follow_the_list_selection_rules() {
 
 #[test]
 fn the_selection_survives_rebuilds_and_ends_with_the_item() {
+    let _turn = turn();
     let (mut a, blend, r) = two();
     let id = last_strips(&values(&a, blend))[0].id.clone();
     a.strip_pick.picking = true;
@@ -275,6 +287,7 @@ fn the_selection_survives_rebuilds_and_ends_with_the_item() {
 /// every strip back.
 #[test]
 fn widths_of_several_strips_undo_in_one_step() {
+    let _turn = turn();
     let (mut a, blend, _) = blended(&[
         ([0.; 3], [1.; 3]),
         ([0.6, 0.3, 0.], [1., 0.6, 0.6]),
@@ -325,6 +338,7 @@ fn widths_of_several_strips_undo_in_one_step() {
 /// (A-10).
 #[test]
 fn a_corner_patch_shows_selected_with_all_its_strips() {
+    let _turn = turn();
     let (mut a, blend, _) = blended(&[
         ([0.; 3], [1.; 3]),
         ([0.6, 0.3, 0.], [1., 0.6, 0.6]),
@@ -376,6 +390,7 @@ fn a_corner_patch_shows_selected_with_all_its_strips() {
 /// as before.
 #[test]
 fn in_item_mode_a_press_is_the_strip_pickers_while_pick_strips_is_on() {
+    let _turn = turn();
     let (mut a, blend, r) = two();
     a.run(Command::Mode(operandi_core::Mode::Item));
     let at = over(&a, blend, r, |s| s == Some(0));
@@ -399,6 +414,7 @@ fn in_item_mode_a_press_is_the_strip_pickers_while_pick_strips_is_on() {
 #[test]
 fn a_selected_tapered_strip_marks_its_start() {
     use crate::items::meshblend_strip_start::start_marks;
+    let _turn = turn();
     let (mut a, blend, _) = blended(&[
         ([0.; 3], [1.; 3]),
         ([0.6, 0.3, 0.], [1., 0.6, 0.6]),

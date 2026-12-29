@@ -1,7 +1,8 @@
 //! The embedded interpreter: one Python thread for the process, the
 //! native `_operandi` module, and the `operandi` module written in Python
 //! (operandi.py) on top of it.
-use crate::{Msg, Outcome, Printed, Reply, Request, Source};
+use crate::{Msg, Outcome, Printed, Reply, Request, SettingChange, Source};
+use operandi_kit_worker::{Outbox, Post};
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -10,15 +11,17 @@ use std::ffi::{CString, c_long};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The `operandi` module's Python half.
 const OPERANDI_PY: &str = include_str!("operandi.py");
 
-struct Job {
-    source: Source,
-    msgs: Sender<Msg>,
-    replies: Receiver<Reply>,
+pub(crate) struct Job {
+    pub(crate) source: Source,
+    pub(crate) msgs: Sender<Msg>,
+    pub(crate) replies: Receiver<Reply>,
+    /// Set by a Stop, which may come before the script's first line runs.
+    pub(crate) stopped: Arc<AtomicBool>,
 }
 
 struct Worker {
@@ -26,8 +29,12 @@ struct Worker {
     /// The Python thread's id (`PyThread_get_thread_ident`), for Stop.
     ident: AtomicU64,
     busy: AtomicBool,
+    stopped: Arc<AtomicBool>,
     version: String,
 }
+
+/// The way out of a kit's own process; empty in Operandi itself.
+static OUTBOX: OnceLock<Outbox> = OnceLock::new();
 
 static WORKER: OnceLock<Result<Worker, String>> = OnceLock::new();
 
@@ -65,7 +72,9 @@ pub(crate) fn start(source: Source) -> Result<(Receiver<Msg>, Sender<Reply>), St
         source,
         msgs: msgs_tx,
         replies: replies_rx,
+        stopped: w.stopped.clone(),
     };
+    w.stopped.store(false, Ordering::SeqCst);
     let sent = w.jobs.lock().unwrap_or_else(|e| e.into_inner()).send(job);
     if sent.is_err() {
         w.busy.store(false, Ordering::SeqCst);
@@ -81,9 +90,15 @@ pub(crate) fn interrupt() {
     if !w.busy.load(Ordering::SeqCst) {
         return;
     }
-    let ident = w.ident.load(Ordering::SeqCst) as c_long;
+    w.stopped.store(true, Ordering::SeqCst);
+    interrupt_thread(w.ident.load(Ordering::SeqCst));
+}
+
+/// Raises `KeyboardInterrupt` in the Python thread `ident`.
+pub(crate) fn interrupt_thread(ident: u64) {
+    let ident = ident as c_long;
     Python::attach(|_py| {
-        // SAFETY: the interpreter is initialised (the worker exists) and
+        // SAFETY: the interpreter is initialised (a script thread exists) and
         // this thread is attached for the call, as SetAsyncExc requires;
         // `ident` is the Python thread's own id and the exception type is
         // a borrowed static the interpreter owns.
@@ -131,8 +146,15 @@ fn initialize() -> Result<(), String> {
     initialize_interpreter(true)
 }
 
+/// The interpreter of a kit's own process, with the `operandi` module.
+pub(crate) fn initialize_kit_process(outbox: Outbox) -> Result<(), String> {
+    let _ = OUTBOX.set(outbox);
+    pyo3::append_to_inittab!(_operandi);
+    initialize_interpreter(false)
+}
+
 /// Called once in either the script thread or a dedicated kit subprocess.
-pub(super) fn initialize_interpreter(site_import: bool) -> Result<(), String> {
+fn initialize_interpreter(site_import: bool) -> Result<(), String> {
     use pyo3::ffi;
     let home = home()
         .map(CString::new)
@@ -181,6 +203,12 @@ pub(super) fn initialize_interpreter(site_import: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The calling thread's id, for [`interrupt_thread`].
+pub(crate) fn this_thread() -> u64 {
+    // SAFETY: a plain query of the calling thread's id.
+    unsafe { pyo3::ffi::PyThread_get_thread_ident() as u64 }
+}
+
 fn spawn() -> Result<Worker, String> {
     let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(String, u64), String>>();
@@ -193,8 +221,7 @@ fn spawn() -> Result<Worker, String> {
             }
             let ready = Python::attach(|py| {
                 setup(py).map_err(|e| traceback(py, &e))?;
-                // SAFETY: a plain query of the calling thread's id.
-                let ident = unsafe { pyo3::ffi::PyThread_get_thread_ident() } as u64;
+                let ident = this_thread();
                 let version = Python::version_str()
                     .split_whitespace()
                     .next()
@@ -219,12 +246,14 @@ fn spawn() -> Result<Worker, String> {
         jobs: Mutex::new(jobs_tx),
         ident: AtomicU64::new(ident),
         busy: AtomicBool::new(false),
+        stopped: Arc::default(),
         version,
     })
 }
 
 /// Installs the `operandi` module and sends print() to the host.
-fn setup(py: Python<'_>) -> PyResult<()> {
+pub(crate) fn setup(py: Python<'_>) -> PyResult<()> {
+    crate::whole_mesh::setup(py)?;
     let code = CString::new(OPERANDI_PY).expect("no NUL in operandi.py");
     let module = PyModule::from_code(py, &code, c"operandi.py", c"operandi")?;
     py.import("sys")?
@@ -257,12 +286,23 @@ sys.stderr = _Out(True)
 }
 
 fn run_job(job: Job) {
+    let msgs = job.msgs.clone();
+    let outcome = run(job);
+    if let Ok(w) = worker() {
+        w.busy.store(false, Ordering::SeqCst);
+    }
+    let _ = msgs.send(Msg::Done(outcome));
+}
+
+/// Runs a job on this thread to its end; its calls go through `msgs`.
+pub(crate) fn run(job: Job) -> Outcome {
     let Job {
         source,
         msgs,
         replies,
+        stopped,
     } = job;
-    CURRENT.with(|c| *c.borrow_mut() = Some((msgs.clone(), Some(replies))));
+    CURRENT.with(|c| *c.borrow_mut() = Some((msgs, Some(replies))));
     let outcome = Python::attach(|py| {
         // A Stop that arrived after the last script ended mustn't hit this
         // one. SAFETY: clears this (attached) thread's own pending
@@ -271,7 +311,13 @@ fn run_job(job: Job) {
             let ident = pyo3::ffi::PyThread_get_thread_ident() as c_long;
             pyo3::ffi::PyThreadState_SetAsyncExc(ident, std::ptr::null_mut());
         }
-        match execute(py, &source) {
+        // One for this script that came before the line above went with it.
+        let ran = if stopped.load(Ordering::SeqCst) {
+            Err(pyo3::exceptions::PyKeyboardInterrupt::new_err(()))
+        } else {
+            execute(py, &source)
+        };
+        match ran {
             Ok(()) => Outcome {
                 ok: true,
                 ..Default::default()
@@ -279,15 +325,13 @@ fn run_job(job: Job) {
             Err(e) => Outcome {
                 ok: false,
                 error: Some(traceback(py, &e)),
+                canceled: is_canceled(py, &e).then_some(crate::Canceled::Undone),
                 ..Default::default()
             },
         }
     });
     CURRENT.with(|c| *c.borrow_mut() = None);
-    if let Ok(w) = worker() {
-        w.busy.store(false, Ordering::SeqCst);
-    }
-    let _ = msgs.send(Msg::Done(outcome));
+    outcome
 }
 
 fn execute(py: Python<'_>, source: &Source) -> PyResult<()> {
@@ -316,8 +360,15 @@ fn execute(py: Python<'_>, source: &Source) -> PyResult<()> {
     Ok(())
 }
 
+/// Whether a script ended itself with `operandi.Cancelled`.
+fn is_canceled(py: Python<'_>, e: &PyErr) -> bool {
+    py.import("operandi")
+        .and_then(|m| m.getattr("Cancelled"))
+        .is_ok_and(|kind| e.matches(py, kind).unwrap_or(false))
+}
+
 /// The exception as Python prints it.
-fn traceback(py: Python<'_>, e: &PyErr) -> String {
+pub(crate) fn traceback(py: Python<'_>, e: &PyErr) -> String {
     let formatted = py.import("traceback").and_then(|t| {
         t.call_method1("format_exception", (e.clone_ref(py).into_value(py),))?
             .extract::<Vec<String>>()
@@ -330,7 +381,7 @@ fn traceback(py: Python<'_>, e: &PyErr) -> String {
 
 /// Sends `request` to the host and waits (detached, so Stop can attach)
 /// for its reply.
-fn call_host(py: Python<'_>, request: Request) -> PyResult<Reply> {
+pub(crate) fn call_host(py: Python<'_>, request: Request) -> PyResult<Reply> {
     let link = CURRENT.with(|c| {
         let mut c = c.borrow_mut();
         let (msgs, replies) = c.as_mut()?;
@@ -338,7 +389,12 @@ fn call_host(py: Python<'_>, request: Request) -> PyResult<Reply> {
     });
     let Some((msgs, replies)) = link else {
         return Err(pyo3::exceptions::PyRuntimeError::new_err(
-            "operandi calls work only from the script's own thread",
+            if OUTBOX.get().is_some() {
+                "Only a kit's commands, start, stop, timers and posted work can call Operandi: \
+                 hand this over with operandi.post(function)"
+            } else {
+                "operandi calls work only from the script's own thread"
+            },
         ));
     };
     if msgs.send(Msg::Request(request)).is_err() {
@@ -367,7 +423,12 @@ fn text_reply(reply: Reply) -> (bool, Option<String>) {
     match reply {
         Reply::Text(t) => (true, t),
         Reply::Failed(e) => (false, Some(e)),
-        Reply::Mesh(..) => (true, None),
+        Reply::Mesh(..)
+        | Reply::Packet(_)
+        | Reply::Written(_)
+        | Reply::Kit(_)
+        | Reply::Answer(_)
+        | Reply::Waiting => (true, None),
     }
 }
 
@@ -376,29 +437,122 @@ fn _operandi(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(call, m)?)?;
     m.add_function(wrap_pyfunction!(write, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_get, m)?)?;
+    m.add_function(wrap_pyfunction!(mesh_extra, m)?)?;
+    m.add_function(wrap_pyfunction!(anim_get, m)?)?;
+    m.add_function(wrap_pyfunction!(anim_set, m)?)?;
+    m.add_function(wrap_pyfunction!(export, m)?)?;
+    m.add_function(wrap_pyfunction!(file_axes, m)?)?;
+    m.add_function(wrap_pyfunction!(file_items, m)?)?;
+    m.add_function(wrap_pyfunction!(file_materials, m)?)?;
+    m.add_function(wrap_pyfunction!(history, m)?)?;
+    m.add_function(wrap_pyfunction!(file_meshes, m)?)?;
+    m.add_function(wrap_pyfunction!(material_get, m)?)?;
+    m.add_function(wrap_pyfunction!(material_set, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_set, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::whole_mesh::packet_read, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::whole_mesh::packet_write, m)?)?;
     m.add_function(wrap_pyfunction!(put_items, m)?)?;
+    m.add_function(wrap_pyfunction!(kit_answer, m)?)?;
     m.add_function(wrap_pyfunction!(kit_post, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::volume_hooks::kit_folders, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::volume_hooks::volume_forget, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::volume_hooks::volume_write, m)?)?;
     Ok(())
 }
 
-/// `call(kind, text)`: run, query, group_begin, group_end, and bridge
-/// (`text` is the call's name, a space, then its arguments as JSON).
+/// `call(kind, text)`: run, query, group_begin, group_end, bridge
+/// (`text` is the call's name, a space, then its arguments as JSON), and
+/// ask (`text` is what to ask as JSON; no answer text means nobody is
+/// there to ask), settings (`text` is the kit) and settings_set (`text` is
+/// `[kit, key, [value]]` as JSON, `[kit, key, []]` to forget the key); no answer text for these
+/// means that there is nowhere to keep them. command_state (`text` is
+/// `[kit or null, change]` as JSON), query_begin (its [`crate::QueryStart`]
+/// as JSON) and query_end answer nothing.
+///
+/// Answers `(True, text)`, `(False, refusal)`, or `("kit", json)` when the
+/// line is a kit command that answers: operandi.py then calls the kit's
+/// function in place. `("answer", json)` is what such a command answered
+/// when it ran in another process.
 #[pyfunction]
-fn call(py: Python<'_>, kind: &str, text: &str) -> PyResult<(bool, Option<String>)> {
+fn call(py: Python<'_>, kind: &str, text: &str) -> PyResult<(Py<PyAny>, Option<String>)> {
     let request = match kind {
         "run" => Request::Run(text.into()),
         "query" => Request::Query(text.into()),
         "group_begin" => Request::GroupBegin(text.into()),
         "group_end" => Request::GroupEnd,
         "bridge" => bridge_request(text)?,
+        "query_begin" => Request::QueryBegin(from_json(text)?),
+        "query_end" => Request::QueryEnd,
+        "command_state" => {
+            let (kit, change) = from_json(text)?;
+            Request::CommandState(kit, change)
+        }
+        "settings" => Request::Settings(text.into(), None),
+        "settings_set" => {
+            let (kit, change) = kept_change(text)?;
+            Request::Settings(kit, Some(change))
+        }
+        "scene_data" => Request::SceneData(text.into(), None),
+        "scene_data_set" => {
+            let (kit, change) = kept_change(text)?;
+            Request::SceneData(kit, Some(change))
+        }
+        "listen" => {
+            let (kit, kinds) = from_json(text)?;
+            Request::Listen(kit, kinds)
+        }
+        "changes" => Request::TakeChanges(text.into()),
+        "ask" => Request::Ask(from_json(text)?),
         other => {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "unknown call {other}"
             )));
         }
     };
-    Ok(text_reply(call_host(py, request)?))
+    let (state, text) = match call_host(py, request)? {
+        Reply::Kit(call) => {
+            let json = serde_json::json!({
+                "kit": call.kit,
+                "command": call.command,
+                "args": call.args,
+                "query": call.query,
+            });
+            let state = "kit".into_pyobject(py)?.into_any().unbind();
+            return Ok((state, Some(json.to_string())));
+        }
+        Reply::Answer(json) => {
+            let state = "answer".into_pyobject(py)?.into_any().unbind();
+            return Ok((state, json));
+        }
+        reply => text_reply(reply),
+    };
+    let state = state.into_pyobject(py)?.to_owned().into_any().unbind();
+    Ok((state, text))
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> PyResult<T> {
+    serde_json::from_str(text).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+/// What the kit command this job runs answered, as JSON.
+#[pyfunction]
+fn kit_answer(json: String) {
+    CURRENT.with(|c| {
+        if let Some((msgs, _)) = c.borrow().as_ref() {
+            let _ = msgs.send(Msg::Answer(json));
+        }
+    });
+}
+
+/// A change to a value a kit keeps: `[kit, key, [value]]`. The value may be
+/// null, so a key to forget is told by the empty list.
+fn kept_change(text: &str) -> PyResult<(String, SettingChange)> {
+    let (kit, key, value): (String, String, Vec<serde_json::Value>) = from_json(text)?;
+    let change = match value.into_iter().next() {
+        Some(value) => SettingChange::Keep(key, value),
+        None => SettingChange::Forget(key),
+    };
+    Ok((kit, change))
 }
 
 /// A `bridge` call's text: the name, a space, its arguments as a JSON object.
@@ -421,6 +575,9 @@ fn write(text: &str, error: bool) {
                 text: text.into(),
                 error,
             }));
+        } else if let Some(outbox) = OUTBOX.get() {
+            // Operandi may be gone; so will this process be.
+            let _ = outbox.print(text, error);
         } else {
             // A kit's own thread, outside any job (kit_jobs.rs).
             crate::kit_jobs::print(text, error);
@@ -432,16 +589,26 @@ fn write(text: &str, error: bool) {
 #[pyfunction]
 #[pyo3(signature = (kit, label, timer=None))]
 fn kit_post(kit: &str, label: &str, timer: Option<(u64, u64)>) {
+    if let Some(outbox) = OUTBOX.get() {
+        let label = label.to_owned();
+        let _ = outbox.post(Post { label, timer });
+        return;
+    }
     crate::kit_jobs::push(crate::kit_jobs::posted_job(kit, label, timer));
 }
 
 type MeshAnswer = (bool, Py<PyAny>, Py<PyAny>, Py<PyAny>);
 
 #[pyfunction]
-#[pyo3(signature = (item=None, flat=false))]
-fn mesh_get(py: Python<'_>, item: Option<u64>, flat: bool) -> PyResult<MeshAnswer> {
+#[pyo3(signature = (item=None, flat=false, evaluated=false))]
+fn mesh_get(
+    py: Python<'_>,
+    item: Option<u64>,
+    flat: bool,
+    evaluated: bool,
+) -> PyResult<MeshAnswer> {
     let none = || py.None();
-    match call_host(py, Request::MeshGet(item))? {
+    match call_host(py, Request::MeshGet(item, evaluated))? {
         Reply::Mesh(id, data) => {
             let points: Py<PyAny> = if flat {
                 let bytes: Vec<u8> = data
@@ -470,7 +637,7 @@ fn mesh_get(py: Python<'_>, item: Option<u64>, flat: bool) -> PyResult<MeshAnswe
             none(),
             none(),
         )),
-        Reply::Text(_) => Ok((
+        _ => Ok((
             false,
             "No mesh".into_pyobject(py)?.into_any().unbind(),
             none(),
@@ -479,8 +646,101 @@ fn mesh_get(py: Python<'_>, item: Option<u64>, flat: bool) -> PyResult<MeshAnswe
     }
 }
 
+/// The mesh's maps and per-polygon data as JSON text, or the refusal.
+#[pyfunction]
+#[pyo3(signature = (item=None, evaluated=false))]
+fn mesh_extra(py: Python<'_>, item: Option<u64>, evaluated: bool) -> PyResult<(bool, String)> {
+    Ok(match call_host(py, Request::MeshExtra(item, evaluated))? {
+        Reply::Text(Some(json)) => (true, json),
+        Reply::Failed(e) => (false, e),
+        _ => (false, "No mesh".into()),
+    })
+}
+
+/// A file's meshes as JSON text (read, not imported), or the refusal.
+#[pyfunction]
+fn file_meshes(py: Python<'_>, path: String) -> PyResult<(bool, String)> {
+    Ok(match call_host(py, Request::FileMeshes(path))? {
+        Reply::Text(Some(json)) => (true, json),
+        Reply::Failed(e) => (false, e),
+        _ => (false, "Couldn't read the file".into()),
+    })
+}
+
+/// JSON text from the host, or its refusal.
+fn json_reply(py: Python<'_>, request: Request, none: &str) -> PyResult<(bool, String)> {
+    Ok(match call_host(py, request)? {
+        Reply::Text(Some(json)) => (true, json),
+        Reply::Text(None) => (true, String::new()),
+        Reply::Failed(e) => (false, e),
+        _ => (false, none.into()),
+    })
+}
+
+/// Exports with scene.saveAs's arguments (JSON text); the notes as JSON.
+#[pyfunction]
+fn export(py: Python<'_>, args: String) -> PyResult<(bool, String)> {
+    json_reply(py, Request::Export(args), "Couldn't export")
+}
+
+/// One item's animation as JSON text, or the refusal.
+#[pyfunction]
+fn anim_get(py: Python<'_>, item: u64) -> PyResult<(bool, String)> {
+    json_reply(py, Request::AnimGet(item), "No such item")
+}
+
+/// Writes an item's animation (JSON text); "" or the refusal.
+#[pyfunction]
+fn anim_set(py: Python<'_>, item: u64, data: String) -> PyResult<(bool, String)> {
+    json_reply(
+        py,
+        Request::AnimSet(item, data),
+        "Couldn't set the animation",
+    )
+}
+
+/// A file's items and their animation as JSON text, read unimported.
+#[pyfunction]
+fn file_items(py: Python<'_>, path: String) -> PyResult<(bool, String)> {
+    json_reply(py, Request::FileItems(path), "Couldn't read the file")
+}
+
+/// Import's turn from a Y-up file to the scene, as JSON columns.
+#[pyfunction]
+fn file_axes(py: Python<'_>) -> PyResult<(bool, String)> {
+    json_reply(py, Request::FileAxes, "No file axes")
+}
+
+/// The undo history as JSON text.
+#[pyfunction]
+fn history(py: Python<'_>) -> PyResult<(bool, String)> {
+    json_reply(py, Request::History, "No history")
+}
+
+/// A file's materials as JSON text (read, not imported), or the refusal.
+#[pyfunction]
+fn file_materials(py: Python<'_>, path: String) -> PyResult<(bool, String)> {
+    json_reply(py, Request::FileMaterials(path), "Couldn't read the file")
+}
+
+/// One material's layers as JSON text, or the refusal.
+#[pyfunction]
+fn material_get(py: Python<'_>, tag: String) -> PyResult<(bool, String)> {
+    json_reply(py, Request::MaterialGet(tag), "No material")
+}
+
+/// Writes a material's layers (JSON text); "" or the refusal.
+#[pyfunction]
+fn material_set(py: Python<'_>, tag: String, data: String) -> PyResult<(bool, String)> {
+    json_reply(
+        py,
+        Request::MaterialSet(tag, data),
+        "Couldn't set the material",
+    )
+}
+
 /// Points from a list of (x, y, z) or a flat buffer of doubles.
-fn points_of(py: Python<'_>, points: &Bound<'_, PyAny>) -> PyResult<Vec<[f64; 3]>> {
+pub(crate) fn points_of(py: Python<'_>, points: &Bound<'_, PyAny>) -> PyResult<Vec<[f64; 3]>> {
     if let Ok(buffer) = PyBuffer::<f64>::get(points) {
         let flat = buffer.to_vec(py)?;
         if flat.len() % 3 != 0 {
@@ -539,260 +799,26 @@ fn mesh_set(
     Ok(text_reply(reply))
 }
 
-/// One `operandi.put_items` entry, from its dict.
-fn item_put_of(
-    py: Python<'_>,
-    n: usize,
-    d: &Bound<'_, pyo3::types::PyDict>,
-) -> PyResult<operandi_core::item_put::ItemPut> {
-    use operandi_core::item_put::{ItemPut, PutKind, PutParent, PutRef};
-    use pyo3::exceptions::PyValueError;
-    const KEYS: [&str; 18] = [
-        "item",
-        "instance_of",
-        "instance_of_entry",
-        "mesh_from",
-        "mesh_from_entry",
-        "rotation",
-        "scale",
-        "kind",
-        "name",
-        "parent",
-        "parent_entry",
-        "points",
-        "polygons",
-        "material",
-        "tags",
-        "visible",
-        "weld",
-        "position",
-    ];
-    for k in d.keys() {
-        let k: String = k.extract()?;
-        if !KEYS.contains(&k.as_str()) {
-            return Err(PyValueError::new_err(format!(
-                "entry {n}: unknown key {k:?} (use {})",
-                KEYS.join(", ")
-            )));
-        }
-    }
-    let get = |k: &str| -> PyResult<Option<Bound<'_, PyAny>>> {
-        Ok(d.get_item(k)?.filter(|v| !v.is_none()))
-    };
-    let kind = match get("kind")?.map(|v| v.extract::<String>()).transpose()? {
-        None => PutKind::Mesh,
-        Some(k) if k == "mesh" => PutKind::Mesh,
-        Some(k) if k == "group" => PutKind::Group,
-        Some(k) => {
-            return Err(PyValueError::new_err(format!(
-                "entry {n}: kind is \"mesh\" or \"group\", not {k:?}"
-            )));
-        }
-    };
-    let parent = match (get("parent")?, get("parent_entry")?) {
-        (Some(_), Some(_)) => {
-            return Err(PyValueError::new_err(format!(
-                "entry {n}: give parent or parent_entry, not both"
-            )));
-        }
-        (Some(p), None) => Some(if p.extract::<String>().is_ok_and(|s| s == "root") {
-            PutParent::Root
-        } else {
-            PutParent::Item(p.extract()?)
-        }),
-        (None, Some(k)) => Some(PutParent::Entry(k.extract()?)),
-        (None, None) => None,
-    };
-    let mut normals = None;
-    let mut hard_edges = None;
-    let mut position = None;
-    let mut group_tag = None;
-    let mesh = match get("points")? {
-        Some(_) if get("weld")?.is_some() => {
-            return Err(PyValueError::new_err(format!(
-                "entry {n}: give points or weld, not both"
-            )));
-        }
-        None if get("weld")?.is_some() => {
-            let w = get("weld")?.expect("checked");
-            let w = w
-                .cast::<pyo3::types::PyDict>()
-                .map_err(|_| PyValueError::new_err(format!("entry {n}: weld is a dict")))?;
-            let buf = |k: &str| -> PyResult<Option<Bound<'_, PyAny>>> {
-                Ok(w.get_item(k)?.filter(|v| !v.is_none()))
-            };
-            let f32s = |k: &str| -> PyResult<Vec<f32>> {
-                match buf(k)? {
-                    None => Ok(Vec::new()),
-                    Some(v) => match PyBuffer::<f32>::get(&v) {
-                        Ok(b) => b.to_vec(py),
-                        Err(_) => v.extract(),
-                    },
-                }
-            };
-            let i32s = |k: &str| -> PyResult<Vec<i32>> {
-                match buf(k)? {
-                    None => Ok(Vec::new()),
-                    Some(v) => match PyBuffer::<i32>::get(&v) {
-                        Ok(b) => b.to_vec(py),
-                        Err(_) => v.extract(),
-                    },
-                }
-            };
-            let scale = buf("scale")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(1.0);
-            let z_up = buf("z_up_to_y_up")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            let center = buf("center")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            const WELD_KEYS: [&str; 10] = [
-                "groups_tag",
-                "positions",
-                "indices",
-                "faces",
-                "normals",
-                "groups",
-                "hard_angle",
-                "scale",
-                "z_up_to_y_up",
-                "center",
-            ];
-            for k in w.keys() {
-                let k: String = k.extract()?;
-                if !WELD_KEYS.contains(&k.as_str()) {
-                    return Err(PyValueError::new_err(format!(
-                        "entry {n}: unknown weld key {k:?} (use {})",
-                        WELD_KEYS.join(", ")
-                    )));
-                }
-            }
-            let hard_angle = buf("hard_angle")?.map(|v| v.extract()).transpose()?;
-            let groups_tag: Option<String> = buf("groups_tag")?.map(|v| v.extract()).transpose()?;
-            let (positions, indices, faces) =
-                (f32s("positions")?, i32s("indices")?, i32s("faces")?);
-            let (normal_values, groups) = (f32s("normals")?, i32s("groups")?);
-            let welded = operandi_core::script_mesh::weld(&operandi_core::script_mesh::WeldInput {
-                positions: &positions,
-                indices: &indices,
-                faces: &faces,
-                normals: &normal_values,
-                groups: &groups,
-                hard_angle,
-                scale,
-                z_up_to_y_up: z_up,
-                center,
-            })
-            .map_err(|e| PyValueError::new_err(format!("entry {n}: {e}")))?;
-            // Nothing left to draw: the item stays as it was.
-            if welded.mesh.polygons.is_empty() {
-                None
-            } else {
-                normals = welded.corner_normals;
-                hard_edges = Some(welded.hard_edges);
-                position = welded.center;
-                if let Some(tag) = groups_tag {
-                    // No CAD faces given: an old tag would be wrong now.
-                    let text = if groups.is_empty() {
-                        String::new()
-                    } else {
-                        operandi_core::polygon_groups::encode(&welded.polygon_groups)
-                    };
-                    group_tag = Some((tag, text));
-                }
-                Some(welded.mesh)
-            }
-        }
-        Some(points) => Some(operandi_core::script_mesh::MeshData {
-            points: points_of(py, &points)?,
-            polygons: get("polygons")?
-                .map(|p| p.extract::<Vec<Vec<u32>>>())
-                .transpose()?
-                .unwrap_or_default(),
-        }),
-        None if get("polygons")?.is_some() => {
-            return Err(PyValueError::new_err(format!(
-                "entry {n}: polygons need points"
-            )));
-        }
-        None => None,
-    };
-    let tags = match get("tags")? {
-        Some(t) => {
-            let mut tags: Vec<(String, String)> = t
-                .extract::<std::collections::BTreeMap<String, String>>()?
-                .into_iter()
-                .collect();
-            tags.sort();
-            tags
-        }
-        None => Vec::new(),
-    };
-    let mut tags = tags;
-    if let Some((kind, value)) = group_tag {
-        tags.retain(|(k, _)| *k != kind);
-        tags.push((kind, value));
-    }
-    Ok(ItemPut {
-        item: get("item")?.map(|v| v.extract()).transpose()?,
-        kind,
-        name: get("name")?.map(|v| v.extract()).transpose()?,
-        parent,
-        mesh,
-        normals,
-        hard_edges,
-        position: match get("position")? {
-            Some(p) => Some(p.extract()?),
-            None => position,
-        },
-        material: get("material")?.map(|v| v.extract()).transpose()?,
-        tags,
-        visible: get("visible")?.map(|v| v.extract()).transpose()?,
-        rotation: get("rotation")?.map(|v| v.extract()).transpose()?,
-        scale: get("scale")?.map(|v| v.extract()).transpose()?,
-        instance_of: match (get("instance_of")?, get("instance_of_entry")?) {
-            (Some(_), Some(_)) => {
-                return Err(PyValueError::new_err(format!(
-                    "entry {n}: give instance_of or instance_of_entry, not both"
-                )));
-            }
-            (Some(i), None) => Some(PutRef::Item(i.extract()?)),
-            (None, Some(k)) => Some(PutRef::Entry(k.extract()?)),
-            (None, None) => None,
-        },
-        mesh_from: match (get("mesh_from")?, get("mesh_from_entry")?) {
-            (Some(_), Some(_)) => {
-                return Err(PyValueError::new_err(format!(
-                    "entry {n}: give mesh_from or mesh_from_entry, not both"
-                )));
-            }
-            (Some(i), None) => Some(PutRef::Item(i.extract()?)),
-            (None, Some(k)) => Some(PutRef::Entry(k.extract()?)),
-            (None, None) => None,
-        },
-    })
-}
-
 #[pyfunction]
 #[pyo3(signature = (label, entries, instances=false))]
-fn put_items(
-    py: Python<'_>,
+fn put_items<'py>(
+    py: Python<'py>,
     label: String,
-    entries: Vec<Bound<'_, pyo3::types::PyDict>>,
+    entries: Vec<Bound<'py, pyo3::types::PyDict>>,
     instances: bool,
 ) -> PyResult<(bool, Option<String>)> {
     let mut puts = entries
         .iter()
         .enumerate()
-        .map(|(n, d)| item_put_of(py, n, d))
+        .map(|(n, d)| crate::put_entry::item_put_of(py, n, d))
         .collect::<PyResult<Vec<_>>>()?;
     if instances {
         operandi_core::item_put::find_instances(&mut puts);
+    }
+    if OUTBOX.get().is_some() {
+        // Built and checked where it arrives (kit_wire.rs).
+        let reply = call_host(py, Request::PutEntries(label, puts))?;
+        return Ok(text_reply(reply));
     }
     // Built and checked here, on the script's thread: the app's turn only
     // puts them in the scene.

@@ -164,6 +164,25 @@ fn command_line_adds_items_and_runs_patterns() {
     assert_eq!(a.editor.scene.active().unwrap().name, "Locator");
 }
 
+/// NI-02: L and `item.create` make their item at the top level, also with
+/// a child selected; it used to join the child's parent and follow it.
+#[test]
+fn a_created_item_never_joins_the_selected_items_parent() {
+    let (mut a, _) = setup();
+    a.execute("item.create locator");
+    let parent = a.editor.scene.selection.item.unwrap();
+    a.execute(&format!("item.create locator parent:{parent}"));
+    let child = a.editor.scene.selection.item.unwrap();
+    assert_eq!(a.editor.scene.item(child).unwrap().parent, Some(parent));
+    for line in ["Add Locator", "item.create locator", "item.create camera"] {
+        a.run(Command::SelectItem(Some(child)));
+        a.execute(line);
+        let new = a.editor.scene.active().unwrap();
+        assert_ne!(new.id, child, "{line}: {}", a.status);
+        assert_eq!(new.parent, None, "{line}");
+    }
+}
+
 #[test]
 fn filters_change_only_the_view_and_save_with_the_layout() {
     let (mut a, ctx) = setup();

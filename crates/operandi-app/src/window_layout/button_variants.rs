@@ -325,6 +325,21 @@ impl State {
             })
         })
     }
+    /// The variant keys that decide what a click on `response` runs: the
+    /// ones held at the press (MB-10/12), whatever is held by the release.
+    /// Call it every frame the button is drawn; between clicks it answers
+    /// the keys held now. `key` names the button.
+    pub(crate) fn click_mods(&self, ui: &Ui, key: Id, response: &Response) -> Mods {
+        let id = Id::new("variant-press").with(key);
+        if let Some(mods) = self.press_on(ui, response.rect) {
+            ui.data_mut(|d| d.insert_temp(id, mods));
+        }
+        let pressed = ui.data(|d| d.get_temp::<Mods>(id));
+        if response.clicked() || ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+            ui.data_mut(|d| d.remove::<Mods>(id));
+        }
+        pressed.unwrap_or(self.held)
+    }
 }
 
 /// Fit `text` into `width`, ending in an ellipsis when it is cut, so a
@@ -351,6 +366,18 @@ pub(crate) fn fit_label(ui: &Ui, text: &str, font: &FontId, width: f32) -> Strin
 }
 
 impl Operandi {
+    /// Option (Alt) alone is held: a button whose alternate is on Option
+    /// shows it.
+    pub(crate) fn option_shown(&self) -> bool {
+        self.button_variants.held() == Mods::ALT
+    }
+    /// A click on a button that swaps on Option: `Some(true)` when it showed
+    /// its alternate at the press (MB-10/12), `Some(false)` when it showed
+    /// itself, `None` without a click. Call it every frame it is drawn.
+    pub(crate) fn option_click(&self, ui: &Ui, key: &str, response: &Response) -> Option<bool> {
+        let mods = self.button_variants.click_mods(ui, Id::new(key), response);
+        response.clicked().then_some(mods == Mods::ALT)
+    }
     /// What `button` shows right now.
     pub(crate) fn shown(&self, button: ButtonId) -> Shown {
         resolve(button, self.button_variants.held())

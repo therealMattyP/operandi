@@ -177,6 +177,108 @@ impl DistanceUnits {
         }
     }
 }
+impl DistanceUnits {
+    /// A short text for `metres`, to read at a glance (the value strip,
+    /// UIC-332): the Default Unit with at most three decimals, metres under
+    /// one as millimetres. A distance that isn't zero never reads as 0.
+    /// [`Self::format`] is the text to edit.
+    pub fn format_short(&self, metres: f64) -> String {
+        let metric = matches!(self.system, UnitSystem::Si | UnitSystem::Metric);
+        match self.system {
+            UnitSystem::English => {
+                let inches = metres / 0.0254;
+                if inches.abs() <= self.inch_cutoff as f64 + 1e-9 {
+                    return format!("{}\"", short_number(inches, 3));
+                }
+                // Rounded first, so 11.999" carries into the feet.
+                let total = (inches.abs() * 100.).round() / 100.;
+                let feet = (total / 12. + 1e-9).floor();
+                let rest = (total - feet * 12.).max(0.);
+                let sign = if inches < 0. { "-" } else { "" };
+                format!("{sign}{feet}' {}\"", trimmed(rest, 2))
+            }
+            UnitSystem::Unitless => short_number(metres, 3),
+            _ => {
+                let unit = if metric && self.auto_unit {
+                    readable_metric_unit(metres).unwrap_or(self.default_unit)
+                } else {
+                    self.default_unit
+                };
+                let unit = if metric {
+                    short_metric_unit(unit, metres)
+                } else {
+                    unit
+                };
+                let value = metres / unit.metres(self);
+                let decimals = match unit {
+                    DistanceUnit::Millimetre | DistanceUnit::Micrometre if value.abs() >= 10. => 0,
+                    DistanceUnit::Millimetre | DistanceUnit::Micrometre => 2,
+                    DistanceUnit::Centimetre => 2,
+                    _ => 3,
+                };
+                format!("{} {}", short_number(value, decimals), unit.label())
+            }
+        }
+    }
+}
+
+/// `unit`, or a smaller one when `metres` would be a small fraction of it.
+fn short_metric_unit(unit: DistanceUnit, metres: f64) -> DistanceUnit {
+    use DistanceUnit::*;
+    let size = metres.abs();
+    // Zero keeps the unit; 0.9996 m rounds to 1 m, not 1000 mm.
+    if size < 1e-12 {
+        return unit;
+    }
+    let mut unit = unit;
+    if unit == Kilometre && size < 999.9995 {
+        unit = Metre;
+    }
+    if unit == Metre && size < 0.9995 {
+        unit = Millimetre;
+    }
+    if matches!(unit, Centimetre | Millimetre) && size < 0.000_01 {
+        unit = Micrometre;
+    }
+    unit
+}
+
+/// `value` with at most `decimals` decimals, fewer when it is large, no
+/// trailing zeros. One too small for them keeps two digits, so only zero
+/// reads as 0.
+pub fn short_number(value: f64, decimals: usize) -> String {
+    /// Below this, plain decimals are longer than they are readable.
+    const TINY: f64 = 1e-4;
+    let size = value.abs();
+    if size < 1e-12 {
+        return "0".into();
+    }
+    if size < TINY {
+        return format!("{value:.1e}");
+    }
+    let decimals = match size {
+        s if s >= 10_000. => 0,
+        s if s >= 1000. => decimals.min(1),
+        s if s >= 100. => decimals.min(2),
+        _ => decimals,
+    };
+    if size < 0.5 * 10f64.powi(-(decimals as i32)) {
+        let two_digits = 1 - size.log10().floor() as i32;
+        return trimmed(value, two_digits.max(0) as usize);
+    }
+    trimmed(value, decimals)
+}
+
+/// `value` to `decimals` decimals without trailing zeros.
+fn trimmed(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').into()
+    } else {
+        text
+    }
+}
+
 /// The metric unit a distance reads best in (#412): the largest whose
 /// value is at least 1, kilometres from 1000 m up, micrometres below a
 /// millimetre. `None` for zero (it keeps the Default Unit).
@@ -231,6 +333,11 @@ pub fn format_distance(metres: f64) -> String {
     current().format(metres)
 }
 
+/// Short distance text in the current units ([`DistanceUnits::format_short`]).
+pub fn format_distance_short(metres: f64) -> String {
+    current().format_short(metres)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +357,43 @@ mod tests {
         assert_eq!(format_distance(0.), "0 m");
         assert_eq!(parse("2").unwrap(), 2.);
         assert_eq!(parse("250 mm").unwrap(), 0.25);
+    }
+
+    #[test]
+    fn short_text_has_few_digits_and_never_hides_a_value() {
+        let si = DistanceUnits::default();
+        for (metres, text) in [
+            (0., "0 m"),
+            (1.23456, "1.235 m"),
+            (-2.5, "-2.5 m"),
+            (123.456, "123.46 m"),
+            (12345.678, "12346 m"),
+            (0.0757, "76 mm"),
+            (-0.4, "-400 mm"),
+            (0.9996, "1 m"),
+            (0.00453, "4.53 mm"),
+            (0.0000042, "4.2 µm"),
+        ] {
+            assert_eq!(si.format_short(metres), text);
+        }
+        let unit = |default_unit| DistanceUnits { default_unit, ..si };
+        assert_eq!(unit(DistanceUnit::Millimetre).format_short(1.5), "1500 mm");
+        assert_eq!(
+            unit(DistanceUnit::Centimetre).format_short(0.0757),
+            "7.57 cm"
+        );
+        assert_eq!(
+            unit(DistanceUnit::Kilometre).format_short(12.3456),
+            "12.346 m"
+        );
+        let english = si.with_system(UnitSystem::English);
+        assert_eq!(english.format_short(27.12345 * 0.0254), "27.123\"");
+        assert_eq!(english.format_short(-47.999 * 0.0254), "-4' 0\"");
+        assert_eq!(english.format_short(42.256 * 0.0254), "3' 6.26\"");
+        assert_eq!(
+            si.with_system(UnitSystem::Unitless).format_short(0.00031),
+            "0.00031"
+        );
     }
 
     #[test]

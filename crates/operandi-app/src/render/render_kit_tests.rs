@@ -18,6 +18,17 @@ use std::time::Duration;
 /// turns.
 pub(crate) static TABLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Reading the Kits folder replaces the kit tables of the whole process, so
+/// the kit of a test running beside this one would vanish. Fails the test
+/// that does so while nobody holds [`TABLE`].
+pub(crate) fn check_turn() {
+    let held = matches!(TABLE.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+    assert!(
+        held,
+        "a test that installs, turns on or reloads kits holds render_kit_tests::TABLE meanwhile"
+    );
+}
+
 #[cfg(unix)]
 fn folder(tag: &str) -> PathBuf {
     let dir =
@@ -69,6 +80,7 @@ fn stand_in(dir: &Path) -> KitRenderer {
         cache_dir: dir.join("cache"),
         env: Vec::new(),
         live: false,
+        renderer_displacement: false,
     }
 }
 

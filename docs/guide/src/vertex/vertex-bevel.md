@@ -27,6 +27,10 @@
 With nothing selected, Vertex Bevel cuts off every point of the mesh, as
 **Vertex Extrude** does. Border points keep their open side.
 
+## Tips
+
+- On a scaled item, the distances you type are in the mesh's own units: 0.2 on an item scaled by 2 looks like 0.4 in the scene. Dragging still follows the pointer.
+
 ## Related
 
 - [Vertex tab](index.md)

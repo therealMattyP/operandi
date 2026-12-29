@@ -3,7 +3,9 @@
 //!
 //! Modes:
 //! - **Spring**: every UV edge pulls like a spring (each pass moves a UV
-//!   position half way to its UV neighbours' average). Our own maths.
+//!   position `SPRING_STEP` of the way to its UV neighbours' average). The
+//!   island shrinks and isn't scaled back; Boundary Locked holds its outline
+//!   (UVF-Q02, measured). Our own maths.
 //! - **Conformal / Angle Based**: the island is solved again with
 //!   least-squares conformal maps or angle based flattening (the Blender
 //!   port in `operandi-uv`), fitted back onto where it was (turn, scale,
@@ -33,6 +35,10 @@ use std::collections::{BTreeSet, HashMap};
 /// How much of the way to the solved island one Conformal or Angle Based
 /// iteration goes (UVR-P01, build guess): 10 iterations ≈ 65 %, 50 ≈ 99 %.
 pub const SOLVE_STEP: f64 = 0.1;
+/// How much of the way to its neighbours' average one Spring pass moves a UV
+/// position: chosen so that a strip and a grid shrink about as much as
+/// measured from 10 to 50 passes (UVF-Q02).
+const SPRING_STEP: f64 = 0.25;
 /// UVR-P03 (build guess): Straighten's corners are where the border turns
 /// more than this.
 pub const CORNER_DEGREES: f64 = 30.;
@@ -93,7 +99,7 @@ pub struct RelaxOptions {
     pub iterations: u32,
     /// Conformal and Angle Based only.
     pub seal_holes: bool,
-    /// Not in Spring mode.
+    /// Spring reads Locked only; its others all relax the border too.
     pub boundary: RelaxBoundary,
     /// Straighten only: border points evenly spaced.
     pub uniform_spans: bool,
@@ -380,25 +386,8 @@ pub fn relax_mesh(scene: &Scene, o: &RelaxOptions, weights: Option<&[f64]>) -> R
     if l.uv.is_empty() {
         return Err("No visible polygons have UVs in this map".into());
     }
-    // Islands held still (Ignore Edge Selection off).
-    let mut held = vec![false; l.islands];
-    if !o.ignore_edge_selection && scene.selection.mode == crate::Mode::Edge {
-        let chosen: BTreeSet<(u32, u32)> = scene
-            .selection
-            .edges
-            .iter()
-            .map(|&(a, b)| edge_key(a, b))
-            .collect();
-        for ids in l.corners.iter().filter(|c| !c.is_empty()) {
-            for i in 0..ids.len() {
-                let (a, b) = (ids[i], ids[(i + 1) % ids.len()]);
-                if chosen.contains(&edge_key(l.point[a], l.point[b])) {
-                    held[l.island[a]] = true;
-                }
-            }
-        }
-    }
-    let boundary = if o.mode == RelaxMode::Spring {
+    let held = held_islands(scene, o, &l);
+    let boundary = if o.mode == RelaxMode::Spring && o.boundary != RelaxBoundary::Locked {
         RelaxBoundary::Smooth
     } else {
         o.boundary
@@ -407,140 +396,33 @@ pub fn relax_mesh(scene: &Scene, o: &RelaxOptions, weights: Option<&[f64]>) -> R
     if boundary == RelaxBoundary::Straighten {
         straighten(&l, &mut target, o.uniform_spans);
     }
-    // Interactive pins: the positions they hold, and where.
-    let pin_at: HashMap<usize, DVec2> = if o.interactive {
-        o.pins
-            .iter()
-            .filter_map(|pin| {
-                (0..l.uv.len())
-                    .find(|&x| l.point[x] == pin.point && l.uv[x].distance(pin.at) < 1e-6)
-                    .map(|x| (x, pin.to))
-            })
-            .collect()
-    } else {
-        HashMap::new()
-    };
+    let pin_at = pins_at(o, &l);
     for (&x, &to) in &pin_at {
         target[x] = to;
     }
-    let pinned = |x: usize| {
-        pin_at.contains_key(&x)
-            || (matches!(boundary, RelaxBoundary::Locked | RelaxBoundary::Straighten)
-                && l.border[x])
+    let passes = Passes {
+        mesh,
+        o,
+        l: &l,
+        used: &used,
+        pin_at: &pin_at,
+        boundary,
     };
     match o.mode {
-        RelaxMode::Spring => {
-            for _ in 0..o.iterations {
-                let before = target.clone();
-                for x in 0..target.len() {
-                    if l.next[x].is_empty() {
-                        continue;
-                    }
-                    if pin_at.contains_key(&x) {
-                        continue;
-                    }
-                    let avg = l.next[x].iter().map(|&y| before[y]).sum::<DVec2>()
-                        / l.next[x].len() as f64;
-                    target[x] = before[x].lerp(avg, 0.5);
-                }
-                // Free borders would shrink the island: keep its size
-                // (not when pins hold it).
-                if pin_at.is_empty() {
-                    keep_size(&l, &before, &mut target);
-                }
-            }
-        }
+        RelaxMode::Spring => passes.spring(&mut target),
         RelaxMode::Conformal | RelaxMode::AngleBased | RelaxMode::Adaptive => {
-            let corners: Vec<usize> = (0..mesh.faces.len()).filter(|&f| used[f]).collect();
-            let input = uv::UvMesh {
-                points: mesh.vertices.clone(),
-                weights: None,
-                faces: corners
-                    .iter()
-                    .map(|&f| {
-                        l.corners[f]
-                            .iter()
-                            .map(|&x| uv::Corner {
-                                point: mesh.faces[f].vertices
-                                    [l.corners[f].iter().position(|&y| y == x).unwrap()],
-                                uv: target[x],
-                                pin: pinned(x),
-                                select: true,
-                            })
-                            .collect()
-                    })
-                    .collect(),
-                seams: Vec::new(),
-            };
-            let construct = uv::ConstructOptions {
-                fill_holes: o.seal_holes && o.mode != RelaxMode::Adaptive,
-                topology_from_uvs: true,
-                aspect_y: 1.,
-            };
-            let mut p = uv::Param::new(&input, construct).map_err(|e| e.to_string())?;
-            if o.mode == RelaxMode::Adaptive {
-                let opts = uv::SlimOptions {
-                    iterations: o.iterations as usize,
-                    weight_influence: o.area_weight,
-                    ..Default::default()
-                };
-                p.slim_relax(&opts);
-            } else {
-                p.lscm_begin_all(false, o.mode == RelaxMode::AngleBased, false);
-                p.lscm_solve();
-                p.lscm_end();
-            }
-            p.flush();
-            let solved = p.corner_uvs();
-            let mut new = target.clone();
-            for (k, &f) in corners.iter().enumerate() {
-                for (c, &x) in l.corners[f].iter().enumerate() {
-                    new[x] = solved[k][c];
-                }
-            }
-            // An island whose border wasn't held is fitted back onto where
-            // it was, so relaxing never throws it across the tile.
-            for i in 0..l.islands {
-                let members: Vec<usize> = (0..new.len()).filter(|&x| l.island[x] == i).collect();
-                if members.iter().any(|&x| pinned(x)) || o.mode == RelaxMode::Adaptive {
-                    continue;
-                }
-                let old: Vec<DVec2> = members.iter().map(|&x| target[x]).collect();
-                let got: Vec<DVec2> = members.iter().map(|&x| new[x]).collect();
-                for (&x, q) in members.iter().zip(fit_similar(&old, &got)) {
-                    new[x] = q;
-                }
-            }
-            let t = if o.mode == RelaxMode::Adaptive || !pin_at.is_empty() {
-                1.
-            } else {
-                1. - (1. - SOLVE_STEP).powi(o.iterations as i32)
-            };
-            for x in 0..target.len() {
-                target[x] = target[x].lerp(new[x], t);
-            }
+            passes.solve(&mut target)?;
         }
     }
-    // Maintain: border points keep to their border (UVR-P02).
     if boundary == RelaxBoundary::Maintain {
-        for (x, t) in target.iter_mut().enumerate() {
-            if l.border[x] && l.border_next[x].len() == 2 {
-                let mut it = l.border_next[x].iter();
-                let (a, b) = (l.uv[*it.next().unwrap()], l.uv[*it.next().unwrap()]);
-                let d = (b - a).normalize_or_zero();
-                let start = l.uv[x];
-                *t = start + d * (*t - start).dot(d);
-            } else if l.border[x] {
-                *t = l.uv[x];
-            }
-        }
+        keep_to_border(&l, &mut target);
     }
     // Held islands, locked borders and the falloff.
     for x in 0..target.len() {
         let w = weights.map_or(1., |w| w.get(l.point[x] as usize).copied().unwrap_or(0.));
         if let Some(&to) = pin_at.get(&x) {
             target[x] = to;
-        } else if held[l.island[x]] || (pinned(x) && boundary == RelaxBoundary::Locked) {
+        } else if held[l.island[x]] || (passes.pinned(x) && boundary == RelaxBoundary::Locked) {
             target[x] = l.uv[x];
         } else {
             target[x] = l.uv[x].lerp(target[x], w);
@@ -562,27 +444,181 @@ pub fn relax_mesh(scene: &Scene, o: &RelaxOptions, weights: Option<&[f64]>) -> R
     Ok(out)
 }
 
-/// Scale each island of `after` about its centre back to the UV area its
-/// positions spanned in `before` (Spring's free borders shrink it).
-fn keep_size(l: &Layout, before: &[DVec2], after: &mut [DVec2]) {
-    for i in 0..l.islands {
-        let members: Vec<usize> = (0..after.len()).filter(|&x| l.island[x] == i).collect();
-        let spread = |p: &[DVec2], c: DVec2| {
-            members
-                .iter()
-                .map(|&x| p[x].distance_squared(c))
-                .sum::<f64>()
-        };
-        let n = members.len().max(1) as f64;
-        let c0 = members.iter().map(|&x| before[x]).sum::<DVec2>() / n;
-        let c1 = members.iter().map(|&x| after[x]).sum::<DVec2>() / n;
-        let (s0, s1) = (spread(before, c0), spread(after, c1));
-        if s1 < 1e-24 {
-            continue;
+/// Per island, whether Ignore Edge Selection off holds it still.
+fn held_islands(scene: &Scene, o: &RelaxOptions, l: &Layout) -> Vec<bool> {
+    let mut held = vec![false; l.islands];
+    if !o.ignore_edge_selection && scene.selection.mode == crate::Mode::Edge {
+        let chosen: BTreeSet<(u32, u32)> = scene
+            .selection
+            .edges
+            .iter()
+            .map(|&(a, b)| edge_key(a, b))
+            .collect();
+        for ids in l.corners.iter().filter(|c| !c.is_empty()) {
+            for i in 0..ids.len() {
+                let (a, b) = (ids[i], ids[(i + 1) % ids.len()]);
+                if chosen.contains(&edge_key(l.point[a], l.point[b])) {
+                    held[l.island[a]] = true;
+                }
+            }
         }
-        let k = (s0 / s1).sqrt();
-        for &x in &members {
-            after[x] = c0 + (after[x] - c1) * k;
+    }
+    held
+}
+
+/// Interactive pins: the positions they hold, and where.
+fn pins_at(o: &RelaxOptions, l: &Layout) -> HashMap<usize, DVec2> {
+    if o.interactive {
+        o.pins
+            .iter()
+            .filter_map(|pin| {
+                (0..l.uv.len())
+                    .find(|&x| l.point[x] == pin.point && l.uv[x].distance(pin.at) < 1e-6)
+                    .map(|x| (x, pin.to))
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    }
+}
+
+/// What the iterations of [`relax_mesh`] read; both kinds work on the UV
+/// positions `target`.
+struct Passes<'a> {
+    mesh: &'a Mesh,
+    o: &'a RelaxOptions,
+    l: &'a Layout,
+    /// Per polygon, whether it takes part.
+    used: &'a [bool],
+    pin_at: &'a HashMap<usize, DVec2>,
+    boundary: RelaxBoundary,
+}
+
+impl Passes<'_> {
+    /// Whether UV position `x` stays where it is.
+    fn pinned(&self, x: usize) -> bool {
+        self.pin_at.contains_key(&x)
+            || (matches!(
+                self.boundary,
+                RelaxBoundary::Locked | RelaxBoundary::Straighten
+            ) && self.l.border[x])
+    }
+
+    /// Spring: every position goes `SPRING_STEP` of the way to its
+    /// neighbours' average.
+    fn spring(&self, target: &mut [DVec2]) {
+        let Self { o, l, .. } = *self;
+        for _ in 0..o.iterations {
+            let before = target.to_vec();
+            for x in 0..target.len() {
+                if l.next[x].is_empty() {
+                    continue;
+                }
+                if self.pinned(x) {
+                    continue;
+                }
+                let avg =
+                    l.next[x].iter().map(|&y| before[y]).sum::<DVec2>() / l.next[x].len() as f64;
+                target[x] = before[x].lerp(avg, SPRING_STEP);
+            }
+        }
+    }
+
+    /// Conformal, Angle Based and Adaptive: part of the way to the island
+    /// solved again.
+    fn solve(&self, target: &mut [DVec2]) -> Result<()> {
+        let Self {
+            mesh,
+            o,
+            l,
+            used,
+            pin_at,
+            ..
+        } = *self;
+        let pinned = |x: usize| self.pinned(x);
+        let corners: Vec<usize> = (0..mesh.faces.len()).filter(|&f| used[f]).collect();
+        let input = uv::UvMesh {
+            points: mesh.vertices.clone(),
+            weights: None,
+            faces: corners
+                .iter()
+                .map(|&f| {
+                    l.corners[f]
+                        .iter()
+                        .map(|&x| uv::Corner {
+                            point: mesh.faces[f].vertices
+                                [l.corners[f].iter().position(|&y| y == x).unwrap()],
+                            uv: target[x],
+                            pin: pinned(x),
+                            select: true,
+                        })
+                        .collect()
+                })
+                .collect(),
+            seams: Vec::new(),
+        };
+        let construct = uv::ConstructOptions {
+            fill_holes: o.seal_holes && o.mode != RelaxMode::Adaptive,
+            topology_from_uvs: true,
+            aspect_y: 1.,
+        };
+        let mut p = uv::Param::new(&input, construct).map_err(|e| e.to_string())?;
+        if o.mode == RelaxMode::Adaptive {
+            let opts = uv::SlimOptions {
+                iterations: o.iterations as usize,
+                weight_influence: o.area_weight,
+                ..Default::default()
+            };
+            p.slim_relax(&opts);
+        } else {
+            p.lscm_begin_all(false, o.mode == RelaxMode::AngleBased, false);
+            p.lscm_solve();
+            p.lscm_end();
+        }
+        p.flush();
+        let solved = p.corner_uvs();
+        let mut new = target.to_vec();
+        for (k, &f) in corners.iter().enumerate() {
+            for (c, &x) in l.corners[f].iter().enumerate() {
+                new[x] = solved[k][c];
+            }
+        }
+        // An island whose border wasn't held is fitted back onto where
+        // it was, so relaxing never throws it across the tile.
+        for i in 0..l.islands {
+            let members: Vec<usize> = (0..new.len()).filter(|&x| l.island[x] == i).collect();
+            if members.iter().any(|&x| pinned(x)) || o.mode == RelaxMode::Adaptive {
+                continue;
+            }
+            let old: Vec<DVec2> = members.iter().map(|&x| target[x]).collect();
+            let got: Vec<DVec2> = members.iter().map(|&x| new[x]).collect();
+            for (&x, q) in members.iter().zip(fit_similar(&old, &got)) {
+                new[x] = q;
+            }
+        }
+        let t = if o.mode == RelaxMode::Adaptive || !pin_at.is_empty() {
+            1.
+        } else {
+            1. - (1. - SOLVE_STEP).powi(o.iterations as i32)
+        };
+        for x in 0..target.len() {
+            target[x] = target[x].lerp(new[x], t);
+        }
+        Ok(())
+    }
+}
+
+/// Maintain: border points keep to their border (UVR-P02).
+fn keep_to_border(l: &Layout, target: &mut [DVec2]) {
+    for (x, t) in target.iter_mut().enumerate() {
+        if l.border[x] && l.border_next[x].len() == 2 {
+            let mut it = l.border_next[x].iter();
+            let (a, b) = (l.uv[*it.next().unwrap()], l.uv[*it.next().unwrap()]);
+            let d = (b - a).normalize_or_zero();
+            let start = l.uv[x];
+            *t = start + d * (*t - start).dot(d);
+        } else if l.border[x] {
+            *t = l.uv[x];
         }
     }
 }

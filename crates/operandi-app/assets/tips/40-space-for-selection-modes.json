@@ -1,0 +1,5 @@
+{
+  "title": "Used to Space switching selection modes?",
+  "text": "Here, {key:Select Next Mode} steps through Vertices, Edges and Polygons. Want plain Space back? Set Space Bar in Preferences > Input.",
+  "keys": [{ "action": "Select Next Mode", "at": [300, 90] }]
+}

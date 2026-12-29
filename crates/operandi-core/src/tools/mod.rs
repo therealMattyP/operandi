@@ -16,6 +16,7 @@ pub(crate) mod preset_store;
 pub mod scaffold;
 pub mod tool_card;
 pub mod tool_preset;
+pub mod tool_preset_graph;
 pub mod tool_preset_user;
 pub(crate) mod tool_reset;
 pub(crate) mod tool_session;

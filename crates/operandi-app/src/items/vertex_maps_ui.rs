@@ -1,5 +1,5 @@
-//! The Vertex Maps panel (#147): every vertex map of the active mesh as a
-//! list, one group per kind (Weight, UV, Morph, Color, Normal, Other),
+//! The Vertex Maps panel (#147): every vertex map of the selected meshes as
+//! one list (SPEC-VMAP-LIST VML-01), one group per kind (Weight, UV, Morph, Color, Normal, Other),
 //! built on the shared tree list (UI bible §10, UIC-130).
 //!
 //! - A click selects a map. A weight map becomes the selected weight map
@@ -14,13 +14,31 @@
 //!   person moved them). Dragging a map up or down within its group, or
 //!   the menu's Move Up / Move Down, runs `operandi.statistics.move`
 //!   (VMO-04, UIC-143); the order is undoable and saved with the scene.
+//! - Morph maps (SPEC-MORPHS v1.1): a click picks the morph (MRF-13), so
+//!   the views draw it and point edits write it; Ctrl-click adds or takes
+//!   one out of the pick, and edits go to the first picked. The tool row's
+//!   New Map… adds weight and morph maps (MRF-10); a morph's menu has
+//!   Apply Morph… and Set Value… (vertex_map_forms.rs); every map's menu
+//!   has Clear, which removes its values (MRF-31).
+//! - A weight map's menu has Edit Values: Clamp, Quantize, Jitter, Cull,
+//!   Normalize, Smooth and Math (weight_map_forms.rs, WX-xx).
+//! - Colour maps (SPEC-COLOUR-MAPS, CLR-10): a click picks the one that
+//!   colour edits write and the views' Vertex Map style shows; its menu
+//!   has Set Value… (CLR-30) and Edit Values (color_map_forms.rs).
+//! - Each group ends in a "(new map)" row (VML-03): New Map… with that kind
+//!   chosen. Groups you can add to show even while empty.
+//! - Picks are per kind (VML-10): a plain click replaces the pick in its
+//!   own group only. With several picked, edits go to the first (VML-14).
+//! - Rename, Delete, Clear and new maps reach every selected mesh
+//!   (VML-20..24).
 use crate::controls::unavailable::Gate;
+use crate::items::vertex_map_forms::NewMapType;
 use crate::tree_list::{self, Cell, ClickHow, Column, RowIcon, Selected, TreeEvent, TreeHooks};
 use crate::tree_list::{DropAt, TreeRow, TreeSpec};
 use crate::*;
 use operandi_core::statistics::{MapKind, Row};
 use operandi_core::uv_maps::{UvMapEdit, current_map};
-use operandi_core::vertex_map_order::ordered_map_names;
+use operandi_core::vertex_map_names::combined;
 use std::collections::BTreeSet;
 
 /// The panel's view state (not part of the document, not undone).
@@ -29,8 +47,31 @@ pub(crate) struct VertexMapsPanel {
     pub tree: tree_list::TreeState<usize>,
     /// Kinds whose group is closed.
     pub closed: BTreeSet<MapKind>,
-    /// Maps picked in the list, beyond the selected weight and UV maps.
+    /// Maps picked in the list, beyond the selected weight and UV maps
+    /// (morphs and colour maps are picked in the editor,
+    /// `Editor::picked_morphs` and `Editor::picked_color_maps`).
     pub picked: Vec<(MapKind, String)>,
+    /// The selected weight and UV maps `picked` was made with: once another
+    /// is selected elsewhere, that kind's `picked` is out of date.
+    pub picked_with: [Option<String>; 2],
+    /// New Map…'s popup, for the "(new map)" rows to open.
+    pub new_form: Option<egui::Id>,
+    /// The New Map…, Apply Morph… and Set Value… fields.
+    pub drafts: crate::items::vertex_map_forms::VertexMapDrafts,
+}
+
+impl VertexMapsPanel {
+    /// Drops the extra weight or UV picks once another map of that kind was
+    /// selected outside the list (a new map, a script, the UV view).
+    fn forget_old_picks(&mut self, weight: &Option<String>, uv: &Option<String>) {
+        let now = [weight.clone(), uv.clone()];
+        for (n, kind) in [MapKind::Weight, MapKind::Uv].into_iter().enumerate() {
+            if self.picked_with[n] != now[n] {
+                self.picked.retain(|(k, _)| *k != kind);
+            }
+        }
+        self.picked_with = now;
+    }
 }
 
 /// One line of the list: a kind's group, or a map in it.
@@ -38,6 +79,8 @@ pub(crate) struct VertexMapsPanel {
 pub(crate) enum Entry {
     Group(MapKind),
     Map(MapKind, String),
+    /// The group's "(new map)" row (VML-03).
+    New(MapKind),
 }
 
 /// A kind's group name.
@@ -45,30 +88,28 @@ pub(crate) fn group_name(kind: MapKind) -> String {
     format!("{} Maps", kind.label())
 }
 
-/// The list's lines for `mesh`, in kind order (MapKind::ALL) and kept
-/// order within a kind (VMO-01); a closed group shows no maps. Kinds the mesh has
-/// no map of are left out.
-pub(crate) fn entries(
-    mesh: Option<&operandi_core::Mesh>,
-    closed: &BTreeSet<MapKind>,
-) -> Vec<Entry> {
-    let Some(mesh) = mesh else {
+/// The list's lines for `meshes`, active first: each map name once
+/// (VML-01), in kind order (MapKind::ALL) and kept order within a kind
+/// (VMO-01), then the kind's "(new map)" row. A closed group shows
+/// neither. Kinds New Map… can't make are left out while they have none.
+pub(crate) fn entries(meshes: &[&operandi_core::Mesh], closed: &BTreeSet<MapKind>) -> Vec<Entry> {
+    if meshes.is_empty() {
         return Vec::new();
-    };
-    let maps = ordered_map_names(mesh);
+    }
+    let maps = combined(meshes);
     let mut out = Vec::new();
     for kind in MapKind::ALL {
-        let names: Vec<&String> = maps
-            .iter()
-            .filter(|(k, _)| *k == kind)
-            .map(|(_, n)| n)
-            .collect();
-        if names.is_empty() {
+        let can_add = NewMapType::of(kind).is_some();
+        let mut names = maps.iter().filter(|(k, _)| *k == kind).peekable();
+        if names.peek().is_none() && !can_add {
             continue;
         }
         out.push(Entry::Group(kind));
         if !closed.contains(&kind) {
-            out.extend(names.into_iter().map(|n| Entry::Map(kind, n.clone())));
+            out.extend(names.map(|(_, n)| Entry::Map(kind, n.clone())));
+            if can_add {
+                out.push(Entry::New(kind));
+            }
         }
     }
     out
@@ -83,10 +124,16 @@ fn spec() -> TreeSpec {
     }
 }
 
+/// Why a map of another selected mesh can't be reordered.
+const NOT_ACTIVE: &str =
+    "The active mesh doesn't have this map; select only the mesh that does to reorder it";
+
 /// The list's right-click menu: Rename and Delete on a map.
 struct Hooks<'a> {
     app: &'a mut Operandi,
     entries: Vec<Entry>,
+    /// The picked UV maps (RVM-02).
+    picked_uvs: Vec<String>,
 }
 
 impl TreeHooks<usize> for Hooks<'_> {
@@ -103,9 +150,60 @@ impl TreeHooks<usize> for Hooks<'_> {
             rename();
             ui.close();
         }
+        if kind == MapKind::Morph {
+            let picked = self.app.editor.picked_morphs.contains(&name);
+            let (label, tip) = if picked {
+                (
+                    "Unpick",
+                    "Stop drawing and editing this morph; edits go to the base mesh",
+                )
+            } else {
+                ("Pick", "Draw this morph and send point edits to it")
+            };
+            if ui.button(label).on_hover_text(tip).clicked() {
+                let mut names = self.app.editor.picked_morphs.clone();
+                if picked {
+                    names.retain(|n| *n != name);
+                } else {
+                    names = vec![name.clone()];
+                }
+                self.app.run(Command::PickMorphs(names));
+                ui.close();
+            }
+            self.app.apply_morph_menu(ui, &name);
+            self.app.mirror_map_menu(ui, kind, &name);
+            if self.app.editor.picked_morphs.first() == Some(&name) {
+                self.app.morph_set_value_menu(ui);
+            }
+        }
+        if kind == MapKind::Uv
+            && ui
+                .button("Create Tangent Basis")
+                .on_hover_text(
+                    "operandi.tangentBasis.create · store each corner's tangents for this UV map, or for every picked one, in a map of the same name (MikkTSpace)",
+                )
+                .clicked()
+        {
+            let uvs = tangent_basis_uvs(&self.picked_uvs, &name);
+            self.app.run(Command::CreateTangentBasis { uvs });
+            ui.close();
+        }
+        if kind == MapKind::Weight {
+            self.app.weight_map_values_menu(ui, &name);
+            self.app.mirror_map_menu(ui, kind, &name);
+        }
+        if kind == MapKind::Color
+            && self.app.editor.edit_color_map() == Some(name.as_str())
+            && let Some(color) = (self.app.listed_meshes().iter())
+                .find_map(|m| operandi_core::color_maps::kind_of(m, &name))
+        {
+            self.app.color_set_value_menu(ui, color);
+            self.app.color_map_values_menu(ui, color);
+        }
         // VMO-04: one place up or down among the kind's maps; greyed with
         // the reason at either end (UIC-07 via unavailable::Gate).
         let (place, count) = place_in_kind(&self.entries, key);
+        let own = self.app.on_active_mesh(kind, &name);
         let up = place.checked_sub(1);
         let down = Some(place + 1).filter(|&p| p < count);
         for (label, tip, to, why) in [
@@ -122,7 +220,8 @@ impl TreeHooks<usize> for Hooks<'_> {
                 "Already last",
             ),
         ] {
-            let gate = crate::controls::unavailable::unless(to.is_some(), why);
+            let gate = crate::controls::unavailable::unless(own, NOT_ACTIVE)
+                .or(crate::controls::unavailable::unless(to.is_some(), why));
             if ui
                 .gated(gate, egui::Button::new(label))
                 .on_hover_text(tip)
@@ -134,9 +233,23 @@ impl TreeHooks<usize> for Hooks<'_> {
                 ui.close();
             }
         }
+        // MRF-31: Clear removes every value; the map stays, empty.
+        if !matches!(kind, MapKind::Normal | MapKind::Other)
+            && ui
+                .button("Clear")
+                .on_hover_text(
+                    "Remove every value from this map on the selected meshes; the map stays, empty",
+                )
+                .clicked()
+        {
+            let row = Row::VertexMap(kind, name.clone());
+            self.app
+                .execute(&format!("operandi.statistics.clear row:{{{row}}}"));
+            ui.close();
+        }
         if ui
             .button("Delete")
-            .on_hover_text("Remove this map from the mesh; its points stay")
+            .on_hover_text("Remove this map from the selected meshes; their points stay")
             .clicked()
         {
             let row = Row::VertexMap(kind, name);
@@ -147,27 +260,45 @@ impl TreeHooks<usize> for Hooks<'_> {
     }
 }
 
+/// The UV maps Create Tangent Basis runs on from the row of `name`: the
+/// picked ones when it is one of them, else itself.
+pub(crate) fn tangent_basis_uvs(picked: &[String], name: &str) -> Vec<String> {
+    if picked.iter().any(|p| p == name) {
+        picked.to_vec()
+    } else {
+        vec![name.to_owned()]
+    }
+}
+
 impl Operandi {
     /// The Vertex Maps panel's body.
     pub(crate) fn vertex_maps_panel(&mut self, ui: &mut Ui, _area: Rect) {
         let idle = self.editor.session.live.is_none();
         let mut panel = std::mem::take(&mut self.vertex_maps);
-        let mesh = self.editor.scene.active().filter(|i| i.is_mesh());
-        let list = entries(mesh.map(|i| &*i.mesh), &panel.closed);
+        let meshes = self.listed_meshes();
+        let list = entries(&meshes, &panel.closed);
         // Picks of maps that are gone (deleted, renamed, another mesh)
         // drop out; a closed group's picks stay.
-        let all = entries(mesh.map(|i| &*i.mesh), &BTreeSet::new());
+        let all = entries(&meshes, &BTreeSet::new());
+        let mesh_ok = !meshes.is_empty() && idle;
         panel
             .picked
             .retain(|p| all.contains(&Entry::Map(p.0, p.1.clone())));
-        let current_uv = mesh.and_then(|i| current_map(&i.mesh));
+        let current_uv = self.current_uv_name();
         let weight = self.editor.selected_weight_map.clone();
-        if mesh.is_none() {
+        panel.forget_old_picks(&weight, &current_uv);
+        let morphs = self.editor.picked_morphs.clone();
+        let color = self.editor.picked_color_maps.clone();
+        if list.is_empty() {
             ui.weak("Select a mesh to see its vertex maps");
-        } else if list.is_empty() {
-            ui.weak("This mesh has no vertex maps");
         }
-        tree_list::tool_row(ui, &mut panel.tree, true, |_, _| {});
+        // MRF-10: the forms read and write the drafts through `self`.
+        self.vertex_maps.drafts = std::mem::take(&mut panel.drafts);
+        tree_list::tool_row(ui, &mut panel.tree, true, |ui, side| {
+            if matches!(side, tree_list::Side::Left) && mesh_ok {
+                panel.new_form = Some(self.new_vertex_map_button(ui));
+            }
+        });
         let rows: Vec<TreeRow<usize>> = list
             .iter()
             .enumerate()
@@ -188,19 +319,35 @@ impl Operandi {
                     let current = match kind {
                         MapKind::Weight => weight.as_deref() == Some(name.as_str()),
                         MapKind::Uv => current_uv.as_deref() == Some(name.as_str()),
+                        // MRF-13: the first picked morph takes the edits.
+                        MapKind::Morph => morphs.first() == Some(name),
+                        MapKind::Color => color.first() == Some(name),
                         _ => false,
                     };
                     row.selected = if current {
                         Selected::Primary
-                    } else if panel.picked.contains(&(*kind, name.clone())) {
+                    } else if (*kind == MapKind::Morph && morphs.contains(name))
+                        || (*kind == MapKind::Color && color.contains(name))
+                        || panel.picked.contains(&(*kind, name.clone()))
+                    {
                         Selected::Yes
                     } else {
                         Selected::No
                     };
                     row.renamable = idle;
                     // VMO-04 / UIC-143: drag within the group to reorder.
-                    row.draggable = idle;
+                    row.draggable = idle && self.on_active_mesh(*kind, name);
                     row.tip = Some(format!("{} map {name}", kind.label()));
+                    row.cells = vec![Cell::Empty];
+                    row
+                }
+                Entry::New(kind) => {
+                    let mut row = TreeRow::new(k, 1, "(new map)".to_owned(), 1);
+                    row.draggable = false;
+                    row.renamable = false;
+                    row.fixed = true;
+                    let what = kind.label().to_lowercase();
+                    row.tip = Some(format!("Add a {what} map to the selected meshes"));
                     row.cells = vec![Cell::Empty];
                     row
                 }
@@ -210,6 +357,10 @@ impl Operandi {
         let mut hooks = Hooks {
             app: self,
             entries: list.clone(),
+            picked_uvs: (panel.picked.iter())
+                .filter(|(kind, _)| *kind == MapKind::Uv)
+                .map(|(_, name)| name.clone())
+                .collect(),
         };
         let events = tree_list::show(
             ui,
@@ -220,7 +371,18 @@ impl Operandi {
             &mut editors,
         );
         self.text_editors = editors;
+        panel.drafts = std::mem::take(&mut self.vertex_maps.drafts);
         for event in events {
+            // VML-03: a "(new map)" row opens New Map… with its kind.
+            if let TreeEvent::Click { key, .. } = &event
+                && let Some(Entry::New(kind)) = list.get(*key)
+            {
+                if mesh_ok && let Some(id) = panel.new_form {
+                    panel.drafts.start(*kind);
+                    egui::Popup::open_id(ui.ctx(), id);
+                }
+                continue;
+            }
             self.vertex_maps_event(&mut panel, &list, event);
         }
         self.vertex_maps = panel;
@@ -244,24 +406,17 @@ impl Operandi {
                 let Some(Entry::Map(kind, name)) = list.get(key).cloned() else {
                     return;
                 };
-                let picked = (kind, name.clone());
-                match how {
-                    ClickHow::Toggle => {
-                        if !panel.picked.contains(&picked) {
-                            panel.picked.push(picked);
-                        } else {
-                            panel.picked.retain(|p| *p != picked);
-                            return;
-                        }
-                    }
-                    ClickHow::Range => {
-                        if !panel.picked.contains(&picked) {
-                            panel.picked.push(picked);
-                        }
-                    }
-                    ClickHow::Only => panel.picked = vec![picked],
+                if kind == MapKind::Morph {
+                    self.pick_morph_click(&name, how);
+                    return;
                 }
-                self.select_vertex_map(kind, &name);
+                if kind == MapKind::Color {
+                    let mut names = self.editor.picked_color_maps.clone();
+                    pick_click(&mut names, &name, how);
+                    self.run(Command::PickColorMaps(names));
+                    return;
+                }
+                self.pick_listed_map(panel, kind, &name, how);
             }
             // UIC-207: a double-click on a UV map opens the UV Editor on it.
             TreeEvent::DoubleClick(key) => {
@@ -294,12 +449,104 @@ impl Operandi {
         }
     }
 
+    /// A click on a map whose kind has no list of picks in the editor: a
+    /// weight or UV map (the first picked is the selected one, VML-14), or
+    /// a kind that is only picked here. Other kinds' picks stay (VML-10).
+    fn pick_listed_map(
+        &mut self,
+        panel: &mut VertexMapsPanel,
+        kind: MapKind,
+        name: &str,
+        how: ClickHow,
+    ) {
+        let selected = |app: &Self| match kind {
+            MapKind::Weight => app.editor.selected_weight_map.clone(),
+            MapKind::Uv => app.current_uv_name(),
+            _ => None,
+        };
+        let before = selected(self);
+        let mut names: Vec<String> = before.iter().cloned().collect();
+        for (k, n) in &panel.picked {
+            if *k == kind && !names.contains(n) {
+                names.push(n.clone());
+            }
+        }
+        pick_click(&mut names, name, how);
+        match names.first() {
+            Some(first) if before.as_ref() != Some(first) => self.select_vertex_map(kind, first),
+            // Ctrl-click on the only picked weight map lets go of it. A
+            // mesh always has a current UV map.
+            None if kind == MapKind::Weight => self.run(Command::SelectWeightMap(None)),
+            _ => {}
+        }
+        panel.picked.retain(|(k, _)| *k != kind);
+        panel.picked.extend(names.into_iter().map(|n| (kind, n)));
+        panel.picked_with = [
+            self.editor.selected_weight_map.clone(),
+            self.current_uv_name(),
+        ];
+    }
+
+    /// The meshes the list shows and its commands change: the selected
+    /// ones, active first (VML-01), or a hidden active mesh by itself.
+    pub(crate) fn listed_meshes(&self) -> Vec<&operandi_core::Mesh> {
+        let scene = &self.editor.scene;
+        let ids = scene.active_meshes().into_iter();
+        let mut meshes: Vec<_> = ids
+            .filter_map(|id| scene.item(id))
+            .map(|i| &*i.mesh)
+            .collect();
+        if meshes.is_empty() {
+            let active = scene.active().filter(|i| i.is_mesh());
+            meshes.extend(active.map(|i| &*i.mesh));
+        }
+        meshes
+    }
+
+    /// The active mesh's current UV map.
+    fn current_uv_name(&self) -> Option<String> {
+        let item = self.editor.scene.active().filter(|i| i.is_mesh())?;
+        current_map(&item.mesh)
+    }
+
+    /// Whether the active mesh has the map: Move Up, Move Down and dragging
+    /// count places in its order.
+    fn on_active_mesh(&self, kind: MapKind, name: &str) -> bool {
+        let active = self.editor.scene.active().filter(|i| i.is_mesh());
+        active.is_some_and(|i| {
+            let maps = operandi_core::statistics::map_names(&i.mesh);
+            maps.iter().any(|(k, n)| *k == kind && n == name)
+        })
+    }
+
+    /// A click on a morph (MRF-13): a plain click picks only it,
+    /// Ctrl-click adds it to the pick or takes it out, Shift-click adds it.
+    pub(crate) fn pick_morph_click(&mut self, name: &str, how: ClickHow) {
+        let mut names = self.editor.picked_morphs.clone();
+        pick_click(&mut names, name, how);
+        self.run(Command::PickMorphs(names));
+    }
+
     /// Runs `operandi.statistics.move` for one map (VMO-04).
     pub(crate) fn move_vertex_map(&mut self, kind: MapKind, name: &str, to: usize) {
         let row = Row::VertexMap(kind, name.to_owned());
         self.execute(&format!(
             "operandi.statistics.move row:{{{row}}} index:{to}"
         ));
+    }
+
+    /// Picks one map as a plain click on its row does, its group open.
+    pub(crate) fn pick_vertex_map(&mut self, kind: MapKind, name: &str) {
+        let mut panel = std::mem::take(&mut self.vertex_maps);
+        panel.closed.remove(&kind);
+        let list = entries(&self.listed_meshes(), &panel.closed);
+        let map = Entry::Map(kind, name.to_owned());
+        if let Some(key) = list.iter().position(|e| *e == map) {
+            let how = ClickHow::Only;
+            self.vertex_maps_event(&mut panel, &list, TreeEvent::Click { key, how });
+            panel.tree.scroll_to = Some(key);
+        }
+        self.vertex_maps = panel;
     }
 
     /// Makes a weight map the selected one, or a UV map the current one;
@@ -310,6 +557,19 @@ impl Operandi {
             MapKind::Uv => self.run(Command::UvMap(UvMapEdit::Select(name.to_owned()))),
             _ => {}
         }
+    }
+}
+
+/// A click on map `name` in the pick `names`, first-picked first: a plain
+/// click picks only it, Ctrl-click adds it or takes it out, Shift-click
+/// adds it (MRF-13, CLR-29b).
+fn pick_click(names: &mut Vec<String>, name: &str, how: ClickHow) {
+    let picked = names.iter().any(|n| n == name);
+    match how {
+        ClickHow::Only => *names = vec![name.to_owned()],
+        ClickHow::Toggle if picked => names.retain(|n| n != name),
+        ClickHow::Toggle | ClickHow::Range if !picked => names.push(name.to_owned()),
+        _ => {}
     }
 }
 

@@ -1842,7 +1842,7 @@ impl Operandi {
                     .unwrap_or_else(|| self.new_view_display()),
             )
         };
-        self.cameras.insert(copy, camera);
+        self.cameras.insert(copy, camera.unlocked());
         self.displays.insert(copy, display);
         // A UV view's map, framing and overlays come along (uv_view.rs).
         if let Some(uv) = self.uv_views.get(&view).cloned() {

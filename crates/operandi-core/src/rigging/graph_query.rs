@@ -5,7 +5,8 @@
 //!
 //! The rig level (`rig`) and the material levels (`material:<group id>`,
 //! answered by `nodes::material_graph_query`, #1398) are on the graph
-//! model; the mesh and tool levels join in steps 4 and 5 and are refused
+//! model, and so are Node Material graphs (`mtlx:<graph id>`, answered by
+//! `nodes::mtlx_graph_query`); the mesh and tool levels join in steps 4 and 5 and are refused
 //! with that reason until then. The query is built from the same page
 //! view the Schematic draws from (`schematic_pages::page_with_drivers`),
 //! so a script sees what the user sees (NG-370).
@@ -310,6 +311,7 @@ fn levels(e: &Editor) -> Value {
     }
     let mut out = vec![json!({ "level": RIG, "domain": "rigging", "name": "Rig", "pages": pages })];
     out.extend(crate::nodes::material_graph_query::levels(e));
+    out.extend(crate::nodes::mtlx_graph_query::levels(e));
     // Plan 4.1: one level per mesh item with a Mesh Stack (NG-360).
     for (item, name) in stack_level::levels(e) {
         let level = stack_level::address(item);
@@ -494,12 +496,14 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String, String>
                 .and_then(|v| serde_json::to_string(&v).map_err(|e| e.to_string())),
         );
     }
-    let material = crate::nodes::material_graph_query::answer(e, name, a);
+    let material = crate::nodes::material_graph_query::answer(e, name, a)
+        .or_else(|| crate::nodes::mtlx_graph_query::answer(e, name, a));
     let value = match (name, material) {
         (_, Some(value)) => value,
         // Port types are the same on every level (NG-21).
         ("operandi.graph.types", None)
-            if crate::nodes::material_graph_query::level_group(e, a).is_some() =>
+            if crate::nodes::material_graph_query::level_group(e, a).is_some()
+                || crate::nodes::mtlx_graph_query::level_of(a).is_some() =>
         {
             types(&Args::new())
         }

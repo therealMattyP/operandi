@@ -52,6 +52,8 @@ pub(crate) struct DocImages {
     pub(crate) save_queue: Vec<u64>,
     /// Each image file's modification time when last read or written.
     pub(crate) file_times: BTreeMap<u64, std::time::SystemTime>,
+    /// The image picked in the Images window (or made with New Image).
+    pub(crate) selected_image: Option<u64>,
 }
 
 /// Painting's state in the app: dialogs, the Images window, preferences.
@@ -61,8 +63,6 @@ pub(crate) struct Painting {
     new_image: Option<(form::Dialog, NewFor)>,
     /// The open Set Resolution dialog and its image.
     set_resolution: Option<(form::Dialog, u64)>,
-    /// The image the Images window has selected.
-    pub(crate) selected_image: Option<u64>,
     /// The Images window is open.
     pub(crate) images_open: bool,
     /// "Painting works best…" shown already this session (PNT-05).
@@ -86,6 +86,8 @@ pub(crate) struct Painting {
     /// The open scene's own image state; each parked tab keeps its own
     /// (`SceneState::images`, swapped by `exchange`; Astra P9-004/P9-005).
     pub(crate) doc: DocImages,
+    /// Unsaved paint as files the renderers read (painted_files.rs).
+    pub(crate) files: crate::painted_files::PaintedFiles,
     /// An image whose file changed on disk while it has unsaved paint.
     pub(crate) reload_ask: Option<u64>,
     /// Frames since the last check for changed files.
@@ -535,7 +537,7 @@ fn run_new_image(a: &mut Operandi, c: &Call<'_>) {
         Ok(s) => {
             let shape = s.resolution.is_power_of_two();
             if a.run_ok(Command::Paint(PaintEdit::NewImage(s))) {
-                a.painting.selected_image = a.editor.paint.last_image;
+                a.painting.doc.selected_image = a.editor.paint.last_image;
                 a.status = "New image (not saved yet)".into();
                 a.shape_note(shape);
             }
@@ -584,11 +586,7 @@ fn run_add_texture(a: &mut Operandi, c: &Call<'_>) {
         selected,
         item: None,
     })) {
-        // The new layer is the paint target (PNT-10).
-        if let Some(layer) = a.editor.paint.last_layer {
-            a.shading.selected = vec![layer];
-        }
-        a.painting.selected_image = a.editor.paint.last_image;
+        a.target_new_layer();
         a.status = format!("{} (image not saved yet)", kind.label());
         a.shape_note(shape);
     }
@@ -647,10 +645,7 @@ fn run_expand_seams(a: &mut Operandi, c: &Call<'_>) {
 fn run_flatten(a: &mut Operandi, _: &Call<'_>) {
     let layers = a.shading.selected.clone();
     if a.run_ok(Command::Paint(PaintEdit::Flatten { layers })) {
-        if let Some(layer) = a.editor.paint.last_layer {
-            a.shading.selected = vec![layer];
-        }
-        a.painting.selected_image = a.editor.paint.last_image;
+        a.target_new_layer();
         a.status = "Flattened into a new image layer (not saved yet)".into();
     }
 }
@@ -731,7 +726,7 @@ fn run_select_image(a: &mut Operandi, c: &Call<'_>) {
         return;
     };
     match a.find_image(&name) {
-        Some(id) => a.painting.selected_image = Some(id),
+        Some(id) => a.painting.doc.selected_image = Some(id),
         None => a.status = format!("No image called {}", c.rest.trim()),
     }
 }
@@ -778,16 +773,31 @@ impl Operandi {
             })
     }
 
+    /// The paint target's image: the one a stroke paints.
+    pub(crate) fn paint_target_image(&self) -> Option<u64> {
+        self.paint_target()
+            .and_then(|l| paint::layer_image(&self.editor.scene, l))
+    }
+
+    /// The layer just made becomes the paint target (PNT-10). An image
+    /// picked earlier in the Images window lets go, so that the image
+    /// commands follow the brush to the new layer and on to later ones.
+    fn target_new_layer(&mut self) {
+        if let Some(layer) = self.editor.paint.last_layer {
+            self.shading.selected = vec![layer];
+        }
+        self.painting.doc.selected_image = None;
+    }
+
     /// The image commands' image: the Images window's selection, else the
-    /// paint target's.
+    /// paint target's. Not always the one being painted, which is
+    /// `paint_target_image`.
     pub(crate) fn current_image(&self) -> Option<u64> {
         self.painting
+            .doc
             .selected_image
             .filter(|id| self.editor.scene.images.iter().any(|i| i.id == *id))
-            .or_else(|| {
-                self.paint_target()
-                    .and_then(|l| paint::layer_image(&self.editor.scene, l))
-            })
+            .or_else(|| self.paint_target_image())
     }
 
     /// An image command on the line's image (or the current one).
@@ -954,8 +964,7 @@ impl Operandi {
 impl Operandi {
     /// Painting's dialogs and windows, once a frame.
     pub(crate) fn painting_frame(&mut self, ctx: &Context) {
-        // `alt_held` reads the frame's modifiers through it (the app sets
-        // it in `update` too; test frames skip that).
+        // The app sets it in `update`; test frames skip that.
         if self.frame_ctx.is_none() {
             self.frame_ctx = Some(ctx.clone());
         }
@@ -1748,12 +1757,19 @@ impl Operandi {
                 .iter()
                 .position(|e| matches!(e, Entry::Separator))
                 .unwrap_or(file.entries.len());
+            // Save Image can be about another image than the one being
+            // painted (one picked in the Images window), so it says which.
+            let image = self.current_image().map(|id| self.image_name(id));
+            let named = |title: &str, end: &str| match &image {
+                Some(name) => format!("{title} “{name}”{end}"),
+                None => format!("{title}{end}"),
+            };
             let mut add = vec![
                 Entry::Separator,
                 entry("operandi.image.new", "New Image…"),
                 entry("operandi.image.newSequence", "New Image Sequence…"),
-                entry("operandi.image.save", "Save Image"),
-                entry("operandi.image.saveAs", "Save Image As…"),
+                entry("operandi.image.save", &named("Save Image", "")),
+                entry("operandi.image.saveAs", &named("Save Image", " As…")),
                 entry("operandi.image.saveAll", "Save All Images"),
                 entry(
                     "operandi.paint.alsoSaveImages",

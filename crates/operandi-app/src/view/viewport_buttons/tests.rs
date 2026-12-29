@@ -63,13 +63,16 @@ fn entry(a: &Operandi, mode: TransparencyMode) -> Rect {
 }
 
 #[test]
-fn ht01_one_transparency_button_a_separator_then_three_toggles() {
+fn ht01_transparency_a_separator_analysis_then_three_toggles() {
     let (a, _ctx) = one_view();
-    let rects: Vec<Rect> = [transparency_rect(&a, 0)]
-        .into_iter()
-        .chain(ViewToggle::ALL.iter().map(|&t| toggle_rect(&a, 0, t)))
-        .chain([a.corner.rects[&(0, Corner::Pan)]])
-        .collect();
+    let rects: Vec<Rect> = [
+        transparency_rect(&a, 0),
+        a.corner.rects[&(0, Corner::Analysis)],
+    ]
+    .into_iter()
+    .chain(ViewToggle::ALL.iter().map(|&t| toggle_rect(&a, 0, t)))
+    .chain([a.corner.rects[&(0, Corner::Pan)]])
+    .collect();
     assert!(rects.windows(2).all(|w| w[0].right() <= w[1].left()));
     // HT-2: the separator's gap is wider than the toggles' own.
     let separator = rects[1].left() - rects[0].right();
@@ -264,6 +267,31 @@ fn ht06_wireframe_greys_transparency_and_toggles_still_work() {
 }
 
 #[test]
+fn the_transparency_key_goes_between_normal_and_the_last_mode() {
+    let (mut a, ctx) = one_view();
+    a.execute("Transparency Ghost");
+    a.execute("Toggle Transparency");
+    assert_eq!(active_mode(&a), TransparencyMode::Normal);
+    a.execute("operandi.view3d.toggleTransparency");
+    assert_eq!(active_mode(&a), TransparencyMode::Ghost, "not X-Ray");
+    a.execute("Transparency X-Ray");
+    a.execute("Toggle Transparency");
+    a.execute("Toggle Transparency");
+    assert_eq!(active_mode(&a), TransparencyMode::XRay);
+    assert_eq!(inactive_mode(&a), TransparencyMode::Normal);
+    // The button's own click shares the memory.
+    a.execute("Toggle Transparency");
+    let at = transparency_rect(&a, 0).center();
+    click(&mut a, &ctx, at);
+    assert_eq!(active_mode(&a), TransparencyMode::XRay);
+    // XR-03: in Wireframe it changes nothing and says why.
+    a.display.settings.active.style = view_display::Style::Wireframe;
+    a.execute("Toggle Transparency");
+    assert_eq!(active_mode(&a), TransparencyMode::XRay);
+    assert!(a.status.contains("Wireframe"), "{}", a.status);
+}
+
+#[test]
 fn ht07_toggles_run_their_commands_and_follow_viewport_properties() {
     // HT-07, HT-11.
     let (mut a, ctx) = one_view();
@@ -295,90 +323,6 @@ fn ht07_toggles_run_their_commands_and_follow_viewport_properties() {
     a.execute("view3d.showLocators true");
     assert!(a.line_state("view3d.showLocators").unwrap().on);
     assert!(a.display.settings.drawing.locators);
-}
-
-#[test]
-fn ht05_ht06_weightmaps_and_distortion_lead_the_toggles() {
-    // Spec v1.1: Weightmaps, UV Distortion, Locators, Inactive
-    // Invisible, Same As Active after the separator; both off.
-    let (a, _ctx) = one_view();
-    let order: Vec<f32> = ViewToggle::ALL
-        .iter()
-        .map(|&t| toggle_rect(&a, 0, t).left())
-        .collect();
-    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert_eq!(ViewToggle::ALL[0], ViewToggle::Weights);
-    assert_eq!(ViewToggle::ALL[1], ViewToggle::Distortion);
-    assert!(!a.line_state("view3d.showweights").unwrap().on);
-    assert!(!a.line_state("view3d.showDistortion").unwrap().on);
-    let d = view_display::Drawing::default();
-    assert!(!d.weights && !d.distortion, "off by default");
-}
-
-#[test]
-fn ht20_weight_and_distortion_rows_follow_the_buttons_and_back() {
-    let (mut a, ctx) = one_view();
-    for (toggle, k) in [
-        (
-            ViewToggle::Weights,
-            crate::viewport_properties::key::WEIGHTS,
-        ),
-        (
-            ViewToggle::Distortion,
-            crate::viewport_properties::key::DISTORTION,
-        ),
-    ] {
-        let at = toggle_rect(&a, 0, toggle).center();
-        click(&mut a, &ctx, at);
-        assert!(a.line_state(toggle.command()).unwrap().on, "{toggle:?}");
-        // The Viewport Properties row reads the same field.
-        a.execute(&format!("{} ?", toggle.command()));
-        assert_eq!(a.status, "true", "{toggle:?}");
-        assert!(crate::viewport_properties::row_value_for_tests(&a, k));
-        // The row's command (named argument) turns it back off.
-        let arg = if toggle == ViewToggle::Weights {
-            "state"
-        } else {
-            "enabled"
-        };
-        a.execute(&format!("{} {arg}:false", toggle.command()));
-        assert!(!a.line_state(toggle.command()).unwrap().on, "{toggle:?}");
-        assert!(!crate::viewport_properties::row_value_for_tests(&a, k));
-        for _ in 0..30 {
-            draw(&mut a, &ctx, SIZE, vec![]);
-        }
-    }
-    // Saved with the view's settings; older settings load them off.
-    a.display.settings.drawing.weights = true;
-    let json = serde_json::to_string(&a.display.settings.drawing).unwrap();
-    let back: view_display::Drawing = serde_json::from_str(&json).unwrap();
-    assert!(back.weights && !back.distortion);
-    let old = json
-        .replace(",\"weights\":true", "")
-        .replace(",\"distortion\":false", "");
-    assert!(!old.contains("weights"), "{old}");
-    let back: view_display::Drawing = serde_json::from_str(&old).unwrap();
-    assert!(!back.weights && !back.distortion);
-}
-
-#[test]
-fn ht18_weightmaps_and_distortion_grey_out_in_wireframe() {
-    let (mut a, ctx) = one_view();
-    a.display.settings.active.style = view_display::Style::Wireframe;
-    for _ in 0..3 {
-        draw(&mut a, &ctx, SIZE, vec![]);
-    }
-    for toggle in [ViewToggle::Weights, ViewToggle::Distortion] {
-        assert_eq!(
-            toggle.unavailable(&a.display.settings),
-            Some("Not with the Wireframe style")
-        );
-        let at = toggle_rect(&a, 0, toggle).center();
-        click(&mut a, &ctx, at);
-        assert!(!a.line_state(toggle.command()).unwrap().on, "{toggle:?}");
-    }
-    // The other toggles stay usable.
-    assert_eq!(ViewToggle::Locators.unavailable(&a.display.settings), None);
 }
 
 #[test]
@@ -788,7 +732,12 @@ fn work_plane_settings_allow_viewport_input() {
     let (mut a, ctx) = one_view();
     a.run(Command::Mode(Mode::Polygon));
     a.editor.scene.selection.faces = vec![0].into();
-    a.show_plane = true;
+    // Pinned (UIC-64), so using the view doesn't close it.
+    crate::window_layout::option_popovers_tests::open_pinned(
+        &mut a,
+        OptionPopover::WorkPlane,
+        egui::pos2(20., 60.),
+    );
     let over = a.viewport_rect.center();
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(over)]);
     let before = a.camera.distance;
@@ -811,7 +760,10 @@ fn work_plane_settings_allow_viewport_input() {
         a.editor.session.live.as_ref().map(|l| l.tool),
         Some(Tool::Move)
     );
-    assert!(a.show_plane, "Work Plane Settings stays open");
+    assert!(
+        a.option_popovers.state(OptionPopover::WorkPlane).is_some(),
+        "Work Plane Settings stays open"
+    );
 }
 
 #[test]

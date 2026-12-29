@@ -69,6 +69,11 @@
       "icon": "vmap-set-value"
     },
     {
+      "command": "Vertex Color",
+      "label": "Vertex Color",
+      "icon": "vmap-set-color"
+    },
+    {
       "command": "operandi.vertMap.transfer",
       "label": "Transfer from Background",
       "icon": "vmap-transfer"

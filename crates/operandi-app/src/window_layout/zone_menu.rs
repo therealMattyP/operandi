@@ -19,7 +19,7 @@
 //!
 //! Provisional: Modo-style Custom presets (a user's own saved zone
 //! contents) and kit views are not offered yet.
-use crate::panel_registry::{Category, REGISTRY};
+use crate::panel_registry::{Category, PanelKind, REGISTRY, panel_type};
 use crate::window_pie::{CONTENTS, Content, STRIP, ZONE, Zone};
 use crate::*;
 use operandi_layout::Pane;
@@ -35,8 +35,9 @@ pub(crate) fn show_line(zone: Zone, content: Content) -> String {
 }
 
 /// Every panel the list offers under All Panels, by category: (category,
-/// contents). The 3D and UV View sit under 3D Views, as in the "+" menu.
-pub(crate) fn all_panels() -> Vec<(Category, Vec<Content>)> {
+/// contents). The 3D and UV View sit under 3D Views, as in the "+" menu;
+/// `kits` are the panels of the kits that are on.
+pub(crate) fn all_panels(kits: &[PanelKind]) -> Vec<(Category, Vec<Content>)> {
     Category::ALL
         .iter()
         .map(|&c| {
@@ -48,6 +49,7 @@ pub(crate) fn all_panels() -> Vec<(Category, Vec<Content>)> {
             contents.extend(
                 REGISTRY
                     .iter()
+                    .chain(kits.iter().map(|&k| panel_type(k)))
                     .filter(|t| t.category == c)
                     .map(|t| Content::Panel(t.kind)),
             );
@@ -84,12 +86,13 @@ impl Operandi {
             }
         }
         ui.separator();
+        let kits = self.kit_panel_kinds();
         ui.menu_button("All Panels", |ui| {
-            for (category, contents) in all_panels() {
+            for (category, contents) in all_panels(&kits) {
                 ui.menu_button(category.label(), |ui| {
                     for content in contents {
                         let on = lit == Some(content);
-                        if ui.add(Button::selectable(on, content.name())).clicked() {
+                        if ui.add(Button::selectable(on, content.label())).clicked() {
                             chosen = Some(content);
                         }
                     }
@@ -130,17 +133,16 @@ impl Operandi {
         let mut end = button.left() - NAME_GAP;
         if let Some(content) = current.filter(|c| !c.quick()) {
             let galley = ui.painter().layout_no_wrap(
-                content.name().to_owned(),
+                content.label(),
                 crate::typography::standard_font(),
-                ui.visuals().selection.stroke.color,
+                crate::theme::on_orange(),
             );
             let at = pos2(
                 end - galley.size().x,
                 strip.center().y - galley.size().y / 2.,
             );
             end = at.x - NAME_GAP;
-            ui.painter()
-                .galley(at, galley, ui.visuals().selection.stroke.color);
+            ui.painter().galley(at, galley, crate::theme::on_orange());
         }
         let chosen = egui::Popup::menu(&response)
             .id(id.with("popup"))
@@ -172,7 +174,7 @@ mod tests {
 
     #[test]
     fn all_panels_holds_every_registered_panel_and_the_views_once() {
-        let all: Vec<Content> = all_panels().into_iter().flat_map(|(_, c)| c).collect();
+        let all: Vec<Content> = all_panels(&[]).into_iter().flat_map(|(_, c)| c).collect();
         for t in REGISTRY {
             let n = all.iter().filter(|&&c| c == Content::Panel(t.kind)).count();
             assert_eq!(n, 1, "{}", t.name);
@@ -183,7 +185,7 @@ mod tests {
 
     #[test]
     fn every_panel_is_named_back_to_itself() {
-        for (_, contents) in all_panels() {
+        for (_, contents) in all_panels(&[]) {
             for content in contents {
                 assert_eq!(Content::named(content.name()), Some(content));
                 let line = show_line(Zone::Lower, content);

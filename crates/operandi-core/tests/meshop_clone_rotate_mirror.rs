@@ -96,3 +96,15 @@ fn mirror_axis_angle_turns_the_plane_about_y() {
         (lo + hi) / 2.
     );
 }
+
+/// GitHub #2212: the Mirror mesh operation at its defaults on a closed cube
+/// centred on the plane gave 8 points and no polygons.
+#[test]
+fn mirror_at_its_defaults_keeps_a_closed_symmetric_mesh() {
+    let source = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap();
+    let (mut e, item) = with_base(source.clone());
+    add(&mut e, item, "mirror.clone.item", json!({}));
+    let m = ok(&e, item);
+    assert_eq!(m.faces, source.faces);
+    assert_eq!(m.vertices.len(), 8);
+}

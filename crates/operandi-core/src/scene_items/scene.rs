@@ -198,12 +198,24 @@ pub struct Item(std::sync::Arc<ItemData>);
 impl Item {
     /// The item's own placement in its parent's space: its transform stack
     /// (#1074) when it has one, else the plain move · turn · shear · scale.
-    /// `Scene::local_matrix` adds the rig pivot on top.
     pub fn placement_matrix(&self) -> DMat4 {
+        self.placement_with(&self.transform)
+    }
+
+    /// [`Self::placement_matrix`] with `transform` as the item's own
+    /// Position, Rotation, Shear and Scale.
+    pub fn placement_with(&self, transform: &Transform) -> DMat4 {
         match &self.transform_stack {
-            Some(stack) => stack.matrix(&self.transform),
-            None => self.transform.matrix(),
+            Some(stack) => stack.matrix(transform),
+            None => transform.matrix(),
         }
+    }
+
+    /// Gives the item the placement `transform` alone makes: its added
+    /// transform entries and its pivot go (transform_stack.rs).
+    pub fn place_whole(&mut self, transform: Transform) {
+        self.transform = transform;
+        self.transform_stack = None;
     }
 
     /// For code that solves `transform` from a wanted placement: the part
@@ -308,8 +320,8 @@ pub struct ItemData {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hides_children: bool,
     pub transform: Transform,
-    /// Added Position / Rotation / Scale entries and their order
-    /// (transform_stack.rs, #1074); `None` is the plain stack.
+    /// Added Position / Rotation / Scale entries, the pivot's rows and
+    /// their order (transform_stack.rs, #1074); `None` is the plain stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform_stack: Option<Box<crate::scene_items::transform_stack::TransformStack>>,
     /// Packed or open (`mesh_slot.rs`). Reads and writes through it work
@@ -378,6 +390,9 @@ pub struct ItemData {
     /// empty. Native version 72.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub splats: Option<Box<crate::splat_item::SplatItem>>,
+    /// Set for a Section Cut (section_cut.rs); its mesh stays empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_cut: Option<Box<crate::scene_items::section_cut::SectionCut>>,
     /// A Mesh Instance (mesh_instance.rs): the mesh item whose mesh this
     /// one shows and shares. Native version 51.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -402,6 +417,11 @@ pub struct ItemData {
     /// Native version 99.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_apart: Option<Box<crate::duplication::push_apart::PushApart>>,
+    /// Set for a point operator item (point_op.rs, Particles & Replicator
+    /// concept step 3): Point Transform or Point Shade between a point
+    /// source and an Instancer; its mesh stays empty. Native version 180.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_op: Option<Box<crate::duplication::point_op::PointOp>>,
     /// Set for a falloff item (meshop_tool_chain.rs, MSF-03): a falloff
     /// that Mesh Stack operations link into their Tool Chain; its mesh
     /// stays empty. Native version 69.
@@ -420,6 +440,47 @@ pub struct ItemData {
     /// show under it but aren't saved. Native version 84.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<Box<crate::item_reference::Reference>>,
+}
+/// A visible, unnamed item of no special kind with an empty mesh, so a new
+/// item only spells out what differs: `ItemData { id, name, ..Default::default() }`.
+impl Default for ItemData {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            visible: true,
+            hides_children: false,
+            transform: Transform::default(),
+            transform_stack: None,
+            mesh: crate::Mesh::default().into(),
+            parent: None,
+            source_id: None,
+            source_display_name: None,
+            subdivision: None,
+            backdrop: None,
+            camera: None,
+            light: None,
+            texture: None,
+            locator: None,
+            environment: None,
+            common: Default::default(),
+            elements: Default::default(),
+            mesh_stack: None,
+            kit: None,
+            volume: None,
+            splats: None,
+            section_cut: None,
+            instance_of: None,
+            multires: None,
+            replicator: None,
+            generator: None,
+            push_apart: None,
+            point_op: None,
+            falloff: None,
+            usd_origin: None,
+            reference: None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -458,6 +519,11 @@ pub struct Selection {
     /// The picked polygon side of UV edges, for the current selection and map.
     #[serde(skip)]
     pub uv_edge_picks: Option<std::sync::Arc<crate::selections::uv_copy_selection::UvEdgePicks>>,
+    /// Instancer copies picked on their own (copy_pick.rs, RP2-Q13): the
+    /// transform tools move them instead of the Instancer. Not saved
+    /// (provisional).
+    #[serde(skip)]
+    pub instance_copies: Option<Box<crate::duplication::copy_pick::CopyPick>>,
 }
 /// How many world units one unit of an item's own space is, for turning
 /// world distances into the item's units. Uniform scale is assumed (the X
@@ -470,11 +536,29 @@ impl Selection {
     /// ends of the edges or the corners of the polygons (none in Item mode).
     /// Point indices are not checked against `mesh`.
     pub fn points(&self, mesh: &Mesh) -> BTreeSet<u32> {
+        self.component_points(mesh, &self.vertices, &self.edges, &self.faces)
+    }
+    /// The selected points of mesh `id` in the current mode, using that
+    /// mesh's own component indices.
+    pub fn points_of(&self, id: u64, mesh: &Mesh) -> BTreeSet<u32> {
+        self.component_points(
+            mesh,
+            self.vertices_of(id),
+            self.edges_of(id),
+            self.faces_of(id),
+        )
+    }
+    fn component_points(
+        &self,
+        mesh: &Mesh,
+        vertices: &[u32],
+        edges: &[(u32, u32)],
+        faces: &[u32],
+    ) -> BTreeSet<u32> {
         match self.mode {
-            crate::Mode::Vertex => self.vertices.iter().copied().collect(),
-            crate::Mode::Edge => self.edges.iter().flat_map(|&(a, b)| [a, b]).collect(),
-            crate::Mode::Polygon => self
-                .faces
+            crate::Mode::Vertex => vertices.iter().copied().collect(),
+            crate::Mode::Edge => edges.iter().flat_map(|&(a, b)| [a, b]).collect(),
+            crate::Mode::Polygon => faces
                 .iter()
                 .filter_map(|&f| mesh.faces.get(f as usize))
                 .flat_map(|f| f.vertices.iter().copied())
@@ -539,7 +623,7 @@ pub struct Scene {
     pub import_source: Option<ImportSource>,
     /// Still images the scene's Backdrops refer to (BD-03).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images: Vec<crate::backdrop::SceneImage>,
+    pub images: crate::Shared<Vec<crate::backdrop::SceneImage>>,
     /// Paintable images' pixels (paint.rs); saved as image files of their
     /// own, never in the scene file.
     #[serde(skip)]
@@ -556,7 +640,7 @@ pub struct Scene {
     /// Material settings by polygon tag name (material.rs). `Default` is
     /// the material of untagged polygons.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub materials: std::collections::BTreeMap<String, crate::Material>,
+    pub materials: crate::Shared<std::collections::BTreeMap<String, crate::Material>>,
     /// The camera chosen to render through; `Scene::render_camera` falls
     /// back to the first camera when this is unset or stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -567,7 +651,7 @@ pub struct Scene {
         default,
         skip_serializing_if = "crate::shader_tree::ShaderTree::is_default"
     )]
-    pub shader_tree: crate::shader_tree::ShaderTree,
+    pub shader_tree: crate::Shared<crate::shader_tree::ShaderTree>,
     /// Named item groups (item_groups.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<crate::item_groups::ItemGroup>,
@@ -578,6 +662,18 @@ pub struct Scene {
         skip_serializing_if = "crate::render_passes::RenderPasses::is_default"
     )]
     pub render_passes: crate::render_passes::RenderPasses,
+    /// Bakes of render outputs into textures (render/bake_items), in the order
+    /// added. Saved only when there are any; native version 185.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bake_items: Vec<crate::bake_items::BakeItem>,
+    /// The shot list: sequences, shots, takes, Looks and clips
+    /// (shots/shot_list.rs). Saved only when there is one; native version
+    /// 180.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::shots::shot_list::Shots::is_default"
+    )]
+    pub shots: crate::shots::shot_list::Shots,
     /// Item Drawing size (Preferences > Display > OpenGL): how large the
     /// views draw cameras and lights, as a multiple of their usual size.
     /// New scenes take the preference's value; 1 is not saved.
@@ -596,7 +692,9 @@ pub struct Scene {
         default,
         skip_serializing_if = "crate::animation::Animation::is_default"
     )]
-    pub animation: crate::animation::Animation,
+    /// Shared, so a command that doesn't touch the animation doesn't copy
+    /// it; the keys are shared once more, per channel (`Curve::keys`).
+    pub animation: crate::Shared<crate::animation::Animation>,
     /// G9 GD-3: the scene's guides (guides.rs). Saved only when changed;
     /// native version 59.
     #[serde(default, skip_serializing_if = "crate::guides::Guides::is_default")]
@@ -608,10 +706,27 @@ pub struct Scene {
         skip_serializing_if = "crate::meshop_selection_items::SelectionItems::is_empty"
     )]
     pub selection_items: crate::meshop_selection_items::SelectionItems,
+    /// The Items list's isolate (Alt+click on an eye, UIC-138): a layer
+    /// over the eyes that hides, in 3D views, every item outside it. The
+    /// app keeps it and copies it here each frame; never saved and never
+    /// compared, so it doesn't change the scene.
+    #[serde(skip)]
+    pub isolated: crate::item_common::Isolated,
+
+    /// The items whose rows the Items list showed folded when the scene was
+    /// last saved, so it opens as it was left. The app writes them on Save
+    /// and reads them on Open; folding a row doesn't change the scene.
+    /// Saved only when there are any; native version 179.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub folded_items: std::collections::BTreeSet<u64>,
     /// The mesh that stays active while no mesh is selected (VP-04,
     /// last_mesh.rs). Not saved: a scene just opened has none.
     #[serde(skip)]
     pub last_mesh: crate::last_mesh::LastMesh,
+    /// Hidden meshes Centers and Pivots mode keep showing
+    /// (hidden_selected.rs). Not saved.
+    #[serde(skip)]
+    pub kept_shown: crate::scene_items::hidden_selected::KeptShown,
     /// Where each item is in `items`, remembered (`item_index`). Not saved.
     #[serde(skip)]
     pub index: crate::scene_index::ItemIndex,
@@ -635,20 +750,37 @@ pub struct Scene {
     /// item's points (physics_cloth.rs). Never saved and never compared.
     #[serde(skip)]
     pub cloth_points: crate::physics_cloth::ClothPoints,
+    /// The simulated shape of each body with Reshape Each Frame on at the
+    /// current time (physics_shown.rs). Never saved and never compared.
+    #[serde(skip)]
+    pub body_shapes: crate::physics::physics_shown::BodyShapes,
+    /// The wake each Water force's floating bodies make at the current
+    /// time (physics_shown.rs), which the Ocean op shows. Never saved and
+    /// never compared.
+    #[serde(skip)]
+    pub water_wakes: crate::physics::physics_shown::WaterWakes,
     /// The written `.vdb` file of each simulated Smoke Domain at the
     /// current time (physics_smoke.rs). Never saved and never compared.
     #[serde(skip)]
     pub smoke_files: crate::physics_smoke::SmokeFiles,
-    /// Saved MaterialX graphs in force where the layers now render
-    /// differently (materialx/saved.rs, stage 4). Not saved as such: a
-    /// save writes the graphs themselves.
+    /// What the four above were last built from (physics_shown.rs), so
+    /// they are built again only when that changed. Never saved and
+    /// never compared.
     #[serde(skip)]
-    pub material_pins: crate::materialx::saved::Pins,
+    pub physics_shown: crate::physics::physics_shown::PhysicsShown,
+    /// How the shown simulation moves around its frame, for motion blur
+    /// (physics_motion.rs). Never saved and never compared.
+    #[serde(skip)]
+    pub physics_motion: crate::physics_motion::PhysicsMotion,
     /// An imported LXO's records Operandi has no item for (plug-in
     /// materials and settings), kept for kits (lxo/kept.rs). Saved only
     /// when there are any.
     #[serde(default, skip_serializing_if = "crate::kept_records::Kept::is_empty")]
     pub lxo_kept: crate::kept_records::Kept,
+    /// What kits keep in the scene, by kit id (scene_items/kit_scene_data.rs).
+    /// Saved only when there is any.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub kit_data: crate::scene_items::kit_scene_data::KitSceneData,
 }
 fn unit_draw_size() -> f64 {
     1.
@@ -670,7 +802,7 @@ impl Default for Scene {
             workplane: Workplane::default(),
             tool_curve_stack: None,
             import_source: None,
-            images: Vec::new(),
+            images: Default::default(),
             paint: Default::default(),
             smoothing: Default::default(),
             render: Default::default(),
@@ -679,20 +811,30 @@ impl Default for Scene {
             shader_tree: Default::default(),
             groups: Vec::new(),
             render_passes: Default::default(),
+            bake_items: Vec::new(),
+            shots: Default::default(),
             item_draw_size: 1.,
             time: Default::default(),
             animation: Default::default(),
             guides: Default::default(),
             selection_items: Default::default(),
+            isolated: Default::default(),
+
+            folded_items: Default::default(),
             last_mesh: Default::default(),
+            kept_shown: Default::default(),
             index: Default::default(),
             physics_poses: Default::default(),
             carried: Default::default(),
             particle_points: Default::default(),
             cloth_points: Default::default(),
+            body_shapes: Default::default(),
+            water_wakes: Default::default(),
             smoke_files: Default::default(),
-            material_pins: Default::default(),
+            physics_shown: Default::default(),
+            physics_motion: Default::default(),
             lxo_kept: Default::default(),
+            kit_data: Default::default(),
         }
     }
 }
@@ -708,9 +850,10 @@ impl Scene {
         }
     }
     pub fn active(&self) -> Option<&Item> {
-        self.items
-            .iter()
-            .find(|i| Some(i.id) == self.selection.item)
+        // Through the id map, not a walk of the list: the tool handles ask
+        // this many times for every pointer position, and on a scene of
+        // thousands of items the walk was most of that cost.
+        self.item(self.selection.item?)
     }
     pub fn active_mut(&mut self) -> Option<&mut Item> {
         // Found by reading, then borrowed alone: the item list notes
@@ -755,33 +898,9 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
-            transform_stack: None,
             mesh: mesh.into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
             subdivision,
-            backdrop: None,
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            falloff: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         self.selection = Selection {
             item: Some(id),
@@ -791,6 +910,9 @@ impl Scene {
         Ok(())
     }
     pub fn select_item(&mut self, id: Option<u64>) {
+        // Any item pick ends a copy pick (copy_pick.rs); picking copies
+        // sets it again after this.
+        self.selection.instance_copies = None;
         if id != self.selection.item || !self.selection.also.is_empty() {
             // VP-04: the mesh being let go stays active while nothing is.
             self.note_last_mesh();
@@ -810,6 +932,7 @@ impl Scene {
         self.guides.validate()?;
         self.selection_items.validate()?;
         self.animation.validate()?;
+        crate::shots::shot_list::validate(&self.shots)?;
         if let Some(curves) = &self.tool_curve_stack {
             curves.validate()?;
         }
@@ -891,6 +1014,15 @@ impl Scene {
             self.select_item(Some(id));
         }
     }
+    /// Makes `id` the primary item, as the newest pick, without letting go
+    /// of the others. Every mesh keeps its components.
+    pub(crate) fn add_item_pick(&mut self, id: u64) {
+        if self.selection.item != Some(id) {
+            // Its components wait in `others`, where `toggle_item` finds them.
+            self.selection.also.retain(|&a| a != id);
+            self.toggle_item(id);
+        }
+    }
     pub(crate) fn validate_for_import(&self) -> std::result::Result<(), SceneValidationError> {
         let mut finite_transform_range = false;
         self.validate_with_range_marker(&mut finite_transform_range)
@@ -966,6 +1098,18 @@ impl Scene {
                 return Err("A Push Apart holds no mesh, Mesh Stack or generator".into());
             }
         }
+        if let Some(op) = &i.point_op {
+            op.validate()?;
+            if !i.mesh.vertices.is_empty()
+                || i.mesh_stack.is_some()
+                || i.generator.is_some()
+                || i.push_apart.is_some()
+            {
+                return Err(
+                    "A point operator holds no mesh, Mesh Stack, generator or Push Apart".into(),
+                );
+            }
+        }
         if let Some(volume) = &i.volume {
             volume.validate()?;
             if !i.mesh.vertices.is_empty() {
@@ -978,6 +1122,12 @@ impl Scene {
                     .any(|o| !crate::splat_stack::takes_op(o.kind.type_id()))
             }) {
                 return Err(crate::splat_stack::NOT_A_DEFORMER.into());
+            }
+        }
+        if let Some(cut) = &i.section_cut {
+            cut.validate()?;
+            if !i.mesh.vertices.is_empty() {
+                return Err("A Section Cut holds no mesh".into());
             }
         }
         if let Some(splats) = &i.splats {
@@ -1149,7 +1299,7 @@ impl Scene {
         let target = self
             .items
             .iter()
-            .find(|i| i.id == item && self.shows(i))
+            .find(|i| i.id == item && self.shows_to_edit(i))
             .ok_or("Select a visible mesh")?;
         match component {
             Component::Vertex(v) if v as usize >= target.mesh.vertices.len() => {
@@ -1347,48 +1497,34 @@ impl Scene {
     pub fn owns_channels(&self, id: u64) -> bool {
         self.item(id).is_some()
             || self.animation.rig.piece(id).is_some()
+            // A driven action's drivers.
+            || self.animation.actors.is_driven(id)
             // The Render item (RS-T10): its user channels.
             || id == crate::layer_channels::RENDER_ITEM_KEY
             || crate::layer_channels::layer_of(id)
                 .is_some_and(|l| crate::layer_channels::exists(self, l))
     }
     /// An item's local matrix, rotating and scaling about its pivot
-    /// (RG-14, rig.rs).
+    /// (item_pivot.rs).
     pub fn local_matrix(&self, item: &Item) -> DMat4 {
-        let m = item.placement_matrix();
-        match self.animation.rig.pivots.get(&item.id) {
-            Some(p) => p.apply(m),
-            None => m,
-        }
+        item.placement_matrix()
     }
     /// Where item `id`'s pivot is in the world: the point the item turns
-    /// and scales about. That is its position, moved by its rig pivot when
-    /// it has one (RG-14).
+    /// and scales about. That is its position, or the pivot's point of the
+    /// item when it has one of its own (ITS-13).
     pub fn item_pivot(&self, id: u64) -> Result<DVec3> {
-        let item = self.item(id).ok_or("Missing item")?;
-        let Some(pivot) = self.animation.rig.pivots.get(&id) else {
-            return Ok(self.world_matrix(id)?.w_axis.truncate());
-        };
-        let parent = match item.parent {
-            Some(parent) => self.world_matrix(parent)?,
-            None => DMat4::IDENTITY,
-        };
-        Ok(parent.transform_point3(item.transform.translation + pivot.position))
+        let world = self.world_matrix(id)?;
+        Ok(match self.pivot_of(id) {
+            Some(pivot) => world.transform_point3(pivot.position),
+            None => world.w_axis.truncate(),
+        })
     }
-    /// Item `id`'s rig pivot (RG-14) as its offset from the item's position
-    /// and its turn, both in the parent's space; no offset and no turn
-    /// without one.
+    /// Item `id`'s pivot as its offset from the item's Position channels
+    /// and the axes its Rotation turns about, both in the parent's space; no
+    /// offset and no turn without one.
     pub(crate) fn item_pivot_offset(&self, id: u64) -> (DVec3, glam::DMat3) {
-        match self.animation.rig.pivots.get(&id) {
-            Some(pivot) => (
-                pivot.position,
-                glam::DMat3::from_euler(
-                    glam::EulerRot::XYZ,
-                    pivot.rotation.x,
-                    pivot.rotation.y,
-                    pivot.rotation.z,
-                ),
-            ),
+        match self.pivot_of(id) {
+            Some(pivot) => (pivot.position_compensation + pivot.position, pivot.axes()),
             None => (DVec3::ZERO, glam::DMat3::IDENTITY),
         }
     }
@@ -1460,7 +1596,14 @@ impl Scene {
         }
         crate::replica_carry::copies_stay(self, |s| s.reparent(item, parent, true))
     }
-    fn reparent(&mut self, item: u64, parent: Option<u64>, keep_position: bool) -> Result<()> {
+    /// [`Self::set_parent`] without keeping Instancers' copies in place:
+    /// the same thing in a scene that has no Instancer.
+    pub(crate) fn reparent(
+        &mut self,
+        item: u64,
+        parent: Option<u64>,
+        keep_position: bool,
+    ) -> Result<()> {
         if !self.item(item).is_some() {
             return Err("Select an item to parent".into());
         }
@@ -1530,27 +1673,36 @@ impl Scene {
     /// Every item id in tree order: roots in list order, each followed by
     /// its children depth-first. Sibling order is the order of `items`.
     pub fn tree_order(&self) -> Vec<u64> {
-        let exists = |id: u64| self.item(id).is_some();
+        // Sets and a map, not a search of the list per item: that took
+        // minutes with tens of thousands of items.
+        let ids: crate::fxhash::FxHashSet<u64> = self.items.iter().map(|i| i.id).collect();
+        let children = self.children_by_parent();
+        let mut seen = crate::fxhash::FxHashSet::default();
         let mut out = Vec::with_capacity(self.items.len());
         let mut stack: Vec<u64> = self
             .items
             .iter()
             .rev()
-            .filter(|i| i.parent.is_none_or(|p| !exists(p)))
+            .filter(|i| i.parent.is_none_or(|p| !ids.contains(&p)))
             .map(|i| i.id)
             .collect();
         while let Some(id) = stack.pop() {
-            if out.contains(&id) || out.len() > self.items.len() {
+            if !seen.insert(id) {
                 break;
             }
             out.push(id);
-            stack.extend(
-                self.items
-                    .iter()
-                    .rev()
-                    .filter(|c| c.parent == Some(id))
-                    .map(|c| c.id),
-            );
+            stack.extend(children.get(&id).into_iter().flatten().rev());
+        }
+        out
+    }
+    /// The ids of each parent's children, in list order. For work that asks
+    /// for the children of many items: one pass over the list, not one each.
+    pub(crate) fn children_by_parent(&self) -> crate::fxhash::FxHashMap<u64, Vec<u64>> {
+        let mut out = crate::fxhash::FxHashMap::<u64, Vec<u64>>::default();
+        for item in &self.items {
+            if let Some(parent) = item.parent {
+                out.entry(parent).or_default().push(item.id);
+            }
         }
         out
     }

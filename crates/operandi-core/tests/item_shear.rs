@@ -653,3 +653,24 @@ fn shear_channels_key_pose_and_auto_key() {
     e.dispatch(Command::Undo).unwrap();
     assert_eq!(e.scene.animation.channels[&key].curve.keys.len(), 1);
 }
+
+/// A name the item doesn't have (as scripts guess it, after "pos.X") says
+/// so and names the real ones, instead of "can't hold keys".
+#[test]
+fn keying_a_shear_name_that_isnt_there_names_the_real_ones() {
+    let mut e = editor();
+    let id = add_cube(&mut e, scene::Transform::default(), None);
+    for wrong in ["shear.X", "shear.XY", "shear"] {
+        let error = line(&mut e, &format!("operandi.key.set channels:{id}:{wrong}")).unwrap_err();
+        assert_eq!(
+            error,
+            format!("There is no channel {wrong} on that item. It has shearXY, shearXZ, shearYZ")
+        );
+    }
+    for right in ["shearXY", "shearXZ", "shearYZ"] {
+        line(&mut e, &format!("operandi.key.set channels:{id}:{right}")).unwrap();
+    }
+    // A name like none of them.
+    let error = line(&mut e, &format!("operandi.key.set channels:{id}:wobble")).unwrap_err();
+    assert_eq!(error, "There is no channel wobble on that item");
+}

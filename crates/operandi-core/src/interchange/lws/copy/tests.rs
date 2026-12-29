@@ -75,14 +75,9 @@ fn editor_scene_copy_after_rename_and_native_reopen_changes_only_requested_numbe
     let goal = e.scene.items[0].id;
     e.scene.select_item(Some(goal));
     e.scene.items[0].transform.translation.x += 2.;
-    e.scene
-        .animation
-        .rig
-        .pivots
-        .get_mut(&goal)
-        .unwrap()
-        .position
-        .x += 1.;
+    let mut pivot = e.scene.pivot_of(goal).unwrap();
+    pivot.position.x += 1.;
+    e.scene.set_pivot_of(goal, pivot).unwrap();
     let key = z_key(&e.scene);
     e.scene.animation.channels.get_mut(&key).unwrap().curve.keys[1].value = -7.;
     animation::repose(&mut e.scene);
@@ -244,15 +239,23 @@ fn full_motion() -> String {
     text
 }
 
+fn turn_pivot(scene: &mut Scene, id: u64, rotation: DVec3) {
+    let pivot = crate::rig::Pivot {
+        rotation,
+        ..scene.pivot_of(id).unwrap()
+    };
+    scene.set_pivot_of(id, pivot).unwrap();
+}
+
 #[test]
 fn static_rotated_native_pivot_keeps_child_world_matrix_and_original_pivot_row() {
     let text = full_motion();
     let (_dir, source, target, mut scene) = fixture(text.as_bytes());
     let id = scene.items[0].id;
     scene.select_item(Some(id));
-    scene.animation.rig.pivots.get_mut(&id).unwrap().rotation = DVec3::new(0.2, -0.7, 0.1);
+    turn_pivot(&mut scene, id, DVec3::new(0.2, -0.7, 0.1));
     scene.items[0].transform.rotation = DVec3::new(-0.3, 1.1, 0.6);
-    scene.items[0].transform.scale = DVec3::splat(1.5);
+    scene.items[0].transform.scale = DVec3::new(1.5, 0.5, 2.);
     let report = save_layout_copy(&scene, &source, &target).unwrap();
     assert_eq!(report.folded, 1);
     let after = interchange::import(&target).unwrap().scene;
@@ -278,19 +281,15 @@ fn static_rotated_native_pivot_keeps_child_world_matrix_and_original_pivot_row()
 }
 
 #[test]
-fn rotated_pivot_with_shear_or_animated_rotation_cannot_be_silently_flattened() {
+fn rotated_pivot_with_a_lean_or_animated_rotation_cannot_be_silently_flattened() {
     let text = full_motion();
     let (_dir, source, target, mut scene) = fixture(text.as_bytes());
     let id = scene.items[0].id;
     scene.select_item(Some(id));
-    scene.animation.rig.pivots.get_mut(&id).unwrap().rotation.z = 0.4;
-    scene.items[0].transform.scale.x = 2.;
-    assert!(
-        save_layout_copy(&scene, &source, &target)
-            .unwrap_err()
-            .contains("shear")
-    );
-    scene.items[0].transform.scale.x = 1.;
+    turn_pivot(&mut scene, id, DVec3::Z * 0.4);
+    scene.items[0].transform.shear.x = 0.5;
+    assert!(save_layout_copy(&scene, &source, &target).is_err());
+    scene.items[0].transform.shear.x = 0.;
     let mut curve = crate::anim_curve::Curve::default();
     curve.set(Tick::ZERO, 0.);
     curve.set(Tick::from_seconds(1.), 1.);

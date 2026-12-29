@@ -1,4 +1,5 @@
-// One header row, six rows per light, and five per shadow projection.
+// One header row, six rows per light, five per shadow projection, then
+// the photometric lights' IES tables (viewport_ies.rs).
 @group(2) @binding(0) var<storage, read> viewport_lights: array<vec4<f32>>;
 @group(2) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(2) @binding(2) var shadow_cmp: sampler_comparison;
@@ -62,6 +63,34 @@ fn light_visibility(origin: vec4<f32>, maps: vec2<f32>, p: vec3<f32>, n: vec3<f3
   return shadow_texel(first + count - 1u, p, n);
 }
 
+// An IES table at row `at`: a header (vertical and horizontal counts),
+// then candela over peak, four per row, horizontal angle major.
+fn ies_entry(at: u32, k: u32) -> f32 {
+  return viewport_lights[at + 1u + k / 4u][k % 4u];
+}
+
+// A photometric light's share toward `d` (unit, away from the light).
+// Vertical angles run every degree from `down` (the light's -Z) to
+// straight up. Horizontal angles as Cycles reads them (svm_node_ies):
+// atan2(x, y) + 180°, so 0° lies along local -Y and 90° along local -X.
+fn viewport_ies(at: u32, d: vec3<f32>, down: vec3<f32>, x: vec3<f32>) -> f32 {
+  let counts = viewport_lights[at].xy;
+  let nv = u32(counts.x);
+  let nh = max(u32(counts.y), 1u);
+  let y = cross(-down, x);
+  let v = acos(clamp(dot(d, down), -1.0, 1.0)) * (f32(nv - 1u) / 3.141592654);
+  let v0 = min(u32(v), nv - 2u);
+  let tv = clamp(v - f32(v0), 0.0, 1.0);
+  let turn = atan2(dot(d, x), dot(d, y)) / 6.283185307 + 0.5;
+  let h = (turn - floor(turn)) * f32(nh);
+  let h0 = min(u32(h), nh - 1u);
+  let h1 = (h0 + 1u) % nh;
+  let th = h - f32(h0);
+  let a = mix(ies_entry(at, h0 * nv + v0), ies_entry(at, h0 * nv + v0 + 1u), tv);
+  let b = mix(ies_entry(at, h1 * nv + v0), ies_entry(at, h1 * nv + v0 + 1u), tv);
+  return mix(a, b, th);
+}
+
 // Direction and irradiance scale from a point on this emitter.
 fn viewport_light_ray(i: u32, p: vec3<f32>, uv: vec2<f32>) -> vec4<f32> {
   let origin = viewport_lights[i];
@@ -80,6 +109,9 @@ fn viewport_light_ray(i: u32, p: vec3<f32>, uv: vec2<f32>) -> vec4<f32> {
   if (origin.w == 2.0) {
     if (cosine <= colour.w) { return vec4<f32>(0.0); }
     if (u.w > colour.w) { attenuation *= smoothstep(colour.w, u.w, cosine); }
+  }
+  if (origin.w <= 2.0 && w.w > 0.5) {
+    attenuation *= viewport_ies(u32(w.w), -l, facing.xyz, w.xyz);
   }
   if (origin.w == 3.0) {
     let area = 4.0 * length(cross(u.xyz, w.xyz)) * select(1.0, 0.785398163, w.w > 0.5);

@@ -126,12 +126,64 @@ fn primitive_slice_cuts_only_the_chosen_polygons() {
     assert!((0..m.faces.len()).any(|f| (area(&m, f) - 2.).abs() < 1e-9));
 }
 
+/// SSF-01, SB-Q8: Subtract on a 2 m box, 0.3 m up and 0.6 m down.
+#[test]
+fn primitive_slice_subtracts_a_solid_and_names_its_edges() {
+    let base = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 0).unwrap();
+    let (mut e, id) = with_base(base);
+    add(
+        &mut e,
+        id,
+        "prim.slice.item",
+        json!({
+            "centY": 1., "vecY": 1., "vecZ": 0., "mode": 6, "material": "Cut",
+            "depth0": 0.3, "depth1": 0.6, "selectEdges": true,
+        }),
+    );
+    let m = ok(&e, id);
+    assert_eq!((m.vertices.len(), m.faces.len()), (16, 12));
+    assert_eq!(m.faces.iter().filter(|f| f.material == "Cut").count(), 5);
+    let rim = &m.attributes.edge_sets["Sliced Edges"];
+    assert_eq!(rim.len(), 4);
+    let y = |v: u32| m.vertices[v as usize].y;
+    assert!(rim.iter().all(|&(a, b)| y(a) == 1. && y(b) == 1.));
+}
+
+/// SSF-03, and a step saved before Exponent existed still opens.
+#[test]
+fn primitive_slice_exponent_and_older_files() {
+    let points = |values: serde_json::Value| {
+        let (mut e, id) = with_base(quad());
+        add(&mut e, id, "prim.slice.item", values);
+        ok(&e, id).vertices.clone()
+    };
+    let rounded = |exponent: f64| {
+        points(json!({
+            "vecY": 1., "vecZ": 0., "sizeX": 0.3, "sizeY": 0.3,
+            "rectRadius": 0.2, "rectSegs": 2, "exponent": exponent,
+        }))
+    };
+    assert_eq!(rounded(0.).len(), rounded(4.).len());
+    assert_ne!(rounded(0.), rounded(4.));
+    let op = operandi_core::meshop_types::op_def("prim.slice.item").unwrap();
+    let mut old = op.defaults();
+    old.as_object_mut().unwrap().remove("exponent").unwrap();
+    assert_eq!(op.read(1, &old).unwrap(), op.defaults());
+}
+
+/// SSF-02: a straight curve encloses nothing, so there is no solid.
+#[test]
+fn curve_slice_refuses_a_solid_from_a_straight_curve() {
+    fails(quad_and_line(0.), "curve.slice.item", json!({ "mode": 6 }));
+}
+
 #[test]
 fn primitive_slice_rejects_bad_values() {
     fails(quad(), "prim.slice.item", json!({ "vecZ": 0. }));
     fails(quad(), "prim.slice.item", json!({ "sizeX": 0. }));
     fails(quad(), "prim.slice.item", json!({ "type": 3 }));
-    fails(quad(), "prim.slice.item", json!({ "mode": 4 }));
+    fails(quad(), "prim.slice.item", json!({ "mode": 8 }));
+    fails(quad(), "prim.slice.item", json!({ "exponent": -1. }));
     fails(
         quad(),
         "prim.slice.item",

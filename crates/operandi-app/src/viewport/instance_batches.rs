@@ -114,7 +114,7 @@ impl InstanceBatches {
             let mut item = scene.items[members[0]].clone();
             item.id = id;
             item.parent = None;
-            item.transform = Default::default();
+            item.place_whole(Default::default());
             out.members
                 .extend(members.iter().map(|&n| scene.items[n].id));
             out.batches.push(Batch { rep, item, list });

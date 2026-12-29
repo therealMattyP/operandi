@@ -219,7 +219,7 @@ impl ScrewOp {
             faces.push(Face {
                 vertices: poly.clone(),
                 uv: None,
-                material: material.clone(),
+                material: material.as_str().into(),
                 smooth: true,
                 part: Some(piece.name().into()),
                 material_label: None,

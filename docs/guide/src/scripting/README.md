@@ -23,7 +23,7 @@ the same refusals.
 
 ## Find the command for something
 
-Do it once by hand, then look in the **Command History** panel (at the
+Do it once by hand, then look in the **Command History** panel (**F5**, at the
 bottom of the right column in the Model layout; drag the line above its
 command entry up to open it). Each step on its **History** tab shows the
 command line it ran.

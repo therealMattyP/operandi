@@ -20,15 +20,57 @@ impl Operandi {
             Component::Polygon(_) => Mode::Polygon,
             _ => return false,
         };
-        if self.editor.scene.selection.mode != mode {
-            self.run(Command::Mode(mode));
-        }
-        self.click_select(Click {
-            hit: Some((item, hit)),
-            how: ClickHow::Replace,
-            over_skipped_mesh: false,
+        self.as_one_step(|app| {
+            if app.editor.scene.selection.mode != mode {
+                app.run(Command::Mode(mode));
+            }
+            app.click_select(Click {
+                hit: Some((item, hit)),
+                how: ClickHow::Replace,
+                over_skipped_mesh: false,
+            });
         });
         true
+    }
+
+    /// A right-click that didn't drag: Shift fills between, a mouse region
+    /// selects, anything else opens the selection menu.
+    pub(super) fn still_right_click(&mut self, p: Pos2, r: Rect, mods: Modifiers) {
+        if !self.fill_between_click(p, r, mods) && !self.mouse_region_click(p, r) {
+            self.selection_context_requested = true;
+        }
+    }
+
+    /// Shift + right-click without a drag, in Vertices, Edges and Polygons
+    /// mode (#2822, SRB-01): adds the element under the pointer and
+    /// everything between it and the last pick. Over empty space it does
+    /// nothing, and no menu opens (SRB-06). False when the click isn't one
+    /// of these: other keys, Items mode (SRB-07), or a tool that is on,
+    /// where this click isn't measured.
+    fn fill_between_click(&mut self, p: Pos2, r: Rect, mods: Modifiers) -> bool {
+        let shift_only = mods.shift && !(mods.ctrl || mods.alt || mods.command || mods.mac_cmd);
+        let mode = self.editor.scene.selection.mode;
+        if !shift_only || mode.is_item_selection() || self.tool_on_in_3d() {
+            return false;
+        }
+        // An Instancer's copy in front hides the element behind it.
+        if self.pick_replica_copy(p, r).is_none()
+            && let Some(&(item, hit)) = self.click_hits(p, r).first()
+            && hit != Component::Item
+            && self.run_ok(Command::SelectBetweenClick { item, hit })
+        {
+            self.selection_status();
+        }
+        true
+    }
+
+    /// Runs `work`, whose commands make one undo step: a single click that
+    /// switches the mode and selects is taken back by a single Undo.
+    pub(crate) fn as_one_step(&mut self, work: impl FnOnce(&mut Self)) {
+        let gesture = crate::colour_field::next_gesture();
+        let previous = self.editor.history.undo_fold.replace(gesture);
+        work(self);
+        self.editor.history.undo_fold = previous;
     }
     /// Polygon Selection Fill: Shift+Cmd click (Shift+Ctrl off macOS) on a
     /// polygon inside a selected perimeter (Jason decision 2026-11-01,
@@ -134,7 +176,7 @@ impl Operandi {
             return None;
         }
         // Taken, not peeked: after a double-click, a third press starts over.
-        let (first_time, first_pos) = self.last_component_press.take()?;
+        let (first_time, first_pos, _) = self.last_component_press.take()?;
         if mods.ctrl
             || mods.alt
             || mods.command
@@ -183,7 +225,7 @@ impl Operandi {
         delay: f64,
     ) -> Option<input::GestureKind> {
         // Taken, not peeked: after a double-click, a third press starts over.
-        let (first_time, first_pos) = self.last_component_press.take()?;
+        let (first_time, first_pos, _) = self.last_component_press.take()?;
         if self.editor.scene.selection.mode != Mode::Edge
             || mods.ctrl
             || mods.alt
@@ -196,7 +238,7 @@ impl Operandi {
         }
         // Picked only on the second press, so an ordinary click on a big
         // mesh still costs one pick.
-        let Some((item, Component::Edge(a, b))) = self.pick_component(pos, r) else {
+        let Some(&(item, Component::Edge(a, b))) = self.click_hits(pos, r).first() else {
             return None;
         };
         let selection = &self.editor.scene.selection;
@@ -225,6 +267,85 @@ impl Operandi {
         };
         Some(input::GestureKind::Blocked)
     }
+    pub(super) fn paint_selection(&mut self, g: &input::Navigation, pos: Pos2, r: Rect) {
+        let mode = self.editor.scene.selection.mode;
+        // A press on an item drags it to the Items list (#55).
+        if mode == Mode::Item && self.select_press_hit {
+            return;
+        }
+        // UIC-161: the editable remove chord was translated at press time.
+        let remove = g.modifiers.ctrl;
+        // The press already took everything here (`click_hits`). Until the
+        // pointer moves there is no stroke to add a visible element for.
+        if pos == g.last && self.click_reaches_through() {
+            return;
+        }
+        let steps = g.last.distance(pos).ceil().clamp(1., 8192.) as usize;
+        // Selecting doesn't change geometry. Project candidates once per move.
+        let candidates = self.pick_candidates(g.last, pos, r);
+        let through = self.wireframe_view() && !mode.is_item_selection() && pos != g.last;
+        if through && mode == Mode::Vertex {
+            // Every candidate is already within reach of the stroke.
+            for (item, vertex, _, _) in candidates.points {
+                self.paint_selection_hit(item, Component::Vertex(vertex), remove);
+            }
+            return;
+        }
+        let surface = self.pick_surface();
+        let camera = self.camera.clone();
+        let only = self.pick_only();
+        // The press picked one element. Cover the start when it becomes a
+        // through stroke so all layers at that sample get painted.
+        let first = usize::from(!through || g.last != g.start);
+        for step in first..=steps {
+            let sample = g.last + (pos - g.last) * (step as f32 / steps as f32);
+            if through {
+                match mode {
+                    Mode::Edge => {
+                        // Only the closest at each spot, as a click (WFP-32).
+                        for (item, edge) in self.hits_through_among(sample, &candidates) {
+                            self.paint_selection_hit(item, edge, remove);
+                        }
+                    }
+                    Mode::Polygon => surface.paint_through_polygons(
+                        &camera,
+                        sample,
+                        r,
+                        picking::limit(&only),
+                        |item, face| {
+                            self.paint_selection_hit(item, Component::Polygon(face), remove);
+                        },
+                    ),
+                    _ => {}
+                }
+            } else {
+                let hit = match mode {
+                    Mode::Vertex | Mode::Edge => self.pick_among(sample, r, &surface, &candidates),
+                    _ => self.pick_component_on(sample, r, &surface),
+                };
+                if let Some((item, hit)) = hit {
+                    self.paint_selection_hit(item, hit, remove);
+                }
+            }
+        }
+    }
+
+    fn paint_selection_hit(&mut self, item: u64, hit: Component, remove: bool) {
+        // Most samples land on a component the stroke has already painted.
+        if self.paint_changes(item, hit, remove) {
+            self.click_select(Click {
+                hit: Some((item, hit)),
+                how: if remove {
+                    ClickHow::Remove
+                } else {
+                    ClickHow::Add
+                },
+                over_skipped_mesh: false,
+            });
+            self.selection_status();
+        }
+    }
+
     /// Whether painting `hit` (adding it, or removing it with `remove`)
     /// would change the selection, counting its Symmetry counterpart.
     pub(super) fn paint_changes(&self, item: u64, hit: Component, remove: bool) -> bool {
@@ -261,25 +382,16 @@ impl Operandi {
             Component::Polygon(f) => s.faces_of(item).contains(&f),
             Component::Item => s.item == Some(item) || s.also.contains(&item),
         };
-        let mirror = scene.symmetric_counterpart(item, hit, self.editor.active_symmetry());
+        let mirror = scene.symmetric_counterpart(item, hit, self.editor.symmetry_in(item));
         [Some(hit), mirror]
             .into_iter()
             .flatten()
             .any(|c| selected(c) == remove)
     }
     /// Picks at `p` and applies the click; true when it hit a component.
+    /// A click on an Instancer copy selects the whole Instancer (a
+    /// double-click picks the copy alone, copy_pick_click.rs).
     pub(crate) fn select_at(&mut self, p: Pos2, r: Rect, mods: Modifiers) -> bool {
-        self.click_at(None, p, r, mods)
-    }
-    /// `select_at` for a click in a view: it also keeps the Instancer copy
-    /// it hit for the Picked Copies rows (in `ctx`'s memory).
-    pub(crate) fn click_at(
-        &mut self,
-        ctx: Option<&egui::Context>,
-        p: Pos2,
-        r: Rect,
-        mods: Modifiers,
-    ) -> bool {
         // A copy in front of the meshes wins the click; a glyph, drawn over
         // everything, still wins over the copy.
         let copy_hit = self
@@ -287,25 +399,20 @@ impl Operandi {
             .is_none()
             .then(|| self.pick_replica_copy(p, r))
             .flatten();
-        let hit = copy_hit
-            .map(|(rep, _)| (rep, Component::Item))
-            .or_else(|| self.pick_component(p, r))
+        let how = ClickHow::from_keys(mods.shift, mods.ctrl);
+        let picked = match copy_hit {
+            Some((rep, _)) => vec![(rep, Component::Item)],
+            None => self.click_hits(p, r),
+        };
+        let hit = picked
+            .first()
+            .copied()
             .or_else(|| {
                 self.pick_reference_member(p, r)
                     .map(|id| (id, Component::Item))
             })
             // UIC-243: Backdrops go through the same click selection service.
             .or_else(|| self.pick_backdrop(p, r).map(|id| (id, Component::Item)));
-        if let Some(ctx) = ctx {
-            let copy = copy_hit.and_then(|(rep, i)| i.map(|i| (rep, i)));
-            crate::items::replicator_ui::remember_picked_copy(
-                ctx,
-                self.scenes.active_tab().id,
-                copy,
-                mods.shift,
-            );
-        }
-        let how = ClickHow::from_keys(mods.shift, mods.ctrl);
         // Only a plain click on nothing needs to know what it missed.
         let over_skipped_mesh =
             hit.is_none() && how == ClickHow::Replace && self.on_other_mesh(p, r);
@@ -315,6 +422,18 @@ impl Operandi {
             over_skipped_mesh,
         }) {
             return hit.is_some();
+        }
+        // A Wireframe click acts on every point in reach (WFP-03, 40).
+        let how_others = match how {
+            ClickHow::Remove => ClickHow::Remove,
+            ClickHow::Replace | ClickHow::Add => ClickHow::Add,
+        };
+        for &other in picked.iter().skip(1) {
+            self.click_select(Click {
+                hit: Some(other),
+                how: how_others,
+                over_skipped_mesh: false,
+            });
         }
         if hit.is_some() {
             // SL-03: Shortest Path Mode adds the path to a Shift+clicked element.

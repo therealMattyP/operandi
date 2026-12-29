@@ -239,10 +239,12 @@ impl Operandi {
     /// Selects effector `fx` alone, in Items mode, so W, E and R move,
     /// turn and scale it (effectors are moved as items, MFP-05).
     pub(crate) fn select_effector(&mut self, fx: u64) {
-        if !self.editor.scene.selection.mode.is_item_selection() {
-            self.run(Command::Mode(Mode::Item));
-        }
-        self.run(Command::SelectItem(Some(fx)));
+        self.as_one_step(|app| {
+            if !app.editor.scene.selection.mode.is_item_selection() {
+                app.run(Command::Mode(Mode::Item));
+            }
+            app.run(Command::SelectItem(Some(fx)));
+        });
     }
 
     /// Move, Rotate or Scale starting while an effector step is picked:

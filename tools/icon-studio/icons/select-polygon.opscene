@@ -329,9 +329,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.058556334405846,
+            1.058556334405846,
+            1.058556334405846
           ],
           "zxy": false
         },
@@ -449,9 +449,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.058556334405846,
+            1.058556334405846,
+            1.058556334405846
           ],
           "zxy": false
         },
@@ -569,9 +569,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.058556334405846,
+            1.058556334405846,
+            1.058556334405846
           ],
           "zxy": false
         },
@@ -615,7 +615,7 @@
                 2
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -627,7 +627,127 @@
                 0
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            }
+          ],
+          "uv_maps": {}
+        },
+        "parent": null,
+        "source_id": null,
+        "source_display_name": null
+      },
+      {
+        "id": 8,
+        "name": "Ink backing",
+        "visible": true,
+        "transform": {
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.058556334405846,
+            1.058556334405846,
+            1.058556334405846
+          ],
+          "zxy": false
+        },
+        "mesh": {
+          "attributes": {
+            "representations": [],
+            "creases": [],
+            "uv_records": {},
+            "corner_normals": {},
+            "point_weights": {},
+            "point_colors": {},
+            "degenerate_faces": []
+          },
+          "vertices": [
+            [
+              -0.376187670063074,
+              0.7090740699369261,
+              -0.376187670063074
+            ],
+            [
+              -0.7633057867297408,
+              0.3597944332702595,
+              0.36021008327025933
+            ],
+            [
+              -0.38907759672974057,
+              -0.38866194672974075,
+              0.7344382732702595
+            ],
+            [
+              0.3473201566035928,
+              -0.7379415833964075,
+              0.3473201566035928
+            ],
+            [
+              0.7344382732702595,
+              -0.38866194672974075,
+              -0.38907759672974057
+            ],
+            [
+              0.36021008327025933,
+              0.3597944332702595,
+              -0.7633057867297408
+            ]
+          ],
+          "faces": [
+            {
+              "vertices": [
+                0,
+                1,
+                2
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                0,
+                2,
+                3
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                0,
+                3,
+                4
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                0,
+                4,
+                5
+              ],
+              "uv": null,
+              "material": "Ink",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -640,7 +760,7 @@
         "source_display_name": null
       }
     ],
-    "next_id": 8,
+    "next_id": 9,
     "selection": {
       "item": null,
       "mode": "Polygon",

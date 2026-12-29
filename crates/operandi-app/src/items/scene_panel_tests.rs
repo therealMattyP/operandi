@@ -405,7 +405,7 @@ fn shear_rows_show_type_and_reset_the_items_lean() {
     assert_eq!(a.item_fields["shear0"], "0.5");
     // The Reset menu's Shear entry runs this line.
     a.run_command_line(&crate::item_transform_ui::line(
-        "reset",
+        "transform.reset",
         operandi_core::camera_props::TransformReset::Shear,
     ));
     assert_eq!(

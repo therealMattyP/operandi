@@ -24,28 +24,44 @@ fn write_executable(path: &Path, body: &str) {
 /// A fake Cargo whose `--no-run` build lists one test program (a script
 /// that exits `test_status`) and then exits `build_status`.
 fn run_test_all(build_status: i32, test_status: i32) -> (i32, String) {
+    run_test_all_on(build_status, &[("one", test_status)])
+}
+
+/// The same with a test program per (crate folder, exit status), all with
+/// the same name.
+fn run_test_all_on(build_status: i32, crates: &[(&str, i32)]) -> (i32, String) {
+    static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "operandi-scripts-gate-{}-{build_status}-{test_status}",
-        std::process::id()
+        "operandi-scripts-gate-{}-{}",
+        std::process::id(),
+        RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("fake-test");
-    write_executable(
-        &exe,
-        &format!("#!/bin/sh\necho 'test result: ok. 1 passed; 0 failed'\nexit {test_status}\n"),
-    );
-    let artifact = format!(
-        r#"{{"reason":"compiler-artifact","executable":"{}","profile":{{"test":true}},"target":{{"name":"fake","kind":["test"]}},"manifest_path":"{}"}}"#,
-        exe.display(),
-        dir.join("Cargo.toml").display()
-    );
-    let message =
-        r#"{"reason":"compiler-message","message":{"rendered":"error: linking failed\n"}}"#;
+    let mut messages = vec![
+        r#"{"reason":"compiler-message","message":{"rendered":"error: linking failed\n"}}"#
+            .to_string(),
+    ];
+    for (name, status) in crates {
+        let folder = dir.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("fake-test");
+        write_executable(
+            &exe,
+            &format!("#!/bin/sh\necho 'test result: ok. 1 passed; 0 failed'\nexit {status}\n"),
+        );
+        messages.push(format!(
+            r#"{{"reason":"compiler-artifact","executable":"{}","profile":{{"test":true}},"target":{{"name":"fake","kind":["test"]}},"manifest_path":"{}"}}"#,
+            exe.display(),
+            folder.join("Cargo.toml").display()
+        ));
+    }
     let cargo = dir.join("fake-cargo");
     write_executable(
         &cargo,
-        &format!("#!/bin/sh\nprintf '%s\\n' '{artifact}' '{message}'\nexit {build_status}\n"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}'\nexit {build_status}\n",
+            messages.join("' '")
+        ),
     );
     let out = Command::new("sh")
         .arg(repo_root().join("scripts/test-all.sh"))
@@ -86,6 +102,25 @@ fn test_all_passes_when_everything_passes() {
     let (code, text) = run_test_all(0, 0);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("1 tests passed"), "{text}");
+}
+
+/// Two crates' test programs may have the same name (core's and the
+/// bridge's are both "all"): each one's result counts.
+#[test]
+fn test_all_tells_programs_of_the_same_name_apart() {
+    let (code, text) = run_test_all_on(0, &[("core", 0), ("bridge", 0)]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("2 tests passed"), "{text}");
+    for (failing, statuses) in [("core", [1, 0]), ("bridge", [0, 1])] {
+        let crates = [("core", statuses[0]), ("bridge", statuses[1])];
+        let (code, text) = run_test_all_on(0, &crates);
+        assert_ne!(code, 0, "{text}");
+        assert!(
+            text.contains(&format!("=== FAILED: fake-test ({failing})")),
+            "{text}"
+        );
+        assert!(text.contains("1 tests passed"), "{text}");
+    }
 }
 
 /// check-fast.sh's scope for a set of changed paths, from the Cargo lines

@@ -120,6 +120,17 @@ impl BoxBounds {
         Self::new(next.position(), next.size())?;
         Ok(next)
     }
+    /// A Ctrl drag of one side (#1451): the box becomes a cube round its
+    /// centre, every side as long as Resize from Center would make the
+    /// dragged one, whatever the Handle Mode.
+    pub fn haul_evenly(self, axis: usize, coordinate: f64) -> Result<Self> {
+        if axis > 2 || !coordinate.is_finite() {
+            return Err("Invalid Cube side coordinate".into());
+        }
+        let center = self.position();
+        let size = (coordinate - center[axis]).abs() * 2.;
+        Self::new(center, DVec3::splat(size))
+    }
 }
 
 /// Approved BOX-Q01 product topology: one quad at zero depth, empty for two
@@ -150,7 +161,7 @@ pub fn cube_geometry(position: DVec3, size: DVec3) -> Result<crate::Mesh> {
         faces: vec![crate::Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -170,7 +181,7 @@ pub fn append_geometry(target: &mut crate::Mesh, mut generated: crate::Mesh) -> 
     if !material.is_empty() {
         for face in &mut generated.faces {
             if face.material.is_empty() {
-                face.material = material.clone();
+                face.material = material.as_str().into();
             }
         }
     }
@@ -178,6 +189,12 @@ pub fn append_geometry(target: &mut crate::Mesh, mut generated: crate::Mesh) -> 
     if texture_map != crate::PRIMITIVE_UV_MAP
         && let Some(map) = generated.uv_maps.remove(crate::PRIMITIVE_UV_MAP)
     {
+        // The map's record ids go by the same name (#2668: a Cone or an
+        // Ellipsoid has them, and was refused without this).
+        let records = &mut generated.attributes.uv_records;
+        if let Some(ids) = records.remove(crate::PRIMITIVE_UV_MAP) {
+            records.insert(texture_map.clone(), ids);
+        }
         generated.uv_maps.insert(texture_map, map);
     }
     crate::append_mesh(target, generated)
@@ -265,7 +282,7 @@ pub fn segmented_cube(position: DVec3, size: DVec3, segments: [u32; 3]) -> Resul
                 mesh.faces.push(crate::Face {
                     vertices: corners,
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

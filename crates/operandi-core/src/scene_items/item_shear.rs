@@ -174,6 +174,11 @@ pub fn placed(linear: DMat3, position: DVec3) -> DMat4 {
 pub fn baked_into_points(scene: &crate::Scene) -> (crate::Scene, Vec<String>) {
     let mut out = scene.clone();
     let mut names = Vec::new();
+    // Nearly every scene: nothing leans, so nothing below would change.
+    if scene.items.iter().all(|i| is_none(&i.transform.shear)) {
+        return (out, names);
+    }
+    let children_of = scene.children_by_parent();
     for id in scene.tree_order() {
         let Some(item) = out.item(id) else { continue };
         let t = item.transform.clone();
@@ -190,11 +195,12 @@ pub fn baked_into_points(scene: &crate::Scene) -> (crate::Scene, Vec<String>) {
         }
         let baked = crate::item_transform_ops::bake_mesh(&item.mesh, b);
         names.push(item.name.clone());
-        let children: Vec<(u64, Transform)> = out
-            .items
-            .iter()
-            .filter(|c| c.parent == Some(id))
-            .filter_map(|c| {
+        let children: Vec<(u64, Transform)> = children_of
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter_map(|&c| {
+                let c = out.item(c)?;
                 let placed = c.primaries_for_placement(b * c.placement_matrix()).ok()?;
                 Some((c.id, from_matrix(placed, &c.transform)?))
             })

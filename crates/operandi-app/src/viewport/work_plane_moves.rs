@@ -1,30 +1,35 @@
 //! Moving the work plane by hand (Work Plane spec WP-29..33, WP-71): the
 //! handlers behind the command lines and default keys (registered in
-//! `commands/work_plane_commands.rs`) and the Work Plane Settings rows
-//! (Edit, Rotate, Offset). The maths is in
+//! `commands/work_plane_commands.rs`) and the Rotate, Offset and Edit
+//! dialogs (`work_plane_dialogs.rs`). The maths is in
 //! `operandi_core::workplane_edit`; every change is one
 //! `Command::Workplane`, so one undo step (Jason, 2026-12-06).
 use super::*;
-use crate::commands::work_plane_commands::QUARTER_TURN;
 use operandi_core::workplane_edit as edit;
 
 impl Operandi {
     /// The plane as it acts now: the fixed one, or the automatic one on
     /// the view's major plane.
-    fn current_workplane(&self) -> operandi_core::Workplane {
+    pub(crate) fn current_workplane(&self) -> operandi_core::Workplane {
         let view_plane = self.units_preferences.view_plane(self.camera.basis().3);
         let mut plane = edit::effective(&self.editor.scene.workplane, view_plane);
         plane.center = self.workplane_center();
         plane
     }
-    /// Make `plane` the work plane (one undo step when it changes), show
-    /// it, and say `what` happened.
+    /// Make `plane` the work plane (one undo step when it changes) and say
+    /// `what` happened. A placed plane shows its grid; back to automatic
+    /// hides it, so the Work Plane button turns fully off.
     pub(crate) fn set_workplane(&mut self, plane: operandi_core::Workplane, what: &str) {
         if plane != self.editor.scene.workplane && !self.run_ok(Command::Workplane(plane)) {
             return;
         }
         self.status = what.into();
-        self.show_workplane();
+        if self.editor.scene.workplane == operandi_core::Workplane::default() {
+            self.hide_automatic_workplane();
+        } else {
+            self.show_workplane();
+        }
+        self.face_work_plane();
     }
 
     pub(crate) fn workplane_error(&mut self, message: &str) {
@@ -62,12 +67,12 @@ impl Operandi {
             None => self.status = "Align Work Plane to Geometry: point at a surface".into(),
         }
     }
-    /// `operandi.workPlane.offsetToSurface` (WP-31, Alt+O): the centre to
-    /// the surface point under the pointer, the axes kept.
+    /// `operandi.workPlane.offsetToSurface` (WP-88, Alt+O): an unturned plane
+    /// facing the view, as high as the surface point under the pointer.
     pub(crate) fn offset_workplane_to_surface(&mut self) {
         match self.surface_under_pointer() {
             Some((point, _)) => {
-                let plane = edit::moved_to(&self.current_workplane(), point);
+                let plane = edit::unturned_at(point, self.camera.basis().3);
                 self.set_workplane(plane, "Work plane moved to the surface");
             }
             None => self.status = "Offset Work Plane to Surface: point at a surface".into(),
@@ -121,138 +126,4 @@ impl Operandi {
             None => self.workplane_error("Work plane: the values must be finite numbers"),
         }
     }
-}
-
-/// Limit for the settings' distance fields, in metres.
-const MAX_SETTINGS_DISTANCE: f64 = 1e9;
-
-/// One full turn in either direction in the settings' angle fields.
-const MAX_SETTINGS_ANGLE: f64 = 360.;
-/// Start the Offset control at one metre.
-const DEFAULT_OFFSET_DISTANCE: f64 = 1.;
-
-/// The Edit, Rotate and Offset rows of Work Plane Settings (WP-30..32).
-/// UIC-51/53/105: standard fields with commit/cancel and grouped rows.
-/// An `Operandi` method so the window layout area needn't name the
-/// viewport area (docs/AREA_DEPENDENCIES.md).
-impl Operandi {
-    pub(crate) fn work_plane_settings_rows(&mut self, ui: &mut Ui) {
-        use crate::form::rows;
-        rows::section(ui, "Position and Rotation", false, |ui| {
-            edit_settings(self, ui);
-        });
-        rows::section(ui, "Rotate and Offset", false, |ui| {
-            rotate_offset_settings(self, ui);
-        });
-    }
-}
-
-fn edit_settings(app: &mut Operandi, ui: &mut Ui) {
-    use crate::form::{Unit, rows};
-    let (center, degrees) = edit::edit_values(&app.editor.scene.workplane);
-    let (mut c, mut d) = (center, degrees);
-    let mut dragging = false;
-    let mut started = false;
-    for (k, name) in ["X", "Y", "Z"].iter().enumerate() {
-        let response = rows::number_d(
-            ui,
-            &format!("Center {name}"),
-            &mut c[k],
-            0.,
-            Unit::Distance,
-            -MAX_SETTINGS_DISTANCE..=MAX_SETTINGS_DISTANCE,
-            "The work plane's origin, in world coordinates",
-        );
-        dragging |= response.dragged();
-        started |= response.drag_started();
-    }
-    for (k, name) in ["X", "Y", "Z"].iter().enumerate() {
-        let response = rows::number_d(
-            ui,
-            &format!("Rotation {name}"),
-            &mut d[k],
-            0.,
-            Unit::Angle,
-            -MAX_SETTINGS_ANGLE..=MAX_SETTINGS_ANGLE,
-            "The work plane's turn from the world axes (Y applies first, then X, then Z)",
-        );
-        dragging |= response.dragged();
-        started |= response.drag_started();
-    }
-    // UIC-53/160: a live scrub runs the same command as a typed edit.
-    // Reuse the gesture's undo step across frames.
-    let id = ui.id().with("work-plane-edit-gesture");
-    let gesture = ui.data_mut(|m| {
-        if started {
-            m.insert_temp(id, crate::colour_field::next_gesture());
-        }
-        if dragging {
-            m.get_temp(id)
-        } else {
-            m.remove_temp::<u64>(id)
-        }
-    });
-    if c != center || d != degrees {
-        let previous = app.editor.history.undo_fold;
-        app.editor.history.undo_fold = gesture.filter(|_| dragging).or(previous);
-        app.execute(&format!(
-            "operandi.workPlane.edit {} {} {} {} {} {}",
-            c.x, c.y, c.z, d.x, d.y, d.z
-        ));
-        app.editor.history.undo_fold = previous;
-    }
-}
-
-fn rotate_offset_settings(app: &mut Operandi, ui: &mut Ui) {
-    use crate::form::{Unit, rows};
-    let id = ui.id().with("work-plane-moves");
-    let (mut axis, mut angle, mut distance): (usize, f64, f64) = ui
-        .data(|m| m.get_temp(id))
-        .unwrap_or((0, QUARTER_TURN, DEFAULT_OFFSET_DISTANCE));
-    let axes = [(0, "X"), (1, "Y"), (2, "Z")];
-    rows::choice_d(
-        ui,
-        "Axis",
-        &mut axis,
-        &0,
-        &axes,
-        "The work plane's own axis to turn about or move along",
-    );
-    rows::number_d(
-        ui,
-        "Angle",
-        &mut angle,
-        QUARTER_TURN,
-        Unit::Angle,
-        -MAX_SETTINGS_ANGLE..=MAX_SETTINGS_ANGLE,
-        "How far Rotate turns the plane",
-    );
-    if rows::button(ui, "Rotate")
-        .on_hover_text("Rotate the work plane about its axis")
-        .clicked()
-    {
-        app.execute(&format!(
-            "operandi.workPlane.rotate {} {angle}",
-            axes[axis].1
-        ));
-    }
-    rows::number_d(
-        ui,
-        "Distance",
-        &mut distance,
-        DEFAULT_OFFSET_DISTANCE,
-        Unit::Distance,
-        -MAX_SETTINGS_DISTANCE..=MAX_SETTINGS_DISTANCE,
-        "How far Offset moves the plane",
-    );
-    if rows::button(ui, "Offset")
-        .on_hover_text("Offset the work plane along its axis")
-        .clicked()
-    {
-        app.execute(&format!(
-            "operandi.workPlane.offset {} {distance}",
-            axes[axis].1
-        ));
-    }
-    ui.data_mut(|m| m.insert_temp(id, (axis, angle, distance)));
 }

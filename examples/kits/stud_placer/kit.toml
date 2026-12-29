@@ -1,0 +1,31 @@
+[kit]
+id = "stud_placer"
+name = "Stud Placer"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Example kit: a tool that reacts to clicks, drags and a key."
+
+[runtime]
+python = "studs.py"
+
+[[tool]]
+id = "place"
+label = "Place Studs"
+hint = "Click a surface to put a stud on it, drag a stud to move it, Backspace takes the last one away"
+events = "place"
+keys = ["backspace"]
+layers = ["snapping"]
+
+[[tool.field]]
+key = "size"
+kind = "distance"
+default = 0.1
+hint = "How wide each stud is"
+
+[[tool.field]]
+key = "height"
+kind = "distance"
+default = 0.05
+hint = "How far each stud stands out"

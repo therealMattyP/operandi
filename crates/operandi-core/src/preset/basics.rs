@@ -108,11 +108,13 @@ fn preset(b: &Basic) -> Preset {
                     format!("{} Material", b.name),
                     NodeKind::Material(channels),
                 ),
-            ],
+            ]
+            .into(),
             next_id: 3,
             outputs: Default::default(),
             node_graphs: Default::default(),
-        },
+        }
+        .into(),
         ..Scene::default()
     };
     Preset {

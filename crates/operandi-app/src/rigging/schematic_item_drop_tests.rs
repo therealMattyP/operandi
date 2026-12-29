@@ -97,31 +97,11 @@ fn dropping_items_from_the_items_list_adds_their_nodes_in_one_step() {
 
 /// Lets a channel drag go at `at`, as if it came from Properties.
 fn drop_channel(rig: &mut Rig, channel: String, at: egui::Pos2) -> Vec<String> {
-    rig.frame(vec![Event::PointerMoved(at)]);
-    rig.frame(vec![button(
-        at,
-        PointerButton::Primary,
-        true,
-        Modifiers::NONE,
-    )]);
-    egui::DragAndDrop::set_payload(
-        &rig.ctx,
-        crate::form::rows::ChannelDrag {
-            channels: vec![channel],
-            selected: false,
-        },
-    );
-    let (_, lines) = rig.frame(vec![button(
-        at,
-        PointerButton::Primary,
-        false,
-        Modifiers::NONE,
-    )]);
-    rig.frame(vec![]);
-    lines
-        .into_iter()
-        .filter(|l| l.starts_with("operandi.rig."))
-        .collect()
+    let drag = crate::form::rows::ChannelDrag {
+        channels: vec![channel],
+        selected: false,
+    };
+    drop_payload(rig, drag, at)
 }
 
 #[test]
@@ -142,4 +122,95 @@ fn ng177_a_channel_dropped_on_its_node_s_left_half_maps_as_an_input() {
     let empty = rig.canvas().max - egui::vec2(30., 30.);
     let lines = drop_channel(&mut rig, format!("{id}:scl.X"), empty);
     assert!(!lines[0].contains("as:input"), "{lines:?}");
+}
+
+/// The Schematic with its only workspace removed, and the middle of its
+/// canvas (which an empty Schematic fills the same way).
+fn empty_rig() -> (Rig, egui::Pos2) {
+    let mut rig = Rig::new();
+    let at = rig.canvas().center();
+    // Back to the plain items: no rig pieces, links or pages.
+    rig.s.a.editor.scene.animation = Default::default();
+    rig.frame(vec![]);
+    assert_eq!(rig.s.a.schematic.page, None, "no page left");
+    (rig, at)
+}
+
+/// Presses at `at`, takes up `payload` and lets go; the lines that ran.
+fn drop_payload<T: std::any::Any + Send + Sync>(
+    rig: &mut Rig,
+    payload: T,
+    at: egui::Pos2,
+) -> Vec<String> {
+    rig.frame(vec![Event::PointerMoved(at)]);
+    let press = |down| button(at, PointerButton::Primary, down, Modifiers::NONE);
+    rig.frame(vec![press(true)]);
+    egui::DragAndDrop::set_payload(&rig.ctx, payload);
+    let (_, lines) = rig.frame(vec![press(false)]);
+    rig.frame(vec![]);
+    lines
+        .into_iter()
+        .filter(|l| l.starts_with("operandi.rig."))
+        .collect()
+}
+
+/// How far a node may land from the pointer: places are whole page points.
+const ROUNDING: f32 = 1.;
+
+#[test]
+fn items_dropped_on_an_empty_schematic_start_a_workspace_in_one_step() {
+    let (mut rig, at) = empty_rig();
+    let (a, b) = (rig.s.ids[0], rig.s.ids[1]);
+    let steps = rig.s.a.editor.history.undo.len();
+    let gone = u64::MAX;
+    let lines = drop_payload(&mut rig, ItemsDrag(vec![a, gone, b]), at);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("operandi.rig.workspaceAdd"),
+        "{lines:?}"
+    );
+    assert_eq!(rig.s.a.editor.history.undo.len(), steps + 1);
+    let nodes = &rig.s.a.editor.scene.animation.rig.workspaces[0].nodes;
+    assert_eq!(nodes.len(), 2, "only items in the scene");
+    let (pa, pb) = (
+        rig.node_screen(&format!("item:{a}")).expect("a's node"),
+        rig.node_screen(&format!("item:{b}")).expect("b's node"),
+    );
+    let mid = pa + (pb - pa) / 2.;
+    assert!((mid - at).length() <= ROUNDING, "{mid:?} at {at:?}");
+    rig.s.a.execute("app.undo");
+    assert!(rig.s.a.editor.scene.animation.rig.workspaces.is_empty());
+}
+
+#[test]
+fn items_no_longer_in_the_scene_start_no_workspace() {
+    let (mut rig, at) = empty_rig();
+    let lines = drop_payload(&mut rig, ItemsDrag(vec![u64::MAX]), at);
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn a_channel_dropped_on_an_empty_schematic_lands_at_the_drop() {
+    let (mut rig, at) = empty_rig();
+    let (id, key) = (rig.s.ids[0], rig.item(0));
+    drop_channel(&mut rig, format!("{id}:pos.X"), at);
+    assert_eq!(rig.s.a.editor.scene.animation.rig.workspaces.len(), 1);
+    let node = rig.node_screen(&key).expect("the item's node");
+    assert!((node - at).length() <= ROUNDING, "{node:?} at {at:?}");
+}
+
+#[test]
+fn a_drop_after_undoing_the_page_lands_at_the_drop_again() {
+    let (mut rig, at) = empty_rig();
+    let (id, key) = (rig.s.ids[0], rig.item(0));
+    drop_payload(&mut rig, ItemsDrag(vec![id]), at);
+    // The first page is panned, then undone.
+    let page = rig.s.a.schematic.page.expect("a page");
+    rig.s.a.schematic.set_view(page, egui::vec2(70., -40.), 1.);
+    rig.s.a.execute("app.undo");
+    rig.frame(vec![]);
+    assert_eq!(rig.s.a.schematic.page, None, "undone");
+    drop_payload(&mut rig, ItemsDrag(vec![id]), at);
+    let node = rig.node_screen(&key).expect("the item's node");
+    assert!((node - at).length() <= ROUNDING, "{node:?} at {at:?}");
 }

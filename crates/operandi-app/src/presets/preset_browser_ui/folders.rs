@@ -207,7 +207,7 @@ impl Operandi {
             ui.painter().rect_filled(
                 rect.shrink(1.),
                 3.,
-                ui.visuals().selection.bg_fill.gamma_multiply(0.5),
+                crate::theme::orange().gamma_multiply(0.5),
             );
         }
         let art = Rect::from_center_size(picture.center(), picture.size() * 0.8);
@@ -280,8 +280,9 @@ impl Operandi {
             ui.painter().rect_filled(
                 response.rect.shrink(1.),
                 LIT_CORNER,
-                theme::chrome::active(),
+                theme::lit::toolbox_fill(),
             );
+            theme::lit::paint_rim(ui, response.rect.shrink(1.), LIT_CORNER);
         }
         let side = LAYOUT_ICON.min(response.rect.height());
         let art = Rect::from_center_size(response.rect.center(), vec2(side, side));
@@ -321,9 +322,13 @@ impl Operandi {
                     return;
                 }
             };
+        // The browser on screen: the zone's when it last drew in one.
+        let zone = self.preset_browser.last_in_zone;
+        self.preset_browser.set_in_zone(zone);
         let now = self.preset_browser.layout;
         let next = match args[0] {
             Some("?") => {
+                self.preset_browser.set_in_zone(false);
                 self.status = now.script_name().into();
                 return;
             }
@@ -334,6 +339,7 @@ impl Operandi {
             Some(v) => match BrowserLayout::from_script(v) {
                 Some(l) => l,
                 None => {
+                    self.preset_browser.set_in_zone(false);
                     self.status =
                         "operandi.pbview.layout: layout is tree (0) or folders (1)".into();
                     return;
@@ -341,6 +347,7 @@ impl Operandi {
             },
         };
         self.preset_browser.set_layout(next);
+        self.preset_browser.set_in_zone(false);
     }
 }
 

@@ -22,7 +22,7 @@ pub(super) const COMMANDS: &[Entry] = &[
     // viewport it runs one-shot with the tool's attributes (UV-Q20).
     script("uv.unwrap", Modeling, "UV Unwrap of the visible polygons into the UV map (one-shot for now); unnamed attributes keep the last values.")
         .headless(
-            "UV Unwrap of the visible polygons into the UV map (one-shot for now); unnamed attributes keep the last values.",
+            "UV Unwrap of the visible polygons of every selected mesh into the UV map (one-shot for now); unnamed attributes keep the last values. Selected edges are seams in Edges mode only. A closed shape with no seam comes out as one island per polygon.",
             &[
             jopt(
                 "iter",
@@ -60,7 +60,7 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "integer|string",
                 "0 selectedEdges, 1 seamMap, 2 selectionSet.",
             ),
-            jopt("seamName", "string", "Seam map name."),
+            jopt("seamName", "string", "Seam map name (default the one the Seams buttons use, UV Seam at first)."),
             jopt("pickName", "string", "Edge selection set name."),
         ],
         )
@@ -136,7 +136,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.uv.atlas angle:0.7854"),
     script("uv.pack", Modeling, "Pack UVs of the UV map; only the selected polygons' islands move when polygons are selected.")
         .headless(
-            "Pack UVs of the UV map; only the selected polygons' islands move when polygons are selected.",
+            "Pack UVs of the UV map; only the selected polygons' islands move when polygons are selected. Every selected mesh that has the map packs into the same square, sized by the meshes' own units (item scale doesn't count). bbox:true packs by each piece's box, much quicker with many pieces. Unnamed attributes keep the last values.",
             &[
             jopt("pack", "boolean", "Islands may move."),
             jopt(
@@ -249,7 +249,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         )
         .args(&[arg("name", TEXT, N)])
         .undo()
-        .example("operandi.uvMap.delete \"Texture 2,Texture 3\""),
+        .example("operandi.uvMap.delete \"Texture (2),Texture (3)\""),
     script("operandi.uvMap.copy", Modeling, "Copies a whole UV map of the active mesh to the UV map clipboard.")
         .operandi()
         .headless(
@@ -367,6 +367,21 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .undo()
         .example("operandi.uv.texel action:overall density:512"),
+    script("operandi.uv.sampleTexel", Modeling, "Sample Texel Density: remembers the density of selected islands.")
+        .operandi()
+        .headless(
+            "Sample selected UV islands at their combined texel density, saving the target density for subsequent applications.",
+            &[
+                jopt("imageSize", "number", "Texture size in pixels (the panel's value)."),
+                jopt("worldSpace", "boolean", "Item scale counts (the panel's value)."),
+            ],
+        )
+        .args(&[
+            opt("imageSize", FLOAT, N, None),
+            opt("worldSpace", BOOL, N, None),
+        ])
+        .quiet()
+        .example("operandi.uv.sampleTexel"),
     script("operandi.uv.realWorldSize", Modeling, "Real World Size: one UV unit stands for a length.")
         .operandi()
         .headless(
@@ -412,9 +427,9 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("operandi.uv.moveSew", Modeling, "Move and Sew: moves an island to the seam, then joins it.")
         .operandi()
         .headless(
-            "Move and Sew (UVT-62): move (turn, and scale) the island across each selected seam so the seam lines up, then join it, one undo step.",
+            "Move and Sew (UVT-62): move (turn, and scale) whole islands so the selected seam edges line up, then join those edges, one undo step. Edges only; none stay selected.",
             &[
-                jopt("connect", "string", "average (default), selected or unselected."),
+                jopt("connect", "string", "The island that stays: average (default, both meet halfway), selected (the one the edge was picked on) or unselected."),
                 jopt("scale", "boolean", "Scale the island to fit (default true)."),
             ],
         )
@@ -429,29 +444,31 @@ pub(super) const COMMANDS: &[Entry] = &[
         .headless("Select UV Border (UVT-80): select the edges on every island's outline.", &[])
         .undo()
         .example("operandi.uv.selectBorder"),
-    script("operandi.uv.selectErrors", Modeling, "Select Error UVs: selects polygons failing the ticked tests.")
+    script("operandi.uv.selectErrors", Modeling, "Select Error UVs: selects polygons failing the ticked checks.")
         .operandi()
         .headless(
-            "Select Error UVs (UVT-81): select the polygons that fail any ticked test.",
+            "Select Error UVs (UVT-81): add the polygons that fail any ticked check to the polygon selection, on every selected mesh.",
             &[
+                jopt("map", "string", "The UV map to check (default: the selected one)."),
                 jopt("cross", "boolean", "Overlapping another UV polygon."),
-                jopt("self", "boolean", "Twisted (bow-tie) UV polygons."),
+                jopt("self", "boolean", "Its own edges cross (a bow tie)."),
                 jopt("flipped", "boolean", "Wound clockwise in UV."),
-                jopt("stacked", "boolean", "Exactly on top of another."),
+                jopt("stacked", "boolean", "The same UV polygon in the same place as another."),
                 jopt("udim", "boolean", "Crossing a UDIM tile border."),
                 jopt("zero", "boolean", "Zero UV area."),
             ],
         )
         .args(&[
+            opt("map", TEXT, N, None),
             opt("cross", BOOL, N, Some("true")),
             opt("self", BOOL, N, Some("true")),
             opt("flipped", BOOL, N, Some("true")),
-            opt("stacked", BOOL, N, Some("true")),
+            opt("stacked", BOOL, N, Some("false")),
             opt("udim", BOOL, N, Some("false")),
             opt("zero", BOOL, N, Some("true")),
         ])
         .undo()
-        .example("operandi.uv.selectErrors flipped:true cross:false"),
+        .example("operandi.uv.selectErrors stacked:true cross:false"),
     script("operandi.uv.selectUnmapped", Modeling, "Select Unmapped: selects polygons with no UVs in the map.")
         .operandi()
         .headless(
@@ -479,9 +496,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[opt("mode", ArgType::Choice(&["connectivity", "selection"]), N, Some("connectivity"))])
         .undo()
         .example("operandi.uv.paste mode:selection"),
-    script("operandi.uv.delete", Modeling, "Delete UVs: removes the selected polygons' UVs from the map.")
+    script("operandi.uv.delete", Modeling, "Delete UVs: removes the selected polygons' UVs from the map, or every polygon's when none is selected.")
         .operandi()
-        .headless("Delete UVs (UVT-93): the selected polygons become unmapped, one undo step.", &[])
+        .headless("Delete UVs (UVT-93): the selected polygons become unmapped, or every polygon when none is selected. One undo step.", &[])
         .undo()
         .example("operandi.uv.delete"),
     script("operandi.uv.setValue", Modeling, "Set UV Value: sets U or V of the selected points.")
@@ -498,6 +515,15 @@ pub(super) const COMMANDS: &[Entry] = &[
         .headless("Rotate Polygon UVs (UVT-95): each selected polygon's corners take the next corner's UV, one undo step.", &[])
         .undo()
         .example("operandi.uv.rotatePolygons"),
+    script("operandi.tangentBasis.create", Modeling, "Create Tangent Basis: stores each corner's tangents for a UV map (RVM-02).")
+        .operandi()
+        .headless(
+            "Store the tangent and bitangent of every triangle and quad corner for a UV map on the active meshes, by the MikkTSpace method, in a tangent basis map with the UV map's name; run again to refresh it after an edit. Polygons with 5 or more sides get no values. One undo step.",
+            &[jopt("uvMap", "string", "The UV map; left out, every UV map gets one.")],
+        )
+        .args(&[opt("uvMap", TEXT, N, None)])
+        .undo()
+        .example("operandi.tangentBasis.create Texture"),
     script("operandi.uv.straighten", Modeling, "Straighten UVs: lays each selected edge chain onto the straight line between its ends.")
         .operandi()
         .headless(
@@ -523,7 +549,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         )
         .args(&[opt("names", TEXT, N, None)])
         .undo()
-        .example("operandi.uv.mergeMaps names:Texture,Texture 2"),
+        .example("operandi.uv.mergeMaps names:Texture,Texture (2)"),
     script("operandi.uv.seam", Modeling, "Seams menu: adds, clears, selects or deletes a UV seam map's edges; marker grows a Conditional Loop into it.")
         .operandi()
         .headless(

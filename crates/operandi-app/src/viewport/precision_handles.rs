@@ -334,7 +334,11 @@ impl Operandi {
                     self.planar.last_base = None;
                     // #24: down to 0% (items 0.1%); the base length is
                     // never 0.
-                    let factor = (along / abs.base[axis]).max(self.scale_floor());
+                    let factor = super::handle_drag::clamp_drag_scale(
+                        along / abs.base[axis],
+                        self.scale_floor(),
+                        params.negative_scale,
+                    );
                     if self.handle_constrain {
                         // Ctrl: every axis by the same factor (HM-30).
                         params.delta = DVec3::splat(factor);

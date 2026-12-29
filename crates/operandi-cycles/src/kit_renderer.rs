@@ -29,6 +29,12 @@ pub fn render(
     base: Option<Vec<f32>>,
     control: &RenderControl,
 ) -> Result<Image> {
+    if prepared.needs_baking() {
+        control.set_status(Some(format!(
+            "{}: baking the materials' pictures",
+            renderer.label
+        )));
+    }
     let snapshot = snapshot::finish(prepared, meshes);
     let names = snapshot.render.outputs.clone();
     let frame = snapshot.frame;

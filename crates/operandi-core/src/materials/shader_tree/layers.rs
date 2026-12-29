@@ -6,7 +6,8 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageSettings {
-    /// Scalar effects: black maps to Low, white to High.
+    /// Black maps to Low, white to High (scalar effects only without
+    /// `measured`).
     pub low_value: f64,
     pub high_value: f64,
     pub invert_red: bool,
@@ -27,6 +28,11 @@ pub struct ImageSettings {
     /// by name; `None` is the Composite. Absent from files without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub psd_layer: Option<String>,
+    /// Adjusts as the reference was measured to (LTL-33, 94): Low and High
+    /// Value on every effect, before Contrast, and Brightness added last.
+    /// Off in scenes saved before the marker, which keep their look.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
 }
 impl Default for ImageSettings {
     fn default() -> Self {
@@ -47,8 +53,17 @@ impl Default for ImageSettings {
             antialiasing_strength: 1.,
             minimum_spot: 1.,
             psd_layer: None,
+            measured: true,
         }
     }
+}
+/// What an Image Map saved without settings has: the defaults, and the look
+/// from before the measurements.
+fn settings_before_version_15() -> Box<ImageSettings> {
+    Box::new(ImageSettings {
+        measured: false,
+        ..ImageSettings::default()
+    })
 }
 impl ImageSettings {
     pub fn channels(&mut self) -> Vec<(&'static str, Channel<'_>)> {
@@ -166,7 +181,7 @@ pub enum TextureSource {
     /// its adjustments (G-05; absent before version 15: the defaults).
     ImageMap {
         image: Option<u64>,
-        #[serde(default)]
+        #[serde(default = "settings_before_version_15")]
         settings: Box<ImageSettings>,
     },
     /// A procedural pattern with two zones (procedural.rs). New in native
@@ -187,6 +202,9 @@ pub enum TextureSource {
     Process(Box<crate::process_occlusion::Process>),
     /// How open the point is, through the two-zone block (v22).
     Occlusion(Box<crate::process_occlusion::Occlusion>),
+    /// A dot at each end of a Stitch Generator's stitches (STM-14,
+    /// v183).
+    StitchHoles(crate::duplication::stitch_holes::StitchHoles),
 }
 impl TextureSource {
     pub fn label(&self) -> &'static str {
@@ -199,6 +217,7 @@ impl TextureSource {
             TextureSource::Variation(_) => "Variation Texture",
             TextureSource::Process(_) => "Process",
             TextureSource::Occlusion(_) => "Occlusion",
+            TextureSource::StitchHoles(_) => "Stitch Holes",
         }
     }
 }
@@ -279,7 +298,8 @@ pub enum NewLayer {
     Variation,
     Process,
     Occlusion,
-    /// A Node Material with no graph yet (NM-10).
+    /// A Node Material (NM-10). The edit that adds it gives it a graph
+    /// (`nodes/new_graph.rs`).
     NodeMaterial,
 }
 impl NewLayer {
@@ -397,6 +417,10 @@ impl NodeKind {
                     TextureSource::Variation(_) => NewLayer::Variation.kind(),
                     TextureSource::Process(_) => NewLayer::Process.kind(),
                     TextureSource::Occlusion(_) => NewLayer::Occlusion.kind(),
+                    TextureSource::StitchHoles(h) => NodeKind::Texture(TextureLayer {
+                        source: TextureSource::StitchHoles(h.defaults()),
+                        ..t.clone()
+                    }),
                 };
                 match fresh {
                     NodeKind::Texture(f) => NodeKind::Texture(TextureLayer {
@@ -506,6 +530,9 @@ impl Node {
                 TextureSource::VertexMap { zones, .. } => zones.channels(),
                 TextureSource::Process(p) => p.channels(),
                 TextureSource::Occlusion(o) => o.channels(),
+                TextureSource::StitchHoles(h) => {
+                    vec![("Hole Size", Channel::Distance(&mut h.size))]
+                }
             },
             // Exposed inputs are edited through the graph (node_material.rs).
             NodeKind::RenderOutput(_) | NodeKind::Folder | NodeKind::NodeMaterial(_) => vec![],

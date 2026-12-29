@@ -36,10 +36,30 @@ pub(crate) fn chord_text_on(binding: &str, mac: bool) -> String {
 }
 
 impl crate::Operandi {
+    /// UIC-04 / UIC-315: Duplicate's controls use the command names,
+    /// while their editable keys have the Items-prefixed action names.
+    /// A line with no key there shows the one a kit gives it, if any.
+    pub(crate) fn shortcut_binding(&self, name: &str) -> Option<&String> {
+        self.mapped_binding(name)
+            .filter(|chord| !chord.is_empty())
+            .or_else(|| self.kit_chord(name))
+    }
+
+    fn mapped_binding(&self, name: &str) -> Option<&String> {
+        self.bindings.get(name).or_else(|| {
+            let action = match name {
+                "Duplicate Item" => "Items: Duplicate",
+                "Duplicate Hierarchy" => "Items: Duplicate Hierarchy",
+                _ => return None,
+            };
+            self.bindings.get(action)
+        })
+    }
+
     /// What a menu title adds for input-map action `name`: the separator
     /// and its shortcut text, or "" when it has no binding.
     pub(crate) fn menu_shortcut(&self, name: &str) -> String {
-        match self.bindings.get(name).map(|b| chord_text(b)) {
+        match self.shortcut_binding(name).map(|b| chord_text(b)) {
             Some(text) if !text.is_empty() => format!("{SEPARATOR}{text}"),
             _ => String::new(),
         }

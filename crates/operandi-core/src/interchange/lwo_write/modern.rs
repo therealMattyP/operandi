@@ -248,10 +248,65 @@ fn static_graph(name: &str, material: &Inputs, notes: &mut BTreeSet<String>) -> 
         "Luminous Color",
         &read(Input::EmissionColor, [0.; 3]),
     )?;
+    let has = |input: Input| p.inputs.iter().any(|(key, _)| *key == input);
+    // Written only when set, so a material without them exports as before.
+    for (label, key) in LAYERS {
+        if has(key) {
+            let v = read(key, [0.; 3])[0];
+            if v != 0. {
+                parameter(&mut table, label, &[v])?;
+                if key == Input::CoatWeight && has(Input::CoatRoughness) {
+                    // The reader takes 1 - Clearcoat Gloss as coat roughness.
+                    let r = read(Input::CoatRoughness, [0.; 3])[0];
+                    parameter(&mut table, "Clearcoat Gloss", &[1. - r.clamp(0., 1.)])?;
+                }
+            }
+        }
+    }
+    omitted(name, p, notes);
     let network = utility::compile(material, name, notes);
     let mut maps = super::image::color::defaults(maps);
     super::image::share_backgrounds(&mut maps);
     graph(table, &maps, network)
+}
+
+/// Principled BSDF inputs, named as in Layout 2025.0.5's own saved
+/// files, whose values are Operandi's as they are: the inverse of the
+/// reader's table in `lwo/lwo3/channels.rs`.
+const LAYERS: [(&str, Input); 4] = [
+    ("Clearcoat", Input::CoatWeight),
+    ("Sheen", Input::SheenWeight),
+    ("Subsurface", Input::SubsurfaceWeight),
+    ("Anisotropic", Input::Anisotropic),
+];
+
+/// Settings a static Principled BSDF can't carry. Layout 2025.0.5's
+/// Principled BSDF saves no opacity input, and the rest have no input the
+/// reader maps back the same way.
+fn omitted(name: &str, p: &super::Principled, notes: &mut BTreeSet<String>) {
+    let lost: Vec<&str> = p
+        .inputs
+        .iter()
+        .filter(|(key, expr)| match key {
+            Input::Alpha => expr.constant().is_none_or(|v| v[0] < 1.),
+            Input::CoatTint
+            | Input::CoatIor
+            | Input::SheenTint
+            | Input::SheenRoughness
+            | Input::ThinFilmThickness
+            | Input::ThinFilmIor
+            | Input::DispersionScale
+            | Input::DispersionAbbe => true,
+            _ => false,
+        })
+        .map(|(key, _)| key.socket())
+        .collect();
+    if !lost.is_empty() {
+        notes.insert(format!(
+            "{name}: {} omitted, LightWave's Principled BSDF has no matching input",
+            lost.join(", ")
+        ));
+    }
 }
 
 pub(super) fn normals(

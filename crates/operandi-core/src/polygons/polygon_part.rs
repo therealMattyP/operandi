@@ -60,7 +60,7 @@ impl Editor {
             return Err("Finish the selection gesture before Set Part".into());
         }
         let item = self.scene.active().ok_or("Select a mesh before Set Part")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Set Part".into());
         }
         let faces = crate::tag_target_faces_in(&item.mesh, &self.scene.selection);
@@ -128,7 +128,7 @@ impl Editor {
             .ok_or("Select a mesh before Set Part")?;
         let mesh: &mut Mesh = &mut item.mesh;
         for &f in &target.faces {
-            mesh.faces[f as usize].part = Some(name.clone());
+            mesh.faces[f as usize].part = Some(name.as_str().into());
         }
         if let Err(e) = self
             .scene

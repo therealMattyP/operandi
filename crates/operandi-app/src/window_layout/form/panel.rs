@@ -110,13 +110,14 @@ pub(crate) struct Changes {
 }
 
 /// The height `tab`'s open sections and rows take (bars, rows and gaps),
-/// so a caller sizing a popover can fit it to its content.
-pub(crate) fn content_height(tab: &Tab, state: &State) -> f32 {
+/// so a caller sizing a popover can fit it to its content. `spacing` is the
+/// `item_spacing.y` it is drawn with: it follows every bar and row.
+pub(crate) fn content_height(tab: &Tab, state: &State, spacing: f32) -> f32 {
     tab.sections
         .iter()
         .map(|section| {
             let bar = if section.name.is_some() {
-                SECTION_HEIGHT
+                SECTION_HEIGHT + spacing
             } else {
                 0.
             };
@@ -130,7 +131,7 @@ pub(crate) fn content_height(tab: &Tab, state: &State) -> f32 {
                 section
                     .rows
                     .iter()
-                    .map(|row| ROW_HEIGHT + row.label_extra() + ROW_GAP)
+                    .map(|row| ROW_HEIGHT + row.label_extra() + ROW_GAP + spacing)
                     .sum()
             };
             bar + rows

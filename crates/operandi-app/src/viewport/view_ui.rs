@@ -255,8 +255,32 @@ impl Operandi {
         view_started: std::time::Instant,
     ) {
         let r = response.rect;
+        // The picture first, with the view's own camera; then everything
+        // over it through the camera the picture was made with, so a
+        // rotation keeps the wire on the model. Input after this, and the
+        // next picture, use the view's own camera again.
+        let picture = self.live_view_picture(ctx, r);
+        let own_camera = self
+            .storm_camera(r, crate::storm_view::live_view_pixels(ctx, r))
+            .map(|shown| std::mem::replace(&mut self.camera, shown));
+        self.paint_view_layers(ui, ctx, response, view_started, picture);
+        if let Some(camera) = own_camera {
+            self.camera = camera;
+        }
+    }
+
+    /// The view's layers over (or without) a live renderer's `picture`.
+    fn paint_view_layers(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        response: &egui::Response,
+        view_started: std::time::Instant,
+        picture: Option<crate::storm_gpu::ViewportPicture>,
+    ) {
+        let r = response.rect;
         let painter = ui.painter_at(r);
-        let background = self.paint_view_background_layers(ctx, &painter, r);
+        let background = self.paint_view_background_layers(ctx, &painter, r, picture);
         let snapshots = self.view_scene_snapshots(ctx);
         let display_scene = snapshots.display(&self.editor.scene);
         // The picking surface is built only when something this frame
@@ -286,14 +310,14 @@ impl Operandi {
         let mut orbit_items = std::mem::take(&mut self.resident_cache.orbit_items);
         orbit_items.prepare(self, display_scene, live_item, resident_on);
         let mut sets = std::mem::take(&mut orbit_items.sets);
-        let display_hidden = &orbit_items.hidden;
+        let shown_items = &orbit_items.shown;
         let resident = &orbit_items.resident;
         let items = view_projected::ProjectedItems {
             display_scene,
             r,
             surface_cell: &surface_cell,
             resident,
-            display_hidden,
+            shown_items,
             orbit_items: &orbit_items,
             active_now: &orbit_items.active,
             live_item,
@@ -301,7 +325,7 @@ impl Operandi {
         let projected = self.project_view_geometry(&items, response.hover_pos());
         let mut resident_view =
             self.resident_view(ctx, &items, snapshots.lod_boxes(), resident_on, &mut sets);
-        let world = resident_on.then(|| {
+        let mut world = resident_on.then(|| {
             view_world::WorldFrame {
                 editor: &self.editor,
                 camera: &self.camera,
@@ -324,6 +348,10 @@ impl Operandi {
                 show_locked: self.show_locked,
                 orbit_items: &orbit_items,
                 display_scene,
+                light_preview: crate::light_preview::active(
+                    &self.light_preview,
+                    self.locator_draft,
+                ),
                 r,
                 ctx,
                 view_started,
@@ -344,10 +372,13 @@ impl Operandi {
                 selections_drawn: resident_view.selections_drawn,
                 wide_wire: projected.wide_wire,
                 radii: resident_view.radii,
+                kit_draws: &mut self.kit_pythons.item_draws,
             }
             .build()
         });
-        let mut world = world;
+        let onion = self.onion_skins_shown();
+        self.onion_skins
+            .add_to_world(onion, &self.editor, ctx, world.as_mut());
         let (picture, triangles) =
             self.prepare_live_view_layers(world.as_mut(), background.picture, projected.triangles);
         if let Some(gpu) = &mut self.viewport_gpu {
@@ -415,13 +446,13 @@ impl Operandi {
         let r = response.rect;
         let painter = components.painter;
         let display_scene = components.display_scene;
-        let hud = components.hud;
         if !components.points_drawn {
             self.draw_view_particles(painter, r);
         }
-        if hud {
-            self.draw_view_hud(ui, ctx, painter, r);
+        if !components.hud {
+            return;
         }
+        self.draw_view_hud(ui, ctx, painter, r);
         self.draw_component_overlays(&components);
         self.draw_pointer_feedback(ui, painter, response, r);
         self.draw_plane_widget(painter, r, plane);
@@ -476,6 +507,7 @@ impl Operandi {
         ctx: &Context,
         painter: &Painter,
         r: Rect,
+        picture: Option<crate::storm_gpu::ViewportPicture>,
     ) -> ViewBackground {
         self.paint_view_background(painter, r);
         // HDRI stage 2: the environment's picture, drawn on the card
@@ -486,7 +518,6 @@ impl Operandi {
             .flatten();
         // HDRI stage 3: an environment picture lights the Advanced style.
         let env_light = self.env_light(ctx);
-        let picture = self.live_view_picture(ctx, r);
         let (backdrops, placeholders) = self.backdrop_frame(r);
         self.draw_backdrop_placeholders(painter, r, &placeholders);
         let plane = self.actual_plane();
@@ -511,8 +542,13 @@ impl Operandi {
         let r = items.r;
         let faces = self.projected_faces(items);
         let clay = self.view_clay_marks(items.display_scene, hover_pos, r);
+        // AS-09 (#1844): under Element with a transform tool live, the
+        // rollover is the polygon a click would pick.
+        let element_hover = self.element_hover_shows();
         let (hover, instancer) = if clay.is_some() {
             (None, None)
+        } else if element_hover {
+            (self.element_hover(hover_pos, items.r), None)
         } else {
             self.view_hover(hover_pos, items)
         };
@@ -542,7 +578,10 @@ impl Operandi {
         // tint; the Style choices keep the fill and selection wire.
         let item_style = self.selection_preferences.item_highlight.style();
         let item_outline = self.selection_preferences.item_highlight.outline();
-        let polygon_rollovers = polygon_rollovers && self.editor.scene.selection.mode != Mode::Item;
+        // A live tool hides the selection rollover; Element's own shows.
+        let polygon_rollovers = polygon_rollovers
+            && self.editor.scene.selection.mode != Mode::Item
+            && (self.editor.session.live.is_none() || element_hover);
         let strips =
             clay.unwrap_or_else(|| self.view_strip_marks(items.display_scene, hover_pos, r));
         let (triangles, outlines) = self.projected_geometry(
@@ -652,9 +691,12 @@ impl Operandi {
         }
         // The header's buttons float over the view's top edge, drawn
         // after (so over) the 3D view; presses on them stay theirs.
-        let pane = ui.max_rect();
-        self.view_dot(ui, self.drawing_view, r, pane);
-        self.view_header(ui, r);
+        // A playblast records the view without them (TL-71).
+        if !self.playblasting() {
+            let pane = ui.max_rect();
+            self.view_dot(ui, self.drawing_view, r, pane);
+            self.view_header(ui, r);
+        }
         if !self.view_passive {
             self.viewport_input(ui, response, r);
         }
@@ -728,10 +770,13 @@ impl Operandi {
                 .any(|d| d.weights)
                 .then(|| selected.clone())
                 .flatten(),
+            // CLR-10: the first-picked colour map shows; of it and the selected
+            // weight map, the one picked last.
             vertex_map: show_map.then(|| {
-                selected
-                    .clone()
-                    .map_or(VertexMapFill::First, VertexMapFill::Weight)
+                let color = (self.editor.edit_color_map()).filter(|_| self.editor.color_map_shown);
+                (color.map(|n| VertexMapFill::Color(n.to_owned())))
+                    .or_else(|| selected.clone().map(VertexMapFill::Weight))
+                    .unwrap_or(VertexMapFill::First)
             }),
             distortion: drawings().any(|d| d.distortion),
             checker: drawings().any(|d| d.checker),

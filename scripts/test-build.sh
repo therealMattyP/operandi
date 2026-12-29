@@ -106,6 +106,14 @@ if [ -z "$REPO" ]; then
     REPO="$(dirname "$REPO")"
 fi
 TREE="$(dirname "$REPO")/Operandi-test-build"
+SCENE_FEATURES="$(cd "$(dirname "$0")" && pwd)/scene-features.py"
+# every_feature_numbered <commit>: whether its new kinds of saved data all
+# have their scene file version. One that doesn't is built with a stand-in
+# number, and scenes people save with that could end up claiming another
+# feature's.
+every_feature_numbered() {
+    (cd "$REPO" && python3 "$SCENE_FEATURES" check --commit "$1" --base "$1")
+}
 OUT="${OPERANDI_TEST_BUILD_OUTPUT:-$HOME/Developer/Operandi-Builds/test-build}"
 WIN_SSH="${OPERANDI_WINDOWS_SSH:-}"
 WIN_REPO="${OPERANDI_WINDOWS_SSH_REPO:-Developer/Operandi}"
@@ -224,6 +232,8 @@ if [ -n "$PUBLISH" ]; then
     export GH_REPO
     # The notes quote the commit's subject, so have it here.
     git -C "$REPO" cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C "$REPO" fetch --quiet origin "$BRANCH" || true
+    every_feature_numbered "$COMMIT" ||
+        stop "This build has saved data without its final scene file version (above), so it can't be published."
     say "== Publishing $(printf '%.8s' "$COMMIT") ($BRANCH) from $OUT"
     upload_build
     exit 0
@@ -267,6 +277,11 @@ git -C "$REPO" fetch --quiet origin "$BRANCH" ||
 COMMIT="$(git -C "$REPO" rev-parse FETCH_HEAD)"
 SHORT="$(git -C "$REPO" rev-parse --short=8 "$COMMIT")"
 SUBJECT="$(git -C "$REPO" log -1 --format=%s "$COMMIT")"
+# A branch may still have stand-in numbers, for trying it here; --publish
+# refuses that build.
+if [ "$BRANCH" = main ]; then
+    every_feature_numbered "$COMMIT" || stop "main has saved data without its scene file version (above)."
+fi
 
 # One run at a time. The lock is a folder holding its run's process id.
 # A lock whose process is gone, or one older than LOCK_HOURS (a full

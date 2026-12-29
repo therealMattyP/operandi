@@ -133,15 +133,13 @@ impl Edges {
             return Ok(false);
         }
         if self.before {
-            curve
-                .keys
-                .insert(0, support(&curve.keys[0], true, left.ok_or(CHANGED)?)?);
+            let first = support(&curve.keys[0], true, left.ok_or(CHANGED)?)?;
+            curve.keys.insert(0, first);
         }
         if self.after {
             let last = curve.keys.last().ok_or(CHANGED)?;
-            curve
-                .keys
-                .push(support(last, false, right.ok_or(CHANGED)?)?);
+            let last = support(last, false, right.ok_or(CHANGED)?)?;
+            curve.keys.push(last);
         }
         let start = curve.keys[0].time.0;
         let end = curve.keys.last().ok_or(CHANGED)?.time.0;

@@ -28,15 +28,20 @@ fn cube_block(shape: &ColliderShape) -> SimSetup {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     };
     for i in 0..PROBE_CUBES {
         let (x, z, layer) = (i % GRID, (i / GRID) % GRID, i / (GRID * GRID));
@@ -106,8 +111,13 @@ fn probe(label: &str, shape: &ColliderShape, method: SolverMethod) {
         worst_ms = worst_ms.max(t.elapsed().as_secs_f64() * 1000.0);
     }
     let mean_ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(PROBE_FRAMES - 1);
-    let snapshot_bytes: usize =
-        sim.cache.checkpoints.values().map(Vec::len).sum::<usize>() / sim.cache.checkpoints.len();
+    let snapshot_bytes: usize = sim
+        .cache
+        .checkpoints
+        .values()
+        .map(|c| c.len())
+        .sum::<usize>()
+        / sim.cache.checkpoints.len();
     let last = sim.frame(PROBE_FRAMES).unwrap().state;
     let asleep = last.bodies.iter().filter(|b| b.asleep).count();
     let top = last
@@ -145,9 +155,11 @@ fn a_hundred_thousand_particles_per_frame() {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: vec![ForceDesc {
+            by_value: None,
             id: ForceId(4),
             kind: ForceKind::Turbulence {
                 frequency: 0.5,
@@ -161,13 +173,18 @@ fn a_hundred_thousand_particles_per_frame() {
             falloff: None,
             bodies: None,
             track: None,
+            surface: None,
         }],
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: vec![system],
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     };
     let mut sim = Simulation::new(setup).unwrap();
     let cancel = AtomicBool::new(false);

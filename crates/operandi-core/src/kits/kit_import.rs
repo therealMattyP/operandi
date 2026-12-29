@@ -25,6 +25,8 @@
 //! table is one per process, keyed by Kits folder: several apps in one
 //! process (tests) each have their own folder and don't take each
 //! other's importers out.
+
+use super::helper_start::StartHelper;
 use crate::Result;
 use crate::interchange::Imported;
 use crate::kit_folder::{FoundKit, KitState};
@@ -317,7 +319,7 @@ pub fn run_watched(
     let scratch = scratch_dir()?;
     let result = run_in(importer, input, &options, &scratch, watch);
     let _ = std::fs::remove_dir_all(&scratch);
-    result
+    result?.with_material_groups()
 }
 
 /// The tree of `input` from an importer with `structure = true`
@@ -432,7 +434,7 @@ fn run_helper(
         .stdin(Stdio::null())
         .stdout(file(&out_log)?)
         .stderr(file(&err_log)?)
-        .spawn()
+        .start_helper()
         .map_err(|e| format!("{who}: can't start its helper program: {e}"))?;
     let started = Instant::now();
     let mut tail = kit_progress::OutputTail::default();

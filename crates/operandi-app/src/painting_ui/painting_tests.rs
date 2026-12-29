@@ -231,7 +231,7 @@ fn save_image_writes_the_file_and_clears_the_star() {
     // name has no type.
     a.execute("operandi.image.new resolution:64 float:true name:Height");
     let height = a.editor.paint.last_image.unwrap();
-    a.painting.selected_image = Some(height);
+    a.painting.doc.selected_image = Some(height);
     let target = scratch("height");
     a.execute(&format!(
         "operandi.image.saveAs filename:{}",

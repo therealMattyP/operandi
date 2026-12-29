@@ -35,11 +35,13 @@ impl Editor {
         swap(&mut a.history.redo, &mut b.history.redo);
         swap(&mut a.history.history_serial, &mut b.history.history_serial);
         swap(&mut a.history.history_mark, &mut b.history.history_mark);
+        swap(&mut a.history.dropped_mark, &mut b.history.dropped_mark);
         swap(
             &mut a.history.pending_records,
             &mut b.history.pending_records,
         );
         swap(&mut a.history.selection_run, &mut b.history.selection_run);
+        swap(&mut a.history.graph_drag, &mut b.history.graph_drag);
         swap(&mut a.selection_start, &mut b.selection_start);
         swap(&mut a.next_item_id, &mut b.next_item_id);
         swap(&mut a.identities, &mut b.identities);
@@ -56,6 +58,7 @@ impl Editor {
             &mut b.session.relax_constraints,
         );
         swap(&mut a.session.armed, &mut b.session.armed);
+        swap(&mut a.session.falloff_owed, &mut b.session.falloff_owed);
         swap(
             &mut a.session.extend_from_click,
             &mut b.session.extend_from_click,
@@ -149,6 +152,10 @@ fn every_field_is_sorted(e: Editor) {
         falloff_outline: _,
         falloff_image: _,
         selected_weight_map: _,
+        picked_morphs: _,
+        picked_color_maps: _,
+        color_map_shown: _,
+        morph_lens: _,
         background_constraint: _,
         background_constraint_preset: _,
         background_view: _,
@@ -180,6 +187,10 @@ fn every_field_is_sorted(e: Editor) {
         uv_seam_map: _,
         uv_symmetry: _,
         uv_tear_off: _,
+        // Shared: a preference (AA-30).
+        action_auto_fit: _,
+        // Shared: a preference (OS-11).
+        onion_view: _,
         // Shared: app-wide clipboards and caches matched by content.
         clipboard: _,
         uv_map_clipboard: _,
@@ -211,15 +222,19 @@ fn every_history_field_is_sorted(h: crate::History) {
         redo: _,
         history_serial: _,
         history_mark: _,
+        dropped_mark: _,
         pending_records: _,
         selection_run: _,
+        graph_drag: _,
         tool_steps: _,
         tool_redo_floor: _,
         // Shared: settings and bookkeeping.
         settings: _,
         undo_memory_budget: _,
+        memory_dropped: _,
         undo_fold: _,
         undo_trim_paused: _,
+        open_group: _,
         ran_lines: _,
         recorded_as: _,
     } = h;
@@ -237,6 +252,7 @@ fn every_session_field_is_sorted(t: crate::ToolSession) {
         relax_preview: _,
         relax_constraints: _,
         armed: _,
+        falloff_owed: _,
         extend_from_click: _,
         preset: _,
         tweaks: _,
@@ -254,6 +270,8 @@ fn every_session_field_is_sorted(t: crate::ToolSession) {
         solid_sketch: _,
         // Shared: a cache matched by content, and bookkeeping of the
         // command and drag running now.
+        // The app's log is one for every document.
+        kit_event_lines: _,
         last_transform_step: _,
         dispatch_depth: _,
         tweak_held: _,

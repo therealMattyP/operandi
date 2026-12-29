@@ -349,6 +349,175 @@ mod tests {
         app.boxed_replicas(&scene).unwrap_or(scene)
     }
 
+    /// Build the resident draw lists without a graphics device.
+    fn world(
+        app: &mut Operandi,
+        shown: &mut Shown,
+        boxes: &mut replica_boxes::ReplicaBoxes,
+    ) -> gpu::WorldDraw {
+        shown.scene = evaluated(app);
+        shown.frame(app);
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let box_wire = [false, true].map(|active| box_colour(app.plain_wire_as(active)));
+        app.gpu_memory.fill.begin(true);
+        view_world::WorldFrame {
+            editor: &app.editor,
+            camera: &app.camera,
+            display: &app.display,
+            volumes: &mut app.volumes,
+            splat_clouds: &mut app.splat_clouds,
+            resident_cache: &mut app.resident_cache,
+            replica_boxes: boxes,
+            sets: &shown.orbit.sets,
+            instance_refused: &mut shown.batches.refused,
+            gpu_memory: &mut app.gpu_memory,
+            viewport_gpu: &mut app.viewport_gpu,
+            subdivision_cache: &app.subdivision_cache,
+            viewport_preferences: &app.viewport_preferences,
+            selection_preferences: &app.selection_preferences,
+            navigation: &app.navigation,
+            preset_browser: &app.preset_browser,
+            mesh_items_preferences: &app.mesh_items_preferences,
+            anim_ui: &app.anim_ui,
+            show_locked: app.show_locked,
+            orbit_items: &shown.orbit,
+            display_scene: &shown.scene,
+            light_preview: None,
+            r: Rect::from_min_size(Pos2::ZERO, vec2(640., 480.)),
+            ctx: &ctx,
+            view_started: std::time::Instant::now(),
+            env_light: &None,
+            whole: &None,
+            resident: &shown.orbit.resident,
+            box_wire,
+            waiting_wire: box_wire[0],
+            muscle_wire: &Default::default(),
+            hover: None,
+            polygon_rollovers: false,
+            mirror_vertices: &Default::default(),
+            mirror_faces: &Default::default(),
+            item_style: false,
+            item_outline: true,
+            whole_rollover: None,
+            strips: &Default::default(),
+            selections_drawn: true,
+            wide_wire: false,
+            radii: [1., 1.],
+            kit_draws: &mut app.kit_pythons.item_draws,
+        }
+        .build()
+    }
+
+    #[test]
+    fn instancer_draw_options_colour_copies_and_boxes() {
+        use operandi_core::item_common::ItemCommonEdit;
+        use operandi_core::item_extras::{ExtraEdit, WireColor};
+        let (mut app, mesh, rep) = instancer();
+        let settings = app
+            .editor
+            .scene
+            .item(rep)
+            .unwrap()
+            .replicator
+            .clone()
+            .unwrap();
+        app.run(Command::AddItem(AddItemKind::Replicator));
+        let other = app.editor.scene.selection.item.unwrap();
+        app.run(Command::SetReplicator {
+            item: other,
+            settings,
+        });
+        app.run(Command::SelectItem(Some(mesh)));
+        app.run(Command::InstanceItemsAlone);
+        let instance = app.editor.scene.selection.item.unwrap();
+        assert_eq!(
+            app.editor.scene.item(instance).unwrap().instance_of,
+            Some(mesh)
+        );
+        for (id, rgb) in [
+            (mesh, [0., 0., 1.]),
+            (rep, [1., 0., 0.]),
+            (other, [0., 1., 0.]),
+            (instance, [1., 1., 0.]),
+        ] {
+            for edit in [
+                ExtraEdit::DrawOptions(true),
+                ExtraEdit::Wireframe(WireColor::User),
+                ExtraEdit::WireColor(rgb),
+            ] {
+                app.run_common_on(vec![id], ItemCommonEdit::Extra(edit));
+            }
+        }
+        app.run(Command::SelectItem(None));
+        let expected = |id| {
+            if id == rep {
+                Color32::RED
+            } else {
+                Color32::GREEN
+            }
+        };
+        let mut shown = Shown::new(&app);
+        let mut boxes = replica_boxes::ReplicaBoxes::default();
+        app.display.settings.drawing.replicators = ReplicatorDisplay::None;
+        let boxed = world(&mut app, &mut shown, &mut boxes);
+        assert_eq!(boxed.replica_boxes.len(), 2);
+        for list in &boxed.replica_boxes {
+            assert!(
+                list.strokes
+                    .iter()
+                    .all(|stroke| stroke.color == expected(list.rep))
+            );
+        }
+        assert_eq!(boxed.wire_colors[&instance], Color32::YELLOW);
+        assert_eq!(boxed.wire_colors[&mesh], Color32::BLUE);
+        app.gpu_memory.manual_unloads.insert(instance);
+        let unloaded = world(&mut app, &mut shown, &mut boxes);
+        assert!(
+            unloaded
+                .overlay
+                .edges
+                .iter()
+                .any(|stroke| stroke.color == Color32::YELLOW)
+        );
+        app.gpu_memory.manual_unloads.remove(&instance);
+
+        app.display.settings.drawing.replicators = ReplicatorDisplay::All;
+        let shaded = world(&mut app, &mut shown, &mut boxes);
+        assert_eq!(shaded.instances.len(), 2);
+        for batch in &shown.orbit.sets.instanced.batches {
+            assert_eq!(shaded.wire_colors[&batch.item.id], expected(batch.rep));
+        }
+        // The fallback path also uses the Instancer's own colour.
+        shown
+            .batches
+            .refused
+            .extend(shown.orbit.sets.instanced.ids());
+        let separate = world(&mut app, &mut shown, &mut boxes);
+        for item in &shown.scene.items {
+            if let Some(owner) = copy_replicator(item.id) {
+                assert_eq!(separate.wire_colors[&item.id], expected(owner));
+            }
+        }
+        // Disabling a custom colour restores the prototype's colour.
+        app.run_common_on(
+            vec![rep],
+            ItemCommonEdit::Extra(ExtraEdit::DrawEnable(false)),
+        );
+        app.display.settings.drawing.replicators = ReplicatorDisplay::None;
+        let boxed = world(&mut app, &mut shown, &mut boxes);
+        let list = boxed
+            .replica_boxes
+            .iter()
+            .find(|list| list.rep == rep)
+            .unwrap();
+        assert!(
+            list.strokes
+                .iter()
+                .all(|stroke| stroke.color == Color32::BLUE)
+        );
+    }
+
     #[test]
     fn view_sets_survive_an_orbit_and_follow_edits() {
         let (mut app, mesh, rep) = instancer();

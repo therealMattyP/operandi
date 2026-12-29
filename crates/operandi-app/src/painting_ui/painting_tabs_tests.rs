@@ -29,7 +29,7 @@ fn app() -> Operandi {
 fn new_image(a: &mut Operandi, name: &str) -> u64 {
     a.execute(&format!("operandi.image.new resolution:64 name:{name}"));
     let id = a.editor.paint.last_image.expect("an image was made");
-    a.painting.selected_image = Some(id);
+    a.painting.doc.selected_image = Some(id);
     id
 }
 

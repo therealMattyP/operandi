@@ -20,6 +20,29 @@ rendered through it) and `src/main.rs` (the `operandi-icon-studio` command:
 the Cycles renders, outline and contact sheet). The app ships only the
 finished PNGs.
 
+## Button badges
+
+`badge-unit` is a simplified `ruler`: the same slant with three big
+marks, in gold. It is drawn over a shape's icon while Control is held
+(`window_layout/button_badge.rs`), at 16 px, where the full ruler's marks
+blur away. Its ink border and marks are also a mask in `wires/badge-unit/`,
+which keeps them dark at that size. The Item badge
+reuses `item-list-mesh`.
+
+## Gold & Ice
+
+The app ships the reviewed Gold & Ice PNGs for 740 registered icons.
+Both outline folders carry the same inset ink. Keep `-16@2x.png` and
+`-32.png` separate even though both are 32 pixels wide. Controls with
+compact list artwork use paired `-14.png` and `-28.png` files. The
+`mesh-stack` folder holds complete violet alternatives for operations
+that also have a direct editing icon. The icon pack lookup comes first.
+
+The original modeling scenes and older recipes below predate this pass.
+Rendering every old scene will replace approved artwork. Render individual
+changes into a fresh output folder and compare the result at both densities
+before installing it. Use the same naming scheme for new stack alternatives.
+
 ## Satin silver
 
 Use `satin-silver.opscene` as the starting scene for matching artwork.
@@ -38,6 +61,14 @@ leaves the render alone and white applies charcoal at 82% opacity.
 renders before saving the PNGs and contact sheet; without it the masks
 are ignored. If the framing or geometry changes, update the masks to
 match. The 32 px mask serves both 32 px and 16 px at 2×.
+
+`prim-teapot` is Teapot Item, the Ellipsoid button's Shift face: a
+Modified Utah Teapot (University of Utah), built from the patches in
+`crates/operandi-core/src/primitives/utah_teapot.patches` with a thicker
+spout, handle and knob so it reads at 16 px.
+
+`key-actor` is Key Actor in the Actors row: head and shoulders with an
+ivory key. It has no gold, because the button ignores the selection.
 
 Create → Draw uses the same satin studio. Tag new faces `Mesh Ice`, curve
 strokes `Curve Ice`, and control points `Ivory`. Both ice materials share a
@@ -321,6 +352,10 @@ has 46 dedicated scenes, including 11 based on Items artwork. Duplicate,
 Instance and Snaps and Precision keep their shared icons. Other forms and
 the timeline keep their existing art.
 
+Controls reusing Animate artwork under another name use `satin-wires` in
+`satin-studios.txt`. Keep a copy of the masks under the new name in `wires/`
+so the render script can apply them with `--no-outline --wires`.
+
 The satin studio applies the masks in `wires/animate-*/` automatically.
 They add charcoal inside the silhouette and along visible seams. At 32 px
 the seams are 0.85 px wide and inside borders are 0.5 px. The cube and
@@ -437,3 +472,22 @@ for slug in preset-browser-folder preset-browser-parent-folder; do
 done
 scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/{preset-browser-folder,preset-browser-parent-folder}.opscene
 ```
+
+## Physics, cables and point items
+
+Twenty icons for the physics items, the cable, screw and ocean steps, the
+point items and the propagate commands (maintainer's picks, 2026-12-26;
+UIC-22, UIC-23, UIC-139). Colours follow Gold & Ice: violet for procedural
+items and steps, and on the two toolbox commands gold for the source, ice
+blue for the copies and silver for what was already there.
+
+- An arrow is one connected shape: no line where the head meets the shaft.
+- Every visible edge of a box has the same ink line.
+- The scenes in `icons/16`, `icons/20` and `icons/24` hold the framing for
+  those sizes.
+
+The installed renders came from the Gold & Ice studio (`ink-satin-silver`,
+1024 samples, charcoal outline), which isn't in this folder, so rendering
+these scenes with `satin-silver.opscene` gives a slightly different picture.
+`item-list-point-shade` also carries four violet shades of its own, and only
+renders right with that scene as the studio.

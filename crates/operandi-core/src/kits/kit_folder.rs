@@ -11,11 +11,12 @@
 //! for them, so they are on until the user turns one off, and `kits.toml`
 //! keeps that choice in `disabled`. A kit the user installs with a bundled
 //! kit's id replaces the bundled one (a newer version, say).
+use super::kit_partial::Partial;
 use super::kit_worker_package::{self, WorkerPackage};
 use crate::Result;
 use crate::kit_manifest::{self, KitManifest, MANIFEST_FILE};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// A folder found in the Kits folder.
@@ -26,6 +27,9 @@ pub struct FoundKit {
     /// index.cfg (reference-style) gets a stand-in
     /// (`kit_reference::stand_in_manifest`).
     pub manifest: std::result::Result<KitManifest, String>,
+    /// The parts left out of `manifest` for a mistake in them, a sentence
+    /// each (`kit_partial.rs`).
+    pub problems: Vec<String>,
     /// The port report of a folder with an index.cfg (kits phase 2).
     pub reference: Option<crate::kit_reference::PortReport>,
     /// Shipped inside the app ([`discover_all`]): on unless turned off.
@@ -33,6 +37,13 @@ pub struct FoundKit {
 }
 
 impl FoundKit {
+    /// An API 4 kit: turned on by approving its files (`KitState::approved`).
+    pub fn is_worker(&self) -> bool {
+        self.manifest
+            .as_ref()
+            .is_ok_and(|m| m.kit.api_version == operandi_kit_api::MANIFEST_API)
+    }
+
     /// The kit's id, else its folder name.
     pub fn id(&self) -> String {
         match &self.manifest {
@@ -77,6 +88,7 @@ pub fn discover(kits_dir: &Path) -> Vec<FoundKit> {
             use crate::kit_reference::{self, INDEX_FILE};
             let has_index = dir.join(INDEX_FILE).is_file();
             let mut reference = None;
+            let mut problems = Vec::new();
             let manifest = if has_index && !dir.join(MANIFEST_FILE).is_file() {
                 kit_reference::read_folder(&dir, None).map(|report| {
                     let m = kit_reference::stand_in_manifest(&report);
@@ -84,7 +96,9 @@ pub fn discover(kits_dir: &Path) -> Vec<FoundKit> {
                     m
                 })
             } else {
-                read_installed_manifest(&dir).and_then(|m| {
+                read_installed_manifest(&dir).and_then(|partial| {
+                    let m = partial.manifest;
+                    problems = partial.problems;
                     let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned());
                     if folder.as_deref() != Some(m.kit.id.as_str()) {
                         return Err(format!(
@@ -107,6 +121,7 @@ pub fn discover(kits_dir: &Path) -> Vec<FoundKit> {
             FoundKit {
                 dir,
                 manifest,
+                problems,
                 reference,
                 bundled: false,
             }
@@ -114,11 +129,14 @@ pub fn discover(kits_dir: &Path) -> Vec<FoundKit> {
         .collect()
 }
 
-fn read_installed_manifest(dir: &Path) -> Result<KitManifest> {
+fn read_installed_manifest(dir: &Path) -> Result<Partial> {
     if kit_worker_package::is_worker_folder(dir) {
-        return WorkerPackage::read(dir).map(|package| package.manifest);
+        return WorkerPackage::read_installed(dir).map(|package| Partial {
+            manifest: package.manifest,
+            problems: package.problems,
+        });
     }
-    KitManifest::read(dir)
+    KitManifest::read_installed(dir)
 }
 
 /// The user's kits in `kits_dir`, then the app's bundled kits in
@@ -154,13 +172,39 @@ pub struct KitState {
     /// Bundled kits the user turned off (they are on otherwise).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub disabled: BTreeSet<String>,
+    /// API 4 kits the person approved, with the digest of the files they
+    /// approved (`WorkerPackage::digest`). `enabled` says nothing about an
+    /// API 4 kit.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub approved: BTreeMap<String, String>,
+    /// API 4 kits whose author is working on them here: an approval stays
+    /// good when their files change. Set only by a person in the Kit
+    /// Manager, never by a command.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub developing: BTreeSet<String>,
+    /// Kits whose forms and keys the person keeps out of Operandi's own
+    /// panels and menus (Kit Manager, "Show in Operandi's panels and
+    /// menus"). Their commands still work.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_interface: BTreeSet<String>,
+    /// Command lines of kits' own keys the person turned off, by kit.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys_off: BTreeMap<String, BTreeSet<String>>,
+    /// Approved API 4 kits whose installed files were checked and may run
+    /// now. Filled by the app, never saved.
+    #[serde(skip)]
+    pub checked: BTreeSet<String>,
 }
 
 impl KitState {
-    /// Whether `kit` is on: a bundled kit unless turned off, any other
-    /// kit only once turned on.
+    /// Whether `kit` is on: a bundled kit unless turned off, an API 4 kit
+    /// once its files are checked against its approval, any other kit only
+    /// once turned on.
     pub fn is_on(&self, kit: &FoundKit) -> bool {
         let id = kit.id();
+        if kit.is_worker() {
+            return self.checked.contains(&id);
+        }
         if kit.bundled {
             !self.disabled.contains(&id)
         } else {
@@ -179,6 +223,13 @@ impl KitState {
         }
     }
 
+    /// Whether API 4 kit `id` may run files with this `digest`.
+    pub fn allows(&self, id: &str, digest: &str) -> bool {
+        self.approved
+            .get(id)
+            .is_some_and(|approved| approved == digest || self.developing.contains(id))
+    }
+
     /// Read `path`; a missing or unreadable file means no kit is on (the
     /// safe answer for a file that says which programs may run).
     pub fn read(path: &Path) -> Self {
@@ -195,10 +246,14 @@ impl KitState {
     pub fn forget(&mut self, id: &str) {
         self.enabled.remove(id);
         self.known.remove(id);
+        self.approved.remove(id);
+        self.developing.remove(id);
+        self.hidden_interface.remove(id);
+        self.keys_off.remove(id);
     }
     pub fn write(&self, path: &Path) -> Result<()> {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
-        let header = "# Kits that are on (operandi.kit.enable / operandi.kit.disable), and\n# the ones Operandi has seen (installed, or turned on or off once).\n";
+        let header = "# Kits that are on (operandi.kit.enable / operandi.kit.disable), and\n# the ones Operandi has seen (installed, or turned on or off once).\n# approved: API 4 kits, with the files each was approved for.\n";
         operandi_files::write_atomic(path, format!("{header}{text}").as_bytes())
             .map_err(|e| format!("Can't save {}: {e}", path.display()))
     }
@@ -286,6 +341,19 @@ impl Package {
         Self { manifest, files }
     }
 
+    /// Entries made on Windows, or zipped without modes, carry none: the
+    /// declared helpers (importers' and renderers') are always runnable.
+    fn make_helpers_runnable(&self, dir: &Path) -> Result<()> {
+        let m = &self.manifest;
+        let helpers = m.importers.iter().map(|i| &i.helper);
+        for table in helpers.chain(m.renderers.iter().map(|r| &r.helper)) {
+            for helper in table.values() {
+                make_runnable(&dir.join(helper))?;
+            }
+        }
+        Ok(())
+    }
+
     /// The kit's id.
     pub fn id(&self) -> &str {
         &self.manifest.kit.id
@@ -302,7 +370,9 @@ impl Package {
             ));
         }
         if self.manifest.kit.api_version == operandi_kit_api::MANIFEST_API {
-            return kit_worker_package::install(kits_dir, &id, &self.files, replace);
+            kit_worker_package::install(kits_dir, &id, &self.files, replace)?;
+            self.make_helpers_runnable(&kits_dir.join(&id))?;
+            return Ok(id);
         }
         // Write beside the destination, then swap it in, so a failed install
         // leaves the old kit as it was.
@@ -322,17 +392,7 @@ impl Package {
                     make_runnable(&path)?;
                 }
             }
-            // Entries made on Windows, or zipped without modes, carry none:
-            // the declared helpers (importers' and renderers') are always
-            // runnable.
-            let m = &self.manifest;
-            let helpers = m.importers.iter().map(|i| &i.helper);
-            for table in helpers.chain(m.renderers.iter().map(|r| &r.helper)) {
-                for helper in table.values() {
-                    make_runnable(&staging.join(helper))?;
-                }
-            }
-            Ok(())
+            self.make_helpers_runnable(&staging)
         })();
         if let Err(e) = written {
             let _ = std::fs::remove_dir_all(&staging);

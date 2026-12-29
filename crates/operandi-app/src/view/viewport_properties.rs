@@ -15,9 +15,9 @@
 //! Every row edits the target view's own settings live (`display`, and
 //! `camera` for the view type, VP-20..24). A row that also appears
 //! elsewhere (the header's shading selector and Display menu) is the same
-//! setting, never a copy. Nothing here is an undo step, and the settings
-//! save with the view layout. Settings Operandi doesn't have yet are left
-//! out, not greyed.
+//! setting, never a copy. View settings save with the layout without undo.
+//! A live kit's Options tab edits the same undoable scene settings as the
+//! Render item. It is separate from the view presets.
 use crate::form::{Kind, Row, Unit, Value, Values, When, panel};
 use crate::popup_title::{TitleAction, title_bar};
 use crate::render::cycles_view_settings::SETTINGS_HEIGHT;
@@ -26,7 +26,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use view_display::{
-    Background, Overlay, ReplicatorDisplay, ShowVertices, Style, TransparencyMode, WorkPlaneShow,
+    Background, MarkShow, Overlay, ReplicatorDisplay, ShowVertices, Style, TransparencyMode,
+    WorkPlaneShow,
 };
 
 /// The panel's tabs, top to bottom on its right edge.
@@ -75,6 +76,9 @@ pub struct Popover {
     /// over another view retargets it.
     pub view: Option<u32>,
     pub tab: Tab,
+    /// Temporary selection for the live renderer. Keep the previous
+    /// built-in tab for other views, presets and the saved layout.
+    kit_options: bool,
     /// Pinned: a floating panel that stays until its circle is clicked
     /// (VP-10..19).
     pub pinned: bool,
@@ -163,9 +167,8 @@ const ROLL_OFF: f32 = 8.;
 /// Space kept between the panel and the window's top and bottom edges: the
 /// panel is never taller than the window less twice this (VP-40..46).
 const SCREEN_MARGIN: f32 = 36.;
-/// Added to the shown tab's estimated height, so the estimate falling a
-/// few points short never leaves a scroll bar for those points (#213).
-const HEIGHT_SLACK: f32 = 16.;
+/// Space under the shown tab's last row.
+const BOTTOM_MARGIN: f32 = 6.;
 
 /// Row keys (also what `When` conditions name).
 pub(crate) mod key {
@@ -184,6 +187,8 @@ pub(crate) mod key {
     pub const LOCATORS: &str = "locators";
     pub const REPLICATORS: &str = "replicators";
     pub const TEXTURE_LOCATORS: &str = "texture_locators";
+    pub const PIVOTS: &str = "pivots";
+    pub const CENTERS: &str = "centers";
     pub const SCENE_LIGHTING: &str = "scene_lighting";
     pub const SELECTIONS: &str = "selections";
     pub const SELECTION_NORMALS: &str = "selection_normals";
@@ -192,6 +197,8 @@ pub(crate) mod key {
     pub const BACKDROPS: &str = "backdrops";
     pub const BACKDROP_OVERLAY: &str = "backdrop_overlay";
     pub const SYMMETRY_PLANE: &str = "symmetry_plane";
+    pub const GROUND_AXES: &str = "ground_axes";
+    pub const PLANE_BADGE: &str = "plane_badge";
     pub const TRACKBALL: &str = "trackball";
     pub const ORBIT_SELECTED: &str = "orbit_selected";
     pub const CAMERA_ITEM: &str = "camera_item";
@@ -204,10 +211,16 @@ pub(crate) mod key {
     pub const POINT_SIZE: &str = "point_size";
     pub const ROLLOVERS: &str = "rollovers";
     pub const SMOOTHING: &str = "smoothing";
+    pub const DISPLACEMENTS: &str = "displacements";
+    pub const USE_SHADER_TREE: &str = "use_shader_tree";
+    pub const USE_TEXTURE: &str = "use_texture";
     pub const SHADOWS: &str = "shadows";
     pub const UV_SEAMS: &str = "uv_seams";
     pub const WEIGHTS: &str = "weights";
     pub const DISTORTION: &str = "distortion";
+    pub const CHECKER: &str = "checker";
+    pub const EDGE_WEIGHTS: &str = "edge_weights";
+    pub const ONION_SKINS: &str = "onion_skins";
     pub const SHOW_VERTICES: &str = "show_vertices";
     pub const SAME_AS_ACTIVE: &str = "inactive.same_as_active";
     pub const INVISIBLE: &str = "inactive.invisible";
@@ -246,11 +259,22 @@ impl Operandi {
     /// UIC-181/182: the existing command opens the same live settings as O.
     pub(crate) fn open_cycles_view_settings(&mut self, view: u32) {
         self.open_view_properties(view, None);
+        self.corner.properties.kit_options = false;
         self.corner.properties.tab = Tab::Cycles;
     }
 
     pub(crate) fn cycles_options_open(&self) -> bool {
-        self.corner.properties.view.is_some() && self.corner.properties.tab == Tab::Cycles
+        self.corner.properties.view.is_some()
+            && !self.corner.properties.kit_options
+            && self.corner.properties.tab == Tab::Cycles
+    }
+
+    fn view_kit_options(&self, view: u32) -> Option<operandi_core::kit_render::KitRenderer> {
+        let kit = crate::storm_view::live_renderer(self.live_renderer_of(view)?)?;
+        kit.settings
+            .iter()
+            .any(|s| !self.has_material_map(&kit, s))
+            .then_some(kit)
     }
 
     fn open_view_properties(&mut self, view: u32, pointer: Option<Pos2>) {
@@ -263,7 +287,10 @@ impl Operandi {
         {
             self.close_mesh_constraint_popover();
         }
+        self.close_unpinned_option_popovers();
+        let kit_options = self.view_kit_options(view).is_some();
         let p = &mut self.corner.properties;
+        p.kit_options = kit_options;
         match p.view {
             Some(open) if open == view => {}
             Some(_) => {
@@ -421,7 +448,7 @@ impl Operandi {
         let shown = area.show(&ctx, |ui| {
             egui::Frame::popup(&ctx.style())
                 .fill(theme::popup_fill())
-                .show(ui, |ui| self.view_properties_ui(ui, room))
+                .show(ui, |ui| self.view_properties_ui(ui, room, view))
                 .inner
         });
         let rect = shown.response.rect;
@@ -494,7 +521,7 @@ impl Operandi {
 
     /// The panel's contents: title bar, header row, then the form with its
     /// tabs. `room` is the most height the form may take.
-    fn view_properties_ui(&mut self, ui: &mut Ui, room: f32) -> TitleAction {
+    fn view_properties_ui(&mut self, ui: &mut Ui, room: f32, view: u32) -> TitleAction {
         ui.set_width(POPOVER_WIDTH);
         ui.spacing_mut().item_spacing.y = 2.;
         self.corner.properties.rows.clear();
@@ -502,6 +529,8 @@ impl Operandi {
         // views have no custom names yet).
         let title = format!("Viewport Properties: {}", self.camera.view_label());
         let action = title_bar(ui, &title, self.corner.properties.pinned);
+        let kit = self.view_kit_options(view);
+        self.corner.properties.kit_options &= kit.is_some();
         self.mode_row(ui);
         let camera =
             camera_light_ui::view_camera(&self.editor.scene).is_some() || self.camera.through;
@@ -515,10 +544,15 @@ impl Operandi {
             .unzip();
         let mut tabs = panel_tabs(camera, &camera_names);
         advanced::extend_tabs(&mut tabs);
-        let cycles_tab = Tab::Cycles.index();
-        if operandi_cycles::available() {
+        let cycles_tab = operandi_cycles::available().then(|| {
             tabs.push(panel::Tab::new(Tab::Cycles.label(), vec![]));
-        }
+            tabs.len() - 1
+        });
+        let kit_tab = kit.as_ref().map(|renderer| {
+            let label = crate::storm_view::short_label(renderer);
+            tabs.push(panel::Tab::new(&format!("{label} Options"), vec![]));
+            tabs.len() - 1
+        });
         let rows = all_rows(&tabs);
         let view = (!self.camera.through).then_some(self.camera.view);
         let mut values = panel_values(&rows, &self.display.settings, view, camera);
@@ -531,18 +565,25 @@ impl Operandi {
             .flatten()
             .and_then(|id| camera_ids.iter().position(|&c| c == id));
         values.set(key::CAMERA_ITEM, Value::Choice(chosen.map_or(0, |i| i + 1)));
-        let tab = self.corner.properties.tab.index();
+        let p = &self.corner.properties;
+        let tab = if p.kit_options {
+            kit_tab.unwrap_or_default()
+        } else if p.tab == Tab::Cycles {
+            cycles_tab.unwrap_or_default()
+        } else {
+            p.tab.index()
+        };
         let mut state = panel::State {
-            tab: if tab < tabs.len() { tab } else { 0 },
+            tab,
             folded: self.corner.properties.collapsed.clone(),
         };
         // As tall as the shown tab needs (and the tab strip), up to `room`.
-        let content_height = if state.tab == cycles_tab {
+        let content_height = if Some(state.tab) == cycles_tab || Some(state.tab) == kit_tab {
             SETTINGS_HEIGHT
         } else {
-            panel::content_height(&tabs[state.tab], &state)
+            panel::content_height(&tabs[state.tab], &state, ui.spacing().item_spacing.y)
         };
-        let needed = (content_height + 6. + HEIGHT_SLACK).max(panel::strip_length(ui, &tabs));
+        let needed = (content_height + BOTTOM_MARGIN).max(panel::strip_length(ui, &tabs));
         let height = needed.min(room);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -554,11 +595,19 @@ impl Operandi {
             &mut values,
             &BTreeSet::new(),
             |tab, ui| {
-                let cycles = tab == cycles_tab;
-                if cycles {
+                if Some(tab) == cycles_tab {
                     self.cycles_settings_ui(ui);
+                    return true;
                 }
-                cycles
+                if Some(tab) == kit_tab
+                    && let Some(renderer) = kit
+                {
+                    ui.push_id(renderer.id.clone(), |ui| {
+                        self.live_renderer_rows(ui, renderer)
+                    });
+                    return true;
+                }
+                false
             },
         );
         self.text_editors.extend(changes.text_ids.iter().copied());
@@ -569,11 +618,14 @@ impl Operandi {
         }
         let p = &mut self.corner.properties;
         p.rows.extend(changes.rects);
-        p.tab = if state.tab == cycles_tab {
-            Tab::Cycles
-        } else {
-            Tab::ALL[state.tab]
-        };
+        p.kit_options = Some(state.tab) == kit_tab;
+        if !p.kit_options {
+            p.tab = if Some(state.tab) == cycles_tab {
+                Tab::Cycles
+            } else {
+                Tab::ALL[state.tab]
+            };
+        }
         p.collapsed = state.folded;
         for k in &changes.keys {
             // The matcap rows run operandi.view3d.matcap (UIC-164).
@@ -618,6 +670,7 @@ impl Operandi {
     fn mode_row(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = crate::panel_presets::MENU_GAP;
                 let all = self.header_menu(ui, "All Tabs ⏷", |a, ui| a.all_tabs_menu(ui));
                 all.on_hover_text(
                     "Presets for every tab of this view (or chosen tabs), and the \
@@ -626,8 +679,13 @@ impl Operandi {
                 let one = ui
                     .gated_ui(
                         unless(
-                            self.corner.properties.tab != Tab::Cycles,
-                            "Cycles options are saved in your preferences",
+                            !self.corner.properties.kit_options
+                                && self.corner.properties.tab != Tab::Cycles,
+                            if self.corner.properties.kit_options {
+                                "Renderer settings are saved with the scene"
+                            } else {
+                                "Cycles options are saved in your preferences"
+                            },
                         ),
                         |ui| self.header_menu(ui, "One Tab ⏷", |a, ui| a.one_tab_menu(ui)),
                     )
@@ -637,11 +695,10 @@ impl Operandi {
                     // VP-90: the saved viewport presets (the Display menu's),
                     // then saving and reverting.
                     a.advanced_presets(ui);
-                    let saved = a.view_presets.all();
+                    let saved = a.viewport_presets();
                     for preset in &saved {
                         if ui.button(&preset.name).clicked() {
-                            a.display.choose(preset);
-                            a.status = format!("Viewport preset: {}", preset.name);
+                            a.apply_viewport_preset(&preset.name);
                             ui.close();
                         }
                     }
@@ -654,13 +711,20 @@ impl Operandi {
                         a.close_view_properties();
                         ui.close();
                     }
-                    if ui.button("Revert to Default").clicked() {
-                        a.display = a.new_view_display();
-                        a.status = "Viewport properties reverted to defaults".into();
+                    let current = a.display.current(&saved).map(|p| p.name.as_str());
+                    let reset = format!("Reset to {}", current.unwrap_or("Preset"));
+                    if ui
+                        .button(reset)
+                        .on_hover_text("Puts every setting in this panel back to the preset's")
+                        .clicked()
+                    {
+                        a.reset_view_to_preset();
                         ui.close();
                     }
                 });
-                presets.on_hover_text("Save this view's settings as a preset, or revert them");
+                presets.on_hover_text(
+                    "Save this view's settings as a preset, or put them back to the current preset",
+                );
             });
         });
     }
@@ -672,7 +736,7 @@ impl Operandi {
         text: &str,
         menu: impl FnOnce(&mut Self, &mut Ui),
     ) -> Response {
-        let button = Button::new(RichText::new(text).color(theme::text()).small()).frame(false);
+        let button = crate::panel_presets::menu_button(text);
         let response = egui::containers::menu::MenuButton::from_button(button)
             .ui(ui, |ui| {
                 self.menu_owned_input = true;

@@ -26,7 +26,7 @@ fn strip_from(from: f64) -> Editor {
         .map(|i| Face {
             vertices: vec![2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

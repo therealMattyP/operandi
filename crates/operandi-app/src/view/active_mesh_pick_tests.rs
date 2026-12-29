@@ -114,14 +114,46 @@ fn no_shown_active_mesh_picks_any_mesh() {
         a.pick_component(r.center(), r)
             .is_some_and(|h| h.0 == front)
     );
-    // A hidden active mesh doesn't limit picking either.
-    a.editor.scene.selection.item = Some(back);
+}
+
+/// #2764: a hidden mesh picks while it is selected in a component mode,
+/// and the kept picking surface follows the selection, which changes
+/// without any item changing.
+#[test]
+fn a_selected_hidden_mesh_picks_and_lassos_in_component_modes() {
+    let (mut a, front, back, r) = two_cubes();
     a.editor.scene.items[1].visible = false;
-    assert!(a.editor.scene.active_meshes().is_empty());
+    let hit = |a: &Operandi| a.pick_component(r.center(), r).map(|h| h.0);
+    assert_eq!(hit(&a), Some(back));
+    a.select_at(r.center(), r, Modifiers::NONE);
+    assert_eq!(a.editor.scene.selection.faces.len(), 1);
+    // The cube in front would shade it from the lasso.
+    a.editor.scene.items[0].visible = false;
+    let around = [
+        r.min + vec2(1., 1.),
+        pos2(r.max.x - 1., r.min.y + 1.),
+        r.max - vec2(1., 1.),
+        pos2(r.min.x + 1., r.max.y - 1.),
+    ];
+    let lassoed = a.lasso_hits(&around, false, r).unwrap();
     assert!(
-        a.pick_component(r.center(), r)
-            .is_some_and(|h| h.0 == front)
+        lassoed
+            .iter()
+            .any(|(id, hits)| *id == back && !hits.is_empty())
     );
+    // Another mesh selected: the hidden one is gone at once.
+    a.editor.scene.selection = operandi_core::Selection {
+        item: Some(front),
+        mode: Mode::Polygon,
+        ..Default::default()
+    };
+    a.selection_preferences.pick_other_meshes = true;
+    a.editor.scene.selection.mode = Mode::Item;
+    assert_eq!(hit(&a), None, "Items mode: both stay hidden");
+    a.editor.scene.selection.mode = Mode::Polygon;
+    assert_eq!(hit(&a), Some(front));
+    a.editor.scene.selection.item = Some(back);
+    assert_eq!(hit(&a), Some(back), "the surface follows the selection");
 }
 
 #[test]

@@ -199,17 +199,20 @@ fn axis_y_with_offset_and_a_moved_item() {
     assert_eq!((m.faces.len(), m.vertices.len()), (2, 6));
     symmetric(&m, s);
 
-    // The plane lives in the item's own space: move the item by +5 X and
-    // the world seam is x = 5.
+    // New geometry mirrors in the world (WPT-19f): a moved item leaves the
+    // seam at world x = 0, which is -5 in the item.
     let mut e = editor(Symmetry::x());
     let id = e.scene.active().unwrap().id;
     e.scene.item_mut(id).unwrap().transform.translation = dvec3(5., 0., 0.);
-    let world = HALF.map(|p| p + dvec3(5., 0., 0.));
-    pen(&mut e, plane_z(), &world);
+    pen(&mut e, plane_z(), &HALF);
     drop(&mut e);
     let m = mesh(&e);
     assert_eq!((m.faces.len(), m.vertices.len()), (2, 6));
-    symmetric(&m, Symmetry::x());
+    let in_the_item = Symmetry {
+        offset: -5.,
+        ..Symmetry::x()
+    };
+    symmetric(&m, in_the_item);
 }
 
 #[test]

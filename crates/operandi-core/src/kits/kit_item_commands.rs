@@ -7,9 +7,9 @@ use crate::{Command, Result};
 
 impl Editor {
     /// One new item of a turned-on kit's kind `id`, placed as Add Item
-    /// places one after `anchor`, alone selected. Returns the undo step's
+    /// places one beside `anchor`, alone selected. Returns the undo step's
     /// label.
-    pub(crate) fn add_kit_item_after(
+    pub(crate) fn add_kit_item_beside(
         &mut self,
         id: &str,
         anchor: Option<u64>,
@@ -29,7 +29,6 @@ impl Editor {
     /// Kit items. Returns the undo step's label.
     pub(crate) fn item_command_kit(&mut self, cmd: Command) -> Result<&'static str> {
         Ok(match cmd {
-            Command::AddKitItem(id) => self.add_kit_item_after(&id, self.scene.selection.item)?,
             Command::AddKitMaterial { kind, selected } => {
                 let kind = crate::kits::kit_materials::kind(&kind)
                     .ok_or_else(|| format!("No turned-on kit has material type {kind}"))?;

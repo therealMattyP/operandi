@@ -91,9 +91,7 @@ impl Operandi {
                 let name = if alone {
                     channel
                 } else {
-                    let item = scene
-                        .item(key.item)
-                        .map_or_else(|| key.item.to_string(), |i| i.name.clone());
+                    let item = crate::anim::channel_panel_ui::owner_name(scene, key.item);
                     format!("{item}: {channel}")
                 };
                 HaulRow { key, slot, name }

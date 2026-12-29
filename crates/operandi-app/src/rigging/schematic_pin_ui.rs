@@ -7,15 +7,14 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{self, Ui};
 use operandi_core::rigging::graph_group_arrange::SAFE_ZONE;
-use operandi_core::rigging::schematic_layout::{self, Metrics};
+use operandi_core::rigging::schematic_flow;
+use operandi_core::rigging::schematic_layout::Metrics;
 use operandi_core::rigging::schematic_pages::{self, PageId, PageView};
 use operandi_core::rigging::schematic_pin;
 
-use crate::controls::unavailable::Gate;
 use crate::*;
 
-/// The safe zone's range in the toolbar, in page units (NG-212f).
-const SAFE_ZONE_RANGE: std::ops::RangeInclusive<u16> = 4..=200;
+use crate::settings::node_graph_preferences::SAFE_ZONE_RANGE;
 
 /// The nodes pinned on `page` (NG-212e).
 pub(super) fn pinned_keys(scene: &operandi_core::Scene, page: PageId) -> BTreeSet<String> {
@@ -70,7 +69,7 @@ impl Operandi {
         }
     }
 
-    /// The Pin button and the safe zone, next to Arrange.
+    /// The Pin button (NG-212e).
     pub(super) fn schematic_pin_buttons(
         &mut self,
         ui: &mut Ui,
@@ -88,10 +87,10 @@ impl Operandi {
         let why = selected
             .is_empty()
             .then_some("Select nodes to pin them (NG-212e)");
-        let clicked = ui
-            .gated(why, egui::Button::new("Pin"))
-            .on_hover_text("Pin or unpin the selected nodes: Arrange leaves pinned nodes where they are (P, NG-212e)\noperandi.graph.pin")
-            .clicked();
+        let tip = "Pin: pin or unpin the selected nodes; Arrange leaves pinned nodes where they are (P, NG-212e)\noperandi.graph.pin";
+        let glyph = crate::nodes::schematic_bar_widgets::BarGlyph::Pin;
+        let clicked =
+            crate::nodes::schematic_bar_widgets::bar_icon(ui, glyph, false, why, tip).clicked();
         if requested || clicked {
             if selected.is_empty() {
                 self.schematic.note = Some("Select nodes to pin them".into());
@@ -103,6 +102,10 @@ impl Operandi {
                 self.schematic_on_page(page, view, line, lines);
             }
         }
+    }
+
+    /// The safe zone, next to Arrange (NG-212f).
+    pub(super) fn schematic_safe_zone_field(&mut self, ui: &mut Ui, lines: &mut Vec<String>) {
         let mut safe = self.ui_preferences.arrange_safe_zone;
         let field = ui
             .add(
@@ -128,11 +131,14 @@ impl Operandi {
             .ok()?;
         let m = Metrics::default();
         let view = schematic_pages::page(&self.editor.scene, PageId::Saved(ws), &m);
-        let compact = self.ui_preferences.graph_compact;
-        let vertical = self.ui_preferences.rig_vertical;
+        let page = Some(PageId::Saved(ws));
+        let compact = self.page_display(page) == schematic_flow::Display::Compact;
+        let vertical = self.page_flow(page) == schematic_flow::Flow::Vertical;
         let size = |k: &str| match view.schematic.nodes.iter().find(|n| n.key == k) {
-            Some(n) if compact => schematic_layout::compact_size(n, vertical),
-            Some(n) => [m.node_w, m.height(n)],
+            Some(n) if compact => {
+                super::stack_frames::rig_compact_size(&self.editor.scene, n, vertical)
+            }
+            Some(n) => super::stack_frames::rig_expanded_size(&self.editor.scene, n, &m),
             None => [m.node_w, m.head_h],
         };
         let pins = pinned_keys(&self.editor.scene, PageId::Saved(ws));

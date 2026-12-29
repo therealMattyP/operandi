@@ -7,8 +7,8 @@ fn fixture() -> Editor {
     let mut mesh = Mesh::box_mesh(DVec3::splat(-4.), DVec3::ONE, 0).unwrap();
     for (i, face) in mesh.faces.iter_mut().enumerate() {
         face.uv = Some(vec![DVec2::splat(i as f64); 4]);
-        face.part = Some(format!("part-{i}"));
-        face.material_label = Some(format!("mat-{i}"));
+        face.part = Some(format!("part-{i}").into());
+        face.material_label = Some(format!("mat-{i}").into());
     }
     mesh.uv_maps.insert(
         "original-seam".into(),

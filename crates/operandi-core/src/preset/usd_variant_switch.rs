@@ -17,7 +17,6 @@
 //!   (`UsdOrigin::selections`), saved with the scene (native v85).
 use crate::Result;
 use crate::Scene;
-use crate::preset::{Preset, PresetHeader, PresetKind};
 use crate::scene_items::item_delete::ChildrenOnDelete;
 use crate::usd_origin::VariantSelections;
 use std::collections::{BTreeSet, HashMap};
@@ -126,7 +125,7 @@ impl crate::Editor {
             .items
             .iter()
             .filter(|i| new_ids.contains(&i.id))
-            .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.clone()))
+            .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.to_string()))
             .collect();
         let missing_material = tags.iter().any(|t| {
             self.scene
@@ -163,15 +162,7 @@ impl crate::Editor {
         }
         let mut base = self.scene.clone();
         base.delete_items(&old, ChildrenOnDelete::MoveToRoot)?;
-        let preset = Preset {
-            header: PresetHeader {
-                kind: PresetKind::Assembly,
-                thumbnail: None,
-                source: None,
-            },
-            scene: source,
-        };
-        let mut candidate = self.preset_candidate(base, preset, None)?;
+        let mut candidate = self.scene_joined(base, source)?;
         // Hang the new top items under the items for their parent prims.
         let by_prim: HashMap<String, u64> = candidate
             .items

@@ -155,161 +155,17 @@ impl Gen<'_> {
             Expr::Const(c) => self.bind(vec3(c[0], c[1], c[2])),
             Expr::ImageColor(l) => self.sample(l, false),
             Expr::ImageAlpha(l) => self.sample(l, true),
-            Expr::Locator(m) => {
-                let row = |k: usize| {
-                    format!(
-                        "dot({}, op_p) + {}",
-                        vec3(m[k * 4], m[k * 4 + 1], m[k * 4 + 2]),
-                        num(m[k * 4 + 3])
-                    )
-                };
-                self.bind(format!("vector({}, {}, {})", row(0), row(1), row(2)))
-            }
-            Expr::Planar {
-                of,
-                axis,
-                centre,
-                repeat,
-                mirror,
-            } => {
-                let l = self.emit(of);
-                let (mut u, mut v) = match axis {
-                    0 => (format!("-{l}[2]"), format!("{l}[1]")),
-                    1 => (format!("{l}[0]"), format!("-{l}[2]")),
-                    _ => (format!("{l}[0]"), format!("{l}[1]")),
-                };
-                if mirror & 1 != 0 {
-                    u = format!("-({u})");
-                }
-                if mirror & 2 != 0 {
-                    v = format!("-({v})");
-                }
-                let c = num(*centre);
-                self.bind(format!(
-                    "vector(({u} + {c}) * {}, ({v} + {c}) * {}, 0.0)",
-                    num(repeat[0]),
-                    num(repeat[1])
-                ))
-            }
-            Expr::Wrap {
-                of,
-                axis,
-                spherical,
-                centre,
-                repeat,
-            } => {
-                let l = self.emit(of);
-                let a = usize::from((*axis).min(2));
-                let (f, t, a) = (AXES[(a + 1) % 3], AXES[(a + 2) % 3], AXES[a]);
-                let u0 = format!("atan2({l}[{t}], {l}[{f}]) / 6.283185307179586");
-                let v0 = if *spherical {
-                    format!(
-                        "atan2({l}[{a}], hypot({l}[{f}], {l}[{t}])) / 3.141592653589793"
-                    )
-                } else {
-                    format!("{l}[{a}]")
-                };
-                let c = num(*centre);
-                self.bind(format!(
-                    "vector(({u0} + {c}) * {}, ({v0} + {c}) * {}, 0.0)",
-                    num(repeat[0]),
-                    num(repeat[1])
-                ))
-            }
-            Expr::Probe { of, axis, repeat } => {
-                let l = self.emit(of);
-                let a = usize::from((*axis).min(2));
-                let (r, u, z) = (AXES[(a + 2) % 3], AXES[a], AXES[(a + 1) % 3]);
-                let p = self.bind(format!("op_probe(vector({l}[{r}], {l}[{u}], {l}[{z}]))"));
-                self.bind(format!(
-                    "vector({p}[0] * {}, {p}[1] * {}, 0.0)",
-                    num(repeat[0]),
-                    num(repeat[1])
-                ))
-            }
-            Expr::Normal(m) => {
-                let row = |k: usize| format!("dot({}, op_n)", vec3(m[k * 3], m[k * 3 + 1], m[k * 3 + 2]));
-                self.bind(format!(
-                    "op_normalize_or_keep(vector({}, {}, {}))",
-                    row(0),
-                    row(1),
-                    row(2)
-                ))
-            }
-            Expr::FaceWeight { normal, face, kind } => {
-                let n = self.emit(normal);
-                let code = match kind {
-                    FaceKind::Signed => format!(
-                        "vector(op_face_signed({n}, {}, {}))",
-                        face % 3,
-                        i32::from(*face < 3)
-                    ),
-                    FaceKind::Dominant => {
-                        format!("vector(op_dominant({n}) == {face} ? 1.0 : 0.0)")
-                    }
-                    FaceKind::Power(k) => {
-                        format!("vector(op_face_power({n}, {}, {}))", (*face).min(2), num(*k))
-                    }
-                };
-                self.bind(code)
-            }
-            Expr::Facing(normal, axis) => {
-                let n = self.emit(normal);
-                let a = (*axis).min(2);
-                self.bind(format!("vector({n}[{a}] > 0.0 ? 1.0 : 0.0)"))
-            }
-            Expr::Falloff { of, kind, amount } => {
-                let l = self.emit(of);
-                let d = self.bind(format!(
-                    "vector(abs({l}[0] * {}), abs({l}[1] * {}), abs({l}[2] * {}))",
-                    num(amount[0]),
-                    num(amount[1]),
-                    num(amount[2])
-                ));
-                let reach = match kind {
-                    FalloffType::Cubic => format!("op_max3({d})"),
-                    FalloffType::Spherical => format!("length({d})"),
-                    FalloffType::LinearX => format!("{d}[0]"),
-                    FalloffType::LinearY => format!("{d}[1]"),
-                    FalloffType::LinearZ => format!("{d}[2]"),
-                };
-                self.bind(format!("vector(clamp(1.0 - {reach}, 0.0, 1.0))"))
-            }
-            Expr::MeshUv {
-                repeat, rotation, ..
-            } => {
-                let (sin, cos) = if *rotation == 0. {
-                    (0., 1.)
-                } else {
-                    rotation.to_radians().sin_cos()
-                };
-                self.bind(format!(
-                    "op_uv(u, v, {}, {}, {}, {})",
-                    num(repeat[0]),
-                    num(repeat[1]),
-                    num(sin),
-                    num(cos)
-                ))
-            }
-            Expr::Tile(a, tiling) => {
-                let v = self.emit(a);
-                let m = tiling.map(tiling_code);
-                self.bind(format!(
-                    "vector(op_tile({v}[0], {}), op_tile({v}[1], {}), {v}[2])",
-                    m[0], m[1]
-                ))
-            }
-            Expr::Inside(a, clip) => {
-                let v = self.emit(a);
-                let test = |k: usize| {
-                    if clip[k] {
-                        format!("({v}[{k}] >= 0.0 && {v}[{k}] <= 1.0)")
-                    } else {
-                        "1".to_string()
-                    }
-                };
-                self.bind(format!("vector(({} && {}) ? 1.0 : 0.0)", test(0), test(1)))
-            }
+            Expr::Locator(_)
+            | Expr::Planar { .. }
+            | Expr::Wrap { .. }
+            | Expr::Probe { .. }
+            | Expr::Normal(_)
+            | Expr::FaceWeight { .. }
+            | Expr::Facing(..)
+            | Expr::Falloff { .. }
+            | Expr::MeshUv { .. }
+            | Expr::Tile(..)
+            | Expr::Inside(..) => self.emit_placement(e),
             Expr::Pattern(l) | Expr::CellRandom(l) => {
                 let v = self.emit(&l.vector);
                 let (mode, k) = l.pattern.packed(l.axis);
@@ -413,7 +269,187 @@ impl Gen<'_> {
                     i32::from(*alpha)
                 ))
             }
+            Expr::Dots { of, field } => {
+                let p = self.emit(of);
+                let centres: Vec<String> = (field.points().iter())
+                    .map(|c| vec3(c[0], c[1], c[2]))
+                    .collect();
+                let n = centres.len();
+                let c = self.stmt("vector", format!("[{n}] = {{ {} }}", centres.join(", ")));
+                self.bind(format!("op_dots({p}, {c}, {})", num(field.radius())))
+            }
             Expr::Func(_) => self.fail(),
+        }
+    }
+    /// Where a texture is looked up: positions, projections, tiling and
+    /// what a face or falloff lets through.
+    fn emit_placement(&mut self, e: &Expr) -> String {
+        match e {
+            Expr::Locator(m) => {
+                let row = |k: usize| {
+                    format!(
+                        "dot({}, op_p) + {}",
+                        vec3(m[k * 4], m[k * 4 + 1], m[k * 4 + 2]),
+                        num(m[k * 4 + 3])
+                    )
+                };
+                self.bind(format!("vector({}, {}, {})", row(0), row(1), row(2)))
+            }
+            Expr::Planar {
+                of,
+                axis,
+                centre,
+                repeat,
+                mirror,
+            } => {
+                let l = self.emit(of);
+                let (mut u, mut v) = match axis {
+                    0 => (format!("-{l}[2]"), format!("{l}[1]")),
+                    1 => (format!("{l}[0]"), format!("-{l}[2]")),
+                    _ => (format!("{l}[0]"), format!("{l}[1]")),
+                };
+                if mirror & 1 != 0 {
+                    u = format!("-({u})");
+                }
+                if mirror & 2 != 0 {
+                    v = format!("-({v})");
+                }
+                let c = num(*centre);
+                self.bind(format!(
+                    "vector(({u} + {c}) * {}, ({v} + {c}) * {}, 0.0)",
+                    num(repeat[0]),
+                    num(repeat[1])
+                ))
+            }
+            Expr::Wrap {
+                of,
+                axis,
+                spherical,
+                centre,
+                repeat,
+            } => {
+                let l = self.emit(of);
+                let a = usize::from((*axis).min(2));
+                let (f, t, a) = (AXES[(a + 1) % 3], AXES[(a + 2) % 3], AXES[a]);
+                let u0 = format!("atan2({l}[{t}], {l}[{f}]) / 6.283185307179586");
+                let v0 = if *spherical {
+                    format!("atan2({l}[{a}], hypot({l}[{f}], {l}[{t}])) / 3.141592653589793")
+                } else {
+                    format!("{l}[{a}]")
+                };
+                let c = num(*centre);
+                self.bind(format!(
+                    "vector(({u0} + {c}) * {}, ({v0} + {c}) * {}, 0.0)",
+                    num(repeat[0]),
+                    num(repeat[1])
+                ))
+            }
+            Expr::Probe { of, axis, repeat } => {
+                let l = self.emit(of);
+                let a = usize::from((*axis).min(2));
+                let (r, u, z) = (AXES[(a + 2) % 3], AXES[a], AXES[(a + 1) % 3]);
+                let p = self.bind(format!("op_probe(vector({l}[{r}], {l}[{u}], {l}[{z}]))"));
+                self.bind(format!(
+                    "vector({p}[0] * {}, {p}[1] * {}, 0.0)",
+                    num(repeat[0]),
+                    num(repeat[1])
+                ))
+            }
+            _ => self.emit_coverage(e),
+        }
+    }
+    /// [`Self::emit_placement`] for normals, faces, falloffs, UVs and tiles.
+    fn emit_coverage(&mut self, e: &Expr) -> String {
+        match e {
+            Expr::Normal(m) => {
+                let row =
+                    |k: usize| format!("dot({}, op_n)", vec3(m[k * 3], m[k * 3 + 1], m[k * 3 + 2]));
+                self.bind(format!(
+                    "op_normalize_or_keep(vector({}, {}, {}))",
+                    row(0),
+                    row(1),
+                    row(2)
+                ))
+            }
+            Expr::FaceWeight { normal, face, kind } => {
+                let n = self.emit(normal);
+                let code = match kind {
+                    FaceKind::Signed => format!(
+                        "vector(op_face_signed({n}, {}, {}))",
+                        face % 3,
+                        i32::from(*face < 3)
+                    ),
+                    FaceKind::Dominant => {
+                        format!("vector(op_dominant({n}) == {face} ? 1.0 : 0.0)")
+                    }
+                    FaceKind::Power(k) => {
+                        format!(
+                            "vector(op_face_power({n}, {}, {}))",
+                            (*face).min(2),
+                            num(*k)
+                        )
+                    }
+                };
+                self.bind(code)
+            }
+            Expr::Facing(normal, axis) => {
+                let n = self.emit(normal);
+                let a = (*axis).min(2);
+                self.bind(format!("vector({n}[{a}] > 0.0 ? 1.0 : 0.0)"))
+            }
+            Expr::Falloff { of, kind, amount } => {
+                let l = self.emit(of);
+                let d = self.bind(format!(
+                    "vector(abs({l}[0] * {}), abs({l}[1] * {}), abs({l}[2] * {}))",
+                    num(amount[0]),
+                    num(amount[1]),
+                    num(amount[2])
+                ));
+                let reach = match kind {
+                    FalloffType::Cubic => format!("op_max3({d})"),
+                    FalloffType::Spherical => format!("length({d})"),
+                    FalloffType::LinearX => format!("{d}[0]"),
+                    FalloffType::LinearY => format!("{d}[1]"),
+                    FalloffType::LinearZ => format!("{d}[2]"),
+                };
+                self.bind(format!("vector(clamp(1.0 - {reach}, 0.0, 1.0))"))
+            }
+            Expr::MeshUv {
+                repeat, rotation, ..
+            } => {
+                let (sin, cos) = if *rotation == 0. {
+                    (0., 1.)
+                } else {
+                    rotation.to_radians().sin_cos()
+                };
+                self.bind(format!(
+                    "op_uv(u, v, {}, {}, {}, {})",
+                    num(repeat[0]),
+                    num(repeat[1]),
+                    num(sin),
+                    num(cos)
+                ))
+            }
+            Expr::Tile(a, tiling) => {
+                let v = self.emit(a);
+                let m = tiling.map(tiling_code);
+                self.bind(format!(
+                    "vector(op_tile({v}[0], {}), op_tile({v}[1], {}), {v}[2])",
+                    m[0], m[1]
+                ))
+            }
+            Expr::Inside(a, clip) => {
+                let v = self.emit(a);
+                let test = |k: usize| {
+                    if clip[k] {
+                        format!("({v}[{k}] >= 0.0 && {v}[{k}] <= 1.0)")
+                    } else {
+                        "1".to_string()
+                    }
+                };
+                self.bind(format!("vector(({} && {}) ? 1.0 : 0.0)", test(0), test(1)))
+            }
+            _ => unreachable!("emit sends placements only"),
         }
     }
     /// An image's colour (or alpha, as a grey) at a lookup.

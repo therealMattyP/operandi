@@ -38,6 +38,22 @@ impl DilationMap {
             .unwrap_or_else(|never| match never {})
     }
 
+    /// As `new`, but only to the 4 neighbours beside, above and below at
+    /// each step, so that a padded corner is cut at 45 degrees (bake items
+    /// spec v2, I7).
+    pub fn cut_corners(covered: &[bool], width: u32, height: u32, max_dist: u32) -> DilationMap {
+        let spread = Spread::Beside;
+        Self::grow(
+            covered,
+            width,
+            height,
+            Some(max_dist),
+            spread,
+            uninterrupted,
+        )
+        .unwrap_or_else(|never| match never {})
+    }
+
     /// The same donor order as `new`, with checkpoints during border
     /// detection and propagation. An interrupted map never escapes.
     pub(crate) fn try_new<E>(
@@ -45,6 +61,17 @@ impl DilationMap {
         width: u32,
         height: u32,
         max_dist: Option<u32>,
+        checkpoint: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
+        Self::grow(covered, width, height, max_dist, Spread::Around, checkpoint)
+    }
+
+    fn grow<E>(
+        covered: &[bool],
+        width: u32,
+        height: u32,
+        max_dist: Option<u32>,
+        spread: Spread,
         mut checkpoint: impl FnMut() -> Result<(), E>,
     ) -> Result<Self, E> {
         let n = (width as usize).saturating_mul(height as usize);
@@ -59,7 +86,7 @@ impl DilationMap {
             }
             if is_covered(i) {
                 *s = i as u32;
-                if neighbours(i, width, height).any(|j| !is_covered(j)) {
+                if neighbours(i, width, height, spread).any(|j| !is_covered(j)) {
                     frontier.push(i);
                 }
             }
@@ -73,7 +100,7 @@ impl DilationMap {
                     checkpoint()?;
                 }
                 let from = src[i];
-                for j in neighbours(i, width, height) {
+                for j in neighbours(i, width, height, spread) {
                     if src[j] == NONE {
                         src[j] = from;
                         next.push(j);
@@ -126,23 +153,33 @@ impl DilationMap {
     }
 }
 
-/// The 8-neighbours of texel `i` of a `w × h` image.
-fn neighbours(i: usize, w: u32, h: u32) -> impl Iterator<Item = usize> {
+/// Which neighbours padding steps to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spread {
+    /// All 8.
+    Around,
+    /// The 4 that share an edge.
+    Beside,
+}
+
+/// The neighbours of texel `i` of a `w × h` image.
+fn neighbours(i: usize, w: u32, h: u32, spread: Spread) -> impl Iterator<Item = usize> {
     let wu = w as usize;
     let (x, y) = ((i % wu.max(1)) as u32, (i / wu.max(1)) as u32);
     let left = x > 0;
     let right = x + 1 < w;
     let up = y > 0;
     let down = y + 1 < h;
+    let corners = spread == Spread::Around;
     [
         (left, i.wrapping_sub(1)),
         (right, i + 1),
         (up, i.wrapping_sub(wu)),
         (down, i + wu),
-        (left && up, i.wrapping_sub(wu + 1)),
-        (right && up, i.wrapping_sub(wu).wrapping_add(1)),
-        (left && down, (i + wu).wrapping_sub(1)),
-        (right && down, i + wu + 1),
+        (corners && left && up, i.wrapping_sub(wu + 1)),
+        (corners && right && up, i.wrapping_sub(wu).wrapping_add(1)),
+        (corners && left && down, (i + wu).wrapping_sub(1)),
+        (corners && right && down, i + wu + 1),
     ]
     .into_iter()
     .filter_map(|(ok, j)| ok.then_some(j))

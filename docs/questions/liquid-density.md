@@ -1,0 +1,3 @@
+# Liquids: density and viscosity per particle
+
+- **PHYS-Q66 (open).** How a liquid of more than one density behaves in one domain is our own design, not measured against a reference. Each particle may carry a `density` value (kg/m³; 0 or less is the liquid's own Density); the pressure solve weighs each face by the liquid's density over the face's (`flip_density.rs`, 2026-12-25). A `viscosity` value (Pa·s, 0 or less the liquid's own) weighs the viscous step's stress samples, and the local density weighs its face masses and forces in newtons. Still open: whether two densities should keep a sharp border instead of mixing as FLIP particles do, and whether the graphics card should solve it (today it falls back to the processor).

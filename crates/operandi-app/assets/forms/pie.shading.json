@@ -14,16 +14,16 @@
       "label": "Hidden Line"
     },
     {
-      "command": "Viewport Preset Lux",
-      "label": "Lux"
+      "command": "Viewport Preset Quality",
+      "label": "Quality"
     },
     {
       "command": "Toggle Materials",
       "label": "Materials"
     },
     {
-      "command": "Viewport Preset Quick",
-      "label": "Quick"
+      "command": "Viewport Preset Performance",
+      "label": "Performance"
     },
     {
       "command": "Viewport Preset Random",

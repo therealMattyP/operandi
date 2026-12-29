@@ -200,9 +200,11 @@ fn new_points_carry_weights_colours_and_morphs() {
         vec![Some(0.1), Some(0.2), Some(0.3), Some(0.4)]
     );
     assert_eq!(out.validate(), Ok(()));
-    // Plain Bevel still refuses morphs (BV-Q04), as before.
+    // Plain Bevel keeps morphs too now (MRF-40): new points copy values.
     let p = BevelOptions::default();
-    assert!(bevel_geometry_with_profile(&m, &[0], 0.5, 0.2, false, &p, None, None).is_err());
+    let plain = bevel_geometry_with_profile(&m, &[0], 0.5, 0.2, false, &p, None, None).unwrap();
+    let bulge = &plain.mesh.attributes.relative_morphs["Bulge"];
+    assert!(bulge.len() > m.attributes.relative_morphs["Bulge"].len());
 }
 
 fn subd_editor() -> Editor {
@@ -277,4 +279,44 @@ fn bend_direction_zero_is_world_x_on_a_rotated_item() {
     // The tube curls toward world +X, not the item's own X (world Y).
     assert!(cap.x - base.x > 0.5, "{base} -> {cap}");
     assert!((cap.y - base.y).abs() < 1e-6, "{base} -> {cap}");
+}
+
+#[test]
+fn next_pick_resets_the_drag_amounts_and_keeps_the_rest() {
+    // #1826 (TLM3-02, "amounts reset, counts stay"): the amounts the
+    // handles drag (Shift, Inset, Rotation, Bend, Bend Direction) start at
+    // zero on the next pick; Segments, switches and shape settings stay.
+    let mut e = subd_editor();
+    e.dispatch(Command::Activate(Tool::TwistBevel)).unwrap();
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    p.twist_bevel = TwistBevelOptions {
+        shift: 0.6,
+        inset: 0.2,
+        rotation: 45.,
+        bend: 30.,
+        bend_direction: 90.,
+        segments: 6,
+        profile: 0.2,
+        even_interior: true,
+        keep_cap_uvs: true,
+        ..p.twist_bevel
+    };
+    e.dispatch(Command::Preview(p.clone())).unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    let after = mesh(&e);
+    e.dispatch(Command::Activate(Tool::TwistBevel)).unwrap();
+    let again = e.session.live.as_ref().unwrap().params.twist_bevel;
+    assert_eq!(
+        again,
+        TwistBevelOptions {
+            shift: 0.,
+            inset: 0.,
+            rotation: 0.,
+            bend: 0.,
+            bend_direction: 0.,
+            ..p.twist_bevel
+        }
+    );
+    // Picking it again makes nothing.
+    assert!(mesh(&e) == after);
 }

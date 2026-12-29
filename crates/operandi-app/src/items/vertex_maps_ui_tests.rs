@@ -40,7 +40,7 @@ fn mesh(a: &Operandi) -> &operandi_core::Mesh {
 }
 
 fn list(a: &Operandi) -> Vec<Entry> {
-    entries(Some(mesh(a)), &a.vertex_maps.closed)
+    entries(&a.listed_meshes(), &a.vertex_maps.closed)
 }
 
 fn key_of(a: &Operandi, entry: &Entry) -> usize {
@@ -67,20 +67,23 @@ fn lists_maps_by_kind_in_name_order_and_closed_groups_hide_theirs() {
     );
     assert!(all.contains(&Entry::Group(MapKind::Uv)));
     assert!(all.contains(&Entry::Map(MapKind::Uv, "Iris".into())));
-    // Weight comes before UV (MapKind::ALL), and a kind with no maps
-    // has no group.
+    // Weight comes before UV (MapKind::ALL). A kind New Map… makes has its
+    // group, with only the "(new map)" row, while empty (VML-03b).
     let at = |e: Entry| all.iter().position(|x| *x == e).unwrap();
     assert!(at(Entry::Group(MapKind::Weight)) < at(Entry::Group(MapKind::Uv)));
-    assert!(!all.contains(&Entry::Group(MapKind::Morph)));
+    let morph = at(Entry::Group(MapKind::Morph));
+    assert_eq!(all[morph + 1], Entry::New(MapKind::Morph));
+    assert!(!all.contains(&Entry::Group(MapKind::Normal)));
     let closed = BTreeSet::from([MapKind::Weight]);
-    let shut = entries(Some(mesh(&a)), &closed);
+    let shut = entries(&[mesh(&a)], &closed);
     assert!(shut.contains(&Entry::Group(MapKind::Weight)));
     assert!(
         !shut
             .iter()
             .any(|e| matches!(e, Entry::Map(MapKind::Weight, _)))
     );
-    assert!(entries(None, &BTreeSet::new()).is_empty());
+    assert!(!shut.contains(&Entry::New(MapKind::Weight)));
+    assert!(entries(&[], &BTreeSet::new()).is_empty());
 }
 
 #[test]
@@ -130,7 +133,9 @@ fn a_click_selects_the_weight_map_or_the_uv_map() {
     );
     a.vertex_maps = panel;
     assert_eq!(current_map(mesh(&a)).as_deref(), Some("Iris"));
-    assert_eq!(a.vertex_maps.picked, vec![(MapKind::Uv, "Iris".to_owned())]);
+    // VML-10: the weight map's pick stays.
+    let picked = [(MapKind::Weight, "Bend"), (MapKind::Uv, "Iris")];
+    assert_eq!(a.vertex_maps.picked, picked.map(|(k, n)| (k, n.to_owned())));
 }
 
 #[test]
@@ -225,6 +230,24 @@ fn dragging_a_map_within_its_group_reorders_it_one_undo_step() {
 }
 
 #[test]
+fn ctrl_click_unselects_the_selected_weight_map() {
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    let list = list(&a);
+    let key = key_of(&a, &Entry::Map(MapKind::Weight, "Bend".into()));
+    assert_eq!(a.editor.selected_weight_map.as_deref(), Some("Bend"));
+    let mut panel = VertexMapsPanel::default();
+    let click = || TreeEvent::Click {
+        key,
+        how: ClickHow::Toggle,
+    };
+    a.vertex_maps_event(&mut panel, &list, click());
+    assert_eq!(a.editor.selected_weight_map, None);
+    a.vertex_maps_event(&mut panel, &list, click());
+    assert_eq!(a.editor.selected_weight_map.as_deref(), Some("Bend"));
+}
+
+#[test]
 fn drop_places_count_the_moved_map_out_first() {
     use crate::vertex_maps_ui::drop_place;
     let list = vec![
@@ -240,4 +263,128 @@ fn drop_places_count_the_moved_map_out_first() {
     assert_eq!(to(1, DropAt::Before(2)), None);
     assert_eq!(to(2, DropAt::After(1)), None);
     assert_eq!(to(1, DropAt::End), None);
+}
+
+/// Clicks the map `name` of `kind` in the list.
+fn click(a: &mut Operandi, kind: MapKind, name: &str, how: ClickHow) {
+    let list = list(a);
+    let key = key_of(a, &Entry::Map(kind, name.into()));
+    let mut panel = std::mem::take(&mut a.vertex_maps);
+    a.vertex_maps_event(&mut panel, &list, TreeEvent::Click { key, how });
+    a.vertex_maps = panel;
+}
+
+/// VML-11, VML-14: Ctrl-click adds a weight map to the pick, the first one
+/// stays the one edited, and Ctrl-click takes a map out again.
+#[test]
+fn several_weight_maps_keep_the_first_picked_as_the_selected_one() {
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    let selected = |a: &Operandi| a.editor.selected_weight_map.clone();
+    click(&mut a, MapKind::Weight, "Bend", ClickHow::Only);
+    click(&mut a, MapKind::Weight, "Mask", ClickHow::Toggle);
+    assert_eq!(selected(&a).as_deref(), Some("Bend"));
+    assert_eq!(a.vertex_maps.picked.len(), 2);
+    click(&mut a, MapKind::Weight, "Bend", ClickHow::Toggle);
+    assert_eq!(selected(&a).as_deref(), Some("Mask"));
+    click(&mut a, MapKind::Weight, "Mask", ClickHow::Toggle);
+    assert_eq!(selected(&a), None);
+    // Selecting a map outside the list leaves only that one lit.
+    click(&mut a, MapKind::Weight, "Bend", ClickHow::Only);
+    click(&mut a, MapKind::Weight, "Mask", ClickHow::Toggle);
+    a.run(Command::SelectWeightMap(Some("Mask".into())));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let weights = |a: &Operandi| {
+        let picked = a.vertex_maps.picked.iter();
+        picked.filter(|p| p.0 == MapKind::Weight).count()
+    };
+    assert_eq!(weights(&a), 0);
+}
+
+/// VML-01: a second selected mesh's maps join the list; a shared name
+/// shows once.
+#[test]
+fn lists_the_maps_of_every_selected_mesh() {
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    let first = a.editor.scene.selection.item.unwrap();
+    a.run(Command::NewMesh);
+    for name in ["Mask", "Extra"] {
+        a.run(Command::NewWeightMap {
+            name: name.into(),
+            value: None,
+        });
+    }
+    assert_eq!(weights(&a), ["Extra", "Mask"]);
+    let second = a.editor.scene.selection.item.unwrap();
+    a.editor.scene.selection.item = Some(first);
+    a.editor.scene.selection.also = vec![second].into();
+    assert_eq!(weights(&a), ["Bend", "Mask", "Extra"]);
+    draw(&mut a, &ctx, SIZE, vec![]);
+}
+
+/// VML-03: a click on "(new map)" opens New Map… with that kind chosen.
+#[test]
+fn a_new_map_row_opens_the_form_on_its_kind() {
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    for _ in 0..3 {
+        draw(&mut a, &ctx, SIZE, vec![]);
+    }
+    let row = key_of(&a, &Entry::New(MapKind::Color));
+    let rects = a.vertex_maps.tree.rects.iter();
+    let at = rects.clone().find(|(k, _)| *k == row).unwrap().1.center();
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    let events = [true, false].map(|down| pointer(at, down, Modifiers::NONE));
+    draw(&mut a, &ctx, SIZE, events.to_vec());
+    let form = a.vertex_maps.new_form.unwrap();
+    assert!(egui::Popup::is_id_open(&ctx, form));
+    assert_eq!(a.vertex_maps.drafts.name, "Color");
+    // It stays open: the click that opened it isn't a click outside.
+    draw(&mut a, &ctx, SIZE, vec![]);
+    assert!(egui::Popup::is_id_open(&ctx, form));
+}
+
+/// RVM-02: Create Tangent Basis acts on the picked UV maps, or on the row
+/// right-clicked when that one isn't picked.
+#[test]
+fn tangent_basis_takes_the_picked_uv_maps() {
+    let picked = ["A".to_owned(), "B".to_owned()];
+    let run = |name| crate::vertex_maps_ui::tangent_basis_uvs(&picked, name);
+    assert_eq!(run("B"), picked);
+    assert_eq!(run("C"), ["C"]);
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    a.run(Command::CreateTangentBasis {
+        uvs: vec!["Iris".into()],
+    });
+    let list = entries(&[mesh(&a)], &BTreeSet::new());
+    assert!(list.contains(&Entry::Map(MapKind::Other, "Iris".into())));
+}
+
+/// MRF-10a/MRF-11: the Morph group's "(new map)" row starts a relative
+/// morph called "Morph"; an absolute one is filled unless Init Value is off.
+#[test]
+fn a_new_absolute_morph_follows_init_value() {
+    use crate::items::vertex_map_forms::NewMapType;
+    use operandi_core::morph_maps::MorphKind;
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    a.vertex_maps.drafts.start(MapKind::Morph);
+    assert_eq!(
+        a.vertex_maps.drafts.kind,
+        NewMapType::Morph(MorphKind::Relative)
+    );
+    assert_eq!(a.vertex_maps.drafts.name, "Morph");
+    let points = mesh(&a).vertices.len();
+    a.vertex_maps.drafts.kind = NewMapType::Morph(MorphKind::Absolute);
+    for (init, name, filled) in [(true, "Full", points), (false, "Empty", 0)] {
+        a.vertex_maps.drafts.name = name.into();
+        a.vertex_maps.drafts.morph_init = init;
+        let command = a.vertex_maps.drafts.new_map_command();
+        assert!(a.run_ok(command));
+        let maps = &mesh(&a).attributes;
+        assert_eq!(maps.relative_morphs[name].len(), filled);
+        assert!(maps.absolute_morphs.contains(name));
+    }
 }

@@ -5,11 +5,15 @@
   "style": "menu",
   "controls": [
     { "command": "render", "label": "Render", "shortcut": "Render" },
+    { "command": "Render Selected", "label": "Render Selected", "shortcut": "Render Selected" },
     { "command": "Preview", "label": "Preview", "shortcut": "Preview" },
     { "command": "Open Render Window", "label": "Open Render Window", "shortcut": "Open Render Window" },
     { "divider": "" },
     { "command": "operandi.panel.show kind:{Render Passes}", "label": "Render Passes" },
     { "command": "operandi.pass.render", "label": "Render Passes of Current Group" },
+    { "command": "operandi.panel.show kind:{Bake Items}", "label": "Bake Items" },
+    { "command": "operandi.panel.show kind:Shots", "label": "Shots" },
+    { "command": "operandi.shot.render", "label": "Render Marked Shots" },
     { "divider": "" },
     { "command": "operandi.render.addPerLightOutputs", "label": "Add Per-Light Render Outputs" }
   ]

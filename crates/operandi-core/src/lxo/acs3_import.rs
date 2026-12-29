@@ -718,6 +718,7 @@ pub(super) fn plan<I: FileItem>(
     items: &mut BTreeMap<u32, I>,
     report: &mut Report,
     legacy: bool,
+    control: &super::Control<'_>,
 ) -> Plan {
     if !items
         .values()
@@ -725,7 +726,7 @@ pub(super) fn plan<I: FileItem>(
     {
         return Plan::default();
     }
-    let rigs = match super::acs3_rig_read::read(bytes) {
+    let rigs = match super::acs3_rig_read::read_within(bytes, control.limits_left()) {
         Ok(rigs) => rigs,
         Err(e) => {
             report.notes.push(format!(

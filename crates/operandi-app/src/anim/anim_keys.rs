@@ -4,8 +4,8 @@
 //! Context-sensitive key maps (keys per view or panel) are being
 //! researched; when they land, only this module changes. Today:
 //! - the Input Map actions below are Items-mode keys (component modes
-//!   keep S = Slide, Shift+W and so on); `/`, `,`, `.`, Shift+R and Shift+Y
-//!   come from the Animate layout's own keys (FLAGS: UIC-201);
+//!   keep S = Slide, Shift+W and so on; `,` `.` zoom, `/` turns the view and
+//!   Shift+R is Quick Align);
 //! - Shift/Ctrl+arrows belong to animation, not the item arrow walk
 //!   (FLAGS: CP-A04);
 //! - over the timeline strip a few keys act on time and keys
@@ -16,7 +16,7 @@ use operandi_core::Mode;
 /// Input Map actions (shortcuts spec §14): name, the line it runs, its
 /// default chord (also in `input::ACTIONS`, the input map's own list).
 pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
-    ("Play/Stop", "operandi.time.play", ""),
+    ("Play/Stop", "operandi.time.play", "Slash"),
     ("Play Backwards", "operandi.time.play backwards:true", ""),
     (
         "Back One Frame",
@@ -28,8 +28,8 @@ pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
         "operandi.time.step frames:1",
         "Shift+ArrowRight",
     ),
-    ("Step Back", "operandi.time.step frames:-1", ""),
-    ("Step Forward", "operandi.time.step frames:1", ""),
+    ("Step Back", "operandi.time.step frames:-1", "Comma"),
+    ("Step Forward", "operandi.time.step frames:1", "Period"),
     ("First Frame", "operandi.time.go to:first", "Shift+ArrowUp"),
     ("Last Frame", "operandi.time.go to:last", "Shift+ArrowDown"),
     (
@@ -52,8 +52,12 @@ pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
         "operandi.key.transforms type:rotation",
         "Shift+E",
     ),
-    ("Key Scale", "operandi.key.transforms type:scale", ""),
-    ("Key Transforms", "operandi.key.transforms type:all", ""),
+    ("Key Scale", "operandi.key.transforms type:scale", "Shift+R"),
+    (
+        "Key Transforms",
+        "operandi.key.transforms type:all",
+        "Shift+Y",
+    ),
     // F7 opens the Graph Editor from any mode (#1204); the timeline's
     // Graph Editor button runs the same line.
     ("Graph Editor", "operandi.graph.open", "F7"),
@@ -67,7 +71,7 @@ pub(crate) fn is_animation_action(action: &str) -> bool {
 /// Whether animation action `action` applies in `mode` (TK-65): Items
 /// mode, with or without a tool live.
 pub(crate) fn available(_action: &str, mode: Mode, _live: bool) -> bool {
-    crate::anim_switch::enabled() && mode == Mode::Item
+    crate::anim_switch::enabled() && crate::input::uses_item_keys(mode)
 }
 
 /// The line an animation action runs.
@@ -114,13 +118,13 @@ pub(crate) const TIMELINE_KEYS: &[(Modifiers, Key, &str)] = &[
 pub(crate) const GRAPH_KEYS: &[(Modifiers, Key, &str)] = &[
     (Modifiers::SHIFT, Key::A, "operandi.graph.view fit:selected"),
     (Modifiers::NONE, Key::A, "operandi.graph.view fit:all"),
-    (Modifiers::SHIFT, Key::F, "operandi.graph.view fit:values"),
+    (Modifiers::SHIFT, Key::F, "operandi.graph.view fit:time"),
     (
         Modifiers::COMMAND,
         Key::F,
         "operandi.graph.view fit:visible",
     ),
-    (Modifiers::NONE, Key::F, "operandi.graph.view fit:time"),
+    (Modifiers::NONE, Key::F, "operandi.graph.view fit:values"),
     (
         Modifiers::NONE,
         Key::N,

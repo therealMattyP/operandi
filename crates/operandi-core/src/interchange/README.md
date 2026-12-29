@@ -14,12 +14,22 @@ separate [`operandi-usd`](../../../operandi-usd/README.md) crate.
   `import`, `finish_mesh` (the checks every imported mesh gets) and the
   hooks where USD and kit importers plug in. Real code, not only `mod`
   lines.
+- `export_selected.rs`: Export Selected Layers: cuts a copy of the scene
+  down to the picked items, then calls `export` like any other export.
 - One file per format: `obj.rs` (writing) + `obj_read.rs` (reading, on
   every core: the text is cut into pieces read in parallel;
   `obj_read/flat.rs` reads Import as Static Mesh into flat lists and
   builds packed meshes directly), `stl.rs`, `ply.rs`, `gltf_*.rs`,
   `fbx.rs` / `fbx_write.rs`, `abc.rs`, `threemf.rs` + `zip.rs`,
   `lwo.rs` / `lwo_write.rs`, `lws.rs`, `geo.rs`, `svg.rs`.
+- `smooth_shape.rs`: smoothed meshes in formats of plain polygons: the
+  smooth shape or the cage, and the note that says which was lost.
+- `morph_io.rs`: morph maps through FBX (blend shapes) and glTF (morph
+  targets), both ways (spec SPEC-FBX-GLTF-MORPHS), with Morph Influence
+  strength as DeformPercent / weights. `gltf_scene/mesh.rs` and
+  `gltf_write/mesh.rs` hold the glTF mesh read and write;
+  `gltf_scene/morph_weights.rs` turns weights and their animation into
+  Morph Influences. Tests: `morph_io_tests.rs`, `morph_strength_tests.rs`.
 - `lwo/lwo3.rs` reads nested FORM SURF records. Follow NNME references from
   the Surface input, since unused nodes can precede the active material.
   `lwo/lwo3/channels.rs` maps static values to OpenPBR. Material group tags
@@ -110,6 +120,10 @@ separate [`operandi-usd`](../../../operandi-usd/README.md) crate.
   uses the preset builder’s height slot, then becomes a Bump layer before
   installation. Explicit format lwo3 otherwise uses
   `lwo_write/modern.rs` for static node surfaces and per-corner normals.
+  A static surface also writes Clearcoat (with Clearcoat Gloss), Sheen,
+  Subsurface and Anisotropic when they are set, as the inverse of
+  `lwo/lwo3/channels.rs`; opacity and the inputs Principled BSDF lacks
+  are named in the export notes.
   Extension-only .lwo and LWS companions still use LWO2.
 - CAD export: `cad.rs` (shared exact surfaces), `step.rs`, `iges.rs`.
 
@@ -122,7 +136,7 @@ the format list, a test file next to it (`<format>_tests.rs`) or a case in
 ## Testing
 
 `tests.rs`, `gltf_scene_tests.rs`, `gltf_write_tests.rs`, `lwo_tests.rs`,
-`lws_tests.rs`, `cad_tests.rs`, `obj_read_tests.rs` (the parallel OBJ
+`lws_tests.rs`, `cad_tests.rs`, `morph_io_tests.rs`, `obj_read_tests.rs` (the parallel OBJ
 reader against the old line-by-line one), `obj_static_tests.rs` (the
 direct Static Mesh route against the old one; all unit tests in this
 folder):
@@ -130,9 +144,20 @@ folder):
 
 ## Gotchas
 
+- `lwo_write.rs` names, in one export note per item, the mesh data LWO
+  has no slot for (vertex subdivision weights, polygon and edge selection
+  sets, other vertex maps; edge weights in LWO2 and negative ones in
+  LWO3). Per-polygon weights go out as `VMAD` `WGHT` and come back in.
+- `lwo_edge_weight.rs`: LWO3 edge weights, stored as LightWave stores them
+  (a per-polygon map "Edge Weight") and converted by a table measured in
+  Layout. Both the writer and the reader use it.
 - Every imported mesh should go through `finish_mesh` in `mod.rs`. It
   splits keyhole polygons (Operandi meshes never hold them), records
   degenerate polygons and odd edges as notes, and validates the mesh.
+- A damaged file must be an error, not a crash. `damaged_file.rs`
+  `guarded` turns a reader's panic into one, for every caller of `import`.
+  It can't catch a crash in C++, so Alembic is read in a helper process
+  ([`operandi-alembic`](../../../operandi-alembic/README.md)).
 - FBX import is converted to Y-up metres by ufbx; other formats convert
   units themselves.
 - Alembic keeps mesh points and normals in local space. Its transform

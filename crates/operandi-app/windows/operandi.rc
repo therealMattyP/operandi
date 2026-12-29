@@ -1,0 +1,5 @@
+// Windows resources for Operandi.exe, compiled by build.rs (embed_windows_icon).
+// The first icon in the file is the one Explorer, the taskbar pin and
+// shortcuts show for the program. operandi.ico is assets/branding/
+// operandi-dock-icon.png cropped to its tile, at 16-256 px.
+1 ICON "operandi.ico"

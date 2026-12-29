@@ -47,7 +47,7 @@ impl Operandi {
             self.status = "The view is edge-on to the work plane; click on the mesh".into();
             return false;
         };
-        let plane = self.actual_plane();
+        let plane = self.world_plane();
         self.run_ok(Command::ToolClick { point, plane })
     }
 }

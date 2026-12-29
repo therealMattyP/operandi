@@ -143,20 +143,24 @@ pub fn can_feed(scene: &Scene, item: u64, input: u64) -> bool {
         let Some(i) = scene.item(at) else {
             return false;
         };
-        match i.push_apart.as_deref() {
-            Some(p) => at = p.input,
-            None => return i.is_mesh() || i.generator.is_some(),
+        match (i.push_apart.as_deref(), i.point_op.as_deref()) {
+            (Some(p), _) => at = p.input,
+            (None, Some(op)) => at = op.input,
+            (None, None) => return i.is_mesh() || i.generator.is_some(),
         }
     }
     false
 }
 
-/// The Instancer whose prototypes give Push Apart `id` its shapes.
+/// The Instancer whose prototypes give Push Apart `id` its shapes: the
+/// first in the Items list that reads it, directly or through point
+/// operators after it.
 pub fn shaping_instancer(scene: &Scene, id: u64) -> Option<u64> {
     scene
         .items
         .iter()
-        .find(|i| i.replicator.as_ref().is_some_and(|r| r.point_source == id))
+        .filter(|i| i.replicator.is_some())
+        .find(|i| super::point_op::operator_chain(scene, i.id).0.contains(&id))
         .map(|i| i.id)
 }
 
@@ -544,6 +548,12 @@ fn memo_key(input: &PointSet, bodies: &[Option<Body>], s: &PushApart) -> u64 {
         hash_vec(&mut h, *n);
     }
     input.normals.len().hash(&mut h);
+    // Named attributes ride through the solve, so a cached result is
+    // only good for the same ones.
+    for (name, column) in &input.attributes {
+        name.hash(&mut h);
+        column.hash_into(&mut h);
+    }
     for b in bodies {
         match b {
             Some(b) => b.hash(&mut h),

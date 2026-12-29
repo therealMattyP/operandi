@@ -84,10 +84,12 @@ impl Rig {
             .iter()
             .find(|(t, _)| t == label)
             .unwrap_or_else(|| panic!("no fan label {label}: {texts:?}"));
+        // The dot's 4-point radius, the 5-point gap and the pill's
+        // 6-point padding (NG-94, paint_fan.rs).
         if output {
-            Pos2::new(r.left() - 14., r.center().y)
+            Pos2::new(r.left() - 15., r.center().y)
         } else {
-            Pos2::new(r.right() + 14., r.center().y)
+            Pos2::new(r.right() + 15., r.center().y)
         }
     }
 }
@@ -160,7 +162,7 @@ fn ng76a_shift_double_click_only_selects_and_an_expanded_page_has_nothing_to_exp
     assert_eq!(rig.s.a.schematic.expanded, None);
     rig.mods = Modifiers::NONE;
     rig.s.a.execute("operandi.graph.display display:expanded");
-    assert!(!rig.s.a.ui_preferences.graph_compact);
+    assert!(!rig.s.a.schematic_compact(), "{}", rig.s.a.status);
     rig.frame(vec![]);
     let corner = rig.node_screen(&item).expect("its node");
     let lines = rig.double_click(corner + vec2(80., 8.));
@@ -249,71 +251,129 @@ fn ng78_hovering_a_compact_node_fans_its_ports_and_a_fan_dot_draws_a_wire() {
     let _ = item;
 }
 
+/// The page shown's own flow (NG-44).
+fn page_flow(rig: &Rig) -> operandi_core::rigging::schematic_flow::Flow {
+    rig.s.a.page_flow(rig.s.a.schematic.page)
+}
+
 #[test]
-fn ng44_the_flow_is_a_preference_and_its_command_says_which_way() {
+fn ng44_each_page_has_its_own_flow_and_the_default_is_a_preference() {
+    use operandi_core::rigging::schematic_flow::Flow;
     let mut rig = Rig::compact();
+    assert_eq!(page_flow(&rig), Flow::Horizontal);
     rig.s.a.execute("operandi.graph.orientation value:vertical");
-    assert!(rig.s.a.ui_preferences.rig_vertical);
-    assert_eq!(rig.s.a.status, "Schematic flow: top to bottom");
-    rig.s.a.execute("operandi.graph.orientation value:toggle");
+    assert_eq!(page_flow(&rig), Flow::Vertical, "{}", rig.s.a.status);
+    // The page's flow is saved with it, never the preference (NG-44).
     assert!(!rig.s.a.ui_preferences.rig_vertical);
+    let ws = rig.s.a.editor.scene.animation.rig.workspaces[0].clone();
+    assert_eq!(ws.flow, Some(Flow::Vertical));
+    rig.s.a.execute("operandi.graph.orientation value:toggle");
+    assert_eq!(page_flow(&rig), Flow::Horizontal);
     rig.s.a.execute("operandi.graph.orientation value:sideways");
+    assert_eq!(page_flow(&rig), Flow::Horizontal, "refused");
+    // scope:rig sets the default for new pages and moves nothing.
+    let before = rig.s.a.editor.scene.animation.rig.clone();
+    rig.s
+        .a
+        .execute("operandi.graph.orientation scope:rig value:vertical");
+    assert!(rig.s.a.ui_preferences.rig_vertical);
+    assert_eq!(rig.s.a.editor.scene.animation.rig, before);
+    assert_eq!(page_flow(&rig), Flow::Horizontal, "this page keeps its own");
+    // A new page starts with the default.
+    rig.s.a.execute(&format!(
+        "operandi.rig.workspaceAdd name:Arms{}",
+        rig.s.a.new_page_looks()
+    ));
+    let arms = rig
+        .s
+        .a
+        .editor
+        .scene
+        .animation
+        .rig
+        .workspaces
+        .last()
+        .unwrap();
+    assert_eq!(arms.flow, Some(Flow::Vertical));
+    rig.s
+        .a
+        .execute("operandi.graph.orientation scope:mesh value:vertical");
     assert!(
-        !rig.s.a.ui_preferences.rig_vertical,
-        "refused: {}",
+        rig.s.a.status.contains("only the rig has a default flow"),
+        "{}",
         rig.s.a.status
     );
 }
 
 #[test]
-fn schematic_flow_buttons_turn_the_connected_layout() {
+fn ng156_the_flow_buttons_arrange_the_page_in_one_undo_step() {
+    use operandi_core::rigging::schematic_flow::Flow;
     let mut rig = Rig::compact();
-    let before = rig.s.a.editor.scene.animation.rig.clone();
-    let undo_steps = rig.s.a.editor.history.undo.len();
     let (source, target) = (rig.item(0), rig.piece_key());
+    rig.s.a.schematic.selected_nodes.insert(source.clone());
     let separation = |rig: &mut Rig| rig.middle_of(&target) - rig.middle_of(&source);
     let horizontal = separation(&mut rig);
     assert!(horizontal.x > horizontal.y.abs(), "{horizontal:?}");
-
-    for (arrow, value) in [("↓", "vertical"), ("→", "horizontal")] {
-        let at = rig
-            .texts()
-            .into_iter()
-            .find(|(t, _)| t == arrow)
-            .expect("flow button")
-            .1
-            .center();
+    let before = rig.s.a.editor.scene.animation.rig.clone();
+    let undo_steps = rig.s.a.editor.history.undo.len();
+    use crate::nodes::schematic_bar_widgets::{BarGlyph, glyph_rect};
+    for (glyph, value) in [
+        (BarGlyph::FlowDown, "vertical"),
+        (BarGlyph::FlowRight, "horizontal"),
+    ] {
+        rig.frame(vec![]);
+        let at = glyph_rect(&rig.ctx, glyph).expect("flow button").center();
         rig.frame(vec![Event::PointerMoved(at)]);
         rig.frame(vec![button(at, LEFT, true, Modifiers::NONE)]);
         let (_, lines) = rig.frame(vec![button(at, LEFT, false, Modifiers::NONE)]);
         assert!(lines.contains(&format!("operandi.graph.orientation value:{value}")));
-
         let delta = separation(&mut rig);
         if value == "vertical" {
-            assert!(
-                delta.y > delta.x.abs(),
-                "Expected downward flow, got {delta:?}"
-            );
-            // The switch turned the stored layout, in one undo step.
-            assert_eq!(rig.s.a.editor.history.undo.len(), undo_steps + 1);
+            assert!(delta.y > delta.x.abs(), "arranged down the page: {delta:?}");
         } else {
-            // Turning twice gives the layout back (NG-44).
-            assert_eq!(delta, horizontal);
-            assert_eq!(rig.s.a.editor.scene.animation.rig, before);
-            assert_eq!(rig.s.a.editor.history.undo.len(), undo_steps + 2);
+            assert!(delta.x > delta.y.abs(), "arranged across: {delta:?}");
         }
+        // The selection is kept (NG-156).
+        assert!(rig.s.a.schematic.selected_nodes.contains(&source));
     }
+    // Each switch is one undo step: the old flow and every old place.
+    assert_eq!(rig.s.a.editor.history.undo.len(), undo_steps + 2);
+    rig.s.a.execute("app.undo");
+    assert_eq!(page_flow(&rig), Flow::Vertical);
+    rig.s.a.execute("app.undo");
+    assert_eq!(page_flow(&rig), Flow::Horizontal);
+    let now = &rig.s.a.editor.scene.animation.rig.workspaces;
+    let was = &before.workspaces;
+    assert_eq!(
+        now.iter().map(|w| &w.nodes).collect::<Vec<_>>(),
+        was.iter().map(|w| &w.nodes).collect::<Vec<_>>(),
+        "every node back where it was"
+    );
 }
 
 #[test]
-fn schematic_flow_switch_turns_positions_and_drags_stay_as_drawn() {
+fn ng156_picking_the_flow_the_page_has_does_nothing() {
+    let mut rig = Rig::compact();
+    rig.s.a.execute("operandi.graph.orientation value:vertical");
+    let undo_steps = rig.s.a.editor.history.undo.len();
+    let scene = rig.s.a.editor.scene.animation.rig.clone();
+    rig.s.a.execute("operandi.graph.orientation value:vertical");
+    assert_eq!(rig.s.a.editor.history.undo.len(), undo_steps);
+    assert_eq!(rig.s.a.editor.scene.animation.rig, scene);
+}
+
+#[test]
+fn schematic_flow_switch_keeps_drags_as_drawn() {
     let mut rig = Rig::compact();
     let piece = rig.piece_key();
     let page = rig.s.a.schematic.page.expect("a page");
-    let before = rig.s.a.schematic_page(page).positions[&piece];
     rig.s.a.execute("operandi.graph.orientation value:vertical");
-    let turned = rig.s.a.schematic_page(page).positions[&piece];
-    assert_eq!(turned, [before[1], before[0]]);
+    rig.frame(vec![]);
+    let page = match page {
+        operandi_core::rigging::schematic_pages::PageId::Saved(_) => page,
+        _ => rig.s.a.schematic.page.expect("saved"),
+    };
+    let arranged = rig.s.a.schematic_page(page).positions[&piece];
     let from = rig.middle_of(&piece);
     let to = from + vec2(40., 0.);
     for events in [
@@ -326,9 +386,42 @@ fn schematic_flow_switch_turns_positions_and_drags_stay_as_drawn() {
     ] {
         rig.frame(events);
     }
-    assert_eq!(rig.middle_of(&piece), to);
+    // Places are saved in whole page units (`place_arg`), and node sizes
+    // can be fractional (NG-94 pill room): within half a unit.
+    assert!((rig.middle_of(&piece) - to).length() < 0.5);
+    let saved = rig.s.a.schematic_page(page).positions[&piece];
+    assert!((saved[0] - (arranged[0] + 40.)).abs() < 0.5, "{saved:?}");
+    assert!((saved[1] - arranged[1]).abs() < 0.5, "{saved:?}");
+}
+
+#[test]
+fn ng157_switching_compact_and_expanded_is_saved_with_the_page() {
+    use operandi_core::rigging::schematic_flow::Display;
+    let mut rig = Rig::compact();
+    let page = rig.s.a.schematic.page;
+    let undo_steps = rig.s.a.editor.history.undo.len();
+    rig.s.a.execute("operandi.graph.display display:expanded");
     assert_eq!(
-        rig.s.a.schematic_page(page).positions[&piece],
-        [turned[0] + 40., turned[1]]
+        rig.s.a.page_display(rig.s.a.schematic.page),
+        Display::Expanded
     );
+    assert!(
+        rig.s.a.editor.history.undo.len() > undo_steps,
+        "an undo step"
+    );
+    rig.s.a.execute("app.undo");
+    assert_eq!(
+        rig.s.a.page_display(rig.s.a.schematic.page.or(page)),
+        Display::Compact,
+        "{}",
+        rig.s.a.status
+    );
+}
+
+#[test]
+fn ng130b_the_shortest_wire_handle_is_the_users_gap() {
+    let mut app = crate::tests::box_app();
+    assert_eq!(app.wire_spread_of(), 24.);
+    app.ui_preferences.arrange_safe_zone = 40;
+    assert_eq!(app.wire_spread_of(), 40.);
 }

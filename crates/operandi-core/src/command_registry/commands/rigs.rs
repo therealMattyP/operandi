@@ -784,7 +784,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt("item", "integer", "The mesh (default the selected one)."),
             jopt("map", "string", "The weight map (default the selected one)."),
-            jopt("points", "string", "Point indices, comma separated (default the selected points, else all)."),
+            jopt("points", "string", "Point indices, comma separated (default the points of the selected points, edges or polygons, else all)."),
             jreq("weight", "number", "The amount (0-1; negative lowers when additive)."),
             jopt("additive", "boolean", "Add (default true) or set."),
             jopt("normalize", "boolean", "Keep totals at most 100% by lowering the other maps."),
@@ -800,7 +800,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt("item", "integer", "The mesh (default the selected one)."),
             jopt("map", "string", "The weight map (default the selected one)."),
-            jopt("points", "string", "Point indices, comma separated (default the selected points, else all)."),
+            jopt("points", "string", "Point indices, comma separated (default the points of the selected points, edges or polygons, else all)."),
         ],
             crate::skin_weights::run,
         )
@@ -844,7 +844,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt("item", "integer", "The mesh (default the selected one)."),
             jopt("map", "string", "The weight map (default the selected one)."),
-            jopt("points", "string", "Point indices, comma separated (default the selected points, else all)."),
+            jopt("points", "string", "Point indices, comma separated (default the points of the selected points, edges or polygons, else all)."),
         ],
             crate::skin_weights::run,
         )
@@ -887,7 +887,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt("item", "integer", "The mesh (default the selected one)."),
             jopt("map", "string", "The weight map (default the selected one)."),
-            jopt("points", "string", "Point indices, comma separated (default the selected points, else all)."),
+            jopt("points", "string", "Point indices, comma separated (default the points of the selected points, edges or polygons, else all)."),
             jopt("amount", "number", "0 to 1 (default 0.5)."),
         ],
             crate::skin_weights::run,
@@ -917,7 +917,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
             jopt("item", "integer", "The mesh (default the selected one)."),
             jopt("map", "string", "The weight map (default the selected one)."),
-            jopt("points", "string", "Point indices, comma separated (default the selected points, else all)."),
+            jopt("points", "string", "Point indices, comma separated (default the points of the selected points, edges or polygons, else all)."),
             jreq("from", "integer", "The source mesh item."),
         ],
             crate::skin_weights::run,

@@ -8,6 +8,7 @@
 //! Filter header button yet (MO-25), no Defer/Pause (MO-29). Ghosted view
 //! and Hide: MSS-102 (stack_ghost.rs draws the ghost).
 use crate::meshblend_ui::sections as blend_sections;
+use crate::tools::value_strip::StripNumber;
 use crate::tree_list::{
     Cell, ClickHow, Column, DropAt, Heading, RowIcon, Selected, TreeEvent, TreeHooks, TreeRow,
     TreeSpec,
@@ -388,7 +389,47 @@ pub(crate) fn selop_kind_rows(
             "A group: its rows are under it in the Mesh Stack list. They combine into one \
              selection first, then this row blends it in.",
         ),
+        SelKind::Kit(pick) => kit_rule_rows(ui, pick),
         _ => rule_kind_rows(ui, kind, active_falloff),
+    }
+}
+
+/// The values of a kit's rule, as the kit declares them (KIT-4).
+fn kit_rule_rows(ui: &mut Ui, pick: &mut operandi_core::kits::kit_selection_op::KitPick) {
+    use crate::form::rows;
+    let Some(rule) = pick.rule() else {
+        // UIC-92: the values stay as they are; without the kit there is no
+        // form for them.
+        rows::note(
+            ui,
+            &format!(
+                "This selection needs the kit {} on. Its values are kept.",
+                pick.kit
+            ),
+        );
+        return;
+    };
+    let defaults = rule.defaults();
+    let mut changes = serde_json::Map::new();
+    for (field, declared) in rule.fields().iter().zip(&rule.decl().fields) {
+        let key: &str = &field.key;
+        let default = &defaults[key];
+        plain_field_row(
+            ui,
+            &field.kind,
+            &FieldRow {
+                key,
+                label: &field.label,
+                value: pick.values.get(key).unwrap_or(default),
+                default,
+                tip: declared.hint.as_deref().unwrap_or(&field.label),
+            },
+            &mut changes,
+        );
+    }
+    pick.values.extend(changes);
+    if let Some(hint) = &rule.decl().hint {
+        rows::note(ui, hint);
     }
 }
 
@@ -878,17 +919,20 @@ fn other_rule_rows(
 pub(crate) const ADD_OPERATOR: &str = "add-operator";
 
 /// Add Operator's contents (AB §5): every op type in its folder under
-/// Mesh Operations. Unbuilt ops aren't in the table, and folders without
-/// ops don't show (AB-41).
+/// Mesh Operations, and the deformers in a top folder of their own. Unbuilt
+/// ops aren't in the table, and folders without ops don't show (AB-41).
 pub(crate) fn operator_catalog() -> crate::add_browser::Catalog {
+    use crate::add_browser::{DEFORMERS, MESH_OPERATIONS};
     let mut entries = Vec::new();
     // MSF-01: the stack-wide Falloff step is retired (Tool Chain instead).
     for d in op_defs()
         .into_iter()
         .filter(|d| d.id() != operandi_core::meshop_tool_pipe::FALLOFF_ID)
     {
-        let mut folder = vec!["Mesh Operations".to_string()];
-        folder.extend(d.folder().split('/').map(str::to_owned));
+        let mut folder: Vec<String> = d.folder().split('/').map(str::to_owned).collect();
+        if folder[0] != DEFORMERS {
+            folder.insert(0, MESH_OPERATIONS.into());
+        }
         entries.push(crate::add_browser::Entry {
             id: d.id().into(),
             label: d.label().into(),
@@ -898,8 +942,8 @@ pub(crate) fn operator_catalog() -> crate::add_browser::Catalog {
     }
     crate::add_browser::Catalog {
         roots: vec![
-            "Mesh Operations".into(),
-            "Deformers".into(),
+            MESH_OPERATIONS.into(),
+            DEFORMERS.into(),
             "Mesh Operation Assemblies".into(),
         ],
         entries,
@@ -926,8 +970,7 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "typeop.richtext.item" => "text",
         "typeop.modifier.item" => "transform",
         "prim.arc.item" => "arc",
-        // Placeholder icon until the icon studio has a screw (#185).
-        "qk.screws" => "cylinder",
+        "qk.screws" => "screw",
         "poly.bevel.item" => "bevel",
         "poly.smshift.item" => "smooth-shift",
         "subdivide.tool.item" => "subdivide-smooth",
@@ -979,6 +1022,8 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "deform.pushInfluence.item" => "push",
         "deform.morphInfluence.item" => "vmap-set-value",
         "deform.mddPlayback.item" => "play",
+        "deform.pointCache.item" => "play",
+        "physics.ocean" => "ocean",
         "deform.wrap.item" => "uv-unwrap",
         "deform.lattice.item" => "cube",
         // The studio Cage Deformer icon (#251).
@@ -1017,11 +1062,13 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         | "curve.star.item" => "bezier-curve",
         "curve.extrude.item" => "sketch-extrude",
         "curve.sweep" | "laceGeom" => "curve-extrude",
-        // Placeholder icon: cable.geometry (borrowed until a studio icon).
-        // Placeholder icon: cable.grow (borrowed until a studio icon).
-        "cable.grow" => "curve",
-        "cable.sim" => "curve",
-        "cable.geometry" => "curve-extrude",
+        "cable.grow" => "cable-grow",
+        "cable.sim" => "cable-sim",
+        "cable.geometry" => "cable-geometry",
+        // Placeholder icon: strand.grow (borrowed until a studio icon).
+        "strand.grow" => "curve",
+        // Placeholder icon: strand.tubes (borrowed until a studio icon).
+        "strand.tubes" => "cable-geometry",
         "curve.clone.item" | "pen.clone.item" | "scatter.clone.item" => "clone",
         "surfaceConstraint.meshop.item" => "pen",
         "uvrect.meshop.item" | "uvfit.meshop.item" | "vertexmaptransfer" => "tree-uv-map",
@@ -1410,7 +1457,10 @@ impl Operandi {
         row.suffix = suffix;
         // Renaming edits the op's own label, not the shown short name.
         row.rename_text = Some(label.to_owned());
-        row.icon = RowIcon::Icon(crate::icons::Icon::TreeMesh);
+        row.icon = op_icon(op.kind.type_id()).map_or(
+            RowIcon::Icon(crate::icons::Icon::TreeMesh),
+            RowIcon::Operation,
+        );
         row.draggable = true;
         row.renamable = true;
         row.double_click_renames = true;
@@ -1510,9 +1560,9 @@ impl Operandi {
         slot.tip = Some("The item this operation follows: move, rotate or scale it".into());
         let effector = operandi_core::meshop_effector::effector_of(&op.kind)
             .and_then(|id| self.editor.scene.item(id));
-        slot.disclosure = effector.map(|_| true);
+        slot.disclosure = self.slot_open(slot.key, effector.is_some());
         rows.push(slot);
-        let Some(fx) = effector else {
+        let Some(fx) = effector.filter(|_| row_open(rows)) else {
             return;
         };
         let mut row = TreeRow::new(OpKey::Effector(item, op.id, fx.id), 2, fx.name.clone(), 2);
@@ -1623,8 +1673,18 @@ impl Operandi {
                 key: OpKey::Op(item, op),
                 ..
             } => {
-                if !self.mesh_stack_toggled.toggled.remove(&(item, op)) {
-                    self.mesh_stack_toggled.toggled.insert((item, op));
+                let shown = ops.iter().find(|o| o.id == op);
+                if let Some(open) = shown.and_then(|o| self.op_inputs_open(item, o)) {
+                    self.mesh_stack_toggled.op_open.insert((item, op), !open);
+                }
+            }
+            TreeEvent::Disclosure {
+                key: key @ (OpKey::SelSlot(..) | OpKey::EffectorSlot(..) | OpKey::Chain(..)),
+                ..
+            } => {
+                let closed = &mut self.mesh_stack_toggled.closed_slots;
+                if !closed.remove(&key) {
+                    closed.insert(key);
                 }
             }
             TreeEvent::Toggle {
@@ -1852,7 +1912,6 @@ impl Operandi {
             // MSS-95: a selection row picked on its own.
             if let Some((r, n)) = self.picked_row_alone() {
                 self.selection_row_tab(ui, r, n);
-                self.add_selection_browser(ui.ctx());
             }
             return;
         };
@@ -1867,8 +1926,6 @@ impl Operandi {
             let evaluated = self.editor.stack_result(item.id);
             self.mesh_op_properties(ui, &item, evaluated.as_ref());
         }
-        // MSS-20: the Add Selection browser, from the list or the op's tab.
-        self.add_selection_browser(ui.ctx());
     }
 
     /// The selected op's Properties (MO-19). A drag is one undo step.
@@ -1976,7 +2033,7 @@ impl Operandi {
             return;
         };
         let values = kind.values();
-        let defaults = def.defaults();
+        let defaults = def.starting_values();
         let lists = self.field_lists(item, &*def);
         let mut open_editor: Option<(String, String)> = None;
         let mut changes = serde_json::Map::new();
@@ -2058,6 +2115,91 @@ impl Operandi {
                 blend_dragged,
             },
         );
+    }
+
+    /// The numbers on step `r`'s form (the value strip watches them).
+    pub(crate) fn step_numbers(&self, r: OpRef) -> Vec<StripNumber> {
+        let Some((kind, _)) = self.step_kind(r) else {
+            return Vec::new();
+        };
+        let Some(def) = kind.def() else {
+            return Vec::new();
+        };
+        let values = kind.values();
+        let mut group = None;
+        def.fields()
+            .iter()
+            .filter(|f| is_number_field(&f.kind))
+            .filter_map(|f| {
+                let label = crate::tool_form::label_alone(&f.label, &mut group);
+                let value = values.get(&*f.key)?.as_f64()?;
+                Some(StripNumber::new(&f.key, label, value))
+            })
+            .collect()
+    }
+
+    /// Step `r`'s kind and name in its list.
+    fn step_kind(&self, r: OpRef) -> Option<(OpKind, String)> {
+        let stack = self.editor.scene.item(r.item)?.mesh_stack.as_ref()?;
+        let index = stack.index_of(r.op)?;
+        let name = operandi_core::mesh_stack::op_labels(&stack.ops)[index].clone();
+        Some((stack.ops[index].kind.revived().into_owned(), name))
+    }
+
+    /// Fields `keys` of step `r`'s form side by side, each `width` wide
+    /// (the value strip). Edits go the same way as the Properties rows'.
+    pub(crate) fn step_strip_fields(&mut self, r: OpRef, ui: &mut Ui, keys: &[String], width: f32) {
+        let Some((kind, name)) = self.step_kind(r) else {
+            return;
+        };
+        let Some(def) = kind.def() else {
+            return;
+        };
+        let (values, defaults) = (kind.values(), def.defaults());
+        let mut changes = serde_json::Map::new();
+        let mut dragged = false;
+        for n in self
+            .step_numbers(r)
+            .iter()
+            .filter(|n| keys.contains(&n.key))
+        {
+            let fields = def.fields();
+            let Some(f) = fields.iter().find(|f| *f.key == *n.key) else {
+                continue;
+            };
+            let value = values.get(&n.key).cloned().unwrap_or_default();
+            let default = defaults.get(&n.key).cloned().unwrap_or_default();
+            let row = FieldRow {
+                key: &n.key,
+                label: &n.label,
+                value: &value,
+                default: &default,
+                tip: "",
+            };
+            let size = vec2(width, crate::option_row::ROW_HEIGHT);
+            let why = def.field_unavailable(&n.key, &values);
+            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                ui.set_width(width);
+                crate::form::rows::scope(ui, &format!("value-strip-{}", n.key), |ui| {
+                    crate::form::captions::with(ui, |ui| {
+                        let drawn = ui.gated_ui(why.as_deref(), |ui| {
+                            plain_field_row(ui, &f.kind, &row, &mut changes)
+                        });
+                        dragged |= drawn.inner.dragged();
+                    });
+                });
+            });
+        }
+        let edits = OpEdits {
+            changes,
+            dragged,
+            picked_row: None,
+            selop_open: None,
+            open_editor: None,
+            blend_commands: Vec::new(),
+            blend_dragged: false,
+        };
+        self.apply_op_edits(ui, r, &name, edits);
     }
 
     /// The scene lists `def`'s link and font rows need.
@@ -2156,7 +2298,13 @@ impl Operandi {
         if def_id == operandi_core::meshop_python::PYTHON_MESHOP {
             let light = |name: &str| self.op_row_light(item.id, op_id, name);
             dragged |= crate::python_meshop_ui::sections(
-                ui, item.id, op_id, values, status, changes, &light,
+                ui,
+                (item.id, op_id),
+                values,
+                status,
+                &self.editor.mesh_stack,
+                changes,
+                &light,
             );
         }
         // DI-02: a deformer's Influence picks the points it moves.
@@ -2501,9 +2649,43 @@ fn linked_field_row(
         }
         FieldKind::Items => item_list_rows(ui, label, key, value, tip, meshes, changes),
         FieldKind::Locators => item_list_rows(ui, label, key, value, tip, locators, changes),
+        FieldKind::AlongPath => along_path_row(ui, row, changes),
         FieldKind::Hidden => ui.label(""),
         _ => ui.label(""),
     }
+}
+
+/// Keys along a path (Curve Sweep's Scale and Twist): the row says how many
+/// there are, over the gradient editor's strip and key list.
+fn along_path_row(
+    ui: &mut Ui,
+    row: &FieldRow,
+    changes: &mut serde_json::Map<String, serde_json::Value>,
+) -> egui::Response {
+    use crate::form::rows;
+    let Ok(mut keys) =
+        serde_json::from_value::<operandi_core::gradient::Curve<f64>>(row.value.clone())
+    else {
+        return ui.label("");
+    };
+    rows::status(row.value != row.default);
+    let count = match keys.keys.len() {
+        1 => "1 key".to_owned(),
+        n => format!("{n} keys"),
+    };
+    let r = rows::value(ui, row.label, &count).on_hover_text(row.tip);
+    if rows::take_reset() {
+        changes.insert(row.key.into(), row.default.clone());
+        return r;
+    }
+    let before = keys.clone();
+    crate::gradient_ui::along_path(ui, row.key, &mut keys);
+    if keys != before
+        && let Ok(value) = serde_json::to_value(&keys)
+    {
+        changes.insert(row.key.into(), value);
+    }
+    r
 }
 
 /// A list-of-items field (Items, Locators): one row per linked item

@@ -1,9 +1,9 @@
 // Smoke advection on the graphics card (stage 9; smoke_gpu.rs). The same
 // MacCormack step as smoke_advect.rs: trace each node back with a midpoint
 // step, sample there (forward), trace forward from the node, sample the
-// forward result there, add half the round trip's error and clamp to what
-// the forward sample read. Two passes, because the second reads the first
-// one's result at other nodes.
+// forward result there and add half the round trip's error, or keep the
+// forward sample where that leaves the range it read. Two passes, because
+// the second reads the first one's result at other nodes.
 
 struct Params {
     // The box's voxels along x, y, z (w: the sides clean, still air comes
@@ -165,5 +165,7 @@ fn correct_pass(@builtin(global_invocation_id) id: vec3<u32>) {
     let s = stencil(p.size.xyz, p.offset.xyz, ahead);
     let round_trip = blend(s, corners_forward(s));
     let r = range[i];
-    out[i] = clamp(forward[i] + 0.5 * (src[i] - round_trip), r.x, r.y);
+    let sharpened = forward[i] + 0.5 * (src[i] - round_trip);
+    let outside = sharpened < r.x || sharpened > r.y;
+    out[i] = select(sharpened, forward[i], outside);
 }

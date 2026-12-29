@@ -228,7 +228,7 @@ fn box_zoom_draws_its_rectangle_in_the_accent() {
 }
 
 #[test]
-fn a_selected_wire_and_box_are_drawn_wider_in_the_accent() {
+fn ng132_a_selected_wire_keeps_its_colour_on_an_accent_band() {
     let mut model = coloured_pair();
     let style = CanvasStyle::default();
     let accent = style.paint.accent;
@@ -236,7 +236,7 @@ fn a_selected_wire_and_box_are_drawn_wider_in_the_accent() {
     model.wires[0].selected = true;
     model.boxes[0].selected = true;
     let s = shapes(&model, &style, 1.);
-    assert_eq!(curves(&s), [(accent, 3.)]);
+    assert_eq!(curves(&s), [(accent, 4.5), (WIRE, 2.)]);
     let outlines: Vec<f32> = s
         .iter()
         .filter_map(|s| match s {

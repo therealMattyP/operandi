@@ -3,17 +3,20 @@
 //! double-click to expand one node at a time, the flow's orientation,
 //! port types' dot colours and shapes, and node families' header strips.
 //!
-//! The page's display and the orientation are user preferences for now
-//! (*provisional*: the spec saves a page's display with its layout and a
-//! level's orientation override in the scene, which needs saved data);
-//! which node is expanded lasts for the session.
+//! Each rig page keeps its own flow and display, saved with it
+//! (`operandi.rig.schematicFlow`, `operandi.rig.schematicDisplay`,
+//! NG-44, NG-156, NG-157); a new page starts with the rig's default flow
+//! and display (Preferences › Node Graph). Which node is expanded lasts
+//! for the session.
+use super::stack_frame_flow::FrameFlow;
 use crate::node_canvas::dots::Orientation;
 use crate::node_canvas::model::DotShape;
-use crate::node_canvas::port_looks::port_look;
 use crate::*;
 use operandi_core::nodes::graph_model::{Direction, PortType};
 use operandi_core::rig_schematic::Node;
 use operandi_core::rigging::rig_port_types::{item_channel_type, piece_port_type};
+use operandi_core::rigging::schematic_flow::{self, Display, Flow};
+use operandi_core::rigging::schematic_pages::{self, PageId};
 use operandi_core::schematic_layout::{ADD, Metrics};
 
 pub(super) use operandi_core::schematic_layout::COMPACT_H;
@@ -50,14 +53,14 @@ pub(super) struct NodePlace {
 impl NodeLook<'_> {
     /// A compact node's size: its ports set the side across the flow.
     fn compact_size(&self, n: &Node) -> [f32; 2] {
-        operandi_core::schematic_layout::compact_size(n, self.vertical)
+        super::stack_frames::rig_compact_size(self.scene, n, self.vertical)
     }
 
     /// The node `n` saved (or shown) with its top-left at `at`: compact on
     /// a compact page; expanded around the compact box's centre when it's
     /// the expanded node, so it grows in every direction (NG-76a).
     pub fn place(&self, n: &Node, at: [f32; 2]) -> NodePlace {
-        let full = [self.metrics.node_w, self.metrics.height(n)];
+        let full = super::stack_frames::rig_expanded_size(self.scene, n, self.metrics);
         if !self.compact {
             return NodePlace {
                 rect: [at[0], at[1], full[0], full[1]],
@@ -101,9 +104,9 @@ impl NodeLook<'_> {
         }
     }
 
-    /// A port's dot colour and shape.
+    /// A port's colour and icon (the card look, NG-110).
     pub fn port_dot(&self, n: &Node, port: &str, output: bool) -> (Color32, DotShape) {
-        port_look(&self.port_type(n, port, output))
+        crate::node_canvas::port_icons::card_look(&self.port_type(n, port, output))
     }
 
     /// The node's family strip (NG-92): items, constraints, links and
@@ -121,20 +124,98 @@ impl NodeLook<'_> {
 }
 
 impl Operandi {
-    /// The flow's orientation on the rig Schematic (NG-44: the rigging
-    /// domain's preference).
+    /// The flow's orientation on the rig page shown (NG-44: each page has
+    /// its own, a new one starting with the rig's default).
     pub(super) fn schematic_orientation(&self) -> Orientation {
-        if self.ui_preferences.rig_vertical {
+        if self.schematic_vertical() {
             Orientation::Vertical
         } else {
             Orientation::Horizontal
         }
     }
 
+    /// The rig's default flow (Preferences › Node Graph › Default flow,
+    /// NG-44): the flow a new page starts with.
+    pub(crate) fn rig_default_flow(&self) -> Flow {
+        if self.ui_preferences.rig_vertical {
+            Flow::Vertical
+        } else {
+            Flow::Horizontal
+        }
+    }
+
+    /// The display a new page starts with (Preferences › Node Graph ›
+    /// Default Nodes).
+    pub(crate) fn rig_default_display(&self) -> Display {
+        if self.ui_preferences.graph_compact {
+            Display::Compact
+        } else {
+            Display::Expanded
+        }
+    }
+
+    /// The arguments a new rig page is made with (`workspaceAdd`): the
+    /// rig's default flow and display (NG-44).
+    pub(crate) fn new_page_looks(&self) -> String {
+        format!(
+            " flow:{} display:{}",
+            self.rig_default_flow().name(),
+            self.rig_default_display().name()
+        )
+    }
+
+    /// The rig page the panel shows: the one picked, else the first.
+    fn schematic_shown_page(&self) -> Option<PageId> {
+        let pages = schematic_pages::pages(&self.editor.scene);
+        self.schematic
+            .page
+            .filter(|p| pages.iter().any(|(q, _)| q == p))
+            .or(pages.first().map(|p| p.0))
+    }
+
+    /// The flow of `page` (its own, else the rig's default).
+    pub(crate) fn page_flow(&self, page: Option<PageId>) -> Flow {
+        let default = self.rig_default_flow();
+        page.map_or(default, |p| {
+            schematic_flow::page_flow(&self.editor.scene, p, default)
+        })
+    }
+
+    /// The display of `page` (its own, else the default for new pages).
+    pub(crate) fn page_display(&self, page: Option<PageId>) -> Display {
+        let default = self.rig_default_display();
+        page.map_or(default, |p| {
+            schematic_flow::page_display(&self.editor.scene, p, default)
+        })
+    }
+
+    /// The rig page shown runs top to bottom (NG-44).
+    pub(crate) fn schematic_vertical(&self) -> bool {
+        self.page_flow(self.schematic.page) == Flow::Vertical
+    }
+
+    /// The rig page shown draws its nodes compact (NG-75).
+    pub(crate) fn schematic_compact(&self) -> bool {
+        self.page_display(self.schematic.page) == Display::Compact
+    }
+
+    /// The safe zone argument for lines that arrange, when it isn't the
+    /// default (NG-212f).
+    pub(super) fn safe_zone_arg(&self) -> String {
+        let safe = self.ui_preferences.arrange_safe_zone;
+        if safe == super::schematic_pin_ui::DEFAULT_SAFE_ZONE {
+            String::new()
+        } else {
+            format!(" safeZone:{safe}")
+        }
+    }
+
     /// `operandi.graph.display display:compact|expanded|toggle
-    /// [node:<key>]` (NG-75, NG-76a): without `node`, the page shows
-    /// nodes compact or expanded; with it, that node is expanded or
-    /// shrunk on a compact page, one at a time.
+    /// [node:<key>]` (NG-75, NG-76a, NG-157): without `node`, the page
+    /// shows nodes compact or expanded (saved with it, one undo step,
+    /// arranged again when the new sizes crowd its nodes); with it, that
+    /// node is expanded or shrunk on a compact page, one at a time, and
+    /// nothing is arranged.
     pub(crate) fn graph_display_command(&mut self, rest: &str) {
         let mut display = None;
         let mut node = None;
@@ -151,29 +232,58 @@ impl Operandi {
                 "operandi.graph.display: display is compact, expanded or toggle".into(),
             );
         };
-        match node {
-            Some(key) => self.schematic_expand(key, display),
-            None => {
-                let compact = match display {
-                    "compact" => true,
-                    "expanded" => false,
-                    _ => !self.ui_preferences.graph_compact,
-                };
-                self.ui_preferences.graph_compact = compact;
-                self.save_ui_preferences();
-                self.schematic.expanded = None;
-                self.status = format!(
-                    "Schematic nodes: {}",
-                    if compact { "compact" } else { "expanded" }
-                );
-            }
+        if let Some(key) = node {
+            return self.schematic_expand(key, display);
         }
+        let page = self.schematic_shown_page();
+        let before = self.page_display(page);
+        let compact = match display {
+            "compact" => true,
+            "expanded" => false,
+            _ => before != Display::Compact,
+        };
+        let new = if compact {
+            Display::Compact
+        } else {
+            Display::Expanded
+        };
+        self.schematic.expanded = None;
+        if let Some(page) = page.filter(|_| before != new) {
+            let vertical = self.page_flow(Some(page)) == Flow::Vertical;
+            // The unfolded stacks drawn the new way (NG-465, NG-212h).
+            let (inner, sizes) = self.frames_for_arrange(FrameFlow { vertical, compact });
+            let line = format!(
+                "operandi.rig.schematicDisplay workspace:{{ws}} display:{}{}{}{sizes}",
+                new.name(),
+                if vertical { " vertical:true" } else { "" },
+                self.safe_zone_arg()
+            );
+            // A page not saved yet is saved with the display it shows,
+            // then changed, in one step.
+            self.schematic_page_change(page, "Node Display", inner, line);
+        }
+        self.status = format!("Schematic nodes: {}", new.name());
+    }
+
+    /// Runs `line` on `page` (`{ws}`), saving the page first when it isn't
+    /// yet, all in one undo step.
+    fn schematic_page_change(
+        &mut self,
+        page: PageId,
+        label: &str,
+        mut lines: Vec<String>,
+        line: String,
+    ) {
+        let view = self.schematic_page(page);
+        self.schematic_on_page(page, &view, line, &mut lines);
+        let lines = super::schematic_select::folded(label, lines);
+        self.schematic_run(lines);
     }
 
     /// Expands or shrinks the node `key` (NG-76a): one node is expanded
     /// at a time, and the status bar says when another shrinks back.
     fn schematic_expand(&mut self, key: &str, display: &str) {
-        if !self.ui_preferences.graph_compact {
+        if !self.schematic_compact() {
             self.status = "Every node is already expanded on this page".into();
             return;
         }
@@ -210,35 +320,91 @@ impl Operandi {
             .map_or_else(|| key.to_owned(), |n| n.label.clone())
     }
 
-    /// `operandi.graph.orientation value:horizontal|vertical|toggle`
-    /// (NG-44): the rigging domain's flow, a user preference.
+    /// `operandi.graph.orientation value:horizontal|vertical|toggle
+    /// [scope:level|rig]` (NG-44, NG-156): with `scope:level` (the
+    /// default), the rig page shown takes the flow and is arranged along
+    /// it, one undo step; with `scope:rig`, the rig's default flow for
+    /// new pages (Preferences › Node Graph), a user preference.
     pub(crate) fn graph_orientation_command(&mut self, rest: &str) {
-        let value = rest.trim().trim_start_matches("value:").trim();
-        let vertical = match value {
-            "horizontal" => false,
-            "vertical" => true,
-            "toggle" => !self.ui_preferences.rig_vertical,
+        let mut value = None;
+        let mut scope = "level";
+        for word in rest.split_whitespace() {
+            if let Some(v) = word.strip_prefix("scope:") {
+                scope = v;
+            } else {
+                value = Some(word.trim_start_matches("value:"));
+            }
+        }
+        let value = value.unwrap_or("");
+        let current = match scope {
+            "level" => self.page_flow(self.schematic_shown_page()),
+            "rig" => self.rig_default_flow(),
+            "mesh" | "stack" | "material" | "tool" => {
+                return self.graph_refuse(format!(
+                    "operandi.graph.orientation: only the rig has a default flow yet; {scope} graphs flow left to right"
+                ));
+            }
             other => {
                 return self.graph_refuse(format!(
-                    "operandi.graph.orientation: value is horizontal, vertical or toggle, not \"{other}\""
+                    "operandi.graph.orientation: scope is level or rig, not \"{other}\""
                 ));
             }
         };
-        if vertical != self.ui_preferences.rig_vertical {
-            // Turn every page once, so positions stay as drawn (NG-44).
-            let lines = super::schematic_flow_turn::turn_lines(&self.editor.scene);
-            self.schematic_run(lines);
-            self.schematic.turn_views();
+        let flow = match value {
+            "toggle" if current == Flow::Vertical => Flow::Horizontal,
+            "toggle" => Flow::Vertical,
+            v => match Flow::parse(v) {
+                Some(f) => f,
+                None => {
+                    return self.graph_refuse(format!(
+                        "operandi.graph.orientation: value is horizontal, vertical or toggle, not \"{v}\""
+                    ));
+                }
+            },
+        };
+        if scope == "rig" {
+            self.ui_preferences.rig_vertical = flow == Flow::Vertical;
+            self.save_ui_preferences();
+            self.status = format!(
+                "New rig pages flow {}; pages already made keep their own",
+                flow_words(flow)
+            );
+            return;
         }
-        self.ui_preferences.rig_vertical = vertical;
-        self.save_ui_preferences();
+        self.schematic_set_flow(flow);
+    }
+
+    /// The Flow buttons (NG-156): the page shown takes `flow` and is
+    /// arranged along it, selection kept.
+    fn schematic_set_flow(&mut self, flow: Flow) {
+        if self.schematics.current_mut().domain != crate::nodes::schematic_instances::Domain::Rig {
+            return self.graph_refuse(
+                "A Mesh Stack graph flows left to right for now: Flow works on rig pages".into(),
+            );
+        }
+        let Some(page) = self.schematic_shown_page() else {
+            return self.graph_refuse("Open a rig page first".into());
+        };
+        if self.page_flow(Some(page)) == flow {
+            self.status = format!("This page already flows {}", flow_words(flow));
+            return;
+        }
+        let compact = self.page_display(Some(page)) == Display::Compact;
+        // The unfolded stacks laid along the new flow (NG-465, NG-212h).
+        let vertical = flow == Flow::Vertical;
+        let (inner, sizes) = self.frames_for_arrange(FrameFlow { vertical, compact });
+        let line = format!(
+            "operandi.rig.schematicFlow workspace:{{ws}} flow:{}{}{}{sizes}",
+            flow.name(),
+            if compact { " compact:true" } else { "" },
+            self.safe_zone_arg()
+        );
+        self.schematic_page_change(page, "Flow", inner, line);
+        // A drag started in the old axes can't commit in the new ones.
+        self.schematic.canvas = Default::default();
         self.status = format!(
-            "Schematic flow: {}",
-            if vertical {
-                "top to bottom"
-            } else {
-                "left to right"
-            }
+            "This page flows {} and was arranged along it",
+            flow_words(flow)
         );
     }
 
@@ -266,37 +432,57 @@ impl Operandi {
         self.last_failure = Some(self.status.clone());
     }
 
-    /// The toolbar's Nodes and Flow switches (NG-75, NG-44); each runs
-    /// its command (every button is a command, NG-350).
-    pub(super) fn schematic_display_buttons(&mut self, ui: &mut Ui, lines: &mut Vec<String>) {
-        ui.separator();
-        ui.label("Nodes:");
-        let compact = self.ui_preferences.graph_compact;
-        for (on, name, value) in [
-            (compact, "Compact", "compact"),
-            (!compact, "Expanded", "expanded"),
-        ] {
-            let tip = format!(
-                "Draw nodes {value} (double-click a compact node to expand it)\noperandi.graph.display display:{value}"
-            );
-            if ui.selectable_label(on, name).on_hover_text(tip).clicked() {
-                lines.push(format!("operandi.graph.display display:{value}"));
-            }
+    /// The toolbar's Nodes switch (NG-75, NG-157); it runs its command
+    /// (every button is a command, NG-350).
+    pub(super) fn schematic_nodes_buttons(&mut self, ui: &mut Ui, lines: &mut Vec<String>) {
+        use crate::nodes::schematic_bar_widgets::{BarGlyph, bar_label, bar_segments};
+        bar_label(ui, "Mode");
+        let compact = self.schematic_compact();
+        let tip = |value: &str| {
+            format!(
+                "{value}: draw this page's nodes {value}, saved with it (one undo step; arranged again if nodes end up closer than the safe zone). Double-click a compact node to expand it\noperandi.graph.display display:{value}"
+            )
+        };
+        let (c, e) = (tip("compact"), tip("expanded"));
+        let items = [
+            (BarGlyph::Compact, compact, c.as_str()),
+            (BarGlyph::Expanded, !compact, e.as_str()),
+        ];
+        if let Some(i) = bar_segments(ui, &items, None) {
+            let value = ["compact", "expanded"][i];
+            lines.push(format!("operandi.graph.display display:{value}"));
         }
-        ui.label("Flow:");
-        let vertical = self.ui_preferences.rig_vertical;
-        for (on, name, value) in [(!vertical, "→", "horizontal"), (vertical, "↓", "vertical")] {
-            let tip = format!(
-                "Data flows {}\noperandi.graph.orientation value:{value}",
-                if value == "vertical" {
-                    "top to bottom"
-                } else {
-                    "left to right"
-                }
-            );
-            if ui.selectable_label(on, name).on_hover_text(tip).clicked() {
-                lines.push(format!("operandi.graph.orientation value:{value}"));
-            }
+    }
+
+    /// The toolbar's Flow switch (NG-44, NG-156).
+    pub(super) fn schematic_flow_buttons(&mut self, ui: &mut Ui, lines: &mut Vec<String>) {
+        use crate::nodes::schematic_bar_widgets::{BarGlyph, bar_label, bar_segments};
+        bar_label(ui, "Flow");
+        let vertical = self.schematic_vertical();
+        let flows = [Flow::Horizontal, Flow::Vertical];
+        let tip = |flow: Flow| {
+            format!(
+                "This page's data flows {}: picking it arranges the whole page along the new flow (saved with the page, one undo step). New pages start with Preferences › Node Graph › Default Flow\noperandi.graph.orientation value:{}",
+                flow_words(flow),
+                flow.name()
+            )
+        };
+        let (h, v) = (tip(flows[0]), tip(flows[1]));
+        let items = [
+            (BarGlyph::FlowRight, !vertical, h.as_str()),
+            (BarGlyph::FlowDown, vertical, v.as_str()),
+        ];
+        if let Some(i) = bar_segments(ui, &items, None) {
+            let value = flows[i].name();
+            lines.push(format!("operandi.graph.orientation value:{value}"));
         }
+    }
+}
+
+/// How a flow reads in the status bar.
+fn flow_words(flow: Flow) -> &'static str {
+    match flow {
+        Flow::Horizontal => "left to right",
+        Flow::Vertical => "top to bottom",
     }
 }

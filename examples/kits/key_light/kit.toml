@@ -1,0 +1,64 @@
+# The kit from the tutorial "Your first kit" (docs/guide/src/kits/first-kit.md):
+# a command, a Kits menu entry and a panel, without any code.
+#   operandi.kit.install path:{examples/kits/key_light}
+#   operandi.kit.enable id:key_light
+
+[kit]
+id = "key_light"
+name = "Key Light"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Tutorial kit: adds a named area light with one click."
+
+[[command]]
+name = "key_light.add"
+help = "Adds an area light with a name and an intensity."
+example = "key_light.add name:Rim intensity:20"
+run = [
+    "item.create light.area",
+    "item.name {name}",
+    "item.channel intensity {intensity}",
+]
+
+[[command.arg]]
+name = "name"
+type = "text"
+default = "Key Light"
+label = "Name"
+
+[[command.arg]]
+name = "intensity"
+type = "float"
+default = "10"
+label = "Intensity"
+
+[[menu]]
+path = "Key Light/Add Key Light"
+command = "key_light.add"
+
+[[menu]]
+path = "Key Light/Open Panel"
+command = "layout.window hash:kit.key_light.light"
+separator_before = true
+
+[[panel]]
+id = "light"
+label = "Key Light"
+
+[[panel.field]]
+key = "name"
+label = "Name"
+kind = "text"
+default = "Key Light"
+
+[[panel.field]]
+key = "intensity"
+label = "Intensity"
+kind = "number"
+default = 10.0
+
+[[panel.button]]
+label = "Add Light"
+command = "key_light.add"

@@ -10,6 +10,19 @@
 3. Drag a handle in the view, or type values in **Tool Properties**.
 4. Press **Q**, or click **Drop Tool**, to keep the change. **Cancel** takes it back.
 
+### Hold Q to change the selection
+
+With any tool on, hold **Q** instead of tapping it to pause the tool and
+pick something else. The tool drops when the key goes down, so clicks,
+drags and selection keys select as usual. Let go of **Q** and the same
+tool comes back, live on the new selection. If you picked nothing while
+the key was down, it was a tap: the tool stays dropped, however long you
+held it. A lasso still being drawn when you let go finishes first. Esc
+always just drops the tool. Turning off **Key Toggles** (**Edit >
+Preferences… > Input > Keys**) turns this off too, so **Q** only drops.
+
+This is a trial: tell us how it feels.
+
 After a drag in a 3D view, **Tool Properties** keeps the drag's values. Edit
 them to fine-tune that drag. A new plain handle drag starts from the current
 result.

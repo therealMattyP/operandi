@@ -429,6 +429,7 @@ fn skin_mesh(a: &mut Arm, points: &[DVec3], bound: bool) -> u64 {
         values.add(a.shoulder, "Shoulder");
         item.mesh_stack = Some(MeshStack {
             layout: Default::default(),
+            elbows: Vec::new(),
             ops: vec![MeshOp {
                 name: None,
                 id: 0,

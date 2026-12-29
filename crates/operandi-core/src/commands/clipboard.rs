@@ -19,9 +19,15 @@
 //!   the whole active mesh, polygons and loose points alike (the shared
 //!   "nothing selected = everything" rule, Jason 2026-12-06). Hidden
 //!   geometry counts too, as for the other "nothing selected" tools.
+//! - Cut and Copy take the mesh as it is deformed at the current frame,
+//!   not its stored points (CPD-01..11, clipboard/shown_shape.rs). Cut
+//!   takes the polygons out of the stored mesh, whose other points stay
+//!   where they are; geometry a Mesh Stack makes is copied and nothing is
+//!   removed.
 use crate::{Editor, Face, Mesh, Mode, PolygonRepresentation, Result};
 use glam::{DMat4, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// What Cut or Copy last took, in world space.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +95,7 @@ pub(crate) fn whole_faces(mesh: &Mesh, keep: impl Fn(usize) -> bool) -> Vec<Kept
 }
 
 mod item_clipboard;
+mod shown_shape;
 /// The function before its split, against the split one.
 #[cfg(test)]
 mod subset_old_vs_new_tests;
@@ -110,7 +117,14 @@ fn transformed(mut mesh: Mesh, m: DMat4) -> Mesh {
 }
 
 /// The selected elements of `mesh` as their own mesh (local space).
-fn copied(mesh: &Mesh, mode: Mode, sel: &crate::scene::Selection) -> Result<Mesh> {
+/// Polygons in `gone` (torn or burnt away by a cloth simulation) aren't
+/// copied.
+fn copied(
+    mesh: &Mesh,
+    mode: Mode,
+    sel: &crate::scene::Selection,
+    gone: &BTreeSet<usize>,
+) -> Result<Mesh> {
     match mode {
         Mode::Vertex => {
             let points: BTreeSet<u32> = sel.vertices.iter().copied().collect();
@@ -130,7 +144,7 @@ fn copied(mesh: &Mesh, mode: Mode, sel: &crate::scene::Selection) -> Result<Mesh
                 out.faces.push(Face {
                     vertices: vec![a, b],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,
@@ -149,7 +163,7 @@ fn copied(mesh: &Mesh, mode: Mode, sel: &crate::scene::Selection) -> Result<Mesh
             let faces: BTreeSet<usize> = sel.faces.iter().map(|&f| f as usize).collect();
             Ok(subset(
                 mesh,
-                &whole_faces(mesh, |f| faces.contains(&f)),
+                &whole_faces(mesh, |f| faces.contains(&f) && !gone.contains(&f)),
                 &BTreeSet::new(),
             )?
             .0)
@@ -214,6 +228,19 @@ fn cut_away(mesh: &Mesh, mode: Mode, sel: &crate::scene::Selection) -> Result<Me
     Ok(subset(mesh, &faces, &keep_loose)?.0)
 }
 
+/// What Cut says when a Mesh Stack makes the geometry (CPD-11).
+pub const CUT_ONLY_COPIED: &str = "Copied, nothing removed: a Mesh Stack makes this geometry. \
+     Turn on Edit Base Mesh to cut from the Base Mesh";
+
+/// What Cut or Copy takes from the active mesh, in world space.
+struct Taken {
+    item: u64,
+    mode: Mode,
+    mesh: Mesh,
+    /// `ShownShape::from_stack`.
+    from_stack: bool,
+}
+
 fn nothing_selected(mode: Mode, sel: &crate::scene::Selection) -> bool {
     match mode {
         Mode::Vertex => sel.vertices.is_empty(),
@@ -224,7 +251,7 @@ fn nothing_selected(mode: Mode, sel: &crate::scene::Selection) -> bool {
 }
 
 impl Editor {
-    fn clipboard_source(&self, what: &str) -> Result<(u64, Mode, Mesh)> {
+    fn clipboard_source(&mut self, what: &str) -> Result<Taken> {
         self.require_idle()?;
         if self.selection_start.is_some() {
             return Err(format!("Finish the selection gesture before {what}"));
@@ -235,16 +262,27 @@ impl Editor {
                 "{what} works on vertices, edges or polygons; for items use Copy, or Duplicate"
             ));
         }
+        if self.scene.active().is_some_and(crate::Item::is_cloth) {
+            // What the app does on every redraw: a script that changes the
+            // cloth or the frame and copies at once gets the change too.
+            self.physics_sync_now();
+            self.physics_show_current(false);
+        }
         let item = self
             .scene
             .active()
             .filter(|i| i.is_mesh())
             .ok_or_else(|| format!("Select a mesh before {what}"))?;
-        let mesh = if nothing_selected(mode, &self.scene.selection) {
-            // Nothing selected = everything: the whole mesh, as it is.
-            (*item.mesh).clone()
+        let shown = self.shown_shape(item);
+        let mesh = if nothing_selected(mode, &shown.selection) {
+            // Nothing selected = everything: the whole mesh, as it is shown.
+            let mut whole = shown.mesh.into_owned();
+            if !shown.gone.is_empty() {
+                whole.remove_faces(&shown.gone)?;
+            }
+            whole
         } else {
-            copied(&item.mesh, mode, &self.scene.selection)?
+            copied(&shown.mesh, mode, &shown.selection, &shown.gone)?
         };
         if mesh.vertices.is_empty() {
             return Err(format!(
@@ -253,7 +291,12 @@ impl Editor {
             ));
         }
         let world = self.scene.world_matrix(item.id)?;
-        Ok((item.id, mode, transformed(mesh, world)))
+        Ok(Taken {
+            item: item.id,
+            mode,
+            mesh: transformed(mesh, world),
+            from_stack: shown.from_stack,
+        })
     }
 
     /// Copy: the clipboard takes the selection; the scene doesn't change.
@@ -261,8 +304,8 @@ impl Editor {
         if self.scene.selection.mode == Mode::Item {
             return self.copy_items();
         }
-        let (_, mode, mesh) = self.clipboard_source("Copy")?;
-        self.clipboard = Some(Box::new(Clipboard {
+        let Taken { mode, mesh, .. } = self.clipboard_source("Copy")?;
+        self.clipboard = Some(Arc::new(Clipboard {
             mode,
             mesh,
             items: None,
@@ -274,6 +317,7 @@ impl Editor {
             sel.vertices.clear();
             sel.edges.clear();
             sel.faces.clear();
+            sel.on_stack = None;
             if before != self.scene {
                 self.record("Copy".into(), before);
             }
@@ -282,7 +326,21 @@ impl Editor {
     }
 
     pub(crate) fn cut_selection(&mut self) -> Result<()> {
-        let (item, mode, mesh) = self.clipboard_source("Cut")?;
+        let Taken {
+            item,
+            mode,
+            mesh,
+            from_stack,
+        } = self.clipboard_source("Cut")?;
+        if from_stack {
+            self.clipboard = Some(Arc::new(Clipboard {
+                mode,
+                mesh,
+                items: None,
+            }));
+            self.stack_selection_note = Some(CUT_ONLY_COPIED.into());
+            return Ok(());
+        }
         let source = &self.scene.active().ok_or("Select a mesh")?.mesh;
         let rest = cut_away(source, mode, &self.scene.selection)?;
         let before = self.scene.clone();
@@ -301,7 +359,7 @@ impl Editor {
             self.identities.current = ids_before;
             return Err(e);
         }
-        self.clipboard = Some(Box::new(Clipboard {
+        self.clipboard = Some(Arc::new(Clipboard {
             mode,
             mesh,
             items: None,
@@ -320,10 +378,10 @@ impl Editor {
             .clipboard
             .clone()
             .ok_or("Nothing to paste; Cut or Copy first")?;
-        if let Some(items) = clip.items {
-            return self.paste_items(*items, placement);
+        if let Some(items) = &clip.items {
+            return self.paste_items((**items).clone(), placement);
         }
-        let mut mesh = clip.mesh;
+        let mut mesh = clip.mesh.clone();
         if let Some(p) = placement {
             if !(p.center.is_finite() && p.size.is_finite() && p.bias.is_finite())
                 || p.size.min_element() <= 0.

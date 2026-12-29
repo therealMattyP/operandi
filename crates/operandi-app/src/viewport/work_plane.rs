@@ -13,7 +13,7 @@ impl Operandi {
         self.set_workplane(plane, "Work plane aligned to the selection");
     }
     /// `operandi.workPlane.reset` (WP-40): back to the automatic plane
-    /// through the origin, as Work Plane Settings > Reset / Automatic.
+    /// through the origin, as Work Plane Settings > Reset Work Plane.
     pub(crate) fn reset_workplane(&mut self) {
         self.set_workplane(
             operandi_core::Workplane::default(),
@@ -21,9 +21,8 @@ impl Operandi {
         );
     }
     /// The top bar's Work Plane button (WP-10..12): grey (automatic) aligns
-    /// the plane to the selection, lit (fixed) resets it. Either way the
-    /// work plane is shown (Jason, 2026-12-06: "if someone clicks the
-    /// button it should unhide it").
+    /// the plane to the selection and shows its grid, lit (fixed) resets it
+    /// and hides the grid.
     pub(crate) fn toggle_workplane(&mut self) {
         if self.editor.scene.workplane.fixed {
             self.execute("operandi.workPlane.reset");
@@ -31,26 +30,63 @@ impl Operandi {
             self.execute(operandi_core::workplane_fit::ALIGN_TO_SELECTION);
         }
     }
-    /// Turn on the work plane's grid: Show Work Plane in the display
-    /// preferences and in the current view.
-    pub(crate) fn show_workplane(&mut self) {
+    /// Toggle Work Plane Display (SC-073): shows the work plane's grid in
+    /// this view, or hides it here when the view draws it. Other views keep
+    /// theirs, and the plane itself stays where it is.
+    pub(crate) fn toggle_workplane_display(&mut self) {
+        use crate::view::view_display::WorkPlaneShow;
         let plane = &self.editor.scene.workplane;
+        let moved = plane.fixed || plane.center != DVec3::ZERO;
         let drawing = &mut self.display.settings.drawing;
-        if !drawing.work_plane_grid(plane.fixed || plane.center != DVec3::ZERO) {
-            drawing.work_plane = crate::view::view_display::WorkPlaneShow::Always;
-        }
-        if self.viewport_preferences.workplane_display {
-            return;
-        }
-        self.viewport_preferences.workplane_display = true;
-        if let Err(error) = self
-            .viewport_preferences
-            .save(&self.environment.paths().viewport_display())
-        {
-            self.status = format!("Work plane shown; could not save display preference: {error}");
+        if drawing.work_plane_grid(moved) {
+            drawing.work_plane = WorkPlaneShow::Never;
+        } else {
+            // Asked for by key, the automatic plane's grid draws too,
+            // until the work plane is next turned off.
+            drawing.work_plane = if moved {
+                WorkPlaneShow::Active
+            } else {
+                WorkPlaneShow::Always
+            };
         }
     }
+    /// Turn on the work plane's grid in the current view.
+    pub(crate) fn show_workplane(&mut self) {
+        use crate::view::view_display::WorkPlaneShow;
+        let drawing = &mut self.display.settings.drawing;
+        if drawing.work_plane == WorkPlaneShow::Never {
+            drawing.work_plane = WorkPlaneShow::Active;
+        }
+    }
+
+    /// The automatic work plane draws no grid in any view (Jason,
+    /// 2026-12-25: off means only the ground grid).
+    pub(super) fn hide_automatic_workplane(&mut self) {
+        use crate::view::view_display::WorkPlaneShow;
+        let others = self.displays.values_mut().map(|d| &mut d.settings);
+        for settings in others.chain([&mut self.display.settings]) {
+            if settings.drawing.work_plane == WorkPlaneShow::Always {
+                settings.drawing.work_plane = WorkPlaneShow::Active;
+            }
+        }
+    }
+
+    /// The plane this view draws on: 0 XZ, 1 YZ, 2 XY. In a flat view
+    /// turned onto a fixed work plane that is counted in the work plane's
+    /// axes (`Camera::plane_normal`): Top draws on the plane itself, Front
+    /// on the one through its centre that faces the view (WP-98).
     pub(crate) fn actual_plane(&self) -> u8 {
+        if let Some(turned) = self.camera.turned() {
+            return self.camera.plane_faced(turned.axes);
+        }
+        self.world_plane()
+    }
+    /// `actual_plane` as the nearest of the world's own planes, for tools
+    /// that start on one of those.
+    pub(crate) fn world_plane(&self) -> u8 {
+        if self.camera.turned().is_some() {
+            return self.camera.plane_faced(glam::DMat3::IDENTITY);
+        }
         if self.editor.scene.workplane.fixed {
             return self.editor.scene.workplane.plane;
         }

@@ -40,8 +40,11 @@ blends smoothly into place.
   - **Vertex Slide** slides each point its weight's share of the
     distance (with Merge on, a point that reaches its neighbour still
     merges), and **Edge Relax** weighs Offset point by point.
-  - Smart Inset, Chamfer Edit, Poly Haul, Merge and Tear don't take a
-    falloff yet: with one active they say so and change nothing.
+  - **Chamfer Edit** weighs Offset at each border point. The **Merge
+    Tool** merges the points the falloff reaches, however weak it is
+    there.
+  - Smart Inset, Poly Haul and Tear don't take a falloff yet: with one
+    active they say so and change nothing.
   - **Bevel** scales Shift and Inset by the weight. A polygon at zero
     weight is still beveled, its new points on top of the old ones.
 - A transform that squashes some polygons flat (for example a Scale
@@ -51,9 +54,11 @@ blends smoothly into place.
 - Each drag is one undo step. With nothing selected, a tool works on the
   whole mesh.
 - With **View > Show Falloffs** on, the active mesh is shaded by the
-  falloff's weight: green where the tool leaves it alone, blending to red
-  where it moves fully. In a wireframe view, and on curves or loose
-  points, coloured dots show the weight instead. Only the points the tool
+  falloff's weight: its own color where the tool leaves it alone, blending
+  to the selection color where it moves fully. In a wireframe view, and on
+  curves or loose points, colored dots show the weight instead. To pick
+  other colors, change **Falloff Range** in **Preferences > Display >
+  Colors** ([Color schemes](../panels/preferences.md#color-schemes)). Only the points the tool
   moves get weight: with a selection, that's the selected points (and
   those a **Soft Selection**, **Coplanar** or **Element** falloff
   reaches).
@@ -83,7 +88,7 @@ The other sections:
 | **Commands** | [Relax Mesh](relax-mesh.md) |
 
 The **Sculpt** button in **Scale Tools** opens the **Brush** tool set's
-**Sculpt** tab, where the sculpting brushes are.
+**Sculpt Tools** tab, where the sculpting brushes are.
 
 ## Related
 

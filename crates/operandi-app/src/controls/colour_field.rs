@@ -14,10 +14,11 @@
 //! `History::undo_fold` set to it, so one drag (or one picker drag) is one
 //! undo step however many frames and items it touches.
 use crate::colour_picker;
+use crate::controls::os_color_place::Caller;
 use crate::unavailable::Gate;
 use crate::value_display;
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, vec2,
+    self, Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2,
 };
 use operandi_core::colour_math::{DragStart, SwatchDrag, light_text_over};
 use std::cell::Cell;
@@ -32,6 +33,45 @@ thread_local! {
     static CLIPBOARD: Cell<Option<[f64; 3]>> = const { Cell::new(None) };
     /// The last field change this frame: its gesture and swatch drag.
     static FRAME_CHANGE: Cell<Option<(u64, Option<GangDrag>)>> = const { Cell::new(None) };
+    /// Whether the field that owns Operandi's picker, and the one the
+    /// system colour panel is open for, were drawn since the last check.
+    static OWNERS_DRAWN: Cell<OwnersDrawn> = const { Cell::new(OwnersDrawn { picker: false, system: false }) };
+}
+
+#[derive(Clone, Copy)]
+struct OwnersDrawn {
+    picker: bool,
+    system: bool,
+}
+
+/// Once a frame, before anything is drawn: close the colour picker (ours or
+/// the system panel) when the field that opened it wasn't drawn last
+/// frame, because the panel, popover or window holding it closed (Jason
+/// 2026-12-20). A picker left behind edited a field nobody could see, and
+/// popped back up when the panel reopened.
+pub fn close_pickers_left_behind() {
+    let drawn = OWNERS_DRAWN.with(|d| {
+        d.replace(OwnersDrawn {
+            picker: false,
+            system: false,
+        })
+    });
+    if colour_picker::is_open() && !drawn.picker {
+        colour_picker::close();
+    }
+    if !drawn.system {
+        crate::os_color::close_system();
+    }
+}
+
+/// The field `id` was drawn this frame: a picker it owns stays open.
+fn note_drawn(id: Id) {
+    OWNERS_DRAWN.with(|d| {
+        let mut now = d.get();
+        now.picker |= colour_picker::is_open_for(id);
+        now.system |= crate::os_color::system_open_for(id);
+        d.set(now);
+    });
 }
 
 /// Start of a frame: forget the previous frame's change.
@@ -282,44 +322,24 @@ pub fn show(ui: &mut Ui, rgb: &mut [f64; 3], options: Options) -> FieldResponse 
     if !response.is_pointer_button_down_on() && !response.dragged() {
         state.press = None;
     }
-    if click && !crate::os_color::open_system_for(id, *rgb) {
+    if click && !crate::os_color::open_system_for(id, *rgb, Caller::new(ui, rect)) {
         colour_picker::open(id, rect);
     }
     // The system colour panel (Preferences > Defaults > Use OS Color
     // Picker) follows its owner while it stays open.
-    if let Some(picked) = crate::os_color::follow_system(id, *rgb) {
-        *rgb = picked.map(|c| c.clamp(0., top));
+    if let Some((picked, gesture)) = crate::os_color::follow_gesture(id, *rgb) {
+        *rgb = picked;
         out.changed = true;
-        out.gesture = Some(next_gesture());
+        out.gesture = Some(gesture);
     }
 
-    // Draw: fill, then the numbers.
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2., fill_color(*rgb, options.encoded));
-    painter.rect_stroke(
-        rect,
-        2.,
-        Stroke::new(1_f32, crate::theme::border()),
-        egui::StrokeKind::Inside,
-    );
-    // Text contrast follows the fill as drawn.
-    let fill = fill_color(*rgb, options.encoded);
-    let drawn = [fill.r(), fill.g(), fill.b()]
-        .map(|c| operandi_core::colour_math::srgb_to_linear(f64::from(c) / 255.));
-    let ink = if light_text_over(drawn) {
-        Color32::from_gray(235)
+    // UIC-118, MLE-04: selected layers disagree on any component: the
+    // whole colour shows mixed.
+    let mixed = crate::value_display::take_mixed();
+    if mixed {
+        paint_mixed(ui, rect);
     } else {
-        Color32::from_gray(20)
-    };
-    let font = FontId::proportional(11.5);
-    for (i, zone) in zones(rect).into_iter().enumerate() {
-        painter.text(
-            zone.center(),
-            Align2::CENTER_CENTER,
-            format(rgb[i], options.encoded),
-            font.clone(),
-            ink,
-        );
+        paint_swatch(ui, rect, rgb, options);
     }
     if response.hovered() && state.press.is_none() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -372,6 +392,10 @@ pub fn show(ui: &mut Ui, rgb: &mut [f64; 3], options: Options) -> FieldResponse 
         out.changed = true;
         out.gesture = Some(gesture);
     }
+    if colour_picker::is_open_for(id) {
+        crate::controls::dropdown::keep_form_open(ui, colour_picker::popover_id());
+    }
+    note_drawn(id);
 
     ui.data_mut(|d| d.insert_temp(id, state));
     if out.changed {
@@ -385,6 +409,105 @@ pub fn show(ui: &mut Ui, rgb: &mut [f64; 3], options: Options) -> FieldResponse 
          Click: color picker",
     );
     out
+}
+
+/// A colour as its swatch alone, `rect` on screen (a node's row, NG-95): a
+/// click opens the picker the field opens. The gesture of a change.
+pub fn swatch(
+    ui: &Ui,
+    (rect, id): (Rect, Id),
+    rgb: &mut [f64; 3],
+    options: Options,
+) -> Option<u64> {
+    let hit = ui.interact(rect, id, Sense::click());
+    if hit.clicked() && !crate::os_color::open_system_for(id, *rgb, Caller::new(ui, rect)) {
+        colour_picker::open(id, rect);
+    }
+    let picked = crate::os_color::follow_gesture(id, *rgb).map(|(c, gesture)| {
+        *rgb = c;
+        gesture
+    });
+    if crate::os_color::system_open_for(id) {
+        ui.ctx().request_repaint();
+    }
+    let gesture = colour_picker::show_for(ui.ctx(), id, rect, rgb, options).or(picked);
+    note_drawn(id);
+    if let Some(g) = gesture {
+        note_frame_gesture(g);
+    }
+    hit.on_hover_text("Click: color picker");
+    gesture
+}
+
+/// Draws the field: its fill in the colour, then the three numbers in an
+/// ink that reads over it.
+fn paint_swatch(ui: &Ui, rect: Rect, rgb: &[f64; 3], options: Options) {
+    // Draw: fill, then the numbers.
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2., fill_color(*rgb, options.encoded));
+    painter.rect_stroke(
+        rect,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    // Text contrast follows the fill as drawn.
+    let fill = fill_color(*rgb, options.encoded);
+    let drawn = [fill.r(), fill.g(), fill.b()]
+        .map(|c| operandi_core::colour_math::srgb_to_linear(f64::from(c) / 255.));
+    let ink = if light_text_over(drawn) {
+        Color32::from_gray(235)
+    } else {
+        Color32::from_gray(20)
+    };
+    let font = FontId::proportional(11.5);
+    for (i, zone) in zones(rect).into_iter().enumerate() {
+        painter.text(
+            zone.center(),
+            Align2::CENTER_CENTER,
+            format(rgb[i], options.encoded),
+            font.clone(),
+            ink,
+        );
+    }
+}
+
+/// Squares of the mixed field's checker pattern, in points.
+const MIXED_CHECKER: f32 = 6.;
+
+/// A mixed colour (MLE-04): a grey checker pattern for the swatch and
+/// "..." for each number.
+fn paint_mixed(ui: &Ui, rect: Rect) {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2., Color32::from_gray(150));
+    let dark = Color32::from_gray(110);
+    let (cols, rows) = (
+        (rect.width() / MIXED_CHECKER).ceil() as usize,
+        (rect.height() / MIXED_CHECKER).ceil() as usize,
+    );
+    for row in 0..rows {
+        for col in (row % 2..cols).step_by(2) {
+            let min = rect.min + vec2(col as f32, row as f32) * MIXED_CHECKER;
+            let square = Rect::from_min_size(min, vec2(MIXED_CHECKER, MIXED_CHECKER));
+            painter.rect_filled(square.intersect(rect), 0., dark);
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        2.,
+        Stroke::new(1_f32, crate::theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    let font = FontId::proportional(11.5);
+    for zone in zones(rect) {
+        painter.text(
+            zone.center(),
+            Align2::CENTER_CENTER,
+            "...",
+            font.clone(),
+            Color32::from_gray(20),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -576,6 +699,83 @@ mod tests {
         press_release(&ctx, &mut rgb, p, p);
         assert!(colour_picker::is_open());
         assert_eq!(rgb, [0.5; 3]);
+        colour_picker::close();
+    }
+
+    /// The picker closes with the panel that opened it: it stays open
+    /// while its field is drawn each frame, and closes once a frame goes
+    /// by without the field (Jason 2026-12-20).
+    #[test]
+    fn the_picker_closes_when_its_field_is_no_longer_drawn() {
+        let ctx = Context::default();
+        let mut rgb = [0.5; 3];
+        let (rect, _) = frame(&ctx, RawInput::default(), &mut rgb);
+        close_pickers_left_behind();
+        let p = rect.center();
+        press_release(&ctx, &mut rgb, p, p);
+        assert!(colour_picker::is_open());
+        // The panel is still up: the field drew, so the picker stays.
+        close_pickers_left_behind();
+        frame(&ctx, RawInput::default(), &mut rgb);
+        close_pickers_left_behind();
+        assert!(colour_picker::is_open());
+        // The panel closed: a frame without the field.
+        let _ = ctx.run(RawInput::default(), |_| {});
+        close_pickers_left_behind();
+        assert!(!colour_picker::is_open());
+        // Reopening the panel doesn't bring the picker back.
+        frame(&ctx, RawInput::default(), &mut rgb);
+        assert!(!colour_picker::is_open());
+    }
+
+    /// A click in the picker of a field in a menu form (New Map…'s Color)
+    /// picks the colour and leaves the form open.
+    #[test]
+    fn a_click_in_the_picker_keeps_the_fields_form_open() {
+        let ctx = Context::default();
+        let mut rgb = [0.5; 3];
+        let mut field = None;
+        let mut draw = |events: Vec<Event>, rgb: &mut [f64; 3]| {
+            field = None;
+            let mut menu = Rect::NOTHING;
+            let _ = ctx.run(pointer(events, Modifiers::NONE), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let config = crate::items::vertex_map_forms::form_config();
+                    let button = egui::containers::menu::MenuButton::new("New Map…");
+                    let (r, _) = button.config(config).ui(ui, |ui| {
+                        ui.set_width(240.);
+                        field = Some(show(ui, rgb, Options::scene()).response.rect);
+                    });
+                    menu = r.rect;
+                });
+            });
+            (menu, field)
+        };
+        let mut click = |at: Pos2, rgb: &mut [f64; 3]| {
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(vec![Event::PointerMoved(at)], rgb);
+            draw(vec![press(true)], rgb);
+            draw(vec![press(false)], rgb);
+            draw(vec![], rgb);
+            draw(vec![], rgb)
+        };
+        let nowhere = Pos2::new(900., 700.);
+        let (menu, _) = click(nowhere, &mut rgb);
+        let (_, field) = click(menu.center(), &mut rgb);
+        click(field.unwrap().center(), &mut rgb);
+        assert!(colour_picker::is_open());
+        let picker = |ctx: &Context| ctx.memory(|m| m.area_rect(colour_picker::popover_id()));
+        let wheel = picker(&ctx).unwrap().left_top() + vec2(60., 90.);
+        let (_, field) = click(wheel, &mut rgb);
+        assert_ne!(rgb, [0.5; 3], "the click picked a colour");
+        assert!(field.is_some(), "the form stays open");
+        let (_, field) = click(nowhere, &mut rgb);
+        assert!(field.is_none(), "a click outside still closes it");
         colour_picker::close();
     }
 

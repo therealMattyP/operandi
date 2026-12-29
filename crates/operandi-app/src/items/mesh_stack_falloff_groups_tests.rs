@@ -123,6 +123,7 @@ fn falloff_group_rows_toggle_reorder_and_remove() {
             key: OpKey::GroupFalloff(op.item, op.op, group, first),
             column: 0,
             solo: false,
+            add: false,
         },
     );
     assert_eq!(group_rows(&a, group), [(first, false), (second, true)]);

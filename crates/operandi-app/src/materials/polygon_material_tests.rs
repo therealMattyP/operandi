@@ -99,7 +99,7 @@ fn retagged(scene: &Scene, name: &str) -> Scene {
     s.active_mut().unwrap().mesh.faces[0].material_label = Some(name.into());
     // The tag also gets its shader tree group (ST-1); factory settings. A
     // tree never edited first adopts the scene's other tags (ST-4).
-    s.shader_tree = scene.render_shader_tree().into_owned();
+    s.shader_tree = scene.render_shader_tree().into_owned().into();
     s.shader_tree
         .ensure_material(name, &operandi_core::Material::default())
         .unwrap();
@@ -637,7 +637,7 @@ fn material_and_position_refuse_armed_reduction_without_changing_state() {
 fn dialog_opens_with_defaults_and_ok_stores_the_settings_in_one_step() {
     let mut source = fixture();
     // An untagged selection opens on Default with factory settings.
-    source.scene.active_mut().unwrap().mesh.faces[0].material = String::new();
+    source.scene.active_mut().unwrap().mesh.faces[0].material = Default::default();
     source.scene.active_mut().unwrap().mesh.faces[0].material_label = None;
     let ctx = context();
     let mut a = app(&source);
@@ -737,7 +737,7 @@ fn material_empty_selection_tags_the_whole_mesh() {
         .insert("Warm Clay".into(), operandi_core::Material::default());
     // The tag also gets its shader tree group; a tree never edited first
     // adopts the scene's other tags (ST-1, ST-4).
-    expected.shader_tree = empty.scene.render_shader_tree().into_owned();
+    expected.shader_tree = empty.scene.render_shader_tree().into_owned().into();
     expected
         .shader_tree
         .ensure_material("Warm Clay", &operandi_core::Material::default())

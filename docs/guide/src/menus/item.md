@@ -8,6 +8,8 @@ The entries of the **Item** menu, in order. A **▸** opens a submenu. Keys in b
 - **Create Locator** · `item.create locator`
 - **Add Reference…** · `reference.add`
 - **Freeze Instancer** · `Freeze Instancer`
+- **Detach Picked Copies** · `Detach Picked Copies`
+- **Stitch Mesh…** · `operandi.stitch.setup`
 - **Transform ▸**
   - **Reset Position** · `transform.reset translation`
   - **Reset Rotation** · `transform.reset rotation`
@@ -19,6 +21,10 @@ The entries of the **Item** menu, in order. A **▸** opens a submenu. Keys in b
   - **Freeze Scale** · `transform.freeze scale`
   - **Freeze Shear** · `transform.freeze shear`
   - **Freeze All** · `transform.freeze all`
+  - **Zero Position** · `operandi.transform.zero translation`
+  - **Zero Rotation** · `operandi.transform.zero rotation`
+  - **Zero Scale** · `operandi.transform.zero scale`
+  - **Zero All** · `operandi.transform.zero all`
 - **Primitive ▸**
   - **Cube** · `Cube`
   - **Sphere** · `Sphere`

@@ -276,6 +276,8 @@ pub(crate) struct ToolbarState {
     /// The popover's own size: set the first time it shows, then changed
     /// only by its corner grip (Jason, 2026-11-28).
     pub(crate) popout_size: Option<Vec2>,
+    /// When the popover shows (floating_props.rs).
+    pub(crate) floating: crate::window_layout::floating_props::FloatingProps,
     /// The form being drawn is the tool bar's, in Compact (toolbox_form.rs).
     pub(crate) drawing_compact: bool,
     /// The form being drawn is Collapsed's pop-out: one tool per row
@@ -287,6 +289,9 @@ pub(crate) struct ToolbarState {
     /// The form being drawn is in Open and inside its Commands section:
     /// its commands are short command rows (TBH-04, toolbox_rhythm.rs).
     pub(crate) drawing_commands: bool,
+    /// A form popover is drawing: buttons go side by side where they fit
+    /// (toolbox_columns.rs).
+    pub(crate) drawing_columns: bool,
     /// While an Open form draws a group's edge row: the form's layer and
     /// how much taller its buttons are (TBH-05, toolbox_rhythm.rs).
     pub(crate) row_grow: Option<(egui::LayerId, crate::window_layout::toolbox_rhythm::RowGrow)>,
@@ -343,9 +348,11 @@ impl Default for ToolbarState {
             popout_rect: None,
             popout_at: None,
             popout_size: None,
+            floating: Default::default(),
             drawing_compact: false,
             drawing_list: false,
             drawing_commands: false,
+            drawing_columns: false,
             row_grow: None,
             row_grown: false,
             drawing_popout: false,
@@ -1022,28 +1029,17 @@ impl Operandi {
     /// The inner tab strip's width `set` would draw: none for one tab or
     /// with the tabs along the top.
     pub(crate) fn set_strip_width(&self, set: crate::toolbox::ToolSet) -> f32 {
-        let strip = self.layouts.tool_tabs_horizontal.is_none() && set.tabs().len() > 1;
+        let strip = self.layouts.tool_tabs_horizontal.is_none() && self.set_tabs(set).len() > 1;
         if strip { INNER_STRIP_WIDTH } else { 0. }
     }
 
-    /// Compact's Tool Properties (Jason, 2026-11-28): a popover, as
-    /// Viewport Properties is (UIC-181), `width` wide, beside the icon
-    /// `column` the first time. It shows while a tool is active and stays
-    /// until the tool is dropped (no roll-off); its title strip drags it,
-    /// and it comes back where it was left. The circle drops the tool.
-    /// Returns its rect while it shows.
-    pub(crate) fn tool_properties_popout(
-        &mut self,
-        ui: &Ui,
-        column: Rect,
-        width: f32,
-    ) -> Option<Rect> {
-        let title = self.tool_properties_title();
-        if !self.tool_is_active() {
-            self.toolbar.popout_rect = None;
-            return None;
-        }
-        let ctx = ui.ctx().clone();
+    /// The floating Tool Properties panel (Jason, 2026-11-28), which is
+    /// also Mini Properties (`floating_props.rs` decides when it shows): a
+    /// popover, as Viewport Properties is (UIC-181), `width` wide, beside
+    /// the bar's `column` the first time. No roll-off; its title strip
+    /// drags it, and it comes back where it was left.
+    pub(crate) fn draw_floating_props(&mut self, ctx: &Context, column: Rect, width: f32) {
+        let title = self.floating_props_title();
         let screen = ctx.content_rect();
         // Where and how big it was left, kept across restarts.
         if self.toolbar.popout_size.is_none()
@@ -1063,6 +1059,13 @@ impl Operandi {
             width.max(POPOUT_OPEN_WIDTH),
             column.height().min(POPOUT_HEIGHT),
         ));
+        // The item's transform rows need a little more room to stay on one
+        // line each than a tool's do.
+        let size = if self.tool_is_active() {
+            size
+        } else {
+            vec2(size.x.max(crate::mini_properties::WIDTH), size.y)
+        };
         let size = size.min(screen.size() - vec2(16., 16.));
         let at = self
             .toolbar
@@ -1075,19 +1078,22 @@ impl Operandi {
             .constrain_to(screen)
             .fixed_pos(at)
             .fade_in(false)
-            .show(&ctx, |ui| {
-                let frame = egui::Frame::popup(ui.style()).fill(theme::popup_fill());
+            .show(ctx, |ui| {
+                use crate::window_layout::floating_props;
+                let frame = egui::Frame::popup(ui.style())
+                    .fill(floating_props::fill())
+                    .shadow(egui::Shadow::NONE);
                 let inner = size - frame.total_margin().sum();
                 frame.show(ui, |ui| {
                     ui.set_min_size(inner);
                     ui.set_max_size(inner);
                     ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                    action = crate::popup_title::title_bar(ui, title, true);
-                    let body = ui.available_rect_before_wrap();
-                    self.tool_properties_panel(ui, body, false);
+                    action = crate::popup_title::title_bar(ui, &title, true);
+                    self.floating_props_body(ui);
                 });
                 // The corner grip resizes it.
                 let outer = ui.min_rect();
+                floating_props::shadow_around(ui, outer);
                 let grip = Rect::from_min_max(outer.max - Vec2::splat(GRIP), outer.max);
                 let response =
                     ui.interact(grip, Id::new("tool-properties-popout-grip"), Sense::drag());
@@ -1113,13 +1119,13 @@ impl Operandi {
             crate::popup_title::TitleAction::Drag(delta) => {
                 self.toolbar.popout_at = Some(rect.min + delta);
             }
-            crate::popup_title::TitleAction::Circle => self.run(Command::Drop),
+            crate::popup_title::TitleAction::Circle => self.close_floating_props(),
             crate::popup_title::TitleAction::None => {}
         }
         if resized != Vec2::ZERO
-            && let Some(size) = &mut self.toolbar.popout_size
+            && let Some(kept) = &mut self.toolbar.popout_size
         {
-            *size = (*size + resized).max(POPOUT_MIN);
+            *kept = (size + resized).max(POPOUT_MIN);
         }
         // Saved once a move or resize is let go.
         if let (Some(at), Some(size)) = (self.toolbar.popout_at, self.toolbar.popout_size) {
@@ -1136,7 +1142,6 @@ impl Operandi {
                 self.save_ui_preferences();
             }
         }
-        Some(rect)
     }
 
     /// The tool list's scroll cues (Jason, 2026-11-28): with no scroll bar,

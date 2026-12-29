@@ -22,7 +22,8 @@ fn render_arguments_are_checked_like_the_apps() {
         "samples": 4, "camera": 7, "renderer": "hydra.storm", "include_image": false}),
     ))
     .unwrap();
-    assert_eq!(r.path, std::path::PathBuf::from("/tmp/a.png"));
+    // Windows adds the current drive.
+    assert_eq!(r.path, std::path::absolute("/tmp/a.png").unwrap());
     assert_eq!(r.size, Some([64, 32]));
     assert_eq!(r.samples, Some(4));
     assert_eq!(r.camera, Some(7));

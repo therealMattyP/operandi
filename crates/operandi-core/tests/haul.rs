@@ -138,7 +138,7 @@ fn strip() -> operandi_core::Mesh {
         mesh.faces.push(operandi_core::Face {
             vertices: vec![i, i + 4, i + 5, i + 1],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

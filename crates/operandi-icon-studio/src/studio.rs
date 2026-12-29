@@ -947,6 +947,9 @@ pub enum Sample {
     AddMaskTexture,
     /// Images panel (#1743): a framed landscape picture, mountains and sun.
     ImagesPanel,
+    /// Preset Browser on the zones' content strip: a folder holding a
+    /// gold preset ball.
+    PresetBrowserPanel,
     /// Invert: a tile and its inverse.
     ImageInvert,
     /// Clear: a painted tile crossed out.
@@ -1530,7 +1533,7 @@ pub enum Sample {
 }
 
 impl Sample {
-    pub const ALL: [Sample; 613] = [
+    pub const ALL: [Sample; 614] = [
         Sample::Cube,
         Sample::SelectedFace,
         Sample::Sphere,
@@ -1853,6 +1856,7 @@ impl Sample {
         Sample::AddDisplacementTexture,
         Sample::AddMaskTexture,
         Sample::ImagesPanel,
+        Sample::PresetBrowserPanel,
         Sample::ImageInvert,
         Sample::ImageClear,
         Sample::ImageExpandSeams,
@@ -11490,7 +11494,7 @@ pub fn unknown_tags(studio: &Scene, icon: &Scene) -> Vec<String> {
     let mut unknown: Vec<String> = icon
         .items
         .iter()
-        .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.clone()))
+        .flat_map(|i| i.mesh.faces.iter().map(|f| f.material.to_string()))
         .filter(|t| !t.is_empty() && t != CLAY && studio.shader_tree.material_for_tag(t).is_none())
         .collect();
     unknown.sort();

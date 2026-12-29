@@ -614,7 +614,7 @@ pub fn reduce_keys(
             };
             let fits = original
                 .iter()
-                .all(|(t, v)| (trial.value_at(*t) - v).abs() <= tolerance);
+                .all(|(t, v)| (trial.own_at(*t) - v).abs() <= tolerance);
             if fits {
                 chan.curve = trial;
                 removed += 1;

@@ -168,3 +168,41 @@ fn the_probe_sees_a_hidden_open_of_the_bystander() {
         assert!(site.contains("hidden_opens_probe_tests"), "{site}");
     }
 }
+
+/// Commands that read another item's mesh on purpose (a cutter, a
+/// transfer source, every mesh's statistics): reading the bystander is
+/// their job, so they may open it.
+const READS_OTHER_MESHES: &[&str] = &[
+    "Transfer Normals",
+    "operandi.statistics.rename",
+    "operandi.vertMap.transfer",
+    "poly.boolean",
+    "poly.drill",
+    "poly.solidDrill",
+];
+
+/// Every eighth command, in the Polygons setup: past the commands that
+/// read other meshes on purpose, nothing reads the packed bystander
+/// through `Deref`, while the command runs, at the frame's end, saving,
+/// undoing or redoing (huge-scene E3b). The probe above covers them all.
+#[test]
+fn commands_leave_a_packed_bystander_unread() {
+    record_open_sites(true);
+    let mut found = Vec::new();
+    for (name, line) in commands().into_iter().step_by(8) {
+        if READS_OTHER_MESHES.contains(&name) || SLOW.contains(&name) {
+            continue;
+        }
+        for (phase, sites) in round(&line, Setup::Polygons) {
+            for site in sites.keys() {
+                found.push(format!("{name} ({phase}): {site}"));
+            }
+        }
+    }
+    record_open_sites(false);
+    assert!(
+        found.is_empty(),
+        "read the bystander:\n{}",
+        found.join("\n")
+    );
+}

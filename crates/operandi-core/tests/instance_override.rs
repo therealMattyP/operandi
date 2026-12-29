@@ -431,6 +431,21 @@ fn colliding_evaluated_slots_keep_their_own_copy_identity_and_shading() {
         .or_default()
         .hidden = true;
     set(&mut e, ids.rep, settings.clone()).unwrap();
+    assert_eq!(
+        before,
+        surviving(&e),
+        "hiding a copy leaves the other's slot (its body's name) alone"
+    );
+
+    // The first point gone, its slot is free for the other one.
+    let cloud = e.scene.item_mut(settings.point_source).unwrap();
+    let ids_map = cloud
+        .mesh
+        .attributes
+        .typed_maps
+        .get_mut(replicator::ID_MAP)
+        .unwrap();
+    ids_map.points.insert(0, vec![2.]);
     let after = surviving(&e);
     assert_ne!(
         before.0, after.0,

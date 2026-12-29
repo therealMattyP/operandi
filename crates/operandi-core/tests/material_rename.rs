@@ -56,7 +56,9 @@ fn rename(e: &mut Editor, old: &str, new: &str) -> Result<()> {
 }
 
 fn face_tag(e: &Editor, face: usize) -> String {
-    e.scene.active().unwrap().mesh.faces[face].material.clone()
+    e.scene.active().unwrap().mesh.faces[face]
+        .material
+        .to_string()
 }
 
 fn layer_names(e: &Editor) -> Vec<String> {

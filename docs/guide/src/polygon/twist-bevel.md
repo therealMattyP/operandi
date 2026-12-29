@@ -10,8 +10,9 @@
 1. Press **3** for Polygons and select the polygons.
 2. Click **Twist Bevel** on the **Polygon** tool tab.
 3. Drag anywhere for **Shift**, or use the handles: the **Shift** arrow, the
-   **Inset** and twist ring at the cap, the bend arrow and bend direction ring
-   at the base. **Shift**-click starts a new bevel on the caps.
+   **Inset** and twist ring at the cap, the bend arrow at the base, and once
+   there is a **Bend**, the bend direction ring around the base. **Shift**-click
+   starts a new bevel on the caps.
 4. Press **Q**, or click **Drop Tool**, to keep the result. **Cancel** takes it back.
 
 With nothing selected, every polygon is bevelled.
@@ -30,9 +31,13 @@ With nothing selected, every polygon is bevelled.
 | **Rotation**, **Rotation Axis** | How far the tube twists along its length, and about which axis (**Normal** by default). |
 | **Profile** | Shapes the tube's outline along its length. |
 | **Segment Spacing**, **Center Bias** | Bunches the rows toward one end or the middle. |
-| **Bend**, **Bend Direction** | Curves the tube, and which way. |
+| **Bend**, **Bend Direction** | Curves the tube, and which way. **Bend Direction** is greyed, and its ring hidden, while **Bend** is 0, because there is no curve to turn yet. |
 
 ## Tips
+
+- Each time you pick the tool, **Shift**, **Inset**, **Rotation**, **Bend**
+  and **Bend Direction** start at 0. **Segments**, the switches and the shape
+  settings stay as you last left them.
 
 - New points keep the weights, colours and morphs of the points they came
   from, so a morph still moves the tube with the rest of the mesh. The

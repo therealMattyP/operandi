@@ -21,7 +21,8 @@ use crate::{Command, Scene};
 
 /// The shape words, in the order of `EmitterShape::ALL` (checked by a test).
 pub(crate) const SHAPE_WORDS: &[&str] = &[
-    "point", "sphere", "box", "disc", "surface", "impacts", "hits", "deaths", "breaks",
+    "point", "sphere", "box", "disc", "surface", "impacts", "hits", "deaths", "breaks", "elements",
+    "crests",
 ];
 
 /// An emitter channel: how it reads the emitter (`|e| ...`) and the edit a
@@ -85,6 +86,12 @@ pub(crate) static EMITTER: &[Channel] = &[
         ChannelType::Float,
         min_impulse,
         EmitterEdit::MinImpulse
+    ),
+    number!(
+        "emitterCrestFoam",
+        ChannelType::Float,
+        crest_foam,
+        EmitterEdit::CrestFoam
     ),
     number!("emitterRate", ChannelType::Float, rate, EmitterEdit::Rate),
     emitter!(

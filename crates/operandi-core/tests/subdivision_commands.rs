@@ -216,3 +216,72 @@ fn toggle_with_no_active_mesh_changes_nothing() {
     assert_eq!(e.scene, before);
     assert_eq!(e.history.undo.len(), undo);
 }
+
+/// The selected mesh's view levels: Subdivision, Catmull-Clark.
+fn view_levels(e: &Editor) -> (u8, u8) {
+    let settings = e.scene.active().unwrap().subdivision.clone();
+    let settings = settings.unwrap_or_default();
+    assert_eq!(
+        (
+            settings.subdivision_render_level,
+            settings.catmull_clark_render_level
+        ),
+        (2, 2),
+        "render levels never change"
+    );
+    (settings.subdivision_level, settings.catmull_clark_level)
+}
+
+/// Measured 2026-12-22: a step changes one view level of the selected mesh;
+/// 0 is a shared "off" that the other level comes back from.
+#[test]
+fn level_keys_step_one_view_level_and_share_off() {
+    use Toggle::{CatmullClark, Subdivision};
+    let mut e = cube_editor();
+    let step = |e: &mut Editor, which, up| {
+        e.dispatch(Command::StepSubdivisionLevel(which, up))
+            .unwrap();
+        view_levels(e)
+    };
+    // A plain box: no smooth polygons needed. Both start at 2.
+    assert_eq!(view_levels(&e), (2, 2));
+    assert_eq!(step(&mut e, Subdivision, true), (3, 2));
+    assert_eq!(step(&mut e, Subdivision, true), (4, 2));
+    assert_eq!(step(&mut e, CatmullClark, false), (4, 1));
+    let on = e.scene.clone();
+    assert_eq!(step(&mut e, CatmullClark, false), (0, 0));
+    let steps = e.history.undo.len();
+    assert_eq!(step(&mut e, Subdivision, false), (0, 0));
+    assert_eq!(
+        e.history.undo.len(),
+        steps,
+        "nothing changed, nothing to undo"
+    );
+    assert_eq!(step(&mut e, CatmullClark, true), (4, 1));
+    assert_eq!(step(&mut e, CatmullClark, false), (0, 0));
+    assert_eq!(step(&mut e, Subdivision, true), (1, 1));
+    e.dispatch(Command::Undo).unwrap();
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene, on);
+    for _ in 0..12 {
+        step(&mut e, CatmullClark, true);
+    }
+    assert_eq!(view_levels(&e), (4, 8));
+}
+
+#[test]
+fn level_keys_need_exactly_one_mesh() {
+    let mut e = cube_editor();
+    let first = e.scene.active().unwrap().id;
+    e.dispatch(Command::Mode(Mode::Item)).unwrap();
+    e.dispatch(Command::NewMesh).unwrap();
+    let second = e.scene.active().unwrap().id;
+    for picked in [vec![], vec![first, second]] {
+        e.scene.select_item(picked.first().copied());
+        e.scene.selection.also = picked.iter().skip(1).copied().collect::<Vec<_>>().into();
+        let before = e.scene.clone();
+        let step = Command::StepSubdivisionLevel(Toggle::Subdivision, true);
+        assert!(e.dispatch(step).is_err());
+        assert_eq!(e.scene, before);
+    }
+}

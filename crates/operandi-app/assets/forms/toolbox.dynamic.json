@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "id": "toolbox.dynamic",
+  "label": "Dynamic Toolbox",
+  "exported": true,
+  "controls": [
+    {
+      "form": {
+        "label": "Vertices",
+        "showWhen": "operandi.mode.is vertex",
+        "controls": [
+          {
+            "form": "toolbox.vertex"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "label": "Edges",
+        "showWhen": "operandi.mode.is edge",
+        "controls": [
+          {
+            "form": "toolbox.edge"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "label": "Polygons",
+        "showWhen": "operandi.mode.is polygon",
+        "controls": [
+          {
+            "form": "toolbox.polygon"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "label": "Items",
+        "showWhen": "operandi.mode.is item",
+        "controls": [
+          {
+            "form": "toolbox.items"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "label": "Materials",
+        "showWhen": "operandi.mode.is material",
+        "controls": [
+          {
+            "form": "toolbox.materials"
+          }
+        ]
+      }
+    }
+  ]
+}

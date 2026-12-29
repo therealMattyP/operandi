@@ -10,7 +10,9 @@
 //! checked afterwards by area and edge-pairing postconditions that do not use
 //! the clipping state. Diagonals are deterministic for identical input
 //! (mesh, selection set); no particular tie-break between valid decompositions
-//! is claimed, and none reproduces a reference product's triangulation.
+//! is claimed, and none reproduces a reference product's triangulation. The
+//! Triple command alone also picks each quad's diagonal
+//! ([`QuadCut::ShorterDiagonal`], MTS-06).
 //!
 //! Numerical eligibility, relative to the polygon's bounding-box diagonal `L`:
 //! * planarity is not required: corners are projected onto the Newell plane
@@ -40,6 +42,20 @@ pub const TRIPLE_PLANARITY_TOLERANCE: f64 = 1e-6;
 pub const TRIPLE_LENGTH_TOLERANCE: f64 = 1e-9;
 /// Minimum polygon/triangle area, as a fraction of the squared extent.
 pub const TRIPLE_AREA_TOLERANCE: f64 = 1e-12;
+
+/// How much shorter, as a fraction, a quad's 0-2 diagonal must be before it
+/// counts as shorter than 1-3. It only absorbs rounding, so a rotated square
+/// still ties; the smallest measured difference that matters is 0.1 %.
+const DIAGONAL_TIE_TOLERANCE: f64 = 1e-6;
+
+/// Which diagonal a quad is cut along when both are possible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuadCut {
+    /// The first ear in corner order: 1-3 for any convex quad.
+    CornerOrder,
+    /// The shorter diagonal, 1-3 on a tie (MTS-06).
+    ShorterDiagonal,
+}
 
 /// Source of one output face of [`triple_faces`]. Also the explicit identity
 /// correspondence consumed by `MeshIdentity::split_faces`.
@@ -353,10 +369,10 @@ fn split_faces(faces: &[Face], origins: &[FaceSplitOrigin]) -> Vec<Face> {
                 Some(cs) => Face {
                     vertices: cs.iter().map(|&c| vertices[c]).collect(),
                     uv: uv.as_ref().map(|uv| cs.iter().map(|&c| uv[c]).collect()),
-                    material: material.clone(),
+                    material: *material,
                     smooth: *smooth,
-                    part: part.clone(),
-                    material_label: material_label.clone(),
+                    part: *part,
+                    material_label: *material_label,
                 },
             }
         })
@@ -443,9 +459,12 @@ pub(crate) fn remap_mesh(
         corner_colors,
         extrude_edge_uses,
         relative_morphs,
+        absolute_morphs,
+        rgba_colors,
         smoothing_labels,
         representations,
         creases,
+        vertex_weights,
         uv_records,
         normal_map_order,
         corner_normals,
@@ -491,6 +510,8 @@ pub(crate) fn remap_mesh(
             map_order: map_order.clone(),
             typed_maps,
             vertex_sets: vertex_sets.clone(),
+            // Points keep their numbers.
+            vertex_weights: vertex_weights.clone(),
             // Points keep their numbers; edges the edit removed leave their
             // sets when the edit is recorded.
             edge_sets: edge_sets.clone(),
@@ -501,6 +522,8 @@ pub(crate) fn remap_mesh(
             corner_colors: per_corner_maps(corner_colors, origins),
             extrude_edge_uses: edge_uses,
             relative_morphs: relative_morphs.clone(),
+            absolute_morphs: absolute_morphs.clone(),
+            rgba_colors: rgba_colors.clone(),
             smoothing_labels: if smoothing_labels.is_empty() {
                 Vec::new()
             } else {
@@ -528,10 +551,41 @@ pub(crate) fn remap_mesh(
     })
 }
 
-/// Triple the selected faces of `mesh`. `Ok(None)` means every selected face
-/// is already a triangle (exact no-op). Errors leave nothing changed.
+/// [`triangulate_polygon`] with the quad diagonal chosen by `cut`. A shorter
+/// diagonal that can't be used (outside a concave quad, or already a mesh
+/// edge) leaves the other one, exactly as `triangulate_polygon` cuts it.
+fn triangulate_with_cut(
+    points: &[DVec3],
+    cut: QuadCut,
+    forbidden: impl Fn(usize, usize) -> bool,
+) -> Result<Vec<[usize; 3]>> {
+    if cut == QuadCut::ShorterDiagonal
+        && let &[p0, p1, p2, p3] = points
+        && p0.distance(p2) < p1.distance(p3) * (1. - DIAGONAL_TIE_TOLERANCE)
+    {
+        let not_1_3 = |a: usize, b: usize| (a.min(b), a.max(b)) == (1, 3) || forbidden(a, b);
+        if let Ok(triangles) = triangulate_polygon(points, not_1_3) {
+            return Ok(triangles);
+        }
+    }
+    triangulate_polygon(points, forbidden)
+}
+
+/// Triple the selected faces of `mesh`, quads in corner order. The Mesh Stack
+/// step uses this; the Triple command uses [`triple_faces_cut`]. `Ok(None)`
+/// means every selected face is already a triangle (exact no-op). Errors
+/// leave nothing changed.
 pub fn triple_faces(mesh: &Mesh, selected: &[u32]) -> Result<Option<TripleOutcome>> {
-    triple_faces_with_refusals(mesh, selected, |face, reason| {
+    triple_faces_cut(mesh, selected, QuadCut::CornerOrder)
+}
+
+/// [`triple_faces`] with the quad diagonal chosen by `cut`.
+pub fn triple_faces_cut(
+    mesh: &Mesh,
+    selected: &[u32],
+    cut: QuadCut,
+) -> Result<Option<TripleOutcome>> {
+    triple_faces_with_refusals(mesh, selected, cut, |face, reason| {
         Err(format!(
             "Triple refuses polygon {face}: {reason}; nothing changed"
         ))
@@ -543,6 +597,7 @@ pub fn triple_faces(mesh: &Mesh, selected: &[u32]) -> Result<Option<TripleOutcom
 pub(crate) fn triple_faces_with_refusals(
     mesh: &Mesh,
     selected: &[u32],
+    cut: QuadCut,
     mut on_refused: impl FnMut(u32, String) -> Result<()>,
 ) -> Result<Option<TripleOutcome>> {
     mesh.validate()?;
@@ -577,7 +632,8 @@ pub(crate) fn triple_faces_with_refusals(
         }
         let points: Vec<DVec3> = ids.iter().map(|&v| mesh.vertices[v as usize]).collect();
         let key = |a: usize, b: usize| (ids[a].min(ids[b]), ids[a].max(ids[b]));
-        let triangles = match triangulate_polygon(&points, |a, b| edges.contains(&key(a, b))) {
+        let triangles = match triangulate_with_cut(&points, cut, |a, b| edges.contains(&key(a, b)))
+        {
             Ok(triangles) => triangles,
             Err(reason) => {
                 on_refused(f, reason)?;
@@ -645,7 +701,7 @@ impl Editor {
             .active()
             .filter(|item| item.is_mesh())
             .ok_or("Select a mesh before Triple")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Triple".into());
         }
         let selected = &self.scene.selection.faces;
@@ -675,7 +731,7 @@ impl Editor {
             return Ok(());
         }
         let source: Mesh = (*self.scene.active().ok_or("Select a mesh")?.mesh).clone();
-        let Some(outcome) = triple_faces(&source, &targets)? else {
+        let Some(outcome) = triple_faces_cut(&source, &targets, QuadCut::ShorterDiagonal)? else {
             return Ok(());
         };
         let ids = self

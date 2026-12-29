@@ -1,16 +1,11 @@
-//! Which set of rendered icons the interface uses (icon studio,
-//! `tools/icon-studio`). Every rendered icon comes in two sets with the
-//! same file names: a dark outline for light interface colours and a
-//! light outline for dark ones, picked by the colour scheme's Panel
-//! brightness. Icons with the charcoal outline (UIC-23) or none use the
-//! same image in both sets. The Rendered Icon Outline preference that
-//! could force a set is gone (Jason, 2026-12-19: charcoal is the look).
+//! Studio PNGs (UIC-23, UIC-139). Gold & Ice uses the same inset ink
+//! on both themes. Separate Mesh Stack artwork identifies operations.
 use crate::icons::Icon;
 use eframe::egui::{Color32, ColorImage};
 
 /// The pixel sizes installed per icon and set: the studio's 16, 20, 24 and
-/// 32 px renders, its 2× renders of 20, 24 and 32 (16 at 2× is the 32 px
-/// render) and 32 at 4×, so a 32-point toolbox icon at 3× or 4× density
+/// 32 px renders, its 2× renders of 20, 24 and 32 (16 at 2× has its own
+/// 32 px render) and 32 at 4×, so a 32-point toolbox icon at 3× or 4× density
 /// (a 4K or 5K display, or a large Interface Scale) is scaled down, never
 /// up.
 pub const PIXELS: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 128];
@@ -50,7 +45,7 @@ impl IconSet {
 }
 
 /// WCAG relative luminance of an sRGB colour, 0 (black) to 1 (white).
-fn luminance(c: Color32) -> f64 {
+pub(crate) fn luminance(c: Color32) -> f64 {
     let lin = |v: u8| {
         let v = f64::from(v) / 255.;
         if v <= 0.04045 {
@@ -88,33 +83,80 @@ pub fn source_pixels(pixels: u32) -> u32 {
         .unwrap_or(PIXELS[PIXELS.len() - 1])
 }
 
-/// The PNG installed for `icon` in `set` at exactly `pixels`, if any
-/// (icon pack templates copy the largest).
-pub fn png(icon: Icon, set: IconSet, pixels: u32) -> Option<&'static [u8]> {
-    let slug = slug(icon)?;
-    FILES
-        .iter()
-        .find(|(s, n, p, _)| *s == set.folder() && *n == slug && *p == pixels)
-        .map(|f| f.3)
+struct Picture {
+    key: (&'static str, &'static str, u32),
+    png: &'static [u8],
+    retina: Option<&'static [u8]>,
 }
 
-/// `icon` from `set` at `pixels` square, or `None` when it isn't a
-/// rendered icon. Exact installed sizes are used as rendered; others are
-/// scaled from the next size up.
-pub fn rasterize(icon: Icon, set: IconSet, pixels: u32) -> Option<Result<ColorImage, String>> {
-    let slug = slug(icon)?;
-    // UIC-139: avoid resampling compact list artwork on standard and Retina screens.
-    let from = if slug.starts_with("item-list-") && LIST_PIXELS.contains(&pixels) {
-        pixels
+fn picture(folder: &str, slug: &str, pixels: u32) -> Option<&'static Picture> {
+    FILES
+        .binary_search_by_key(&(folder, slug, pixels), |p| p.key)
+        .ok()
+        .map(|i| &FILES[i])
+}
+
+/// Icon pack templates export the ordinary full-size artwork.
+pub fn png(icon: Icon, set: IconSet, pixels: u32) -> Option<&'static [u8]> {
+    Some(picture(set.folder(), slug(icon)?, pixels)?.png)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub(crate) struct Variant {
+    pub stack: bool,
+    pub compact: bool,
+    pub list: bool,
+}
+
+impl Variant {
+    pub fn new(points: f32, stack: bool) -> Self {
+        Self {
+            stack,
+            compact: points.round() <= 24.,
+            list: points.round() == 14.,
+        }
+    }
+}
+
+fn source(slug: &str, set: IconSet, pixels: u32, variant: Variant) -> Option<&'static [u8]> {
+    let folder = if variant.stack && picture("mesh-stack", slug, 16).is_some() {
+        "mesh-stack"
     } else {
-        source_pixels(pixels)
+        set.folder()
     };
-    let bytes = FILES
-        .iter()
-        .find(|(s, n, p, _)| *s == set.folder() && *n == slug && *p == from)
-        .map(|f| f.3);
+    let mut from = source_pixels(pixels);
+    if variant.list
+        && let Some(px) = [14, 28].into_iter().find(|&p| p >= pixels && p < from)
+        && picture(folder, slug, px).is_some()
+    {
+        from = px;
+    }
+    let p = picture(folder, slug, from)?;
+    if variant.compact
+        && let Some(bytes) = p.retina
+    {
+        return Some(bytes);
+    }
+    Some(p.png)
+}
+
+#[cfg(test)]
+pub fn rasterize(icon: Icon, set: IconSet, pixels: u32) -> Option<Result<ColorImage, String>> {
+    let mut variant = Variant::new(pixels as f32, false);
+    variant.list = LIST_PIXELS.contains(&pixels);
+    rasterize_variant(icon, set, pixels, variant)
+}
+
+pub fn rasterize_variant(
+    icon: Icon,
+    set: IconSet,
+    pixels: u32,
+    variant: Variant,
+) -> Option<Result<ColorImage, String>> {
+    let slug = slug(icon)?;
     Some((|| {
-        let bytes = bytes.ok_or_else(|| format!("Rendered icon {slug} {from} px is missing"))?;
+        let bytes = source(slug, set, pixels, variant)
+            .ok_or_else(|| format!("Rendered icon {slug} at {pixels} px is missing"))?;
         let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .map_err(|e| format!("Rendered icon {slug}: {e}"))?
             .into_rgba8();
@@ -202,29 +244,43 @@ mod tests {
             }
         }
         on_disk.sort();
-        let mut want: Vec<String> = Vec::new();
+        let mut embedded = Vec::new();
+        assert!(FILES.windows(2).all(|p| p[0].key < p[1].key));
+        for p in FILES {
+            let (set, slug, px) = p.key;
+            if set != "mesh-stack" {
+                embedded.push(format!("{set}/{slug}-{px}.png"));
+                if p.retina.is_some() {
+                    embedded.push(format!("{set}/{slug}-16@2x.png"));
+                }
+            }
+            assert_eq!(p.retina.is_some(), px == 32);
+            for bytes in std::iter::once(p.png).chain(p.retina) {
+                let img = image::load_from_memory(bytes).unwrap();
+                assert_eq!((img.width(), img.height()), (px, px), "{slug}");
+                // At compact sizes a bevel can reach the last pixel at low
+                // coverage. Require at least 90% background there, and a
+                // fully transparent pixel in every larger source.
+                let alpha = img.into_rgba8();
+                let clear = if px < 24 { u8::MAX / 10 } else { 0 };
+                assert!(alpha.pixels().any(|p| p[3] <= clear), "{slug} at {px}px");
+                assert!(alpha.pixels().any(|p| p[3] >= 230), "{slug} at {px}px");
+            }
+        }
         for (_, slug) in RENDERED {
             for set in ["dark-outline", "light-outline"] {
-                let list = LIST_PIXELS
-                    .into_iter()
-                    .filter(|_| slug.starts_with("item-list-"));
-                for px in PIXELS.into_iter().chain(list) {
-                    want.push(format!("{set}/{slug}-{px}.png"));
+                for px in PIXELS {
+                    assert!(picture(set, slug, px).is_some(), "{slug} {px}");
                 }
             }
         }
-        want.sort();
-        // Every listed icon is installed; the folder may hold renders not
-        // in use yet (render-icons.sh --install copies them all).
-        for file in &want {
-            assert!(on_disk.contains(file), "{file} is listed but not installed");
-        }
-        let mut embedded: Vec<String> = FILES
-            .iter()
-            .map(|(s, n, p, _)| format!("{s}/{n}-{p}.png"))
-            .collect();
         embedded.sort();
-        assert_eq!(embedded, want, "FILES and RENDERED disagree");
+        for file in embedded {
+            assert!(
+                on_disk.binary_search(&file).is_ok(),
+                "{file} is listed but not installed"
+            );
+        }
         let slugs: Vec<_> = RENDERED.iter().map(|(_, s)| *s).collect();
         let mut sorted = slugs.clone();
         sorted.sort();
@@ -238,8 +294,13 @@ mod tests {
                 for pixels in [12, 14, 16, 19, 24, 28, 32, 36, 48, 64, 96] {
                     let image = rasterize(icon, set, pixels).unwrap().unwrap();
                     assert_eq!(image.size, [pixels as usize; 2]);
-                    assert!(image.pixels.iter().any(|p| p.a() > 0), "{icon:?}");
-                    assert!(image.pixels.iter().any(|p| p.a() == 0), "{icon:?}");
+                    // Triangle filtering blends edge pixels into the margin.
+                    // Both sides of the half-coverage contour must survive.
+                    let foreground = image.pixels.iter().filter(|p| p.a() >= 128).count();
+                    assert!(
+                        (1..image.pixels.len()).contains(&foreground),
+                        "{icon:?} at {pixels}px"
+                    );
                 }
             }
         }
@@ -278,6 +339,8 @@ mod tests {
     #[test]
     fn satin_icons_share_the_same_artwork_in_both_sets() {
         for icon in [
+            Icon::AutoKey,
+            Icon::KeyActor,
             Icon::Cube,
             Icon::Sphere,
             Icon::Ellipsoid,
@@ -287,6 +350,7 @@ mod tests {
             Icon::Capsule,
             Icon::Text,
             Icon::PrimPlane,
+            Icon::PrimTeapot,
             Icon::Transform,
             Icon::Move,
             Icon::Rotate,
@@ -322,20 +386,37 @@ mod tests {
     }
 
     #[test]
-    fn the_two_sets_differ_by_their_outline() {
-        let dark = rasterize(Icon::AutoKey, IconSet::DarkOutline, 32)
-            .unwrap()
-            .unwrap();
-        let light = rasterize(Icon::AutoKey, IconSet::LightOutline, 32)
-            .unwrap()
-            .unwrap();
-        let luma = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
-        // The outermost opaque pixel on the middle row is outline.
-        let edge = |img: &ColorImage| {
-            let row = &img.pixels[16 * 32..17 * 32];
-            *row.iter().find(|p| p.a() > 200).unwrap()
+    fn shared_ink_matches_on_both_themes() {
+        for p in FILES.iter().filter(|p| p.key.0 == "dark-outline") {
+            let light = picture("light-outline", p.key.1, p.key.2).unwrap();
+            assert!(
+                p.png == light.png && p.retina == light.retina,
+                "{}",
+                p.key.1
+            );
+        }
+    }
+
+    #[test]
+    fn list_density_and_stack_art_follow_the_control() {
+        let art = |slug, px, pt, stack| {
+            source(slug, IconSet::LightOutline, px, Variant::new(pt, stack)).unwrap()
         };
-        assert!(luma(edge(&dark)) < luma(edge(&light)));
+        for p in FILES.iter().filter(|p| p.key.0 != "dark-outline") {
+            let (set, slug, px) = p.key;
+            let stack = set == "mesh-stack";
+            if px == 32 {
+                assert!(art(slug, 32, 16., stack) == p.retina.unwrap());
+                assert!(art(slug, 32, 32., stack) == p.png);
+            }
+            if LIST_PIXELS.contains(&px) {
+                assert!(art(slug, px, 14., stack) == p.png);
+            }
+        }
+        assert!(art("play", 32, 16., true) != art("play", 32, 16., false));
+        assert!(
+            art("animate-key-items", 32, 16., true) == art("animate-key-items", 32, 16., false)
+        );
     }
 
     #[test]

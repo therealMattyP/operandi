@@ -133,6 +133,8 @@ struct Motion<'a> {
     scene: &'a Scene,
     item: &'a Item,
     pivot: DVec3,
+    /// From the item's Position to Layout's, which is the pivot's place.
+    offset: DVec3,
     transform: crate::Transform,
     folded: bool,
 }
@@ -140,27 +142,24 @@ struct Motion<'a> {
 impl<'a> Motion<'a> {
     fn new(scene: &'a Scene, id: u64) -> Result<Self> {
         let item = scene.item(id).ok_or(OWNER)?;
-        let pivot = scene
-            .animation
-            .rig
-            .pivots
-            .get(&id)
-            .copied()
-            .unwrap_or_default();
+        let pivot = scene.pivot_of(id).unwrap_or_default();
         if crate::rig::PIVOT_CHANNELS
             .iter()
             .any(|name| scene.animation.is_animated(&ChannelKey::new(id, name)))
         {
             return Err("Animated pivots require a sampled interchange export".into());
         }
-        if item.transform_stack.is_some()
+        if item
+            .transform_stack
+            .as_ref()
+            .is_some_and(|s| s.has_extras())
             || item.transform.shear != DVec3::ZERO
             || scene.animation.setup
             || scene.animation.rig.on(id).next().is_some()
         {
             return Err("A transform stack, rig or setup pose needs conversion first".into());
         }
-        let folded = pivot.rotation != DVec3::ZERO;
+        let folded = pivot.axes() != glam::DMat3::IDENTITY;
         let transform = if folded {
             super::transform::fold_pivot(scene, item, pivot)?
         } else {
@@ -170,6 +169,7 @@ impl<'a> Motion<'a> {
             scene,
             item,
             pivot: pivot.position,
+            offset: pivot.position + pivot.position_compensation,
             transform,
             folded,
         })
@@ -178,7 +178,7 @@ impl<'a> Motion<'a> {
     fn channel(&self, axes: &Axes, src: usize) -> Result<Values> {
         let (dest, sign) = axes.channel(src);
         let axis = dest % 3;
-        let offset = if dest < 3 { self.pivot[axis] } else { 0. };
+        let offset = if dest < 3 { self.offset[axis] } else { 0. };
         let key = ChannelKey::new(self.item.id, TRANSFORM_CHANNELS[dest]);
         if is_pending(self.scene, &key) {
             return Err(format!(
@@ -355,7 +355,21 @@ pub fn save_rig_copy(scene: &Scene, source: &Path, destination: &Path) -> Result
     save(scene, source, destination, true)
 }
 
+/// `scene` with one curve for each channel: LightWave has no action layers.
+fn without_layers(scene: &Scene) -> std::borrow::Cow<'_, Scene> {
+    let mut channels = scene.animation.channels.values();
+    if channels.all(|c| c.curve.mix.is_none()) {
+        return std::borrow::Cow::Borrowed(scene);
+    }
+    let mut out = scene.clone();
+    for channel in out.animation.channels.values_mut() {
+        channel.curve = channel.curve.for_export(&scene.time);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn save(scene: &Scene, source: &Path, destination: &Path, rig_only: bool) -> Result<CopyReport> {
+    let scene = &*without_layers(scene);
     let selected = scene.selected_items();
     if selected.is_empty() {
         return Err(OWNER.into());

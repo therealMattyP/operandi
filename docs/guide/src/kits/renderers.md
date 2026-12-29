@@ -183,6 +183,7 @@ and `OPERANDI_KIT_CACHE` set, and reads one JSON document from stdout:
 |---|---|---|
 | `name` | required | The renderer's name, shaped like a manifest `name`. Its full id is `<kit id>.<name>`. |
 | `label` | required | What the Renderer choice shows. |
+| `renderer_displacement` | `false` | Ask for the evaluated triangles before displacement. Check [the snapshot](ors.md#render) for confirmation before moving any vertices. |
 | `supported` | `true` | `false` lists it as "(not available on this computer)"; Render then refuses with `reason`. |
 | `reason` | | Why it can't run here. |
 | `outputs` | `["combined"]` | As the manifest's `outputs`. Unknown names are left out. |
@@ -208,9 +209,37 @@ Settings** undo step like any other row. The scene keeps only the values
 the user changed, per renderer, so switching renderers and back finds
 them again.
 
+A string setting bound to [material fields](forms-and-keys.md#edit-a-renderer-setting-on-a-material-layer)
+appears as controls on **Material Ref**. Operandi hides its raw text row
+on the **Render** item.
+
 The snapshot sends the chosen renderer's changed values in
 `render.renderer_settings` ([ORS](ors.md#render)), by key. Read each as
 its declared type and ignore keys you don't know.
+
+### Show a tint as one colour field
+
+For a linear RGB colour between 0 and 1, list three consecutive `float`
+settings in red, green, blue order. On the red setting, add a `color` hint
+with the field label and the other two keys.
+
+```json
+[
+  {"key":"tint_r", "label":"Red", "type":"float", "default":1.0,
+   "color":{"label":"Tint", "green":"tint_g", "blue":"tint_b"}},
+  {"key":"tint_g", "label":"Green", "type":"float", "default":1.0},
+  {"key":"tint_b", "label":"Blue", "type":"float", "default":1.0}
+]
+```
+
+Click the swatch to pick a colour, or drag a number to adjust a component.
+**Reset to Default** restores all three defaults. The picker uses the normal
+colour display preferences. Commands, saved scenes and render snapshots
+still use the three separate linear values.
+
+Older versions show the number fields. You also see the separate fields
+if the hint is incomplete, the next two keys do not match, or any current
+value or default lies outside 0–1. Opening the panel leaves the values alone.
 
 ### Textures stay cheap
 

@@ -121,6 +121,11 @@ impl PlaybackClock {
         step
     }
 
+    /// Frames playback is past the last step (Play Real Time only).
+    pub(crate) fn owed(&self) -> f64 {
+        self.owed
+    }
+
     /// How much longer a frame that steps takes than a plain one
     /// (seconds).
     pub(crate) fn extra_cost(&self) -> f64 {

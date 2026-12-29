@@ -156,7 +156,7 @@ fn w_with_a_plain_step_picked_still_moves_the_mesh() {
 fn the_mesh_ops_list_shows_mesh_operator_and_effector_rows() {
     let (mut a, mesh, fx) = bend_step_picked();
     let op = a.editor.scene.items[0].mesh_stack.as_ref().unwrap().ops[0].clone();
-    a.mesh_stack_toggled.toggled.insert((mesh, op.id));
+    a.mesh_stack_toggled.op_open.insert((mesh, op.id), true);
     let item = a.editor.scene.item(mesh).unwrap().clone();
     let rows = a.mesh_stack_rows(&item, None, false);
     let keys: Vec<_> = rows.iter().map(|r| r.key).collect();
@@ -175,6 +175,12 @@ fn the_mesh_ops_list_shows_mesh_operator_and_effector_rows() {
     let eye = |r: &TreeRow<OpKey>| matches!(r.cells[0], Cell::Toggle { .. });
     assert!(eye(&rows[0]) && eye(op_row) && eye(fx_row));
     assert!(!eye(slot), "a group row has no eye");
+    // Its arrow folds the effector's row away (it did nothing).
+    assert_eq!(slot.disclosure, Some(true));
+    a.mesh_stack_toggled.closed_slots.insert(slot.key);
+    let folded = a.mesh_stack_rows(&item, None, false);
+    assert_eq!(folded.len(), rows.len() - 1);
+    assert!(!folded.iter().any(|r| r.key == fx_row.key));
 }
 
 /// MOL-06, EFX-21: clicking the effector row selects the effector (its

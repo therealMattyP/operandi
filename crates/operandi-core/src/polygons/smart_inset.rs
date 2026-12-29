@@ -94,6 +94,9 @@ pub struct SmartInsetParameters {
     /// Padding: concave corners move along the edge normal instead of the
     /// bisector, so the cap stays flat-sided there.
     pub flat: bool,
+    /// Safe: selected polygons that share an edge are inset as one group
+    /// (GitHub #1829, Operandi's own option; off = the kit's one by one).
+    pub group: bool,
 }
 
 impl Default for SmartInsetParameters {
@@ -106,6 +109,7 @@ impl Default for SmartInsetParameters {
             merge_distance: 0.04,
             connect: true,
             flat: false,
+            group: false,
         }
     }
 }
@@ -133,6 +137,79 @@ pub fn smart_inset_geometry(
     params: &SmartInsetParameters,
 ) -> Result<SmartInsetResult> {
     source.validate()?;
+    let chosen = chosen_polygons(source, selected, params)?;
+    let keep = |mesh: Mesh| SmartInsetResult {
+        mesh,
+        selected: if selected.is_empty() {
+            Vec::new()
+        } else {
+            chosen.iter().map(|&f| f as u32).collect()
+        },
+    };
+    let offset = params.offset.max(0.0);
+    if offset <= 1e-12 {
+        return Ok(keep(source.clone()));
+    }
+    if params.group && params.mode == SmartInsetMode::Safe {
+        return group_inset(source, selected, offset);
+    }
+    let local_params = SmartInsetParameters { offset, ..*params };
+    let mut out = source.clone();
+    let mut built = Built::default();
+    for &f in &chosen {
+        inset_one(source, f, &local_params, &mut out, &mut built)?;
+    }
+    let touched = attach_faces(source, &mut out, &mut built);
+    carry_uvs(source, &mut out, &built.new_faces, &touched);
+    // A side polygon whose corner stopped on the outline has no area.
+    for f in (0..out.faces.len()).filter(|&f| f >= source.faces.len() || touched.contains(&f)) {
+        if out.normal(f) == DVec3::ZERO {
+            out.attributes.degenerate_faces.insert(f as u32);
+        }
+    }
+    out.validate()
+        .map_err(|e| format!("Smart Inset produced an invalid mesh ({e}); nothing changed"))?;
+    let mut result = keep(out);
+    if !selected.is_empty() {
+        built.caps.sort_unstable();
+        result.selected = built.caps;
+    }
+    Ok(result)
+}
+
+/// Safe with Group: each run of selected polygons that share edges is
+/// inset as one. Only the group's outline moves in; one side polygon joins
+/// each outline edge to its moved copy. It is Bevel's grouped inset (Shift
+/// 0) with Stop Before Fold, so the group stops short of turning any of
+/// its polygons over instead of crossing (the Safe promise).
+fn group_inset(source: &Mesh, selected: &[u32], offset: f64) -> Result<SmartInsetResult> {
+    let options = crate::BevelOptions {
+        stop_at_fold: true,
+        ..Default::default()
+    };
+    let crate::BevelResult {
+        mesh,
+        selected: caps,
+        ..
+    } = crate::bevel_geometry(source, selected, 0.0, offset, true, &options, None)
+        .map_err(|e| e.replace("Bevel", "Smart Inset"))?;
+    Ok(SmartInsetResult {
+        mesh,
+        selected: if selected.is_empty() {
+            Vec::new()
+        } else {
+            caps
+        },
+    })
+}
+
+/// The polygons to inset (all when `selected` is empty), sorted, after
+/// checking the options and that every one can be inset.
+fn chosen_polygons(
+    source: &Mesh,
+    selected: &[u32],
+    params: &SmartInsetParameters,
+) -> Result<Vec<usize>> {
     for v in [params.offset, params.threshold, params.merge_distance] {
         if !v.is_finite() {
             return Err("Smart Inset needs finite distances".into());
@@ -161,91 +238,103 @@ pub fn smart_inset_geometry(
             return Err("Smart Inset needs polygons with a defined facing".into());
         }
     }
-    let keep = |mesh: Mesh| SmartInsetResult {
-        mesh,
-        selected: if selected.is_empty() {
-            Vec::new()
-        } else {
-            chosen.iter().map(|&f| f as u32).collect()
-        },
+    Ok(chosen)
+}
+
+/// The polygons built so far, before they go into the mesh.
+#[derive(Default)]
+struct Built {
+    /// Faces appended after the source's, with their home polygon.
+    new_faces: Vec<(Vec<u32>, usize)>,
+    /// Caps that replace a source slot.
+    slots: Vec<(usize, Vec<u32>)>,
+    caps: Vec<u32>,
+    /// Indices into `new_faces` of caps beyond each polygon's first.
+    extra_caps: Vec<usize>,
+}
+
+/// Solve polygon `f` in its own plane and record its new points in `out`
+/// and its new polygons in `built`.
+fn inset_one(
+    source: &Mesh,
+    f: usize,
+    params: &SmartInsetParameters,
+    out: &mut Mesh,
+    built: &mut Built,
+) -> Result<()> {
+    let ring = &source.faces[f].vertices;
+    let n = ring.len();
+    let normal = source.normal(f).normalize_or_zero();
+    let corners: Vec<DVec3> = ring.iter().map(|&v| source.vertices[v as usize]).collect();
+    let Some(frame) = Frame::new(&corners, normal) else {
+        return Err("Smart Inset needs polygons without zero-length edges".into());
     };
-    let offset = params.offset.max(0.0);
-    if offset <= 1e-12 {
-        return Ok(keep(source.clone()));
+    let mut ps: Vec<DVec2> = corners.iter().map(|&c| frame.project(c)).collect();
+    // Work counter-clockwise; remember the order to map back.
+    let mut order: Vec<usize> = (0..n).collect();
+    let flipped = signed_area(&ps) < 0.0;
+    if flipped {
+        ps.reverse();
+        order.reverse();
     }
-    let mut out = source.clone();
-    // Faces appended after the source's, with their home polygon.
-    let mut new_faces: Vec<(Vec<u32>, usize)> = Vec::new();
-    // Caps that replace a source slot.
-    let mut slots: Vec<(usize, Vec<u32>)> = Vec::new();
-    let mut caps: Vec<u32> = Vec::new();
-    let mut extra_caps: Vec<usize> = Vec::new(); // indices into new_faces
-    for &f in &chosen {
-        let ring = &source.faces[f].vertices;
-        let n = ring.len();
-        let normal = source.normal(f).normalize_or_zero();
-        let corners: Vec<DVec3> = ring.iter().map(|&v| source.vertices[v as usize]).collect();
-        let Some(frame) = Frame::new(&corners, normal) else {
-            return Err("Smart Inset needs polygons without zero-length edges".into());
-        };
-        let mut ps: Vec<DVec2> = corners.iter().map(|&c| frame.project(c)).collect();
-        // Work counter-clockwise; remember the order to map back.
-        let mut order: Vec<usize> = (0..n).collect();
-        let flipped = signed_area(&ps) < 0.0;
+    let local = match params.mode {
+        SmartInsetMode::Safe => Some(safe_inset(&ps, params)),
+        SmartInsetMode::Padding => padding_inset(&ps, params)?,
+    };
+    let Some(local) = local else {
+        // Shrunk away completely: the polygon stays as it is.
+        built.caps.push(f as u32);
+        return Ok(());
+    };
+    let base = out.vertices.len();
+    for &q in &local.points {
+        out.vertices.push(frame.unproject(q));
+    }
+    u32::try_from(out.vertices.len()).map_err(|_| "Mesh point budget exceeded")?;
+    let map = |i: usize| -> u32 {
+        if i < n {
+            ring[order[i]]
+        } else {
+            (base + i - n) as u32
+        }
+    };
+    let mut first_cap = true;
+    for (face, &is_cap) in local.faces.iter().zip(&local.is_cap) {
+        let mut vertices: Vec<u32> = face.iter().map(|&i| map(i)).collect();
         if flipped {
-            ps.reverse();
-            order.reverse();
+            vertices.reverse();
         }
-        let local_params = SmartInsetParameters { offset, ..*params };
-        let local = match params.mode {
-            SmartInsetMode::Safe => Some(safe_inset(&ps, &local_params)),
-            SmartInsetMode::Padding => padding_inset(&ps, &local_params)?,
-        };
-        let Some(local) = local else {
-            // Shrunk away completely: the polygon stays as it is.
-            caps.push(f as u32);
-            continue;
-        };
-        let base = out.vertices.len();
-        for &q in &local.points {
-            out.vertices.push(frame.unproject(q));
-        }
-        u32::try_from(out.vertices.len()).map_err(|_| "Mesh point budget exceeded")?;
-        let map = |i: usize| -> u32 {
-            if i < n {
-                ring[order[i]]
-            } else {
-                (base + i - n) as u32
+        if is_cap && first_cap {
+            first_cap = false;
+            built.slots.push((f, vertices));
+            built.caps.push(f as u32);
+        } else {
+            if is_cap {
+                built.extra_caps.push(built.new_faces.len());
             }
-        };
-        let mut first_cap = true;
-        for (face, &is_cap) in local.faces.iter().zip(&local.is_cap) {
-            let mut vertices: Vec<u32> = face.iter().map(|&i| map(i)).collect();
-            if flipped {
-                vertices.reverse();
-            }
-            if is_cap && first_cap {
-                first_cap = false;
-                slots.push((f, vertices));
-                caps.push(f as u32);
-            } else {
-                if is_cap {
-                    extra_caps.push(new_faces.len());
-                }
-                new_faces.push((vertices, f));
-            }
-        }
-        if first_cap {
-            // Connect off and no cap survived is caught above; a result
-            // without a cap would leave the slot dangling.
-            return Err("Smart Inset produced no cap; nothing changed".into());
+            built.new_faces.push((vertices, f));
         }
     }
-    for (f, vertices) in &slots {
+    if first_cap {
+        // Connect off and no cap survived is caught above; a result
+        // without a cap would leave the slot dangling.
+        return Err("Smart Inset produced no cap; nothing changed".into());
+    }
+    Ok(())
+}
+
+/// Put the built polygons into `out` (caps into their slots, the rest
+/// appended with their home polygon's tags); returns the slots replaced.
+fn attach_faces(
+    source: &Mesh,
+    out: &mut Mesh,
+    built: &mut Built,
+) -> std::collections::BTreeSet<usize> {
+    for (f, vertices) in &built.slots {
         out.faces[*f].vertices = vertices.clone();
     }
     let attributes = &source.attributes;
-    for (vertices, template) in &new_faces {
+    for (vertices, template) in &built.new_faces {
         let mut face = source.faces[*template].clone();
         face.vertices = vertices.clone();
         face.uv = None;
@@ -260,14 +349,22 @@ pub fn smart_inset_geometry(
                 .push(attributes.representations[*template]);
         }
     }
-    for &i in &extra_caps {
-        caps.push((source.faces.len() + i) as u32);
+    for &i in &built.extra_caps {
+        built.caps.push((source.faces.len() + i) as u32);
     }
-    // UVs: an affine map from each polygon's plane to its corner UVs.
+    built.slots.iter().map(|&(f, _)| f).collect()
+}
+
+/// UVs: an affine map from each inset polygon's plane to its corner UVs.
+fn carry_uvs(
+    source: &Mesh,
+    out: &mut Mesh,
+    new_faces: &[(Vec<u32>, usize)],
+    touched: &std::collections::BTreeSet<usize>,
+) {
     let homes: Vec<usize> = (0..source.faces.len())
         .chain(new_faces.iter().map(|&(_, t)| t))
         .collect();
-    let touched: std::collections::BTreeSet<usize> = slots.iter().map(|&(f, _)| f).collect();
     for (name, map) in out.uv_maps.iter_mut() {
         let rows = &source.uv_maps[name];
         let fits: std::collections::BTreeMap<usize, Option<crate::inset::Affine>> = touched
@@ -299,20 +396,6 @@ pub fn smart_inset_geometry(
     for (name, records) in out.attributes.uv_records.iter_mut() {
         *records = records_from_uvs(&out.faces, &out.uv_maps[name]);
     }
-    // A side polygon whose corner stopped on the outline has no area.
-    for f in (0..out.faces.len()).filter(|&f| f >= source.faces.len() || touched.contains(&f)) {
-        if out.normal(f) == DVec3::ZERO {
-            out.attributes.degenerate_faces.insert(f as u32);
-        }
-    }
-    out.validate()
-        .map_err(|e| format!("Smart Inset produced an invalid mesh ({e}); nothing changed"))?;
-    let mut result = keep(out);
-    if !selected.is_empty() {
-        caps.sort_unstable();
-        result.selected = caps;
-    }
-    Ok(result)
 }
 
 /// A polygon's plane: origin, in-plane axes, normal.

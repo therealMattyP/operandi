@@ -71,8 +71,8 @@ only from those specs and never see Modo (the "Clean-room boundary" in
 [AGENTS.md](../AGENTS.md), and the guard in `.claude/`).
 
 Contributors don't have to work that way. The maintainer can share the
-spec for a tool you want to work on; when it or the docs don't answer something, log it in
-`docs/SPECIFICATION_QUESTIONS.md` or open a spec-question issue.
+spec for a tool you want to work on; when it or the docs don't answer something, log it
+in a file in `docs/questions/` or open a spec-question issue.
 
 ## 6. If something slipped in
 

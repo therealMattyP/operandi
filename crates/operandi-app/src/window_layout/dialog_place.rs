@@ -25,6 +25,46 @@ pub fn modal(ctx: &Context, id: Id) -> egui::Modal {
     modal.area(area(ctx, id))
 }
 
+/// What a progress window shows.
+pub struct Progress<'a> {
+    pub title: &'a str,
+    /// 0 to 1; without one the bar only moves.
+    pub fraction: Option<f32>,
+    /// What is being done now.
+    pub stage: &'a str,
+    pub note: &'a str,
+    /// The button's name: Cancel, or what a second try does.
+    pub button: &'a str,
+    /// Whether Escape presses it.
+    pub escape: bool,
+    /// Why it is greyed.
+    pub no_cancel: Option<&'a str>,
+}
+
+/// A progress window with a Cancel button; `true` when it was pressed.
+pub fn progress(ctx: &Context, id: Id, p: &Progress) -> bool {
+    use crate::unavailable::Gate;
+    let mut pressed = false;
+    modal(ctx, id).show(ctx, |ui| {
+        ui.set_max_width(360.);
+        ui.label(egui::RichText::new(p.title).strong());
+        // A job that reports no fraction gets a moving bar; one that does
+        // still shows motion between its reports (a step of a big import
+        // can take seconds).
+        ui.add(match p.fraction {
+            Some(f) => egui::ProgressBar::new(f).show_percentage().animate(true),
+            None => egui::ProgressBar::new(0.).animate(true),
+        });
+        ui.label(p.stage);
+        ui.label(p.note);
+        let button = ui.gated(p.no_cancel, egui::Button::new(p.button));
+        let escape =
+            p.escape && p.no_cancel.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        pressed = button.clicked() || escape;
+    });
+    pressed
+}
+
 /// The dialog's area, pinned where the pointer was on its first frame.
 fn area(ctx: &Context, id: Id) -> egui::Area {
     let key = id.with("dialog-opened-at");

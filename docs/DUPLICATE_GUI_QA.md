@@ -20,13 +20,15 @@ do this → expect that. Spec: `docs/specs/duplicate-tools/`.
 
 1. Cube, Polygon mode, select the polygons on the −X side and Delete them
    (half a cube, seam open on X = 0). Select nothing. Mirror.
-2. The plane shows as a red square through the origin with a centre dot
-   and an edge cube. Click anywhere in the view away from them → the
-   mirrored half appears, joined at the seam: a closed cube, no seam
+2. No handle shows yet. With snapping on (X), click a point on the seam →
+   the mirrored half appears, joined at the seam: a closed cube, no seam
    points doubled, nothing inside-out (Toggle Subdivision: smooth across
-   the seam).
-3. Drag the centre dot → the plane slides along X and the copy follows;
-   with snapping on (X) it snaps back onto the origin when near.
+   the seam). The plane's square, centre cube and edge cross appear with
+   it. Click the centre, then empty space → nothing changes.
+3. Drag the plane's centre grip diagonally in the view. The grip follows
+   both directions of the drag, Axis stays X, and the copy follows the
+   plane. With snapping on (X), drag near a source vertex to snap to it,
+   then near the X = 0 seam away from any vertex to snap the plane to it.
 4. Angle starts at 0°. Drag the edge cube round → Angle changes and the
    plane turns about its hinge (the Left line): on a flat square, 90° puts
    the copy beside it, flipped, sharing the edge.
@@ -71,3 +73,22 @@ do this → expect that. Spec: `docs/specs/duplicate-tools/`.
    quads again, selected. Cmd+Z → triangles.
 2. Run it again on quads → status "No triangle pairs met the settings.",
    nothing changes.
+
+## Point stream: Array Generator, operators, Freeze Points
+
+1. Add Item ▾ › Particles › **Array Generator**; an Instancer with it as
+   Point Source and a cube as Prototype → 4 × 4 × 4 copies in a 1 m cube,
+   centred on the generator. Move the generator → every copy follows.
+   Layout **Circle** → 4 copies on a 1 m ring, turned outward; Offset 45°
+   turns them along it; **Centered** off moves the ring by 1 m along X.
+   **Line**, Step Rotation Y 20°, Step Scale 90 % → a shrinking, bending
+   row; Start At 2 drops the first two and still shows 4.
+2. Instancer tab › **Operators** › **Add Transform** → a *Point Transform*
+   row; its tab: Position Y 1 m → every copy moves 1 m along its own Y;
+   Strength 50 % → 0.5 m. Cmd+Z after each step undoes just that step.
+3. **Add Shade** → a *Point Shade* row above the transform; nothing
+   changes until **Mode** is Normal (then a gradient along the list).
+   **Up**/**Down** swap them; **Remove** takes one out and the copies keep
+   the other.
+4. **Freeze Points** on the generator's tab → a hidden "… Points" mesh,
+   the Instancer reads it, the copies don't move. Cmd+Z → back.

@@ -130,11 +130,18 @@ fn alt_click_on_an_eye_shows_only_that_row_and_again_brings_the_rest_back() {
     let (mut a, ctx, ids) = four_items();
     let p0 = eye(&a, ids[1]).center();
     click_with(&mut a, &ctx, p0, Modifiers::ALT);
-    let visible: Vec<bool> = a.editor.scene.items.iter().map(|i| i.visible).collect();
-    assert_eq!(visible, [false, true, false, false]);
+    // The isolate is a layer over the eyes: they stay on, and the views
+    // leave out the other rows.
+    let scene = &a.editor.scene;
+    assert!(scene.items.iter().all(|i| i.visible));
+    let drawn: Vec<bool> = (scene.items.iter())
+        .map(|i| !scene.is_display_hidden(i.id))
+        .collect();
+    assert_eq!(drawn, [false, true, false, false]);
     let p0 = eye(&a, ids[1]).center();
     click_with(&mut a, &ctx, p0, Modifiers::ALT);
-    assert!(a.editor.scene.items.iter().all(|i| i.visible));
+    let scene = &a.editor.scene;
+    assert!(scene.items.iter().all(|i| !scene.is_display_hidden(i.id)));
 }
 
 #[test]
@@ -353,6 +360,48 @@ fn dropping_on_the_middle_of_a_row_parents_and_into_an_open_parent_goes_first() 
     drag(&mut a, &ctx, from, to);
     assert_eq!(parent(&a, ids[3]), Some(ids[0]));
     assert_eq!(tree_order(&a), [ids[0], ids[3], ids[2], ids[1]]);
+}
+
+/// ILD-04: dropped on a parent's row, an item becomes its first child.
+#[test]
+fn dropping_on_a_parent_makes_the_first_child() {
+    let (mut a, ctx, ids) = four_items();
+    for moved in [ids[2], ids[3]] {
+        let (from, to) = (row_at(&a, moved, 0.5), row_at(&a, ids[0], 0.5));
+        drag(&mut a, &ctx, from, to);
+    }
+    assert_eq!(tree_order(&a), [ids[0], ids[3], ids[2], ids[1]]);
+}
+
+/// ILD-06, ILD-07: on the line under the last row, an item goes last at
+/// the top level and keeps its place in the world, a child included.
+#[test]
+fn dropping_on_the_line_under_the_last_row_goes_last_at_the_top_level() {
+    let (mut a, ctx, ids) = four_items();
+    a.run(Command::SetParent {
+        item: ids[1],
+        parent: Some(ids[0]),
+        keep_position: true,
+    });
+    a.editor
+        .scene
+        .item_mut(ids[0])
+        .unwrap()
+        .transform
+        .translation = DVec3::new(2., 1., 0.);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let place = a.editor.scene.world_matrix(ids[1]).unwrap();
+    let (from, to) = (row_at(&a, ids[1], 0.5), row_at(&a, ids[3], 0.9));
+    drag(&mut a, &ctx, from, to);
+    assert_eq!(tree_order(&a), [ids[0], ids[2], ids[3], ids[1]]);
+    assert_eq!(a.editor.scene.item(ids[1]).unwrap().parent, None);
+    assert!(
+        a.editor
+            .scene
+            .world_matrix(ids[1])
+            .unwrap()
+            .abs_diff_eq(place, 1e-9)
+    );
 }
 
 #[test]

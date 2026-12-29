@@ -379,6 +379,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[
                 jopt("group", "string", "Group id or name (default the current group)."),
                 jreq("path", "string", "The .csv file."),
+                jopt("semicolon", "boolean", "Separate fields with ; and write numbers with a decimal comma, for a spreadsheet set to German or another comma-decimal language."),
             ],
             crate::render_passes::run,
         )
@@ -387,7 +388,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.passGroup.exportCsv path:/tmp/looks.csv"),
     script("operandi.passGroup.importCsv", Render, "Import pass values from CSV as a patch (empty or ~ leaves a value, ! clears it).")
         .on_editor(
-            "Read a CSV written by Export CSV (or a spreadsheet) back into the group, one undo step; dryRun:true only reports what would change, create:true makes missing passes.",
+            "Read a CSV written by Export CSV (or a spreadsheet) back into the group, one undo step; dryRun:true only reports what would change, create:true makes missing passes. Commas or semicolons (with decimal commas) both work; a channel whose item id is not in this scene is found by the item's name.",
             &[
                 jopt("group", "string", "Group id or name (default the current group)."),
                 jreq("path", "string", "The .csv file."),

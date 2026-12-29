@@ -47,7 +47,7 @@ impl Editor {
         }
         let item = scene
             .active()
-            .filter(|i| scene.shows(i))
+            .filter(|i| scene.shows_to_edit(i))
             .ok_or_else(|| format!("Select a visible mesh for {}", row.label))?;
         let world = scene.world_matrix(item.id)?;
         let local = world.inverse();

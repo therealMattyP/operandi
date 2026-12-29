@@ -23,9 +23,11 @@
 //! names, Select by Selection Set's type id and the rule ops' ids are
 //! Operandi's own; the rules follow Steve Hill's own descriptions of his
 //! Selma kit (GitHub #19), measured in the mesh's own space.
+use crate::kits::kit_selection_op::{self, KitPick};
 use crate::meshop_types::SelElement;
 use crate::{Mesh, Result};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// Reserved polygon set names start with this (not typeable).
 const GROUP_PREFIX: &str = "\u{1}meshop:";
@@ -322,6 +324,9 @@ pub enum SelKind {
         #[serde(skip)]
         resolved: Vec<SelOp>,
     },
+    /// A rule from a kit (`[[selection_op]]`).
+    #[serde(rename = "operandi.kit.selop")]
+    Kit(KitPick),
 }
 fn yes() -> bool {
     true
@@ -342,6 +347,7 @@ impl SelKind {
             | Self::BoundaryEdges {}
             | Self::Loop {}
             | Self::Ring {} => Blend::Override,
+            Self::Kit(pick) => pick.rule().map_or(Blend::Add, |rule| rule.decl().blend()),
             _ => Blend::Add,
         }
     }
@@ -350,6 +356,36 @@ impl SelKind {
         let mut out = Self::menu_stored();
         out.extend(Self::menu_rules());
         out
+    }
+    /// Every kind `selop.create` makes: the menu's, a new, empty selection
+    /// group, and the rules of the kits that are on.
+    pub(crate) fn creatable() -> Vec<(Cow<'static, str>, SelKind)> {
+        let mut out: Vec<(Cow<'static, str>, SelKind)> = Self::menu()
+            .into_iter()
+            .map(|(label, kind)| (label.into(), kind))
+            .collect();
+        out.push((
+            GROUP_LABEL.into(),
+            SelKind::Group {
+                rows: Vec::new(),
+                resolved: Vec::new(),
+            },
+        ));
+        out.extend(
+            kit_selection_op::on()
+                .iter()
+                .map(|rule| (rule.decl().label.clone().into(), rule.kind())),
+        );
+        out
+    }
+    /// Its type id, as `selop.create type:` takes it: the saved one, or a
+    /// kit's rule's own.
+    pub(crate) fn type_id(&self) -> Option<String> {
+        if let Self::Kit(pick) = self {
+            return Some(pick.op.clone());
+        }
+        let value = serde_json::to_value(self).ok()?;
+        value["type"].as_str().map(str::to_owned)
     }
     /// Menu kinds that store or draw their picks (index, range, pattern,
     /// groups, sets, random).
@@ -528,7 +564,7 @@ impl SelKind {
             ("Select Ring", SelKind::Ring {}),
         ]
     }
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Self::Index { .. } => "Select by Index",
             Self::Range { .. } => "Select by Range",
@@ -564,6 +600,7 @@ impl SelKind {
             Self::Loop {} => "Select Loop",
             Self::Ring {} => "Select Ring",
             Self::Group { .. } => GROUP_LABEL,
+            Self::Kit(pick) => &pick.label,
         }
     }
 }
@@ -578,6 +615,9 @@ pub enum SelectionSpace {
 
 impl SelKind {
     pub fn measures_geometry(&self) -> bool {
+        if let Self::Kit(pick) = self {
+            return pick.rule().is_some_and(|rule| rule.decl().space);
+        }
         matches!(
             self,
             Self::EdgeAngle { .. }
@@ -915,6 +955,33 @@ impl<'a> Elements<'a> {
     }
 }
 
+/// What a kit's rule picks. A rule that works in another kind gets the
+/// selection so far and hands its answer over as Convert From does
+/// (MSS-70).
+fn kit_picks(pick: &KitPick, el: &Elements, below: &[bool], ask: bool) -> Result<Vec<bool>> {
+    let picks = |el: &Elements, below: &[bool]| -> Result<Vec<bool>> {
+        let mut out = vec![false; el.count()];
+        for n in pick.picks(el.mesh, el.element, &numbers(below), ask)? {
+            out[n as usize] = true;
+        }
+        Ok(out)
+    };
+    match pick.element().filter(|&own| own != el.element) {
+        None => picks(el, below),
+        Some(own) => {
+            let own = Elements::new(el.mesh, own);
+            let below = own.converted(&el.with_tight(false), below);
+            Ok(el.converted(&own, &picks(&own, &below)?))
+        }
+    }
+}
+
+/// The places that are picked.
+fn numbers(picked: &[bool]) -> Vec<u32> {
+    let all = (0..).zip(picked);
+    all.filter(|(_, on)| **on).map(|(n, _)| n).collect()
+}
+
 /// `v` in `min..=max`; a Maximum below the Minimum is ignored.
 fn within(v: f64, min: f64, max: f64) -> bool {
     v >= min - 1e-9 && (max < min || v <= max + 1e-9)
@@ -977,6 +1044,7 @@ impl SelOp {
             )),
             // MSS-80: the group's rows fold into one result.
             SelKind::Group { resolved, .. } => fold(resolved, el, space),
+            SelKind::Kit(pick) => kit_picks(pick, el, below, space.ask),
         }
     }
 
@@ -1060,6 +1128,14 @@ impl SelOp {
                     _ => {
                         if let Some(set) = mesh.attributes.polygon_sets.get(name) {
                             out = el.polygon_set(set);
+                        } else if el.element == SelElement::Polygon
+                            && (mesh.attributes.edge_sets.contains_key(name)
+                                || mesh.attributes.vertex_sets.contains_key(name))
+                        {
+                            return Err(format!(
+                                "Select by Selection Set: “{name}” is an edge or point set. \
+                                 This selection needs polygons. Choose a polygon set or use Convert From."
+                            ));
                         }
                     }
                 }
@@ -1585,6 +1661,27 @@ pub(crate) fn resolve_in(
     element: SelElement,
     world: glam::DMat4,
 ) -> Result<Option<Vec<u32>>> {
+    resolve_asking(rows, mesh, element, world, true)
+}
+
+/// [`resolve_in`] while the window draws: a kit isn't asked and waited for,
+/// only an answer it gave when the stack ran is used.
+pub(crate) fn resolve_known(
+    rows: &[SelOp],
+    mesh: &Mesh,
+    element: SelElement,
+    world: glam::DMat4,
+) -> Result<Option<Vec<u32>>> {
+    resolve_asking(rows, mesh, element, world, false)
+}
+
+fn resolve_asking(
+    rows: &[SelOp],
+    mesh: &Mesh,
+    element: SelElement,
+    world: glam::DMat4,
+    ask: bool,
+) -> Result<Option<Vec<u32>>> {
     if !rows.iter().any(SelOp::counts) {
         return Ok(None);
     }
@@ -1593,15 +1690,9 @@ pub(crate) fn resolve_in(
         local: mesh,
         world,
         transformed: Default::default(),
+        ask,
     };
-    let sel = fold(rows, &el, &space)?;
-    Ok(Some(
-        sel.iter()
-            .enumerate()
-            .filter(|(_, b)| **b)
-            .map(|(i, _)| i as u32)
-            .collect(),
-    ))
+    Ok(Some(numbers(&fold(rows, &el, &space)?)))
 }
 
 /// Model and World rows use the same indices. Build the World points at most
@@ -1610,6 +1701,8 @@ struct MeasureSpace<'a> {
     local: &'a Mesh,
     world: glam::DMat4,
     transformed: std::cell::OnceCell<Mesh>,
+    /// Whether a kit's rule may be asked now.
+    ask: bool,
 }
 
 impl MeasureSpace<'_> {
@@ -1627,6 +1720,31 @@ impl MeasureSpace<'_> {
             }
             mesh
         })
+    }
+}
+
+/// Whether the answer of a row, or of one in its group, depends on the
+/// scene time. Only a kit's rule can.
+pub(crate) fn uses_time(rows: &[Option<SelOp>]) -> bool {
+    fn row(op: &SelOp) -> bool {
+        op.enable
+            && match &op.kind {
+                SelKind::Kit(pick) => pick.uses_time(),
+                SelKind::Group { resolved, .. } => resolved.iter().any(row),
+                _ => false,
+            }
+    }
+    rows.iter().flatten().any(row)
+}
+
+/// Tells the rows that depend on it the scene time.
+pub(crate) fn set_time<'a>(rows: impl IntoIterator<Item = &'a mut SelOp>, seconds: f64) {
+    for op in rows {
+        match &mut op.kind {
+            SelKind::Kit(pick) => pick.at(seconds),
+            SelKind::Group { resolved, .. } => set_time(resolved, seconds),
+            _ => {}
+        }
     }
 }
 

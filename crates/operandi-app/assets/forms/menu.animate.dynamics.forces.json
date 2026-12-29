@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.forces",
+  "label": "Forces",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.force.add type:directional", "label": "Add Directional Force" },
+    { "command": "operandi.physics.force.add type:wind", "label": "Add Wind Force" },
+    { "command": "operandi.physics.force.add type:radial", "label": "Add Radial Force" },
+    { "command": "operandi.physics.force.add type:newton", "label": "Add Newton Force" },
+    { "command": "operandi.physics.force.add type:drag", "label": "Add Drag Force" },
+    { "command": "operandi.physics.force.add type:vortex", "label": "Add Vortex Force" },
+    { "command": "operandi.physics.force.add type:turbulence", "label": "Add Turbulence Force" },
+    { "command": "operandi.physics.force.add type:flow", "label": "Add Flow Force" },
+    { "command": "operandi.physics.force.add type:surface", "label": "Add Surface Force" },
+    { "command": "operandi.physics.force.add type:water", "label": "Add Water Force" }
+  ]
+}

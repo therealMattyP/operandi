@@ -160,9 +160,11 @@ impl Rig {
         };
         let a = &mut self.s.a;
         let out = self.ctx.run(raw, |ctx| {
-            CentralPanel::default()
-                .frame(Frame::NONE)
-                .show(ctx, |ui| a.schematic_panel(ui));
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                // The panel's shared toolbar (NG-452), then the rig.
+                a.schematic_toolbar(ui);
+                a.schematic_panel(ui);
+            });
         });
         let records = &self.s.a.history.log.records;
         let lines = records
@@ -193,7 +195,7 @@ impl Rig {
     /// The canvas's rectangle: the largest rect filled with the extreme
     /// background colour.
     pub(super) fn canvas(&mut self) -> Rect {
-        let bg = self.ctx.style().visuals.extreme_bg_color;
+        let bg = crate::node_canvas::schematic_look::CANVAS;
         let (shapes, _) = self.frame(vec![]);
         shapes
             .iter()
@@ -215,7 +217,7 @@ impl Rig {
     }
 }
 
-fn flatten(shape: Shape, out: &mut Vec<Shape>) {
+pub(super) fn flatten(shape: Shape, out: &mut Vec<Shape>) {
     match shape {
         Shape::Vec(v) => v.into_iter().for_each(|s| flatten(s, out)),
         Shape::Noop => {}
@@ -227,6 +229,13 @@ fn flatten(shape: Shape, out: &mut Vec<Shape>) {
 fn describe(shape: &Shape) -> String {
     let p = |p: Pos2| format!("({:.1},{:.1})", p.x, p.y);
     match shape {
+        // The dot grid (the card look): one untextured mesh, told by its
+        // size rather than thousands of corners.
+        Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => format!(
+            "mesh {} vertices, first {:?}",
+            m.vertices.len(),
+            m.vertices.first().map(|v| (p(v.pos), v.color))
+        ),
         Shape::Rect(r) => format!(
             "rect {}-{} round {:?} fill {:?} stroke {:.1} {:?} {:?}",
             p(r.rect.min),
@@ -337,8 +346,8 @@ fn the_schematic_paints_the_same_shapes_at_three_zooms() {
 
 impl Rig {
     /// Where a node's top-left corner is on screen now, read from its
-    /// label (drawn at the corner plus (6, 4) times the zoom, 13 points
-    /// times the zoom tall).
+    /// label (drawn at the corner plus (6, 4) times the zoom, after an
+    /// item's icon, 13 points times the zoom tall).
     pub(super) fn node_screen(&mut self, key: &str) -> Option<Pos2> {
         let label = self
             .s
@@ -350,11 +359,17 @@ impl Rig {
             .find(|n| n.key == key)?
             .label
             .clone();
+        // The card look (paint_card.rs): an item node's name follows the
+        // 8-point padding, its 16-point icon with 5 points of room each
+        // side and a 6-point gap (NG-90a, NG-90b; a piece has no icon),
+        // centred on the 22-point header.
+        let icon = if key.starts_with("item:") { 32. } else { 0. };
         let (shapes, _) = self.frame(vec![]);
         shapes.iter().find_map(|s| match s {
             Shape::Text(t) if t.galley.text() == label => {
                 let zoom = t.galley.job.sections[0].format.font_id.size / 13.;
-                Some(t.pos - vec2(6., 4.) * zoom)
+                let down = (Metrics::default().head_h * zoom - t.galley.size().y) / 2.;
+                Some(t.pos - vec2((8. + icon) * zoom, down))
             }
             _ => None,
         })
@@ -372,15 +387,17 @@ impl Rig {
             .expect(key);
         let m = Metrics::default();
         let y = m.port_y(n, port, output).expect(port);
+        let [w, _] = operandi_core::schematic_layout::expanded_size(n, &m);
         let corner = self.node_screen(key).expect(key);
         if port == ADD {
             // The IN / OUT "+" buttons sit under the node (`y` is its
-            // bottom edge), `BUTTON_OUT` below it and `BUTTON_IN` in from
-            // its corners (dots.rs).
-            let (out, inset) = (13., 8.);
-            return corner + vec2(if output { m.node_w - inset } else { inset }, y + out);
+            // bottom edge), their pills `PLUS_OUT` below it and `PLUS_IN`
+            // in from its corners, in screen points (dots.rs, NG-115).
+            use crate::node_canvas::dots::{PLUS_HALF, PLUS_IN, PLUS_OUT};
+            let (out, inset) = (PLUS_OUT + PLUS_HALF, PLUS_IN + PLUS_HALF);
+            return corner + vec2(if output { w - inset } else { inset }, y + out);
         }
-        corner + vec2(if output { m.node_w } else { 0. }, y)
+        corner + vec2(if output { w } else { 0. }, y)
     }
 
     /// Inside a node's title row.
@@ -432,11 +449,14 @@ impl Log {
     fn end(mut self, rig: &mut Rig) -> Vec<String> {
         let (shapes, _) = rig.frame(vec![Event::PointerMoved(pos2(1., 1.))]);
         let accent = crate::theme::orange();
+        // A selected card draws its accent ring outside its border (the
+        // card look, mockup `.node.sel`): one per lit node or frame.
         let lit = shapes
             .iter()
-            .filter(
-                |s| matches!(s, Shape::Rect(r) if r.stroke.width == 2. && r.stroke.color == accent),
-            )
+            .filter(|s| {
+                matches!(s, Shape::Rect(r) if r.stroke.color == accent
+                    && r.stroke_kind == egui::StrokeKind::Outside)
+            })
             .count();
         let wire_accent = egui::epaint::ColorMode::Solid(accent);
         let lit_wires = shapes
@@ -447,7 +467,8 @@ impl Log {
             .iter()
             // Step 5B: the toolbar's Delete covers every selected wire and
             // node (it was "Delete Wire" for the one picked wire).
-            .any(|s| matches!(s, Shape::Text(t) if t.galley.text() == "Delete"));
+            // It stays drawn, greyed, while nothing is selected (UIC-92).
+            .any(|s| matches!(s, Shape::Text(t) if t.galley.text() == "Delete" && t.override_text_color.unwrap_or(t.fallback_color).a() == 255));
         let piece = rig.piece_key();
         let at = rig.node_screen(&piece);
         let zoom = shapes.iter().find_map(|s| match s {

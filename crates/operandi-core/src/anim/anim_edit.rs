@@ -134,14 +134,21 @@ impl Editor {
             }
             Ok(changed)
         });
+        let mut refused = Ok(());
         match result {
-            Ok(true) => self.record(label.into(), before),
+            Ok(true) => {
+                self.record(label.into(), before);
+                // A layer that can't take the edit put it back.
+                if let Some(why) = self.anim.refused.take() {
+                    refused = Err(why.reason().into());
+                }
+            }
             Ok(false) => {}
             Err(_) => self.scene = before,
         }
         self.anim.quiet = was_quiet;
         self.resume_tool(tool);
-        result.map(|_| ())
+        result.and(refused)
     }
 
     // ------------------------------------------------------------ time
@@ -281,7 +288,7 @@ impl Editor {
                 || (k.transform_part().is_none()
                     && !animation::keyable(&self.scene, k.item, &k.channel))
             {
-                return Err(format!("{} can't hold keys", k.channel));
+                return Err(animation::cannot_key(&self.scene, k));
             }
         }
         let list = channels.to_vec();
@@ -301,14 +308,14 @@ impl Editor {
                     .entry(k.clone())
                     .or_insert_with(|| AnimChannel {
                         curve: Curve {
-                            keys: Vec::new(),
+                            keys: Default::default(),
                             stepped,
                             ..Default::default()
                         },
                         rest: v,
                     });
                 let had = c.curve.key_at(at).map(|i| c.curve.keys[i].value);
-                if had != Some(v) {
+                if had != Some(c.curve.own_value(at, v)) {
                     c.curve.set(at, v);
                     changed = true;
                 }
@@ -421,12 +428,15 @@ impl Editor {
         if items.is_empty() {
             return Err("Select items to key".into());
         }
+        // An action's plain value (AA-24) isn't a key.
+        let plain = crate::anim::actors::plain_values(&self.scene.animation);
+        let unkeyed: BTreeSet<&ChannelKey> = plain.iter().map(|(k, _)| k).collect();
         let list: Vec<ChannelKey> = self
             .scene
             .animation
             .channels
             .keys()
-            .filter(|k| items.contains(&k.item))
+            .filter(|k| items.contains(&k.item) && !unkeyed.contains(k))
             .cloned()
             .collect();
         if list.is_empty() {
@@ -447,6 +457,12 @@ impl Editor {
         self.anim_step(label, move |e| {
             let mut changed = false;
             for k in &list {
+                // [ours] Reset empties the level being edited: in an action,
+                // what lies below shows again (spec AA-33).
+                if reset && crate::anim::actors::let_go(&mut e.scene, k)? {
+                    changed = true;
+                    continue;
+                }
                 let default = animation::default_value(&e.scene, k);
                 changed |= e.scene.animation.channels.remove(k).is_some();
                 if reset {
@@ -479,7 +495,7 @@ impl Editor {
                 let stepped = animation::is_stepped(&e.scene, k);
                 let source = e.scene.animation.channels.get(k).cloned();
                 let mut curve = Curve {
-                    keys: Vec::new(),
+                    keys: Default::default(),
                     stepped,
                     ..Default::default()
                 };
@@ -729,7 +745,7 @@ impl Editor {
                     moved.push((k.clone(), to));
                 }
                 // Moved keys win over the ones they land on.
-                c.curve.keys = kept;
+                c.curve.keys = kept.into();
                 c.curve.sort();
                 for key in taken {
                     c.curve.put(key);
@@ -845,7 +861,7 @@ impl Editor {
                     let eps = Tick(1);
                     let key = &c.curve.keys[i];
                     let rate = |a: Tick, b: Tick| {
-                        (c.curve.value_at(b) - c.curve.value_at(a)) / (b - a).seconds()
+                        (c.curve.own_at(b) - c.curve.own_at(a)) / (b - a).seconds()
                     };
                     (
                         rate(key.time - eps, key.time),
@@ -958,7 +974,7 @@ impl Editor {
                     .entry(k.clone())
                     .or_insert_with(|| AnimChannel {
                         curve: Curve {
-                            keys: Vec::new(),
+                            keys: Default::default(),
                             stepped,
                             ..Default::default()
                         },
@@ -1107,13 +1123,18 @@ impl Editor {
     /// TL-50/51: a marker at `t` (nearest frame), owned by the selected
     /// items' first item, or the scene. Returns its id.
     pub fn add_marker(&mut self, t: Tick, scene_owned: bool) -> Result<u64> {
-        let rate = self.scene.time.rate;
-        let t = animation::nearest_frame(rate, t);
         let owner = if scene_owned {
             None
         } else {
             self.scene.selected_items().first().copied()
         };
+        self.add_marker_of(t, owner)
+    }
+
+    /// A marker at `t` that belongs to `owner`: an item, an actor or an
+    /// action.
+    pub(crate) fn add_marker_of(&mut self, t: Tick, owner: Option<u64>) -> Result<u64> {
+        let t = animation::nearest_frame(self.scene.time.rate, t);
         let id = self
             .scene
             .animation
@@ -1124,17 +1145,7 @@ impl Editor {
             .unwrap_or(0)
             + 1;
         self.anim_step("Add Marker", move |e| {
-            e.scene.animation.markers.push(Marker {
-                id,
-                time: t,
-                length: Tick::ZERO,
-                owner,
-                label: String::new(),
-                show_label: false,
-                shape: Default::default(),
-                color: [0.95, 0.75, 0.2],
-                frame_limits: false,
-            });
+            e.scene.animation.markers.push(Marker::plain(id, t, owner));
             Ok(true)
         })?;
         Ok(id)
@@ -1187,10 +1198,14 @@ impl Editor {
         Ok(())
     }
 
-    /// The markers shown now (TL-51): scene markers, and item markers of
-    /// selected items.
+    /// The markers shown now (TL-51): scene markers, item markers of
+    /// selected items, and those of the current actor and its action.
     pub fn visible_markers(&self) -> Vec<&Marker> {
-        let selected = self.scene.selected_items();
+        let mut selected = self.scene.selected_items();
+        if let Some(actor) = self.scene.animation.actors.current_actor() {
+            selected.push(actor.id);
+            selected.extend(actor.active);
+        }
         self.scene
             .animation
             .markers

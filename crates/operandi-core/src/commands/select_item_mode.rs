@@ -60,18 +60,14 @@ pub(crate) fn command(e: &Editor, a: &Map<String, Value>) -> Result<Command> {
     if e.scene.item(id).is_none() {
         return Err(format!("No item {id}"));
     }
-    let selected = e.scene.selected_items();
     Ok(match mode {
         Mode::Set => Command::SelectItem(Some(id)),
         Mode::Toggle => Command::ToggleItemSelection(id),
         // The added item becomes the primary (last picked) one, as a
         // Shift-click makes it.
-        Mode::Add => Command::SelectItems(
-            std::iter::once(id)
-                .chain(selected.into_iter().filter(|&s| s != id))
-                .collect(),
-        ),
+        Mode::Add => Command::AddItemSelection(id),
         Mode::Remove => {
+            let selected = e.scene.selected_items();
             let rest: Vec<u64> = selected.into_iter().filter(|&s| s != id).collect();
             if rest.is_empty() {
                 Command::SelectItem(None)

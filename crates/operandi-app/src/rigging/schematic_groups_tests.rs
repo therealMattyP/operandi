@@ -27,7 +27,7 @@ impl Rig {
     fn on_title(&mut self, a: &str, b: &str) -> Pos2 {
         let frame = self.frame_rect(a, b);
         let top = self.canvas().top();
-        if frame.min.y < top + 4. {
+        if frame.min.y < top + 40. {
             let from = self.canvas().left_bottom() + vec2(10., -10.);
             let to = from + vec2(0., top - frame.min.y + 40.);
             for events in [
@@ -41,8 +41,11 @@ impl Rig {
                 self.frame(events);
             }
         }
+        // The title chip sits above the frame's top-left corner, outside
+        // it (Sylvain, 2026-12-21): a point on its title.
         let frame = self.frame_rect(a, b);
-        pos2(frame.center().x, frame.min.y + 6.)
+        let zoom = self.s.a.schematic.transform.expect("drawn").zoom;
+        pos2(frame.min.x + 30. * zoom, frame.min.y - 13. * zoom)
     }
 
     /// A point inside a frame, below its members: canvas, not the frame.
@@ -104,18 +107,22 @@ fn ng215_cmd_g_with_one_node_says_why_and_changes_nothing() {
 }
 
 #[test]
-fn ng127a_double_click_closes_a_group_into_one_node_and_opens_it_again() {
+fn ng76a_double_click_never_opens_or_closes_a_group() {
     let mut rig = Rig::new();
     let (a, piece) = (rig.item(0), rig.piece_key());
     rig.group(&[a.clone(), piece.clone()]);
     let label = rig.label_of(&a);
+    let tabs = rig.s.a.schematics.current_mut().tabs.tabs();
     let at = rig.on_title(&a, &piece);
     let lines = rig.double_click(at);
-    assert!(
-        lines.iter().any(|l| l.contains("operandi.graph.groupOpen")),
-        "{lines:?}"
-    );
+    assert!(!lines.iter().any(|l| l.contains("groupOpen")), "{lines:?}");
+    assert!(rig.drawn(&label).is_some(), "still open");
+    assert!(rig.s.a.status.contains("mark"), "{}", rig.s.a.status);
+    let g = rig.s.a.editor.scene.animation.rig.graph_groups[0].id;
     let ws = rig.s.a.editor.scene.animation.rig.workspaces[0].id;
+    rig.s.a.execute(&format!(
+        "operandi.graph.groupOpen group:{g} workspace:{ws} open:toggle"
+    ));
     assert_eq!(
         rig.s.a.editor.scene.animation.rig.graph_groups[0].closed,
         [ws]
@@ -126,12 +133,47 @@ fn ng127a_double_click_closes_a_group_into_one_node_and_opens_it_again() {
     );
     let node = rig.drawn("Group").expect("the closed group's node");
     rig.double_click(node);
-    assert!(
-        rig.s.a.editor.scene.animation.rig.graph_groups[0]
-            .closed
-            .is_empty()
+    assert_eq!(
+        rig.s.a.editor.scene.animation.rig.graph_groups[0].closed,
+        [ws],
+        "still closed"
     );
-    assert!(rig.drawn(&label).is_some());
+    let now = rig.s.a.schematics.current_mut().tabs.tabs();
+    assert_eq!(now, tabs, "no tab opened");
+}
+
+/// The page rects of the drawn frames of groups `outer` and `inner`.
+fn nested(rig: &mut Rig, name: &str) -> (eframe::egui::Rect, eframe::egui::Rect) {
+    let (a, piece) = (rig.item(0), rig.piece_key());
+    rig.group(&[a, piece]);
+    let inner = rig.s.a.editor.scene.animation.rig.graph_groups[0].id;
+    let b = rig.item(1);
+    rig.group(&[format!("group:{inner}"), b]);
+    let groups = &mut rig.s.a.editor.scene.animation.rig.graph_groups;
+    let outer = groups.iter().map(|g| g.id).find(|g| *g != inner).unwrap();
+    groups.iter_mut().find(|g| g.id == inner).unwrap().name = name.into();
+    rig.frame(vec![]);
+    let rect = |rig: &Rig, id: u64| rig.s.a.schematic.group_rects[&id];
+    (rect(rig, outer), rect(rig, inner))
+}
+
+#[test]
+fn ng127f_a_frame_holds_the_title_chip_of_the_frame_inside_it() {
+    let mut rig = Rig::new();
+    let long = "A group whose name is a good deal longer than its frame, ".repeat(3);
+    let (outer, inner) = nested(&mut rig, &long);
+    let vertical = rig.s.a.schematic_vertical();
+    let chip = crate::node_canvas::paint_chip::frame_chip(&long, inner, vertical);
+    assert!(outer.contains_rect(inner) && outer.contains_rect(chip));
+    assert!(chip.width().max(chip.height()) > inner.width(), "{chip:?}");
+    // The usual margin past the chip's far end.
+    let past = if vertical {
+        outer.max.y - chip.max.y
+    } else {
+        outer.max.x - chip.max.x
+    };
+    let margin = operandi_core::rigging::graph_group_arrange::MARGIN;
+    assert!(past >= margin - 0.01, "{outer:?} round {chip:?}");
 }
 
 #[test]
@@ -652,13 +694,27 @@ fn ng216_the_go_in_mark_shows_only_the_groups_nodes_and_going_out_brings_the_res
     assert!(rig.drawn(&outside).is_some(), "{b} on the page");
     rig.on_title(&a, &piece);
     let close = rig.drawn("▾").expect("an open frame's ▾");
+    let _ = close;
     let zoom = rig.s.a.schematic.transform.expect("drawn").zoom;
-    // The go-in mark sits left of the ▾, one title band's height along.
-    rig.click_at(close - vec2(22. * zoom, 0.));
+    // The go-in mark ends the title chip, after the name.
+    let title = rig.drawn(&name).expect("the chip's title");
+    let len = name.chars().count() as f32 * 12. * 0.58;
+    use crate::nodes::schematic_tabs::Tab;
+    let before = rig.s.a.schematics.current_mut().tabs.tabs();
+    rig.click_at(title + vec2((len / 2. + 11.) * zoom, 0.));
     assert_eq!(rig.s.a.schematic.inside, Some(id), "gone in");
     for _ in 0..3 {
         rig.frame(vec![]);
     }
+    // NG-81: in a new tab of its own, added to the tabs there were.
+    let page = rig.s.a.schematic.page.unwrap();
+    let mut want = before;
+    want.push(Tab::Group(page, id));
+    assert_eq!(rig.s.a.schematics.current_mut().tabs.tabs(), want);
+    assert_eq!(
+        rig.s.a.schematics.current_mut().tabs.active_tab(),
+        Some(&Tab::Group(page, id))
+    );
     assert!(rig.drawn(&outside).is_none(), "{b} is outside the group");
     let la = rig.label_of(&a);
     assert!(rig.drawn(&la).is_some(), "{a} is inside");
@@ -676,4 +732,104 @@ fn ng216_the_go_in_mark_shows_only_the_groups_nodes_and_going_out_brings_the_res
         .a
         .schematic_open_level_command(&format!("level:group:{id}"));
     assert_eq!(rig.s.a.schematic.inside, Some(id));
+}
+
+/// Node graph 1.11: a closed group is as tall as a compact node with the
+/// same ports flowing right, and as tall as every compact node flowing
+/// down: it takes the core's compact size, with room for its ▸, whole
+/// name and go-in square.
+#[test]
+fn ng1_11_a_closed_group_takes_a_compact_node_s_size() {
+    use operandi_core::rig_schematic::Node;
+    use operandi_core::rigging::graph_groups::{GraphGroup, PortView, Ports};
+    use operandi_core::schematic_layout::compact_size;
+    let names = ["pos.X", "pos.Y", "rot.Z"];
+    let port = |label: &str, input: bool| PortView {
+        label: label.into(),
+        input,
+        ..Default::default()
+    };
+    let ports = Ports {
+        inputs: names.iter().map(|n| port(n, true)).collect(),
+        outputs: vec![port("out", false)],
+    };
+    let g = GraphGroup {
+        name: "Arm".into(),
+        ..Default::default()
+    };
+    let node = Node {
+        key: "piece:1".into(),
+        label: "Arm".into(),
+        id: 1,
+        piece: true,
+        kind: None,
+        detail: None,
+        inputs: names.iter().map(|n| n.to_string()).collect(),
+        outputs: vec!["out".into()],
+        broken: false,
+        column: 1,
+        value_w: 0.,
+        composed: Vec::new(),
+    };
+    for vertical in [false, true] {
+        let group = super::schematic_groups::closed_size(&g, &ports, vertical);
+        let plain = compact_size(&node, vertical);
+        assert_eq!(group.y, plain[1], "same height, vertical {vertical}");
+        assert!(group.x >= plain[0], "at least as wide, vertical {vertical}");
+    }
+    // A long name widens it, never cut (NG-75a).
+    let long = GraphGroup {
+        name: "A much longer group name".into(),
+        ..Default::default()
+    };
+    let wide = super::schematic_groups::closed_size(&long, &ports, false);
+    assert!(wide.x > super::schematic_groups::closed_size(&g, &ports, false).x);
+}
+
+/// Node graph 1.11: a closed group is drawn like a folded stack: ▸
+/// before its name, and the go-in square at its header's right end,
+/// which opens it in its own tab (NG-81).
+#[test]
+fn ng1_11_a_closed_group_has_its_marks_where_a_node_has_them() {
+    let mut rig = Rig::new();
+    let (a, piece) = (rig.item(0), rig.piece_key());
+    rig.group(&[a.clone(), piece.clone()]);
+    let id = rig.s.a.editor.scene.animation.rig.graph_groups[0].id;
+    rig.on_title(&a, &piece);
+    let close = rig.drawn("▾").expect("an open frame's ▾");
+    rig.click_at(close);
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
+    let name = rig.drawn("Group").expect("the closed group's name");
+    let lead = rig.drawn("▸").expect("a closed group's ▸");
+    assert!(lead.x < name.x, "▸ ({lead:?}) before the name ({name:?})");
+    let (shapes, _) = rig.frame(vec![]);
+    let card = shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Rect(r) if r.rect.contains(name) && r.rect.contains(lead) => Some(r.rect),
+            _ => None,
+        })
+        .min_by(|x, y| x.area().total_cmp(&y.area()))
+        .expect("the closed group's card");
+    let zoom = rig.s.a.schematic.transform.expect("drawn").zoom;
+    let header = 22. * zoom;
+    let go_in = pos2(card.right() - header / 2., card.top() + header / 2.);
+    rig.click_at(go_in);
+    assert_eq!(
+        rig.s.a.schematic.inside,
+        Some(id),
+        "gone in from its go-in square"
+    );
+}
+
+#[test]
+fn ng127f_arrange_keeps_the_room_a_frames_chip_takes() {
+    use operandi_core::rigging::graph_group_arrange::chip_length;
+    let r = eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(10., 10.));
+    for title in ["Group", "A much longer name than usual"] {
+        let chip = crate::node_canvas::paint_chip::frame_chip(title, r, false);
+        assert!((chip.width() - chip_length(title)).abs() < 0.01, "{title}");
+    }
 }

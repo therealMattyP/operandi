@@ -238,7 +238,12 @@ fn the_haul_panel_is_narrower_and_see_through_by_preference() {
     // opaque by default, the opacity a preference.
     use crate::tools::mini_properties::{WIDTH, width};
     let (mut a, _) = app();
-    a.execute(crate::tools::mini_properties::SPACE_LINE);
+    a.mini_properties = Some(crate::tools::mini_properties::MiniProperties {
+        at: Pos2::ZERO,
+        moved: Vec2::ZERO,
+        top_left: None,
+        by_haul: false,
+    });
     assert_eq!(width(&a), WIDTH);
     let solid = a.mini_properties_fill();
     a.mini_properties = None;
@@ -255,11 +260,24 @@ fn the_haul_panel_is_narrower_and_see_through_by_preference() {
 fn a_space_opened_mini_properties_stays_when_channel_haul_turns_off() {
     let (mut a, _) = app();
     a.execute(crate::tools::mini_properties::SPACE_LINE);
-    assert!(a.mini_properties.is_some_and(|m| !m.by_haul));
+    assert!(a.floating_props_shown());
     a.execute("Channel Haul");
+    assert!(a.mini_properties.is_none(), "one panel, not two");
     a.run(Command::Drop);
     a.channel_haul_panel_frame();
-    assert!(a.mini_properties.is_some(), "UIC-66: only Space closes it");
+    assert!(a.floating_props_shown(), "UIC-66: only Space closes it");
+}
+
+#[test]
+fn space_closes_the_haul_panel_first() {
+    let (mut a, _) = app();
+    a.execute("Channel Haul");
+    assert!(a.mini_properties.is_some_and(|m| m.by_haul));
+    a.execute(crate::tools::mini_properties::SPACE_LINE);
+    assert!(a.mini_properties.is_none());
+    assert!(!a.floating_props_shown());
+    a.execute(crate::tools::mini_properties::SPACE_LINE);
+    assert!(a.floating_props_shown(), "then the floating panel");
 }
 
 #[test]

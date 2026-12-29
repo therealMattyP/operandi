@@ -134,9 +134,21 @@ impl ShapeWeights {
     /// target mesh's space, which falloffs with Use World Transforms off
     /// read at the mesh's world position ([`crate::falloff::own_space`]).
     pub fn weigher(&self, to_local: glam::DMat4) -> impl Fn(DVec3) -> f64 + '_ {
+        self.weigher_from(glam::DMat4::IDENTITY, to_local)
+    }
+    /// [`Self::weigher`] for a shape built in a frame of its own (the work
+    /// plane's); `to_world` maps its positions to the world.
+    pub fn weigher_from(
+        &self,
+        to_world: glam::DMat4,
+        to_local: glam::DMat4,
+    ) -> impl Fn(DVec3) -> f64 + '_ {
         let stack = self.stack();
         let to_own = crate::falloff::world_to_own(to_local);
-        move |p| stack.weight_at_local(p, to_own.transform_point3(p), 0, PointInputs::default())
+        move |p| {
+            let p = to_world.transform_point3(p);
+            stack.weight_at_local(p, to_own.transform_point3(p), 0, PointInputs::default())
+        }
     }
 }
 

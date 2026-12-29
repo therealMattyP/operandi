@@ -457,3 +457,79 @@ fn openvdb_reads_the_file_when_vdb_print_is_installed() {
     // Index (0,0,0) at the origin plus half a voxel.
     assert!(text.contains("[1.25, 2.25, 3.25, 1]"), "{text}");
 }
+
+/// Tiles (a smoke frame kept in tiles) are written as the file's leaves
+/// where they are, an empty tile is left out, and the voxels match the
+/// same block written dense; tiles off the leaf lattice or values that
+/// don't fit are refused.
+#[test]
+fn a_tiled_grid_writes_each_tile_as_a_leaf() {
+    let tiles = [[0, 0, 0], [8, 0, 0], [800, 16, 64]];
+    let mut values = vec![0.0f32; tiles.len() * 512];
+    for (i, v) in values.iter_mut().enumerate() {
+        let tile = i / 512;
+        if tile != 1 {
+            *v = 1.0 + (i % 37) as f32 + tile as f32;
+        }
+    }
+    let path = scratch("tiled.vdb");
+    let grid = vdb_write::TiledGrid {
+        name: "density",
+        tiles: &tiles,
+        values: &values,
+        background: 0.0,
+    };
+    vdb_write::write_vdb_grids(&path, DVec3::ZERO, 0.1, &[VdbGrid::Tiled(grid)], 0.0).unwrap();
+    let g = read(&path).read_grid::<f32>("density").unwrap();
+    let mut leaves: Vec<IVec3> = g
+        .tree
+        .root_nodes
+        .iter()
+        .flat_map(|n5| n5.nodes.values())
+        .flat_map(|n4| n4.nodes.values())
+        .map(|n3| n3.origin)
+        .collect();
+    leaves.sort_by_key(|o| [o.x, o.y, o.z]);
+    assert_eq!(
+        leaves,
+        vec![IVec3::ZERO, IVec3::new(800, 16, 64)],
+        "the empty tile is left out"
+    );
+    let got = voxels(&g);
+    for (t, near) in tiles.iter().enumerate() {
+        for i in 0..512 {
+            let at = IVec3::new(
+                near[0] as i32 + (i % 8) as i32,
+                near[1] as i32 + ((i / 8) % 8) as i32,
+                near[2] as i32 + (i / 64) as i32,
+            );
+            let want = values[t * 512 + i];
+            assert_eq!(got.get(&at).copied().unwrap_or(0.0), want, "voxel {at}");
+        }
+    }
+    // The first tile alone, written dense, gives the same voxels.
+    let dense_path = scratch("tiled-dense.vdb");
+    let dense = DenseGrid {
+        name: "density",
+        dims: [8, 8, 8],
+        values: &values[..512],
+        background: 0.0,
+    };
+    vdb_write::write_vdb(&dense_path, DVec3::ZERO, 0.1, &[dense], 0.0).unwrap();
+    let d = read(&dense_path).read_grid::<f32>("density").unwrap();
+    let first: HashMap<IVec3, f32> = got.into_iter().filter(|(at, _)| at.x < 8).collect();
+    assert_eq!(voxels(&d), first);
+
+    for (tiles, len) in [(&[[4, 0, 0]][..], 512), (&[[0, 0, 0]][..], 100)] {
+        let bad = vdb_write::TiledGrid {
+            name: "density",
+            tiles,
+            values: &values[..len],
+            background: 0.0,
+        };
+        assert!(
+            vdb_write::write_vdb_grids(&path, DVec3::ZERO, 0.1, &[VdbGrid::Tiled(bad)], 0.0)
+                .is_err()
+        );
+    }
+}

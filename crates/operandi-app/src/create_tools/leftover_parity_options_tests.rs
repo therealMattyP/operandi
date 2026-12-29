@@ -42,6 +42,80 @@ fn text_params(a: &Operandi) -> TextParameters {
 }
 
 #[test]
+fn text_font_picker_filters_fonts() {
+    use crate::tests::{draw, key, pointer};
+
+    fn text_positions(out: &egui::FullOutput, name: &str) -> Vec<Pos2> {
+        fn collect(shape: &egui::Shape, name: &str, positions: &mut Vec<Pos2>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == name => {
+                    positions.push(t.pos + t.galley.rect.center().to_vec2());
+                }
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect(shape, name, positions);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut positions = Vec::new();
+        for shape in &out.shapes {
+            collect(&shape.shape, name, &mut positions);
+        }
+        positions
+    }
+
+    let mut a = app("Text");
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1440., 900.);
+    let frame = |a: &mut Operandi, events| draw(a, &ctx, size, events);
+    let click = |a: &mut Operandi, at| {
+        frame(a, vec![Event::PointerMoved(at)]);
+        frame(a, vec![pointer(at, true, Modifiers::NONE)]);
+        frame(a, vec![pointer(at, false, Modifiers::NONE)]);
+        frame(a, vec![])
+    };
+    frame(&mut a, vec![]);
+    let out = frame(&mut a, vec![]);
+    let font = text_positions(&out, "Ubuntu Light")[0];
+    let other_filters = text_positions(&out, "Filter").len();
+    let out = click(&mut a, font);
+    let filters = text_positions(&out, "Filter");
+    assert_eq!(filters.len(), other_filters + 1, "no font filter");
+    assert!(!text_positions(&out, "Hack").is_empty());
+    assert_eq!(text_positions(&out, "Ubuntu Light").len(), 2);
+
+    // Clicking the search box must leave the list open for editing.
+    click(&mut a, *filters.last().unwrap());
+    let out = frame(&mut a, vec![Event::Text("hAcK".into())]);
+    assert!(!text_positions(&out, "Hack").is_empty());
+    assert_eq!(text_positions(&out, "Ubuntu Light").len(), 1);
+    assert_eq!(text_params(&a).font, "Ubuntu Light");
+    frame(&mut a, vec![key(Key::Enter)]);
+    let out = frame(&mut a, vec![]);
+    assert_eq!(text_params(&a).font, "Hack");
+
+    // Reopening clears the prior search. An empty result cannot pick a font.
+    let font = text_positions(&out, "Hack")[0];
+    let out = click(&mut a, font);
+    assert!(!text_positions(&out, "Ubuntu Light").is_empty());
+    let out = frame(&mut a, vec![Event::Text("no-such-font-2174".into())]);
+    assert!(!text_positions(&out, "No matches").is_empty());
+    frame(&mut a, vec![key(Key::Enter)]);
+    assert_eq!(text_params(&a).font, "Hack");
+    frame(&mut a, vec![key(Key::Escape)]);
+    frame(&mut a, vec![]);
+
+    // Up moves from the selected built-in Hack font to Ubuntu Light.
+    click(&mut a, font);
+    frame(&mut a, vec![key(Key::ArrowUp)]);
+    frame(&mut a, vec![key(Key::Enter)]);
+    assert_eq!(text_params(&a).font, "Ubuntu Light");
+}
+
+#[test]
 fn text_split_and_output_type_rows() {
     let mut a = app("Text");
     let p = text_params(&a);

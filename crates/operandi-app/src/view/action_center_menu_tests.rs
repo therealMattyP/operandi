@@ -77,31 +77,42 @@ fn the_menu_is_the_rule_sheets_in_order_with_separators() {
     );
 }
 
+/// Jason 2026-12-20: the button shows one word for the centre in use;
+/// the menu keeps the full names.
 #[test]
-fn the_toolbar_label_reads_the_centre_and_an_axis_that_is_not_its_own() {
+fn the_toolbar_label_is_one_word_for_the_centre() {
     let mut a = app();
     assert_eq!(a.action_center_label(), "Action Center");
     for (key, label) in [
-        ("pivot", "Action Center: Pivot"),
-        (
-            "pivot center parent axis",
-            "Action Center: Pivot · Parent Axis",
-        ),
-        ("selection", "Action Center: Selection"),
-        ("item world", "Action Center: Pivot · Origin Axis"),
-        ("origin", "Action Center: Origin"),
+        ("automatic", "Automatic"),
+        ("selection", "Selection"),
+        ("selection border", "Border"),
+        ("selection center auto axis", "Selection"),
+        ("element", "Element"),
+        ("screen", "Screen"),
+        ("origin", "Origin"),
+        ("parent", "Parent"),
+        ("local", "Local"),
+        ("pivot", "Pivot"),
+        ("pivot center parent axis", "Pivot"),
+        ("item world", "Pivot"),
+        ("item local", "Pivot"),
+        ("item parent", "Pivot"),
         ("none", "Action Center"),
     ] {
         a.choose_pick(Pick::Mode(mode(key)));
         assert_eq!(a.action_center_label(), label, "{key}");
     }
-    // A mixed pair from the lists: Selection's centre, the view's axes.
+    // A mixed pair from the lists shows its centre only.
     a.choose_pick(Pick::Mode(mode("selection")));
     a.choose_pick(Pick::Axis(AxisRule::Screen));
-    assert_eq!(
-        a.action_center_label(),
-        "Action Center: Selection · Screen Axis"
-    );
+    assert_eq!(a.action_center_label(), "Selection");
+    // Every word the button can show is in its width list (UIC-330).
+    let words = crate::view::action_center_menu::action_center_words();
+    for m in &MODES {
+        a.choose_pick(Pick::Mode(m));
+        assert!(words.contains(&a.action_center_label()), "{}", m.name);
+    }
 }
 
 /// Every named mode: the menu pick, the typed command (what a pie slot
@@ -321,7 +332,7 @@ fn part_keeps_its_phrase() {
         a.editor.action_context.center,
         CenterMode::Part(_)
     ));
-    assert_eq!(a.action_center_label(), "Action Center: Part");
+    assert_eq!(a.action_center_label(), "Part");
     assert_eq!(lines(&a.editor.action_context), ["action center part"]);
     // Changing only the axis keeps the part box.
     a.choose_pick(Pick::Axis(AxisRule::Origin));
@@ -329,5 +340,5 @@ fn part_keeps_its_phrase() {
         a.editor.action_context.center,
         CenterMode::Part(_)
     ));
-    assert_eq!(a.action_center_label(), "Action Center: Part · Origin Axis");
+    assert_eq!(a.action_center_label(), "Part");
 }

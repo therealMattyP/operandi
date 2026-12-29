@@ -25,7 +25,7 @@ impl Operandi {
             return;
         }
         self.status = self.channel_haul_status();
-        if self.mini_properties.is_some() {
+        if self.mini_properties.is_some() || self.toolbar.floating.open {
             return;
         }
         // CC-41: it opens where it was last left.

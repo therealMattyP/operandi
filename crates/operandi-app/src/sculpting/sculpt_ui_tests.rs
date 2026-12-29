@@ -27,7 +27,7 @@ fn grid() -> operandi_core::Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + N + 2, a + N + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -412,7 +412,7 @@ fn sculpt_frame_time_100k_points() {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -1071,6 +1071,37 @@ fn weight_colours_match_the_measured_shading() {
     }
 }
 
+/// The weight map colours can be changed (Jason, 2026-12-28), and the 3D
+/// view's tint takes the same ones.
+#[test]
+fn weight_map_colours_follow_the_preferences() {
+    use crate::theme::{ColorId, set_override};
+    let picks = [
+        (ColorId::WeightZero, 0., egui::Color32::from_rgb(1, 2, 3)),
+        (
+            ColorId::WeightPositive,
+            1.,
+            egui::Color32::from_rgb(4, 5, 6),
+        ),
+        (
+            ColorId::WeightNegative,
+            -1.,
+            egui::Color32::from_rgb(7, 8, 9),
+        ),
+    ];
+    for (i, (id, w, pick)) in picks.into_iter().enumerate() {
+        let before = crate::theme::viewport_generation();
+        set_override(id, Some(pick));
+        assert_ne!(crate::theme::viewport_generation(), before, "{id:?}");
+        assert_eq!(crate::viewport::weight_colour(w), pick, "{id:?}");
+        let [r, g, b, _] = pick.to_array().map(|v| f32::from(v) / 255.);
+        assert_eq!(crate::gpu_scene::tint_rows()[2 + i], [r, g, b, 1.]);
+    }
+    for (id, ..) in picks {
+        set_override(id, None);
+    }
+}
+
 /// Astra P5-001: a dialog taking the input mid-stroke ends the stroke as
 /// its own undo step; the next stroke is another, and two Undos give back
 /// the flat grid. P5-002: while the stroke is held, no timed backup is
@@ -1385,4 +1416,186 @@ fn custom_falloff_shows_as_custom_in_shape_preset() {
     // Picking a preset again leaves Custom.
     a.form_change::<SculptFields>(|p| p.tip.shape = TipShape::Fat);
     assert_eq!(a.sculpt.settings.inflate.tip.shape, TipShape::Fat);
+}
+
+/// The points after one straight stroke with `settings` over a bumpy grid,
+/// at `pressure`, with Shift or not.
+fn stroked(
+    brush: SculptBrush,
+    settings: operandi_core::sculpt::BrushSettings,
+    shift: bool,
+    pressure: f64,
+) -> Vec<DVec3> {
+    use operandi_core::sculpt::{Dab, Stroke, StrokeSetup};
+    const RADIUS: f64 = 0.25;
+    const SAMPLES: usize = 12;
+    let mut a = Operandi::empty();
+    a.run(Command::NewMesh);
+    let mut mesh = grid();
+    for (i, v) in mesh.vertices.iter_mut().enumerate() {
+        v.z = 0.02 * (i % 3) as f64;
+    }
+    a.editor.scene.active_mut().unwrap().mesh = mesh.into();
+    let id = a.editor.scene.active().unwrap().id;
+    let mut scene = a.editor.scene.clone();
+    let setup = StrokeSetup {
+        brush,
+        settings,
+        ctrl: false,
+        shift,
+        symmetry: operandi_core::Symmetry::OFF,
+        falloff: None,
+        lock_borders: false,
+        lock_corners: true,
+        radius: RADIUS,
+        weight_map: None,
+    };
+    let mut stroke = Stroke::begin(&scene, &[id], setup).unwrap().unwrap();
+    let dab = |x: f64| Dab {
+        center: DVec3::new(x, 0., 0.),
+        radius: RADIUS,
+        view: DVec3::Z,
+        normal: DVec3::Z,
+        pressure,
+    };
+    stroke.press(dab(-0.3));
+    for k in 1..=SAMPLES {
+        let along = 0.6 * k as f64 / SAMPLES as f64;
+        stroke.dab(dab(along - 0.3));
+        stroke.grab_to(DVec3::new(along, 0., 0.));
+        stroke.emboss_to(along);
+        stroke.flush(&mut scene);
+    }
+    scene.item(id).unwrap().mesh.vertices.clone()
+}
+
+/// Whether the brush panel's field `key` is live with the current settings.
+fn field_live(a: &Operandi, key: &str) -> bool {
+    use crate::sculpt_ui::SculptFields;
+    use crate::tool_form::ToolFields;
+    let p = SculptFields::params(a).unwrap();
+    SculptFields::form(a, &p)
+        .fields()
+        .into_iter()
+        .find(|f| f.row.key == key)
+        .unwrap_or_else(|| panic!("{key} row"))
+        .disabled_tip
+        .is_none()
+}
+
+/// UIC-92, UIC-117: Offset Amount and Smooth Amount are live exactly when
+/// 1 % and 100 % sculpt differently, for a mouse, a light pen or Shift
+/// (SF-17, SF-19). Shift itself never reads either.
+#[test]
+fn strength_fields_are_live_only_when_a_stroke_reads_them() {
+    use operandi_core::sculpt::SmoothMode;
+    const LIGHT: f64 = operandi_core::sculpt::LOW_PRESSURE / 2.;
+    let (mut a, _ctx) = app();
+    for brush in [
+        SculptBrush::Push,
+        SculptBrush::Inflate,
+        SculptBrush::Smooth,
+        SculptBrush::Move,
+        SculptBrush::Fold,
+        SculptBrush::Clay,
+        SculptBrush::Smudge,
+        SculptBrush::Carve,
+        SculptBrush::Scar,
+        SculptBrush::Flatten,
+        SculptBrush::TangentPinch,
+        SculptBrush::CenterPinch,
+        SculptBrush::Emboss,
+        SculptBrush::Spin,
+    ] {
+        a.activate_sculpt(brush);
+        let rows = crate::sculpt_ui::toolbox_rows(brush).0;
+        // A brush without the row keeps the setting it starts with.
+        let start = brush.defaults();
+        let smooth_modes = if rows.contains(&crate::sculpt_ui::Row::SmoothMode) {
+            vec![
+                SmoothMode::ShiftKey,
+                SmoothMode::LowPressure,
+                SmoothMode::Uniform,
+            ]
+        } else {
+            vec![start.smooth_mode]
+        };
+        let offset_modes = if rows.contains(&crate::sculpt_ui::Row::OffsetMode) {
+            vec![OffsetMode::Adaptive, OffsetMode::Absolute]
+        } else {
+            vec![start.offset_mode]
+        };
+        for &smooth_mode in &smooth_modes {
+            for &offset_mode in &offset_modes {
+                let mut p = start;
+                p.smooth_mode = smooth_mode;
+                p.offset_mode = offset_mode;
+                *a.sculpt.settings.brush_mut(brush) = p;
+                let case = format!("{brush:?} {smooth_mode:?} {offset_mode:?}");
+                let changes = |set: fn(&mut operandi_core::sculpt::BrushSettings, f64),
+                               shift: bool,
+                               pressure: f64| {
+                    let run = |amount: f64| {
+                        let mut p = p;
+                        set(&mut p, amount);
+                        stroked(brush, p, shift, pressure)
+                    };
+                    run(0.01) != run(1.)
+                };
+                let offset: fn(&mut _, f64) =
+                    |p: &mut operandi_core::sculpt::BrushSettings, v| p.offset_amount = v;
+                let smooth: fn(&mut _, f64) =
+                    |p: &mut operandi_core::sculpt::BrushSettings, v| p.smooth_amount = v;
+                assert!(!changes(offset, true, 1.), "{case}: Shift, Offset Amount");
+                assert!(!changes(smooth, true, 1.), "{case}: Shift, Smooth Amount");
+                assert_eq!(
+                    field_live(&a, "sculpt_offset_amount"),
+                    changes(offset, false, 1.),
+                    "{case}: Offset Amount"
+                );
+                if rows.contains(&crate::sculpt_ui::Row::SmoothAmount) {
+                    assert_eq!(
+                        field_live(&a, "sculpt_smooth_amount"),
+                        changes(smooth, false, 1.) || changes(smooth, false, LIGHT),
+                        "{case}: Smooth Amount"
+                    );
+                }
+            }
+        }
+        a.drop_sculpt();
+    }
+}
+
+/// A middle-drag on a brush that doesn't use Offset Amount changes nothing
+/// and says why, instead of reporting a new strength (SF-17).
+#[test]
+fn middle_drag_says_when_offset_amount_is_not_used() {
+    let (mut a, ctx) = app();
+    let middle_drag = |a: &mut Operandi| {
+        let c = centre(a);
+        let to = c + vec2(20., 0.);
+        let middle = |p, down| press(p, down, PointerButton::Middle, Modifiers::NONE);
+        frame(a, &ctx, vec![middle(c, true)]);
+        frame(a, &ctx, vec![Event::PointerMoved(to)]);
+        let during = a.status.clone();
+        frame(a, &ctx, vec![middle(to, false)]);
+        during
+    };
+    brush(&mut a, SculptBrush::Smooth, 40.);
+    assert!(!a.status.contains("Middle-drag"), "{}", a.status);
+    let status = middle_drag(&mut a);
+    assert!(status.contains("always works at full strength"), "{status}");
+    assert_eq!(a.sculpt.settings.smooth.offset_amount, 0.25);
+
+    brush(&mut a, SculptBrush::Push, 40.);
+    assert!(a.status.contains("Middle-drag: strength"), "{}", a.status);
+    a.sculpt.settings.push.offset_mode = OffsetMode::Absolute;
+    let status = middle_drag(&mut a);
+    assert!(status.contains("Offset Distance"), "{status}");
+    assert_eq!(a.sculpt.settings.push.offset_amount, 0.3);
+
+    // Back on Adaptive it sets the strength again.
+    a.sculpt.settings.push.offset_mode = OffsetMode::Adaptive;
+    let status = middle_drag(&mut a);
+    assert!(status.contains("Offset Amount: 40.0 %"), "{status}");
 }

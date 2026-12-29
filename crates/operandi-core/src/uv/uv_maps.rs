@@ -5,8 +5,6 @@
 //! native version 47).
 //!
 //! Provisional readings (docs/SPECIFICATION_QUESTIONS.md):
-//! - UVE-1 Q1: New Map's default name is "Texture"; when the mesh already
-//!   has it the next free "Texture 2", "Texture 3" ... is offered.
 //! - UVE-1 Q2: deleting a map leaves Image Map layers and Texture Locators
 //!   naming it as they are; they show what a missing map shows today (the
 //!   renderer's fallback). Renaming doesn't follow into them either, since
@@ -16,12 +14,14 @@
 //!
 //! Paste follows the component selection (#750, UVM-02): see
 //! `uv_map_paste.rs`.
+use crate::scene_items::vertex_map_names;
 use crate::statistics::MapKind;
 use crate::uv::uv_map_paste::{PasteScope, Source, paste};
-use crate::uv_tools::{DEFAULT_UV_MAP, target_uv_map};
+use crate::uv_tools::target_uv_map;
 use crate::{Editor, Mesh, Result};
 use glam::DVec2;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// One map's values, polygon by polygon, corner by corner.
 pub type UvRows = Vec<Vec<Option<DVec2>>>;
@@ -65,21 +65,15 @@ pub fn current_map(mesh: &Mesh) -> Option<String> {
 }
 
 /// The name New Map offers: `base` (default "Texture"), or the first free
-/// "base 2", "base 3" ... when the mesh has it (UVE-1 Q1, provisional).
+/// "base (2)", "base (3)" ... when the mesh has it (VML-21).
 pub fn free_name(mesh: &Mesh, base: &str) -> String {
     let base = base.trim();
     let base = if base.is_empty() {
-        DEFAULT_UV_MAP
+        &crate::user_defaults::texture_map()
     } else {
         base
     };
-    if !mesh.uv_maps.contains_key(base) {
-        return base.to_owned();
-    }
-    (2..)
-        .map(|n| format!("{base} {n}"))
-        .find(|n| !mesh.uv_maps.contains_key(n))
-        .expect("a free name")
+    vertex_map_names::free_name([mesh], MapKind::Uv, base)
 }
 
 /// An empty map for `mesh`: every corner unmapped.
@@ -98,9 +92,10 @@ pub fn ensure_map(mesh: &mut Mesh) -> String {
         return name;
     }
     let rows = empty_rows(mesh);
-    mesh.uv_maps.insert(DEFAULT_UV_MAP.into(), rows);
-    mesh.attributes.current_uv_map = Some(DEFAULT_UV_MAP.into());
-    DEFAULT_UV_MAP.into()
+    let name = crate::user_defaults::texture_map();
+    mesh.uv_maps.insert(name.clone(), rows);
+    mesh.attributes.current_uv_map = Some(name.clone());
+    name
 }
 
 fn check_name(name: &str) -> Result<String> {
@@ -136,7 +131,7 @@ fn remove_companions(mesh: &mut Mesh, name: &str) {
 pub fn apply(
     mesh: &mut Mesh,
     edit: &UvMapEdit,
-    clipboard: &mut Option<UvMapClipboard>,
+    clipboard: &mut Option<Arc<UvMapClipboard>>,
     scope: &PasteScope,
 ) -> Result<Option<String>> {
     match edit {
@@ -149,7 +144,7 @@ pub fn apply(
                     }
                     n
                 }
-                None => free_name(mesh, DEFAULT_UV_MAP),
+                None => free_name(mesh, &crate::user_defaults::texture_map()),
             };
             let rows = empty_rows(mesh);
             mesh.uv_maps.insert(name.clone(), rows);
@@ -222,11 +217,11 @@ pub fn apply(
                 .get(name)
                 .cloned()
                 .ok_or_else(|| format!("The mesh has no UV map called {name}"))?;
-            *clipboard = Some(UvMapClipboard {
+            *clipboard = Some(Arc::new(UvMapClipboard {
                 name: name.clone(),
                 rows,
                 points: mesh.attributes.point_uvs.get(name).cloned(),
-            });
+            }));
             Ok(None)
         }
         UvMapEdit::Paste(name) => {
@@ -259,28 +254,73 @@ pub fn apply(
 }
 
 impl Editor {
-    /// `Command::UvMap`: one list edit on the active mesh, one undo step
-    /// (Copy takes none).
+    /// The meshes `edit` changes, active first. New Map adds the map to
+    /// every active mesh under one name none of them uses (VML-20, 21);
+    /// selecting one selects it on each that has it (VML-04). The other
+    /// edits are the active mesh's.
+    fn uv_edit_targets(&self, edit: UvMapEdit) -> Result<(UvMapEdit, Vec<u64>)> {
+        let active = self
+            .scene
+            .active()
+            .ok_or("Select a mesh to edit its UV maps")?;
+        let mut ids = vec![active.id];
+        let others = self.scene.active_meshes_not_hidden().into_iter();
+        let others = others.filter(|id| *id != active.id);
+        match edit {
+            UvMapEdit::New(name) => {
+                ids.extend(others);
+                let name =
+                    name.map_or(Ok(crate::user_defaults::texture_map()), |n| check_name(&n))?;
+                let name = self.free_map_name(&ids, MapKind::Uv, &name);
+                Ok((UvMapEdit::New(Some(name)), ids))
+            }
+            UvMapEdit::Select(name) => {
+                ids.extend(others);
+                ids.retain(|&id| {
+                    let item = self.scene.item(id);
+                    item.is_some_and(|i| i.mesh.uv_maps.contains_key(&name))
+                });
+                if ids.is_empty() {
+                    return Err(format!("The mesh has no UV map called {name}"));
+                }
+                Ok((UvMapEdit::Select(name), ids))
+            }
+            edit => Ok((edit, ids)),
+        }
+    }
+
+    /// `Command::UvMap`: one list edit, one undo step (Copy takes none).
     pub(crate) fn uv_map_edit(&mut self, edit: UvMapEdit) -> Result<()> {
         self.require_idle()?;
         if self.selection_start.is_some() {
             return Err("Finish selection before changing UV maps".into());
         }
+        let (edit, targets) = self.uv_edit_targets(edit)?;
         let before = self.scene.clone();
         let mut clipboard = self.uv_map_clipboard.clone();
-        let selection = self.scene.selection.clone();
-        let item = self
-            .scene
-            .active_mut()
-            .ok_or("Select a mesh to edit its UV maps")?;
-        let mut mesh: Mesh = (*item.mesh).clone();
-        let scope = PasteScope::of(&selection, &mesh);
-        let label = apply(&mut mesh, &edit, &mut clipboard, &scope)?;
+        let mut label = None;
+        for id in targets {
+            let Some(item) = self.scene.item(id) else {
+                continue;
+            };
+            let mut mesh: Mesh = (*item.mesh).clone();
+            let scope = PasteScope::of(&self.scene.selection, &mesh);
+            let changed = match apply(&mut mesh, &edit, &mut clipboard, &scope) {
+                Ok(changed) => changed,
+                Err(e) => {
+                    self.scene = before;
+                    return Err(e);
+                }
+            };
+            if let Some(item) = self.scene.item_mut(id).filter(|_| changed.is_some()) {
+                item.mesh = mesh.into();
+            }
+            label = label.or(changed);
+        }
         self.uv_map_clipboard = clipboard;
         let Some(label) = label else {
             return Ok(());
         };
-        item.mesh = mesh.into();
         if let Err(e) = self.scene.validate() {
             self.scene = before;
             return Err(e);

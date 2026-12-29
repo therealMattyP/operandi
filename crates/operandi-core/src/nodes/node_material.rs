@@ -49,6 +49,21 @@ impl ShaderTree {
     /// among its siblings and below each enclosing layer.
     pub fn node_inputs_for(&self, layer: NodeId) -> Vec<Exposed> {
         let mut out: Vec<Exposed> = Vec::new();
+        // The layers with inputs to offer, usually none: this runs while a
+        // panel draws, so it can't walk the tree for every layer below.
+        let sources: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|d| d.layer.enable)
+            .filter_map(|d| match &d.kind {
+                NodeKind::NodeMaterial(m) => Some((d.id, self.node_graphs.get(m.graph?)?)),
+                _ => None,
+            })
+            .filter(|(_, g)| !g.material.exposed.is_empty())
+            .collect();
+        if sources.is_empty() {
+            return out;
+        }
         let mut at = Some(layer);
         for _ in 0..=self.nodes.len() {
             let Some(id) = at else { break };
@@ -59,18 +74,10 @@ impl ShaderTree {
                 .position(|n| n.id == id)
                 .map_or(&siblings[..0], |k| &siblings[k + 1..]);
             for n in below {
-                for d in self
-                    .nodes
-                    .iter()
-                    .filter(|d| self.is_within(d.id, n.id) && d.layer.enable)
-                {
-                    if let NodeKind::NodeMaterial(m) = &d.kind
-                        && let Some(g) = m.graph.and_then(|g| self.node_graphs.get(g))
-                    {
-                        for e in &g.material.exposed {
-                            if !out.iter().any(|o| o.name == e.name) {
-                                out.push(e.clone());
-                            }
+                for (_, g) in sources.iter().filter(|(d, _)| self.is_within(*d, n.id)) {
+                    for e in &g.material.exposed {
+                        if !out.iter().any(|o| o.name == e.name) {
+                            out.push(e.clone());
                         }
                     }
                 }
@@ -143,7 +150,7 @@ impl ShaderTree {
             values: n.values.clone(),
             ..Default::default()
         };
-        let Ok(flat) = g.flatten(&values) else {
+        let Ok(flat) = g.flattened(&values) else {
             return GREY;
         };
         let Some((node, _)) = flat.feeding("Surface") else {

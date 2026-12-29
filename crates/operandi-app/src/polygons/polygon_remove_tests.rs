@@ -60,9 +60,9 @@ fn road(order: &[usize]) -> Mesh {
             .map(|&r| Face {
                 vertices: CYCLES[r].to_vec(),
                 uv: None,
-                material: format!("m{r}"),
+                material: format!("m{r}").into(),
                 smooth: r == 2,
-                part: (r != 1).then(|| format!("part{r}")),
+                part: (r != 1).then(|| format!("part{r}").into()),
                 material_label: None,
             })
             .collect(),

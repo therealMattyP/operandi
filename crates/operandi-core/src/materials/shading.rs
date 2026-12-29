@@ -12,6 +12,7 @@
 //! not been observed yet, so the defaults are constants here, easy to
 //! change once Research confirms them.
 use crate::Mesh;
+use crate::hard_edge_map::HardShading;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,15 @@ pub struct SmoothingSettings {
     /// come only from smoothing groups (SS-02).
     pub crease_by_angle: bool,
     pub groups: SmoothingGroups,
+    /// Smoothing breaks at the mesh's hard edges (KC-64a, hard_edge_map.rs).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub crease_by_hard_edges: bool,
+}
+fn on() -> bool {
+    true
+}
+fn is_on(b: &bool) -> bool {
+    *b
 }
 impl Default for SmoothingSettings {
     fn default() -> Self {
@@ -61,6 +71,7 @@ impl Default for SmoothingSettings {
             angle: DEFAULT_SMOOTHING_ANGLE,
             crease_by_angle: true,
             groups: SmoothingGroups::Crease,
+            crease_by_hard_edges: true,
         }
     }
 }
@@ -127,11 +138,15 @@ pub(crate) fn share_group(mesh: &Mesh, a: usize, b: usize) -> bool {
 /// `normal_of` gives a polygon's unit normal (zero for degenerate ones or
 /// polylines, which never join), and `flat` is `face`'s own normal. Each
 /// neighbour is compared with `face` directly, not through chains of
-/// neighbours (*provisional*, SS-Q03), and weighted 1.
+/// neighbours (KC-63a), and weighted 1. `hard` leaves out the polygons
+/// that hard edges cut off here, whatever the angle and groups say (KC-64a).
+#[allow(clippy::too_many_arguments)]
 pub fn corner_normal(
     mesh: &Mesh,
     settings: &SmoothingSettings,
+    hard: Option<&HardShading>,
     face: usize,
+    point: u32,
     around: &[u32],
     flat: DVec3,
     normal_of: impl Fn(usize) -> DVec3,
@@ -140,10 +155,11 @@ pub fn corner_normal(
         return flat;
     }
     let cos_limit = settings.cos_limit();
+    let cut_off = hard.map_or_else(Vec::new, |h| h.cut_off(mesh, face, point, around));
     let mut sum = flat;
     for &other in around {
         let other = other as usize;
-        if other == face {
+        if other == face || cut_off.contains(&(other as u32)) {
             continue;
         }
         let n = normal_of(other);
@@ -182,6 +198,7 @@ pub fn mesh_corner_normals(mesh: &Mesh, settings: &SmoothingSettings) -> Vec<Vec
         })
         .collect();
     let around = mesh.point_faces();
+    let hard = HardShading::whole(mesh, settings);
     mesh.faces
         .iter()
         .enumerate()
@@ -194,9 +211,16 @@ pub fn mesh_corner_normals(mesh: &Mesh, settings: &SmoothingSettings) -> Vec<Vec
                     // sets a corner.
                     match crate::vertex_normals::custom_corner_normal(mesh, f, c) {
                         Some(n) if normals[f] != DVec3::ZERO => n.normalize_or_zero(),
-                        _ => corner_normal(mesh, settings, f, around.of(v), normals[f], |g| {
-                            normals[g]
-                        }),
+                        _ => corner_normal(
+                            mesh,
+                            settings,
+                            hard.as_ref(),
+                            f,
+                            v,
+                            around.of(v),
+                            normals[f],
+                            |g| normals[g],
+                        ),
                     }
                 })
                 .collect()

@@ -8,6 +8,9 @@ pub(crate) mod mesh_paint_ui;
 pub(crate) mod paint_tool_drop;
 #[cfg(test)]
 pub(crate) mod paint_tool_drop_tests;
+pub(crate) mod painted_files;
+#[cfg(test)]
+pub(crate) mod painted_files_tests;
 pub(crate) mod painting;
 #[cfg(test)]
 pub(crate) mod painting_autocreate_tests;

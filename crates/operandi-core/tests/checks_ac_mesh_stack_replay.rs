@@ -49,7 +49,7 @@ fn ac_scene(center: CenterMode) -> Editor {
                 .map(|i| i.as_u64().unwrap() as u32)
                 .collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

@@ -484,6 +484,8 @@ impl Operandi {
         let mut wants = Wants::default();
         let full = ui.available_rect_before_wrap();
         self.preset_browser.body_rect = Some((full, in_window));
+        self.preset_browser.drawn = true;
+        self.preset_browser.last_in_zone = self.preset_browser.in_zone();
         // MC-02: in its own window, folders dropped from the Finder land
         // here (the main window sees its own drops).
         if in_window {
@@ -1048,7 +1050,7 @@ impl Operandi {
             ui.painter().rect_filled(
                 rect.shrink(1.),
                 3.,
-                ui.visuals().selection.bg_fill.gamma_multiply(0.5),
+                crate::theme::orange().gamma_multiply(0.5),
             );
         }
         // MC-12: greyed tiles keep Modo's own picture (MC-31), dimmed

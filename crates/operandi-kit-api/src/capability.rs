@@ -93,6 +93,10 @@ impl Requirements {
         Ok(Self { entries })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Resolve everything before the caller publishes any registration.
     pub fn negotiate(&self, offered: &Catalog) -> Result<Catalog, String> {
         let mut negotiated = Catalog::new();

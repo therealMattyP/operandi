@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0514285664400722,
+            1.0514285664400722,
+            1.0514285664400722
           ],
           "zxy": false
         },
@@ -419,9 +419,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0514285664400722,
+            1.0514285664400722,
+            1.0514285664400722
           ],
           "zxy": false
         },
@@ -465,7 +465,7 @@
                 2
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -477,7 +477,7 @@
                 0
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null

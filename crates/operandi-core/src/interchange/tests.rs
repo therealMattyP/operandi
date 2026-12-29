@@ -263,7 +263,7 @@ fn obj_writes_polylines_as_lines() {
         faces: vec![Face {
             vertices: vec![0, 1, 2],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -302,6 +302,44 @@ fn lxo_export_writes_a_form_file_keeps_hidden_items_and_protects_the_source() {
     });
     let err = export(&path, &scene, ExportFormat::Lxo).unwrap_err();
     assert!(err.contains("read-only"));
+}
+
+/// Leaving the Group Locators out takes a shorter way in a scene without an
+/// Instancer: the file is the same either way.
+#[test]
+fn lxo_export_moves_items_out_of_groups_the_same_with_an_instancer_beside_them() {
+    let dir = scratch("lxo-groups");
+    let mut scene = box_scene();
+    let part = scene.items[0].id;
+    let outer = scene.add_group_locator().unwrap();
+    let inner = scene.add_group_locator().unwrap();
+    scene.item_mut(inner).unwrap().parent = Some(outer);
+    scene.item_mut(part).unwrap().parent = Some(inner);
+    scene.item_mut(outer).unwrap().transform.translation.x = 3.;
+    scene.item_mut(inner).unwrap().transform.rotation.y = 0.5;
+    scene.item_mut(part).unwrap().transform.translation.z = 2.;
+    let place = scene.world_matrix(part).unwrap();
+    let plain = dir.join("plain.lxo");
+    export(&plain, &scene, ExportFormat::Lxo).unwrap();
+    let mut go = |_: &str| true;
+    let mut control = crate::lxo::Control::new(&mut go);
+    let back = crate::lxo::parse(&fs::read(&plain).unwrap(), &mut control)
+        .unwrap()
+        .scene;
+    let there = back.world_matrix(back.items[0].id).unwrap();
+    assert!(there.abs_diff_eq(place, 1e-6), "{there} {place}");
+
+    let copies = scene.add_group_locator().unwrap();
+    let copies = scene.item_mut(copies).unwrap();
+    copies.locator = None;
+    copies.replicator = Some(Box::new(crate::replicator::Replicator {
+        point_source: part,
+        prototype: part,
+        ..Default::default()
+    }));
+    let beside = dir.join("beside.lxo");
+    export(&beside, &scene, ExportFormat::Lxo).unwrap();
+    assert_eq!(fs::read(&plain).unwrap(), fs::read(&beside).unwrap());
 }
 
 #[test]
@@ -582,6 +620,68 @@ fn fbx_import_bakes_units_transform_uvs_and_material() {
     assert!(mesh.normal(0).normalize().dot(DVec3::Z) > 0.99);
 }
 
+/// The names a scene's Shader Tree holds a material group for.
+fn material_groups(scene: &Scene) -> Vec<String> {
+    use crate::shader_tree::{NodeKind, TagMask};
+    let nodes = scene.shader_tree.nodes.iter();
+    nodes
+        .filter_map(|n| match &n.kind {
+            NodeKind::Group(g) => match &g.tag {
+                TagMask::Name(tag) => Some(tag.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// An FBX file's materials are in the Shader Tree right after the import.
+/// They used to be stored without groups, so the panel stayed empty until
+/// the first edit of any layer.
+#[test]
+fn fbx_materials_are_in_the_shader_tree_after_import() {
+    let dir = scratch("fbx-groups");
+    let path = dir.join("quad.fbx");
+    fs::write(&path, QUAD_FBX).unwrap();
+    let scene = import(&path).unwrap().scene;
+    assert_eq!(material_groups(&scene), ["Red"]);
+    let red = scene.shader_tree.material_for_tag("Red");
+    assert!(red.is_some(), "the group holds its material");
+}
+
+/// Importing the same file into a scene whose tree was already edited
+/// brings the groups too, as one undo step.
+#[test]
+fn fbx_materials_join_an_edited_shader_tree() {
+    let dir = scratch("fbx-groups-into");
+    let path = dir.join("quad.fbx");
+    fs::write(&path, QUAD_FBX).unwrap();
+    let mut other = box_scene();
+    other.map_materials_into_default_tree().unwrap();
+    // The box's own "Red" would stand for the file's: start without it.
+    for node in &mut other.shader_tree.nodes {
+        if let crate::shader_tree::NodeKind::Group(g) = &mut node.kind
+            && g.tag == crate::shader_tree::TagMask::Name("Red".into())
+        {
+            g.tag = crate::shader_tree::TagMask::Name("Green".into());
+        }
+    }
+    let before = material_groups(&other);
+    assert!(!before.contains(&"Red".to_owned()));
+    let mut e = crate::Editor {
+        scene: other,
+        ..Default::default()
+    };
+    let scene = import(&path).unwrap().scene;
+    e.dispatch(crate::Command::ImportScene {
+        scene: Box::new(scene),
+    })
+    .unwrap();
+    assert!(material_groups(&e.scene).contains(&"Red".to_owned()));
+    e.dispatch(crate::Command::Undo).unwrap();
+    assert_eq!(material_groups(&e.scene), before);
+}
+
 #[test]
 fn fbx_refuses_a_broken_file() {
     let dir = scratch("fbx-bad");
@@ -810,4 +910,27 @@ fn named_parts_build_time() {
         assert_eq!(scene.items.len(), parts);
         println!("B1 named parts {parts}: scene_from {took:.2?}");
     }
+}
+
+#[test]
+fn an_export_without_disk_wait_writes_the_same_file_and_then_waits_again() {
+    let dir = scratch("no-disk-wait");
+    let scene = box_scene();
+    let (waited, quick) = (dir.join("waited.lwo"), dir.join("quick.lwo"));
+    export(&waited, &scene, ExportFormat::Lwo3).unwrap();
+    without_disk_wait(|| {
+        assert!(!DISK_WAIT.with(std::cell::Cell::get));
+        export(&quick, &scene, ExportFormat::Lwo3).unwrap();
+        // Replacing a file works the same way.
+        export(&quick, &scene, ExportFormat::Lwo3).unwrap();
+    });
+    assert_eq!(fs::read(&waited).unwrap(), fs::read(&quick).unwrap());
+    // No temporary is left beside it.
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    assert!(DISK_WAIT.with(std::cell::Cell::get));
+    // A failed export puts the wait back too.
+    let refused = without_disk_wait(|| export(&dir.join("x.opscene"), &scene, ExportFormat::Lwo3));
+    assert!(refused.is_err());
+    assert!(DISK_WAIT.with(std::cell::Cell::get));
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -41,6 +41,22 @@ own width), Extrude reuses that point instead of making a second one in the
 same place. The side polygons all stay: one that folds onto itself becomes a
 flat triangle, and one that lands on another polygon lies on top of it.
 
+## Curves
+
+Extrude turns a selected open curve into a strip of polygons: the curve is
+cut into straight pieces along its smooth shape, and each piece is moved by
+**Extent** to make one row of quads per **Sides**. The curve itself is
+removed. With nothing selected, Extrude does this to every open curve in the
+mesh as well as extruding the polygons.
+
+- Each span of the curve gets 7 pieces, with more where it bends sharply. A
+  curve that is a straight line becomes one piece, and a polyline keeps its
+  own points.
+- With nothing selected beforehand the new strips are selected afterwards.
+  A selected curve alone leaves nothing selected.
+- Closed curves, and curves with a falloff or Symmetry on, aren't swept yet:
+  picked, Extrude says so; with nothing selected they stay as they are.
+
 ## Related
 
 - [Polygon tab](index.md)

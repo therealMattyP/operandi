@@ -12,6 +12,11 @@
 //!
 //! A scene with the item opens without the kit too (kit_item.rs): it
 //! keeps its values, shows as needing its kit and saves back unchanged.
+//!
+//! An API 4 kit's `[[item]]`s join the table while its worker is enabled
+//! ([`set_worker_item_kinds`]). Such a kind may name a `draw` callback:
+//! the app then asks the worker for the item's drawing and shows it in
+//! place of the box (app `kits/kit_item_draw.rs`).
 use crate::kit_folder::{FoundKit, KitState};
 use crate::kit_item::KitItem;
 use crate::kit_manifest::{ItemKindDecl, MeshOpField};
@@ -19,6 +24,7 @@ use crate::scene::{Scene, Transform};
 use crate::{Command, Result};
 use glam::DVec3;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::sync::RwLock;
 
 /// A kit's item kind in the table.
@@ -35,6 +41,10 @@ pub struct KitItemKind {
     pub size: [f64; 3],
     /// Its values, in Properties order.
     pub fields: Vec<MeshOpField>,
+    /// The worker callback that draws it (API 4), if it draws itself.
+    pub draw: Option<String>,
+    /// Its drawing follows the scene time.
+    pub draw_time: bool,
 }
 
 impl KitItemKind {
@@ -47,6 +57,8 @@ impl KitItemKind {
             version: decl.version,
             size: decl.size,
             fields: decl.fields.clone(),
+            draw: decl.draw.clone(),
+            draw_time: decl.draw_time,
         }
     }
 
@@ -67,25 +79,56 @@ impl KitItemKind {
 }
 
 static KINDS: RwLock<Vec<KitItemKind>> = RwLock::new(Vec::new());
+/// API 4 kits' kinds, per kit id, while their workers are enabled.
+static WORKER_KINDS: RwLock<BTreeMap<String, Vec<KitItemKind>>> = RwLock::new(BTreeMap::new());
 
 /// Replace the table of kit item kinds (the app, when kits load).
 pub fn set_kit_item_kinds(kinds: Vec<KitItemKind>) {
     *KINDS.write().unwrap_or_else(|e| e.into_inner()) = kinds;
 }
 
+/// Replace API 4 kit `kit`'s item kinds (the app, when its worker is
+/// enabled; none when it is turned off or removed).
+pub fn set_worker_item_kinds(kit: &str, kinds: Vec<KitItemKind>) {
+    let mut table = WORKER_KINDS.write().unwrap_or_else(|e| e.into_inner());
+    if kinds.is_empty() {
+        table.remove(kit);
+    } else {
+        table.insert(kit.into(), kinds);
+    }
+}
+
 /// Every kit item kind now in the table.
 pub fn kit_item_kinds() -> Vec<KitItemKind> {
-    KINDS.read().unwrap_or_else(|e| e.into_inner()).clone()
+    let mut kinds = KINDS.read().unwrap_or_else(|e| e.into_inner()).clone();
+    kinds.extend(
+        WORKER_KINDS
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .flatten()
+            .cloned(),
+    );
+    kinds
 }
 
 /// The kind with full id `id`, if a turned-on kit has it.
 pub fn kind(id: &str) -> Option<KitItemKind> {
-    KINDS
+    let found = KINDS
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|k| k.id == id)
-        .cloned()
+        .cloned();
+    found.or_else(|| {
+        WORKER_KINDS
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .flatten()
+            .find(|k| k.id == id)
+            .cloned()
+    })
 }
 
 /// The item kinds of every kit in `kits` that `state` has on. Doesn't
@@ -233,33 +276,9 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
-            transform_stack: None,
             mesh: crate::Mesh::default().into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
-            camera: None,
-            light: None,
-            texture: None,
-            locator: None,
-            falloff: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
             kit: Some(Box::new(kit)),
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         Ok(id)
     }
@@ -288,6 +307,19 @@ impl Scene {
     }
 }
 
+/// `item`'s values, with defaults filled in for values a newer kind
+/// added: what the snapshot lists and an item drawing callback receives.
+pub fn values_with_defaults(item: &KitItem) -> Value {
+    let mut values = kind(&item.kind).map_or(Value::Null, |d| d.defaults());
+    match (&mut values, &item.values) {
+        (Value::Object(all), Value::Object(own)) => {
+            all.extend(own.iter().map(|(a, b)| (a.clone(), b.clone())));
+        }
+        _ => values = item.values.clone(),
+    }
+    values
+}
+
 /// The kit items `operandi.scene.snapshot` lists: id, name, kit, kind,
 /// version, values (defaults filled in for values a newer kind added),
 /// world rows and whether it is shown.
@@ -297,13 +329,7 @@ pub fn snapshot(scene: &Scene, rows: impl Fn(glam::DMat4) -> Value) -> Value {
         let Some(k) = item.kit.as_deref() else {
             continue;
         };
-        let mut values = kind(&k.kind).map_or(Value::Null, |d| d.defaults());
-        match (&mut values, &k.values) {
-            (Value::Object(all), Value::Object(own)) => {
-                all.extend(own.iter().map(|(a, b)| (a.clone(), b.clone())));
-            }
-            _ => values = k.values.clone(),
-        }
+        let values = values_with_defaults(k);
         out.push(json!({
             "id": item.id,
             "name": item.name,

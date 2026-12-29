@@ -95,6 +95,9 @@ macro_rules! ui_v16 {
             (ItemsSelected, 0x505860),
             (ItemsPrimary, 0x485058),
             (ItemsSelectedText, 0xFFA828),
+            // A dark green that reads on the light list (the default
+            // light green doesn't); selected rows keep the light one.
+            (ItemsRenderCamera, 0x0E5208),
             (ItemsTreeLines, 0x545C64),
             (ItemsGlyphs, 0x404850),
             // View header buttons (section 4).

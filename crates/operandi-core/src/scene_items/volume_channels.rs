@@ -210,6 +210,8 @@ pub(crate) static ITEM: &[Channel] = &[
     channel!("vdbTempMin", Percent, temp_min),
     channel!("vdbTempMax", Percent, temp_max),
     channel!("vdbBlackbody", Percent, blackbody),
+    channel!("vdbFlameCore", Percent, core),
+    channel!("vdbCoreColor", Colour, core_color),
     channel!("vdbExposure", Float, exposure),
     channel!("vdbGamma", Float, gamma),
     channel!("vdbJitter", Bool, jitter),

@@ -345,7 +345,7 @@ enum Drawn {
 /// a Displacement layer of `value` on its material (Displacement Distance
 /// 0.3 m), drawn `drawn`. `None` without a graphics device. With
 /// `OPERANDI_CAPTURE_DIR` set, the view is also saved there as a PNG.
-fn displaced_cube_pixels(value: f64, drawn: Drawn) -> Option<usize> {
+fn displaced_cube_pixels(value: f64, drawn: Drawn, displacements: bool) -> Option<usize> {
     use crate::view_display::{Overlay, Style};
     use operandi_core::shader_tree::{
         Layer, Node, NodeKind, TextureEffect, TextureLayer, TextureSource,
@@ -353,6 +353,7 @@ fn displaced_cube_pixels(value: f64, drawn: Drawn) -> Option<usize> {
     let state = crate::performance_tests::headless_gpu()?;
     let mut a = Operandi::empty();
     a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+    a.display.settings.drawing.displacements = displacements;
     for group in [
         &mut a.display.settings.active,
         &mut a.display.settings.inactive,
@@ -449,8 +450,8 @@ fn displaced_cube_pixels(value: f64, drawn: Drawn) -> Option<usize> {
 /// Whether pushing the cube out (`displaced_cube_pixels`) changes what it
 /// covers by more than a tenth. `None` without a graphics device.
 fn displacement_moves(drawn: Drawn) -> Option<(usize, usize, bool)> {
-    let flat = displaced_cube_pixels(0., drawn)?;
-    let pushed = displaced_cube_pixels(1., drawn).expect("graphics device");
+    let flat = displaced_cube_pixels(0., drawn, true)?;
+    let pushed = displaced_cube_pixels(1., drawn, true).expect("graphics device");
     let moved = (pushed as f64 - flat as f64).abs() > flat as f64 * 0.1;
     Some((flat, pushed, moved))
 }
@@ -465,6 +466,21 @@ fn displacement_moves_the_surface_in_advanced() {
         return;
     };
     assert!(moved, "displaced {pushed} vs flat {flat}");
+}
+
+/// GS-45: with Displacements off (Viewport Properties > Performance) the
+/// displaced box covers exactly what the flat one does, cage and
+/// subdivided alike.
+#[test]
+fn displacements_off_leaves_the_surface_where_it_is() {
+    for drawn in [Drawn::Cage, Drawn::Patches] {
+        let Some(flat) = displaced_cube_pixels(0., drawn, true) else {
+            println!("no graphics device; skipped");
+            return;
+        };
+        let off = displaced_cube_pixels(1., drawn, false).expect("graphics device");
+        assert_eq!(off, flat, "{drawn:?}");
+    }
 }
 
 /// VM-Q11 on a Subdivision surface: the subdivided surface moves too,
@@ -535,15 +551,11 @@ fn a_checker_on_a_subdivided_cube_shows_its_squares() {
     checker_cube(true);
 }
 
-fn checker_cube(subdivided: bool) {
-    use crate::view_display::{Overlay, Style};
+/// A 2 m cube, textured with a hard-edged Checker whose 1 m squares face
+/// the front.
+fn add_checker_cube(a: &mut Operandi) {
     use operandi_core::procedural::{Pattern, ProceduralKind};
     use operandi_core::shader_tree::{NewLayer, NodeKind, ShaderTreeEdit, TextureSource};
-    let Some(state) = crate::performance_tests::headless_gpu() else {
-        return;
-    };
-    let mut a = Operandi::empty();
-    a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
     a.editor.scene.new_mesh().unwrap();
     a.editor.scene.items[0].mesh = operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 1)
         .unwrap()
@@ -587,6 +599,16 @@ fn checker_cube(subdivided: bool) {
         transform,
         continuing: false,
     }));
+}
+
+fn checker_cube(subdivided: bool) {
+    use crate::view_display::{Overlay, Style};
+    let Some(state) = crate::performance_tests::headless_gpu() else {
+        return;
+    };
+    let mut a = Operandi::empty();
+    a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+    add_checker_cube(&mut a);
     for group in [
         &mut a.display.settings.active,
         &mut a.display.settings.inactive,
@@ -644,6 +666,89 @@ fn checker_cube(subdivided: bool) {
         dark * 100 > all && light * 100 > all,
         "subdivided {subdivided}: both squares: {dark} dark, {light} light of {all}"
     );
+}
+
+/// GS-45b: Use Texture off draws the material's own colour and Use Shader
+/// Tree off one light grey, in the Texture, Default and Lux styles; Shaded
+/// doesn't change. Skips without a graphics device.
+#[test]
+fn the_material_switches_change_what_the_surface_shows() {
+    use crate::view_display::Style;
+    use operandi_core::shader_tree::NodeKind;
+    let Some(state) = crate::performance_tests::headless_gpu() else {
+        println!("no graphics device; skipped");
+        return;
+    };
+    let mut a = Operandi::empty();
+    a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+    add_checker_cube(&mut a);
+    for node in &mut a.editor.scene.shader_tree.nodes {
+        if let NodeKind::Material(m) = &mut node.kind {
+            m.diffuse_color = [1., 0., 0.];
+            m.diffuse_amount = 0.8;
+        }
+    }
+    let drawing = &mut a.display.settings.drawing;
+    drawing.item_mode_wireframe = false;
+    drawing.grid = false;
+    a.run(Command::Mode(Mode::Item));
+    a.editor.scene.select_item(None);
+    a.camera.view = crate::camera::View::Front;
+    a.frame(false);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut shown = |style, shader_tree, texture| {
+        for group in [
+            &mut a.display.settings.active,
+            &mut a.display.settings.inactive,
+        ] {
+            group.style = style;
+            group.overlay = crate::view_display::Overlay::None;
+        }
+        a.display.settings.drawing.use_shader_tree = shader_tree;
+        a.display.settings.drawing.use_texture = texture;
+        for _ in 0..3 {
+            crate::tests::draw(&mut a, &ctx, vec2(600., 400.), vec![]);
+        }
+        surface_colours(&a)
+    };
+    for style in [Style::Texture, Style::Default, Style::Advanced] {
+        let on = shown(style, true, true);
+        assert!(on.dark > 0.2, "{style:?}: the black squares show: {on:?}");
+        let plain = shown(style, true, false);
+        assert!(plain.red > 0.95, "{style:?}: the material's red: {plain:?}");
+        let grey = shown(style, false, true);
+        assert!(grey.grey > 0.95, "{style:?}: light grey: {grey:?}");
+        assert_eq!(shown(style, false, false), grey, "{style:?}: both off");
+    }
+    let shaded = shown(Style::Shaded, true, true);
+    assert_eq!(shown(Style::Shaded, false, false), shaded);
+}
+
+/// The shares of the drawn pixels that are near black, red, and light grey.
+#[derive(Debug, PartialEq)]
+struct SurfaceColours {
+    dark: f64,
+    red: f64,
+    grey: f64,
+}
+
+fn surface_colours(a: &Operandi) -> SurfaceColours {
+    let (_, _, rgba) = a.viewport_gpu.as_ref().unwrap().read_views().remove(0);
+    let drawn: Vec<[u8; 3]> = rgba
+        .chunks(4)
+        .filter(|p| p[3] == 255)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
+    assert!(!drawn.is_empty(), "the cube draws");
+    let share = |of: fn(&[u8; 3]) -> bool| {
+        drawn.iter().filter(|p| of(p)).count() as f64 / drawn.len() as f64
+    };
+    SurfaceColours {
+        dark: share(|p| p.iter().all(|&v| v < 40)),
+        red: share(|&[r, g, b]| r > 90 && g < r / 2 && b < r / 2),
+        grey: share(|&[r, g, b]| r > 90 && r.abs_diff(g) < 12 && g.abs_diff(b) < 12),
+    }
 }
 
 /// Leo (2026-11-28): a new texture's shader compiles on a background

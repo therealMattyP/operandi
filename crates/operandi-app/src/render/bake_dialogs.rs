@@ -29,6 +29,13 @@ fn size_index(size: u32) -> usize {
     SIZES.iter().position(|&s| s == size).unwrap_or(2)
 }
 
+/// The UV map a dialog starts at: the one used last, else the Default
+/// Texture Map.
+fn uv_map_name(last: &Option<String>) -> String {
+    last.clone()
+        .unwrap_or_else(operandi_core::user_defaults::texture_map)
+}
+
 /// The active mesh's UV map names, for a UV Map field's suggestions.
 fn uv_maps(a: &Operandi) -> Vec<String> {
     a.editor
@@ -41,7 +48,7 @@ fn uv_maps(a: &Operandi) -> Vec<String> {
 fn atlas_rows(o: &AtlasOptions, maps: Vec<String>) -> Vec<form::Row> {
     use form::{Row, Unit};
     vec![
-        Row::text("uv_map", "UV Map", o.uv_map.as_deref().unwrap_or("Texture"))
+        Row::text("uv_map", "UV Map", &uv_map_name(&o.uv_map))
             .suggestions(maps)
             .tip("The UV map written; made when the mesh has none of that name"),
         Row::number("angle", "Max Angle", Unit::Angle, o.angle.to_degrees())
@@ -76,7 +83,7 @@ fn bake_rows(o: &BakeOptions, maps: Vec<String>) -> Vec<form::Row> {
             size_index(o.size),
         )
         .tip("Width and height of the picture, in pixels"),
-        Row::text("uv_map", "UV Map", o.uv_map.as_deref().unwrap_or("Texture"))
+        Row::text("uv_map", "UV Map", &uv_map_name(&o.uv_map))
             .suggestions(maps)
             .tip("The UV layout baked into"),
         Row::number("padding", "Padding", Unit::Suffix(" px"), o.padding as f64)
@@ -109,7 +116,7 @@ fn bake_rows(o: &BakeOptions, maps: Vec<String>) -> Vec<form::Row> {
 fn pad_rows(maps: Vec<String>) -> Vec<form::Row> {
     use form::{Row, Unit};
     vec![
-        Row::text("uv_map", "UV Map", "Texture")
+        Row::text("uv_map", "UV Map", &uv_map_name(&None))
             .suggestions(maps)
             .tip("The UV layout the texture is painted on"),
         Row::number("padding", "Padding", Unit::Suffix(" px"), 16.)

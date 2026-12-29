@@ -312,3 +312,25 @@ fn ng403_can_connect_on_a_material_level_uses_the_board_s_rules() {
         "{loop_}"
     );
 }
+
+/// NG-270a: a part of an output is a wire end of its own; the node's name
+/// ends at the first dot.
+#[test]
+fn ng270a_can_connect_takes_a_part_of_an_output() {
+    let (mut e, group) = editor();
+    ok(
+        &mut e,
+        &format!("operandi.nodes.add group:{group} node:noise3d type:color3 x:0 y:0"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.nodes.add group:{group} node:mix type:color3 x:200 y:0"),
+    );
+    let answer = read(
+        &mut e,
+        &format!(
+            "operandi.graph.canConnect level:material:{group} from:free:Noise.out.g to:free:Mix.fg.r"
+        ),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+}

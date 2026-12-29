@@ -15,6 +15,8 @@
 //! page feeding inputs, `ngPortFeed` adds inputs to it, `ngPortUnplace`
 //! removes it. The wires themselves are ordinary rig wires from the
 //! source (NG-67), made by the same command line in one undo step.
+//! `ngPortUnfeed` takes inputs off it: a giving wire deleted or cut
+//! (NG-130c).
 //!
 //! Unbound ports (NG-69): `ngPortUnbind` drops the source and the
 //! receiving instance (the app removes the source's wires to the fed
@@ -28,6 +30,7 @@
 use crate::Editor;
 use crate::Scene;
 use crate::rig_schematic;
+use crate::rigging::composed_ports;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -79,7 +82,7 @@ impl GraphPort {
             && model
                 .nodes
                 .iter()
-                .any(|n| n.key == self.node && n.outputs.contains(&self.channel))
+                .any(|n| n.key == self.node && composed_ports::lists(&n.outputs, &self.channel))
     }
 }
 
@@ -231,7 +234,7 @@ fn feeds_arg(e: &Editor, a: &Args, id: u64) -> Result<Vec<String>, String> {
             .iter()
             .find(|n| n.key == node)
             .ok_or_else(|| format!("No node {node} on the rig level"))?;
-        if !n.inputs.iter().any(|i| i == channel) {
+        if !composed_ports::lists(&n.inputs, channel) {
             return Err(format!("{} has no input {channel}", n.label));
         }
         out.push(feed(node, channel));
@@ -280,7 +283,7 @@ fn source_args(e: &Editor, a: &Args) -> Result<(String, String), String> {
     let Some(n) = found else {
         return Err(format!("No node {node} on the rig level"));
     };
-    if !n.outputs.iter().any(|o| o == channel) {
+    if !composed_ports::lists(&n.outputs, channel) {
         return Err(format!("{} has no output {channel}", n.label));
     }
     if let Some(p) = port_from(&e.scene, node, channel) {
@@ -301,7 +304,32 @@ fn workspace_arg(e: &Editor, a: &Args) -> Result<u64, String> {
     }
 }
 
+/// Keeps the elbows of port `id`'s wires on theirs when its instances are
+/// numbered anew: `to` gives each old number its new one, `None` when the
+/// instance is gone, and its wires' elbows with it (NG-135c).
+fn renumber_elbows(scene: &mut Scene, id: u64, to: impl Fn(usize) -> Option<usize>) {
+    use super::schematic_elbows::{parse_wire_key, wire_key};
+    // A node's key after the change: itself unless it is an instance.
+    let renamed = |node: &str| match parse_key(node) {
+        Some((p, n)) if p == id => to(n).map(|n| instance_key(id, n)),
+        _ => Some(node.to_owned()),
+    };
+    for w in &mut scene.animation.rig.workspaces {
+        w.elbows.retain_mut(|e| {
+            let Some((a, ap, b, bp)) = parse_wire_key(&e.wire) else {
+                return true;
+            };
+            let (Some(a), Some(b)) = (renamed(a), renamed(b)) else {
+                return false;
+            };
+            e.wire = wire_key(&a, ap, &b, bp);
+            true
+        });
+    }
+}
+
 /// `operandi.graph.ngPortAdd`, `ngPortPlace`, `ngPortFeed`, `ngPortMove`,
+/// `ngPortUnfeed`,
 /// `ngPortUnplace`, `ngPortRemove`, `ngPortSet`, `ngPortUnbind`,
 /// `ngPortBind`.
 pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command>, String> {
@@ -381,6 +409,23 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command
                 Ok(i.feeds.len() != before)
             })?;
         }
+        "operandi.graph.ngPortUnfeed" => {
+            let (id, n) = instance_arg(e, a)?;
+            let gone: Vec<&str> = text(a, "feeds")?
+                .ok_or("Give feeds: node|channel, comma-separated")?
+                .split(',')
+                .map(str::trim)
+                .collect();
+            let feeds = &port_ref(&e.scene, id).instances[n].feeds;
+            if let Some(f) = gone.iter().find(|g| !feeds.iter().any(|f| f == *g)) {
+                return Err(format!("Instance {n} doesn't feed {f}"));
+            }
+            e.anim_step("Remove Nodegraph Port Wire", |e| {
+                let i = &mut port_mut(&mut e.scene, id).instances[n];
+                i.feeds.retain(|f| !gone.contains(&f.as_str()));
+                Ok(true)
+            })?;
+        }
         "operandi.graph.ngPortUnplace" => {
             let (id, n) = instance_arg(e, a)?;
             if port_ref(&e.scene, id).instances[n].receiving {
@@ -388,6 +433,11 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command
             }
             e.anim_step("Remove Nodegraph Port Instance", |e| {
                 port_mut(&mut e.scene, id).instances.remove(n);
+                renumber_elbows(&mut e.scene, id, |i| match i.cmp(&n) {
+                    std::cmp::Ordering::Less => Some(i),
+                    std::cmp::Ordering::Equal => None,
+                    std::cmp::Ordering::Greater => Some(i - 1),
+                });
                 Ok(true)
             })?;
         }
@@ -422,12 +472,20 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<crate::Command
             let id = port_arg(e, a)?;
             e.anim_step("Delete Nodegraph Port", |e| {
                 e.scene.animation.rig.graph_ports.retain(|p| p.id != id);
+                renumber_elbows(&mut e.scene, id, |_| None);
                 Ok(true)
             })?;
         }
         _ => return Err(format!("Unknown command {name}")),
     }
     Ok(None)
+}
+
+/// The giving instances' numbers, in order.
+fn given_numbers(instances: &[PortInstance]) -> Vec<usize> {
+    (0..instances.len())
+        .filter(|i| !instances[*i].receiving)
+        .collect()
 }
 
 /// `operandi.graph.ngPortUnbind` (NG-69): the source and the receiving
@@ -440,7 +498,10 @@ fn unbind(e: &mut Editor, a: &Args) -> Result<(), String> {
         p.node.clear();
         p.channel.clear();
         p.instances.retain(|i| !i.receiving);
-        Ok(*p != before)
+        let changed = *p != before;
+        let kept = given_numbers(&before.instances);
+        renumber_elbows(&mut e.scene, id, |i| kept.iter().position(|k| *k == i));
+        Ok(changed)
     })?;
     Ok(())
 }
@@ -468,6 +529,7 @@ fn bind(e: &mut Editor, a: &Args) -> Result<(), String> {
     let [x, y] = at_arg(a)?;
     e.anim_step("Bind Nodegraph Port", |e| {
         let p = port_mut(&mut e.scene, id);
+        let kept = given_numbers(&p.instances);
         (p.node, p.channel) = (node, channel);
         p.instances.retain(|i| !i.receiving);
         p.instances.insert(
@@ -480,6 +542,10 @@ fn bind(e: &mut Editor, a: &Args) -> Result<(), String> {
                 feeds: Vec::new(),
             },
         );
+        // The receiving instance is number 0; the giving ones follow it.
+        renumber_elbows(&mut e.scene, id, |i| {
+            kept.iter().position(|k| *k == i).map(|at| at + 1)
+        });
         Ok(true)
     })?;
     Ok(())

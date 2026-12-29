@@ -23,6 +23,8 @@ use crate::form::Proficiency;
 use crate::form::command_form::{self as cf, Control, FormStore, IconMode, Item, Look, Variant};
 use crate::toolbox::{ButtonStyle, CommandButton, ToolFace, cell_height, row_height};
 use crate::unavailable::Gate;
+use crate::window_layout::nested_buttons;
+use crate::window_layout::toolbox_columns;
 use crate::window_layout::toolbox_rhythm as rhythm;
 use crate::*;
 use operandi_core::command_runtime::CommandState;
@@ -140,10 +142,18 @@ pub(crate) fn shipped_store(layouts_folder: Option<&Path>) -> FormStore {
     }
 }
 
-/// A flat row's look: an icon row with `icon`, or the tool's icon for a
-/// tool's line, else a text row.
-fn flat_style(control: &Control, line: &str) -> ButtonStyle {
-    match control_icon(control, line) {
+/// A flat row's look: its picture file, else its icon (the shown
+/// variant's, its own or its tool's), else a text row.
+fn flat_style(
+    control: &Control,
+    line: &str,
+    shown: Option<&Variant>,
+    picture: Option<TextureId>,
+) -> ButtonStyle {
+    if let Some(texture) = picture {
+        return ButtonStyle::Picture(texture);
+    }
+    match shown_icon(control, line, shown) {
         Some(icon) => ButtonStyle::IconRow(icon),
         None => ButtonStyle::TextRow,
     }
@@ -154,7 +164,9 @@ fn flat_style(control: &Control, line: &str) -> ButtonStyle {
 fn as_cell(style: ButtonStyle) -> ButtonStyle {
     match style {
         ButtonStyle::IconRow(icon) => ButtonStyle::Cell(icon),
-        ButtonStyle::Picture(texture) => ButtonStyle::PictureCell(texture),
+        ButtonStyle::Picture(texture) | ButtonStyle::PictureCommand(texture) => {
+            ButtonStyle::PictureCell(texture)
+        }
         ButtonStyle::TextRow | ButtonStyle::Centered => ButtonStyle::Initials,
         cell => cell,
     }
@@ -164,7 +176,9 @@ fn as_cell(style: ButtonStyle) -> ButtonStyle {
 /// 2026-11-30: Text only): no icon or picture.
 fn as_text(style: ButtonStyle) -> ButtonStyle {
     match style {
-        ButtonStyle::IconRow(_) | ButtonStyle::Picture(_) => ButtonStyle::TextRow,
+        ButtonStyle::IconRow(_) | ButtonStyle::Picture(_) | ButtonStyle::PictureCommand(_) => {
+            ButtonStyle::TextRow
+        }
         other => other,
     }
 }
@@ -228,6 +242,16 @@ fn toolbox_style(
         (IconMode::Both, Some(icon)) => ButtonStyle::IconRow(icon),
         (IconMode::Icon, None) if compact => ButtonStyle::Initials,
         _ => ButtonStyle::TextRow,
+    }
+}
+
+/// A toolbox-look button's face with a picture file for its icon.
+fn picture_style(texture: TextureId, icons: IconMode, command_row: bool) -> ButtonStyle {
+    match icons {
+        _ if command_row => ButtonStyle::PictureCommand(texture),
+        IconMode::Icon => ButtonStyle::PictureCell(texture),
+        IconMode::Both => ButtonStyle::Picture(texture),
+        IconMode::Text => ButtonStyle::TextRow,
     }
 }
 
@@ -298,7 +322,7 @@ fn shown_tag(shown: Option<&Variant>) -> Option<&str> {
 }
 
 /// The variant of `control` for exactly the keys `held`, if it has one.
-fn variant_for(control: &Control, held: Mods) -> Option<&Variant> {
+pub(crate) fn variant_for(control: &Control, held: Mods) -> Option<&Variant> {
     let v = &control.variants;
     match held {
         h if h == Mods::SHIFT => v.shift.as_ref(),
@@ -306,6 +330,25 @@ fn variant_for(control: &Control, held: Mods) -> Option<&Variant> {
         h if h == Mods::ALT => v.alt.as_ref(),
         _ => None,
     }
+}
+
+/// Cmd (Ctrl off macOS) is held.
+fn command_key(ui: &Ui) -> bool {
+    ui.input(|i| i.modifiers.command)
+}
+
+/// The line a click runs with `mods` held at the press. Cmd never swaps a
+/// button (MB-Q6), but it still runs an unlabelled Ctrl line, as it does
+/// on buttons with no labelled variant ([`cf::Variants`]).
+fn clicked_line<'c>(control: &'c Control, line: &'c str, mods: Mods, command: bool) -> &'c str {
+    let by_command = || match control.variants.ctrl.as_ref() {
+        Some(Variant::Line(line)) if command && mods == Mods::NONE => Some(line.as_str()),
+        _ => None,
+    };
+    variant_for(control, mods)
+        .map(Variant::line)
+        .or_else(by_command)
+        .unwrap_or(line)
 }
 
 /// A tooltip's `{variants}`: "Shift: Label · Option: Label", each variant
@@ -369,7 +412,10 @@ impl Operandi {
         if line.starts_with('@') {
             return Some(CommandState::default());
         }
-        self.commands.state(self, line)
+        let state = self.commands.state(self, line);
+        state
+            .or_else(|| self.kit_python_state(line))
+            .or_else(|| self.kit_python_waiting(line))
     }
 
     /// The line is known and can run now (LAY-85's show-only-when).
@@ -423,7 +469,14 @@ impl Operandi {
         }
         let mut groups = rhythm::Groups::default();
         let ends = rhythm::group_ends(&items);
-        for (item, last) in items.into_iter().zip(ends) {
+        // A popover fits more buttons per line as it widens.
+        let columns = if open && self.toolbar.drawing_columns {
+            toolbox_columns::columns(ui.available_width())
+        } else {
+            1
+        };
+        let mut items = items.into_iter().zip(ends).peekable();
+        while let Some((item, last)) = items.next() {
             if list && skip == 0 && self.pop_out_item(ui, &item, bar_icons) {
                 continue;
             }
@@ -447,6 +500,13 @@ impl Operandi {
                 self.open_item(ui, item, compact, &mut skip);
                 continue;
             }
+            if columns > 1 {
+                let (line, last) = toolbox_columns::line((item, last), &mut items, columns);
+                let grow = groups.before(ui, &line[0], last);
+                self.toolbar.drawing_commands = groups.commands;
+                self.columns_line(ui, line, columns, grow, &mut skip);
+                continue;
+            }
             let grow = groups.before(ui, &item, last);
             self.toolbar.drawing_commands = groups.commands;
             self.open_grown_item(ui, item, grow, &mut skip);
@@ -460,7 +520,7 @@ impl Operandi {
     /// An Open item whose rows are drawn `grow` taller (a group's edge
     /// row, TBH-05). A row that can't grow (a checkbox, a field) keeps its
     /// height and the extra becomes space round it.
-    fn open_grown_item(
+    pub(crate) fn open_grown_item(
         &mut self,
         ui: &mut Ui,
         item: Item,
@@ -894,6 +954,21 @@ impl Operandi {
         self.form_button(ui, control, icons, Place::Row(width));
     }
 
+    /// The picture `control` wears (`iconFile`, or its kit tool's), unless a held key
+    /// shows another command on the button.
+    pub(crate) fn control_picture(
+        &mut self,
+        ctx: &Context,
+        control: &Control,
+        shown: Option<&Variant>,
+    ) -> Option<TextureId> {
+        if shown.is_some() {
+            return None;
+        }
+        let path = self.control_picture_file(control)?;
+        self.workbench_icon(ctx, &path)
+    }
+
     /// The tooltip a form button running `line` shows.
     pub(crate) fn form_button_tooltip(&self, control: &Control, line: &str) -> Option<String> {
         self.button_tooltip(control, line)
@@ -949,10 +1024,17 @@ impl Operandi {
                     tag: shown_tag(shown),
                     binding: (!control.no_shortcut).then_some(keys),
                 };
-                if self.form_tool_button(ui, control, line, vec2(width, height), icon_only, face) {
+                let picture = self.control_picture(ui.ctx(), control, shown);
+                let size = vec2(width, height);
+                if picture.is_none()
+                    && self.form_tool_button(ui, control, line, size, icon_only, face)
+                {
                     return;
                 }
-                let style = toolbox_style(control, line, shown, icons, compact, command_row);
+                let style = match picture {
+                    Some(texture) => picture_style(texture, icons, command_row),
+                    None => toolbox_style(control, line, shown, icons, compact, command_row),
+                };
                 let height = if command_row {
                     crate::toolbox::command_row_height()
                 } else {
@@ -973,7 +1055,9 @@ impl Operandi {
                 }
                 let response = self.command_button(ui, button);
                 if let Some(tag) = shown_tag(shown) {
-                    crate::toolbox::paint_corner_tag(ui, response.rect, tag, state.on);
+                    let cell = response.rect;
+                    let icon = style.icon_rect(cell);
+                    crate::button_badge::paint(ui, cell, icon, tag, state.on);
                 }
                 response
             }
@@ -1021,19 +1105,12 @@ impl Operandi {
                 self.command_button(ui, button)
             }
             Look::Flat => {
+                let picture = self.control_picture(ui.ctx(), control, shown);
                 let mut button = CommandButton {
                     active: state.on,
                     unavailable: state.unavailable.as_deref(),
                     shortcut: (!control.no_shortcut).then_some(keys),
-                    ..CommandButton::row(
-                        ui,
-                        line,
-                        label,
-                        match shown_icon(control, line, shown) {
-                            Some(icon) => ButtonStyle::IconRow(icon),
-                            None => flat_style(control, line),
-                        },
-                    )
+                    ..CommandButton::row(ui, line, label, flat_style(control, line, shown, picture))
                 };
                 if let Place::Row(w) = place {
                     button.size = vec2(w, button.size.y);
@@ -1047,6 +1124,7 @@ impl Operandi {
         } else if response.clicked() {
             self.run_form_line(ui, control, line);
         }
+        self.pick_opener_menu(&response, line);
         let tip = self.button_tooltip(control, line).unwrap_or_default();
         let tip = crate::ui_text::with_cut_text(&response, &tip);
         if !tip.is_empty() {
@@ -1070,17 +1148,19 @@ impl Operandi {
             // A full-width row shows its shortcut after the label.
             Place::Column => {
                 let text = format!("{label}    {}", self.shortcut(keys));
-                let button = Button::new(text).selected(state.on);
+                let button = theme::lit::button(Button::new(text), state.on);
                 ui.add_sized(vec2(width, row_height()), |ui: &mut Ui| {
                     ui.gated(why, button)
                 })
             }
-            Place::Row(w) => ui.gated(
-                why,
-                Button::new(label)
-                    .selected(state.on)
-                    .min_size(vec2(w, row_height())),
-            ),
+            Place::Row(w) => {
+                // A longer variant label is cut, never widening the row (MB).
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let room = w - 2. * ui.spacing().button_padding.x;
+                let text = crate::button_variants::fit_label(ui, label, &font, room);
+                let button = Button::new(text).min_size(vec2(w, row_height()));
+                ui.gated(why, theme::lit::button(button, state.on))
+            }
         };
         self.toolbox_rects.insert(label.to_owned(), response.rect);
         response
@@ -1235,17 +1315,11 @@ impl Operandi {
     /// A labelled-variant button's click runs what it showed at the press
     /// (MB-10/12), its own line when no variant key was held.
     fn run_shown_variant(&mut self, ui: &Ui, control: &Control, line: &str, response: &Response) {
-        let press = Id::new(("form-variant-press", line));
-        if let Some(mods) = self.button_variants.press_on(ui, response.rect) {
-            ui.ctx().data_mut(|d| d.insert_temp(press, mods));
-        }
+        let key = Id::new(("form-variant", line));
+        let mods = self.button_variants.click_mods(ui, key, response);
         if !response.clicked() {
             return;
         }
-        let mods = ui
-            .ctx()
-            .data_mut(|d| d.remove_temp::<Mods>(press))
-            .unwrap_or_else(|| self.button_variants.held());
         // As the MB variant buttons: nothing while a modal, menu,
         // navigation drag or layout gesture owns the input (PM-T08/T09).
         if !self.editor_input_allowed(ui.ctx())
@@ -1254,9 +1328,7 @@ impl Operandi {
         {
             return;
         }
-        let run = variant_for(control, mods)
-            .map_or(line, Variant::line)
-            .to_owned();
+        let run = clicked_line(control, line, mods, command_key(ui)).to_owned();
         self.execute(&run);
     }
 
@@ -1328,16 +1400,23 @@ impl Operandi {
             .data(|d| d.get_temp::<usize>(face_id))
             .unwrap_or(start)
             .min(controls.len() - 1);
-        let (control, line) = (&controls[face], lines[face]);
-        let why = if states.iter().any(|s| s.unavailable.is_none()) {
-            None
-        } else {
-            states.iter().find_map(|s| s.unavailable.clone())
-        };
+        // UIC-27: while its key is held the button is its alternate.
+        let swapped = nested_buttons::shown(&controls[face], self.button_variants.held());
+        let control = swapped.as_ref().unwrap_or(&controls[face]);
+        let line = control.command.as_deref().unwrap_or_default();
+        let state = self.nested_state(&states, swapped.as_ref());
         let mut button = CommandButton {
-            active: states.iter().any(|s| s.on),
-            unavailable: why.as_deref(),
-            ..CommandButton::row(ui, line, label_of(face), flat_style(control, line))
+            active: state.on,
+            unavailable: state.unavailable.as_deref(),
+            // The key hint belongs to what shows (OPS-05).
+            shortcut: Some(line),
+            // Keyed by the face whatever it shows.
+            ..CommandButton::row(
+                ui,
+                lines[face],
+                shown_label(control, line, None),
+                flat_style(control, line, None, None),
+            )
         };
         // TMB-14: a Button-Stack in Compact is its face's icon cell, with
         // the same corner marker, hold and pick.
@@ -1373,36 +1452,18 @@ impl Operandi {
         if response.secondary_clicked() {
             open = !open;
         }
+        let mods = self
+            .button_variants
+            .click_mods(ui, Id::new(("form-flyout", key)), &response);
         if response.clicked() {
             if held {
                 // The release ending a hold doesn't also run the face.
                 ui.ctx().data_mut(|d| d.insert_temp(held_id, false));
-            } else if let Some(reason) = &states[face].unavailable {
-                self.status = reason.clone();
             } else {
-                self.run_form_line(ui, control, line);
+                self.run_nested(&controls[face], mods, command_key(ui));
             }
         }
-        // Tooltip names: the label, else the command's name in words.
-        let tip_name = |i: usize| {
-            if controls[i].label.is_empty() {
-                crate::ui_text::command_title(lines[i])
-            } else {
-                controls[i].label.clone()
-            }
-        };
-        let face_tip = if !control.tooltip.is_empty() {
-            self.form_tooltip(&control.tooltip, line)
-        } else if let Some(reason) = &states[face].unavailable {
-            reason.clone()
-        } else {
-            self.line_tooltip(line).unwrap_or_else(|| tip_name(face))
-        };
-        let names: Vec<String> = (0..controls.len()).map(tip_name).collect();
-        let tip = crate::ui_text::with_cut_text(
-            &response,
-            &format!("{face_tip} · hold or right-click for {}", names.join(", ")),
-        );
+        let tip = self.nested_tooltip(controls, face, control, &response);
         let response = response.on_hover_text(crate::ui_text::hover_text(&tip));
         if open {
             let mut picked = None;
@@ -1602,6 +1663,73 @@ impl Operandi {
         response.on_hover_text(crate::ui_text::hover_text(&tip));
     }
 
+    /// The lit and greyed state of a nested button: its alternate's own
+    /// while that shows; else lit while any entry is on, and greyed (with
+    /// the first reason) only while none can run (UIC-223).
+    fn nested_state(&self, states: &[CommandState], swapped: Option<&Control>) -> CommandState {
+        if let Some(line) = swapped.and_then(|c| c.command.as_deref()) {
+            return self.line_state(line).unwrap_or_else(|| CommandState {
+                unavailable: Some(format!("Unknown command: {line}")),
+                on: false,
+                title: None,
+            });
+        }
+        let none_can_run = states.iter().all(|s| s.unavailable.is_some());
+        CommandState {
+            unavailable: states
+                .iter()
+                .find_map(|s| s.unavailable.clone())
+                .filter(|_| none_can_run),
+            on: states.iter().any(|s| s.on),
+            title: None,
+        }
+    }
+
+    /// The tooltip of a nested button that wears entry `face` and shows
+    /// `control` (that entry, or its alternate): its own text with the keys
+    /// it answers to (UIC-27), then the names of the entries behind it.
+    fn nested_tooltip(
+        &self,
+        controls: &[Control],
+        face: usize,
+        control: &Control,
+        response: &Response,
+    ) -> String {
+        let line_of = |c: &Control| c.command.clone().unwrap_or_default();
+        // The label, else the command's name in words.
+        let name = |c: &Control| match c.label.as_str() {
+            "" => crate::ui_text::command_title(&line_of(c)),
+            label => label.to_owned(),
+        };
+        let line = line_of(control);
+        let tip = if !control.tooltip.is_empty() {
+            let keys = variant_list(&controls[face], &line_of(&controls[face]));
+            self.form_tooltip(&control.tooltip.replace("{variants}", &keys), &line)
+        } else if let Some(reason) = self.line_state(&line).and_then(|s| s.unavailable) {
+            reason
+        } else {
+            self.line_tooltip(&line).unwrap_or_else(|| name(control))
+        };
+        let names: Vec<String> = controls.iter().map(name).collect();
+        let tip = format!(
+            "{} · hold or right-click for {}",
+            tip.trim_end(),
+            names.join(", ")
+        );
+        crate::ui_text::with_cut_text(response, &tip)
+    }
+
+    /// Runs what a nested button wearing `worn` showed when it was pressed
+    /// with `mods` held (MB-10/12), or says why that can't run.
+    fn run_nested(&mut self, worn: &Control, mods: Mods, command: bool) {
+        let own = worn.command.as_deref().unwrap_or_default();
+        let line = clicked_line(worn, own, mods, command);
+        match self.line_state(line).and_then(|s| s.unavailable) {
+            Some(reason) => self.status = reason,
+            None => self.execute(line),
+        }
+    }
+
     /// A tooltip with `{shortcut}` replaced by the line's binding (the
     /// editable input map), or "unassigned".
     /// `{binding}` is the binding as a button draws it ("  [P] "), or
@@ -1629,9 +1757,7 @@ impl Operandi {
         if tooltip.contains("{chord}") {
             // As the input map displays it (batch 6: the sculpt brushes).
             let chord = self
-                .bindings
-                .get(line)
-                .filter(|b| !b.is_empty())
+                .shown_chord(line)
                 .map_or_else(|| "Unassigned".to_owned(), |b| input::display_chord(b));
             tooltip = tooltip.replace("{chord}", &chord);
         }
@@ -1759,7 +1885,7 @@ impl Operandi {
     }
 
     /// A click: the variant line for the keys held, else the line.
-    fn run_form_line(&mut self, ui: &Ui, control: &Control, line: &str) {
+    pub(crate) fn run_form_line(&mut self, ui: &Ui, control: &Control, line: &str) {
         let mods = ui.input(|i| i.modifiers);
         let run = control
             .variants
@@ -1803,7 +1929,10 @@ impl Operandi {
         }
         self.workbench_reverted(id);
         self.status = match self.forms.revert(id) {
-            Ok(true) => format!("Form {id} is back to its shipped version"),
+            Ok(true) => match self.forms.kit_form(id) {
+                Some(kit) => format!("Form {id} is back to the {} kit's version", kit.kit_name),
+                None => format!("Form {id} is back to its shipped version"),
+            },
             Ok(false) => format!("Form {id} has no changes to revert"),
             Err(e) => format!("Couldn't revert form {id}: {e}"),
         };

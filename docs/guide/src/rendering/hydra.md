@@ -142,15 +142,15 @@ folder from a script, and `operandi.kit.disable id:delight` takes
 
 What to expect:
 
-- **Known issue:** 3Delight currently renders materials too shiny (a
-  bug in 3Delight's MaterialX shaders that ignores how reflective a
-  surface should be). It will look right once 3Delight's makers fix
-  it. The install and **Turn On Kit** dialogs
-  show the same note. Cycles shows the materials as they are.
-  3Delight's **Simple Lighting** row (under **Renderer Settings**)
-  hides the shine and renders faster, but only because it leaves out
-  reflections altogether: a metal turns black. Use it to check colours
-  and image maps, not for final pictures.
+- **Gloss, metals and clear coats** are worked out by Operandi's Hydra
+  kit, because 3Delight 2.9's own MaterialX shaders make every glossy
+  surface reflect all its light and every metal white. The strength
+  follows the material, close to Cycles but not exactly the same. The
+  **Turn On Kit** note about materials being too shiny is from before
+  this.
+- 3Delight's **Simple Lighting** row (under **Renderer Settings**) renders
+  faster because it leaves out reflections altogether: a metal turns
+  black. Use it to check colours and image maps, not for final pictures.
 - Materials render from their OpenPBR values, through 3Delight's own
   MaterialX shaders; image maps and light strengths match Cycles.
 - **Samples** on the Render item set 3Delight's shading samples (its
@@ -185,30 +185,46 @@ them from a script.
 | Part of the scene | In Storm |
 |---|---|
 | Meshes, UVs, smoothing | As Cycles gets them. Both sides of every polygon are drawn. |
-| Materials | From each material's OpenPBR values, as MaterialX (with image maps, as USD's preview surface; see below): colours, roughness, metalness, coat, emission, opacity, and image maps with their UV set, repeat, rotation and wrap. |
+| Materials | The whole material as MaterialX: blended and layered image maps, patterns, gradients, occlusion, node graph layers, masks and locator projections as well as plain values. In Storm, a material with very many image maps is simplified (see below). |
 | Directional, point, spot, area and cylinder lights | Yes, with the same strength units as Cycles. On Linux directional lights cast shadows; on the Mac no light does (see below). |
 | Normal maps | Yes, including those of imported USD materials. |
 | Photometric lights | Lit as point lights; Storm doesn't read the IES profile. |
-| The Environment | Its colours and gradients light the scene and show behind it; a lat-long picture is used as it is. |
+| The Environment | Its colours and gradients light the scene and show behind it; a lat-long picture is used as it is. In the 3D view it shows behind Storm's surfaces only when the view's **Background** is **Environment**; otherwise the view's own background shows there. |
 | Cameras | Perspective and orthographic, with film shift and clipping. |
 
 When something can't be carried over, the Render window lists it in the
 render's notes instead of guessing. Things to expect there:
 
-- **Shader Tree layers with no MaterialX form yet** (procedurals, layered
-  blends, bump): the material is drawn from its nearest flat values. An
-  image layer that only changes the one below it, such as an ambient
-  occlusion map multiplied over the colour (imported USD materials have
-  these), is left out, and the image under it is drawn.
+- **Occlusion, Gabor Noise and Stitch Holes** are baked to image maps,
+  because MaterialX has nothing like them. A final render waits for that
+  (seconds, on a heavy mesh longer). A 3D view or the Preview draws without
+  them first, and again with them shortly after you stop changing things.
+  Occlusion and Stitch Holes need UVs that don't overlap; without them the
+  notes say so. Replicator copies share the first copy's occlusion.
+- **Cellular and Poisson Cells** have cells of the same size and look as in
+  Cycles, but not in the same places.
+- **Gradients by camera distance or screen position**, and random colours per
+  object or particle, are one flat value, named in the notes.
+- **Bump** is drawn at the depth Cycles gives it, except on materials
+  that are simplified (see image maps below).
+  Arnold shades steep bumps a little darker than Cycles does.
+- **Displacement** moves the surface before Storm gets it, cut as finely
+  as **Settings > Geometry** says. A picture or a vertex map can drive it.
+  Three things differ from Cycles: a surface that would need more than
+  about four million triangles is cut more coarsely (the notes give the
+  size); a live view cuts coarser than a final render; and a height that
+  depends on the view or on nearby surfaces is only partly followed.
+- **Displacement inside a Node Material's graph** isn't drawn.
 - **Node Materials kept as MaterialX graphs** (an imported material
-  whose network Operandi can't turn into layers): Storm draws the
-  graph's plain values and image maps; an input that is computed some
-  other way (a noise, say) is left at its default.
-- **Materials with image maps** are drawn by Storm through USD's preview
-  surface rather than MaterialX in this version (other renderers get
-  MaterialX): colour, roughness, metalness,
-  coat, emission, opacity and normal maps all show, but OpenPBR's other
-  lobes (sheen, subsurface, thin film) don't.
+  whose network Operandi can't turn into layers) are drawn whole when
+  they cover the surface.
+- **Materials with very many image maps** (more than 60 on the Mac, 12 on
+  Linux and Windows) are drawn by Storm through USD's preview surface, a
+  simpler material: one image map or plain value each for colour,
+  roughness, metalness, coat, emission, opacity and the normal. Blended
+  layers, sheen, subsurface and thin film don't show, and the notes name
+  the material. Graphics drivers limit how many image maps one material
+  can read. Other renderers get the whole material.
 - **No shadows on the Mac**: Storm lights every surface a light faces,
   whatever stands in between, and the render's notes say "Storm can't
   draw shadows on macOS yet". Storm's shadow maps don't draw with the
@@ -289,22 +305,26 @@ Operandi's geometry, not Storm's picture.
   moment behind the scene. The selection wire, points and selected
   polygons then stay with the picture, so they don't slide off the mesh,
   and catch up with it when it catches up.
+- **While you rotate, pan or zoom**, the wire, grid and handles are drawn
+  from the same camera as Storm's picture, so they turn with the model.
+  In a scene that Storm draws slowly, the whole view follows the mouse at
+  Storm's pace.
 
 - **Tumbling** sends Storm only the camera, so it stays smooth.
   **Editing** sends only what changed: a moved item sends its place, an
   edited mesh sends that mesh, a changed light or Environment sends the
   lights or the world. Adding or deleting items or changing materials
   sends the whole scene again.
-- **While it starts**, the view's lower-left corner says "Storm:
+- **While it starts**, the bottom centre of the view says "Storm:
   Starting Storm…" with the seconds waited, until the first picture.
-  After that it just says **Storm**; hover it to see what Storm can't
+  After that the lower-left corner says **Storm**; hover it to see what Storm can't
   draw of this scene (for example "Storm can't draw shadows on macOS
   yet … use Cycles for shadows").
 - **A scene with no lights** is lit from the camera in this view so you
   can see it (the note says so). A render (F9) with Storm stays black,
   as the scene asks.
 - **If Storm stops** (it runs as its own program, so a crash never takes
-  Operandi down), the corner says **Storm stopped** with the reason on
+  Operandi down), the bottom centre says **Storm stopped** with the reason on
   hover, and a **Restart** button starts it again.
 - **To go back**, pick any shading style in the Display menu.
 
@@ -313,6 +333,18 @@ shows Wireframe. The choice isn't saved with the scene or the layout.
 `operandi.view.hydra on:true` (or `on:false`; bare toggles) does the
 same from a script for the active view.
 
+### Adjust a live renderer from the view
+
+Press **O** over a view drawn by a renderer kit. If it has settings to
+show, **Viewport Properties** opens on that renderer’s tab, for example
+**Storm Options**. You can still choose **Lux Options** or **Cycles
+Options** where available.
+
+You edit the same settings as on the **Render** item. Changes apply to
+every view using that renderer and to renders made with it. Undo works,
+and the settings save with the scene. You can keep a different renderer
+selected for **F9**.
+
 ### Other kits' live renderers
 
 A renderer kit whose renderer runs live (it says `live = true` in its
@@ -320,8 +352,8 @@ A renderer kit whose renderer runs live (it says `live = true` in its
 listed in the Display menu right under Storm, by its own name, as soon
 as the kit is installed and on and its helper runs on this computer. It
 draws the view the same way Storm does: Operandi's grid, selection and
-handles on top, its status in the lower-left corner, a Restart button if
-it stops. Picking it in a view that shows Storm swaps the renderer;
+handles on top, its status at the bottom centre while it starts, a Restart
+button if it stops. Picking it in a view that shows Storm swaps the renderer;
 turning its kit off puts the view back to its shading style.
 `operandi.view.hydra on:true renderer:<kit id>.<name>` picks it from a
 script.
@@ -369,6 +401,15 @@ snapshot. To look at that stage:
 2. Render. The render's notes say where `scene.usda` was written.
 3. Open it in any USD viewer. Without `OPERANDI_KEEP_RENDER_SNAPSHOT`,
    the copy kept is `last-scene.usda` in the kit's cache folder.
+
+`OPERANDI_HYDRA_MATERIALX_IMAGES=0` makes Storm draw every material with
+image maps through the preview surface; `1` lifts the limit on their number.
+
+`OPERANDI_3DELIGHT_WORKAROUNDS=0` sends 3Delight the materials untouched,
+to see whether a newer 3Delight still needs the kit's help with gloss,
+metals, coats and normal maps.
+`OPERANDI_ARNOLD_WORKAROUNDS=0` does the same for Arnold's glow, picture
+colours and alpha.
 
 The kit's helper is its own program, `operandi-hydra`, under the Apache
 licence; it reads the snapshot described in [The render snapshot

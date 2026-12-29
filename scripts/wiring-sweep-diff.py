@@ -77,7 +77,9 @@ def compare_fields(now, before):
     broken, fixed = [], []
     for name, result in sorted(now.items()):
         was = before.get(name, "(new field)")
-        if (result == "ok") == (was == "ok"):
+        # A field added since last time counts when it has a problem; it was
+        # never "ok", so the comparison below would skip it.
+        if was != "(new field)" and (result == "ok") == (was == "ok"):
             continue
         if result != "ok":
             broken.append((name, was, result))
@@ -248,9 +250,12 @@ def self_test():
                 json.dump([{"opener": o, "label": l, "key": None, "problems": p}
                            for (o, l), p in rows.items()], f)
         fields(a, {("tool.set bevel", "Round"): [], ("tool.set x", "Seed"): ["scrub: nothing"]})
-        fields(b, {("tool.set bevel", "Round"): ["scrub: nothing"], ("tool.set x", "Seed"): []})
+        fields(b, {("tool.set bevel", "Round"): ["scrub: nothing"], ("tool.set x", "Seed"): [],
+                   ("plane", "Center X"): ["undo leaves it"], ("plane", "Angle"): []})
         md, code = report(b, a)
-        assert "4 new problem(s)" in md, md
+        assert "5 new problem(s)" in md, md
+        assert "`plane / Center X`: (new field) -> **undo leaves it**" in md, md
+        assert "plane / Angle" not in md, md
         assert "`tool.set bevel / Round`: ok -> **scrub: nothing**" in md, md
         assert "tool.set x / Seed" in md.split("Fixed since")[1], md
         os.remove(os.path.join(a, "field-sweep.json"))

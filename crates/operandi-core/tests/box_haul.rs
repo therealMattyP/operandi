@@ -31,3 +31,20 @@ fn hauling_past_the_opposite_side_flips_and_from_center_stays_symmetric() {
         .unwrap();
     assert_eq!((centered.min.z, centered.max.z), (-3., 3.));
 }
+
+/// #1451, measured on a 1 x 2 x 3 box: a Ctrl drag makes every side as long
+/// as the dragged one would be in Resize from Center; the centre stays.
+#[test]
+fn hauling_evenly_makes_a_cube_of_the_dragged_side() {
+    let b = BoxBounds::new(DVec3::new(1., 2., 3.), DVec3::new(1., 2., 3.)).unwrap();
+    for (axis, coordinate, side) in [(0, 1.73, 1.46), (0, 0.27, 1.46), (1, 2.975, 1.95)] {
+        let cube = b.haul_evenly(axis, coordinate).unwrap();
+        assert!(cube.position().abs_diff_eq(b.position(), 1e-12));
+        assert!(
+            cube.size().abs_diff_eq(DVec3::splat(side), 1e-12),
+            "{axis}: {}",
+            cube.size()
+        );
+    }
+    assert!(b.haul_evenly(3, 1.).is_err() && b.haul_evenly(0, f64::NAN).is_err());
+}

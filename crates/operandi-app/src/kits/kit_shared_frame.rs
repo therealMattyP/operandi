@@ -426,10 +426,14 @@ mod tests {
         std::fs::write(&path, vec![0u8; 200]).unwrap();
         let f = SharedFile::open(&path).unwrap();
         assert_eq!(current(&f), None, "no magic");
+        // A new file each time: a mapped one is never resized in place, and
+        // Windows refuses it.
+        let path = temp("refuse-whole");
         write_test_file(&path, 64, &[(4, 2, frame_4x2([1, 2, 3]))]);
         let f = SharedFile::open(&path).unwrap();
         assert!(current(&f).is_some());
         // a frame bigger than its slot
+        let path = temp("refuse-small-slot");
         write_test_file(&path, 16, &[(4, 2, frame_4x2([1, 2, 3])[..16].to_vec())]);
         let f = SharedFile::open(&path).unwrap();
         assert_eq!(current(&f), None);

@@ -61,7 +61,7 @@ fn curves_save_and_load() {
     m.faces.push(Face {
         vertices: vec![0, 1],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

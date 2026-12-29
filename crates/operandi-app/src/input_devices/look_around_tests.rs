@@ -36,14 +36,15 @@ fn look_keeps_the_eye_and_turns_the_view_in_perspective() {
 }
 
 #[test]
-fn look_from_top_view_keeps_the_eye_and_frees_the_view() {
+fn look_leaves_the_fixed_views_alone() {
     let mut a = crate::tests::box_app();
-    a.camera.view = View::Top;
-    let (e, f) = (eye(&a), forward(&a));
-    look(&mut a, vec2(30., 10.));
-    assert_eq!(a.camera.view, View::Orthographic);
-    assert!((eye(&a) - e).length() < 1e-9, "{} vs {e}", eye(&a));
-    assert!(forward(&a).dot(f) < 0.9999, "the view turned");
+    for view in crate::fixed_view_tests::FIXED {
+        a.camera.view = view;
+        let before = a.camera.placement();
+        look(&mut a, vec2(30., 10.));
+        assert_eq!(a.camera.view, view);
+        assert_eq!(a.camera.placement(), before, "{view:?}");
+    }
 }
 
 #[test]

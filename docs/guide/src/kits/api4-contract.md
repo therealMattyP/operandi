@@ -1,9 +1,34 @@
 <!-- help-ids: operandi.kit.edit, operandi.kit.driverStack, operandi.kit.driverWire ; template: concept ; since: 0.1.0 -->
-# API 4 contract preview
+# API 4 worker kits
 
-API 4 runs enabled kits in separate worker processes. This preview supports
-the echo fixture, Python callbacks using the recorded exchange types, and
-native library startup through the API 4.0 table.
+An API 4 kit runs its code in a worker, a program of its own beside
+Operandi. A crash in it can't take Operandi down. API 4 adds things the
+older kits can't do:
+
+| A worker kit can add | Capability it asks for | Read |
+|---|---|---|
+| One viewport tool | `tool.input@1` | [Try a live tool and panel](#try-a-live-tool-and-panel) |
+| One panel it draws from shapes | `ui.widget@1` | [Try a live tool and panel](#try-a-live-tool-and-panel) |
+| Changes to item channels from those | `scene.channels.edit@1` | [Try a document edit](#try-a-document-edit) |
+| Word that the scene changed | `scene.events@1` | [Try a live tool and panel](#try-a-live-tool-and-panel) |
+| Channel drivers and Schematic modifiers | `scene.channels.driver@1` | [Run channel drivers](#run-channel-drivers-in-the-schematic) |
+| Mesh operations that move points and keep UVs and materials | `mesh.positions@1` | [Run a Mesh Stack callback](#run-a-mesh-stack-callback) |
+| Mesh operations that change anything in a mesh | none: `effect = "mesh"` says it | [Whole meshes](mesh-packet.md) |
+| Items that draw themselves | `item.draw@1` | [Item kinds](items.md#items-that-draw-themselves-api-4) |
+
+**This part is still changing.** For a kit you want to share widely, use
+API 1 to 3 if they can do the job. Three things to know first:
+
+- An API 4 `kit.toml` can also have [commands, menus, panels, importers
+  and renderers](#add-commands-menus-and-panels). Only `[python]` is
+  refused.
+- A kit has at most one tool through `tool.input@1` and one panel through
+  `ui.widget@1`. It can have several [`[[tool]]` tables](tools.md).
+- The person approves the kit when they turn it on. Operandi asks again
+  only when the kit's files have changed.
+
+The rest of this page is for people who are comfortable building Operandi
+from its source.
 
 ## Try the echo worker
 
@@ -18,10 +43,59 @@ native library startup through the API 4.0 table.
 5. Turn **On** off to stop the worker. **Reload** restarts approved workers
    whose installed bytes still match, including workers that failed.
 
-Installing leaves the kit off. Trust lasts for the current app session.
-Review a kit again after replacing it or changing its files. Worker processes
+Installing leaves the kit off. Your approval is for the files you reviewed:
+Operandi keeps their digest and starts the kit again next time without
+asking. When any file differs, the kit stays off and System > Kits… says
+"Changed since you approved it"; turn it on to review the new files.
+Turning the kit off forgets the approval. Worker processes
 run with your account's file, program and network access. The digest checks
 the files you reviewed. The publisher is the one stated by the kit.
+
+## Develop a kit
+
+While you write a kit, every edit would ask for a review. Turn on
+**I Am Developing This Kit** in the kit's section of **System > Kits…** and
+confirm. The kit then stays approved when its files change, and its
+section's title says **Developing**. Edit the files in the Kits folder and
+choose **Reload** to run them.
+
+- Use it only for a kit you write: whatever is in the folder runs.
+- Only you can switch it, in the Kit Manager. There is no command for it.
+- Installing a package over the kit switches it off, so the package is
+  reviewed like any other.
+- Switching it off stops the kit if its files differ from the ones you
+  last reviewed.
+
+## Add commands, menus and panels
+
+An API 4 `kit.toml` holds every part of the kit. Next to the worker's own
+tables it takes `[[command]]`, `[[menu]]`, `[[panel]]`, `[[view]]`,
+`[[importer]]`, `[[renderer]]`, `[hydra]`, `[[material]]` and
+`[permissions]`. Fields and checks are those of the
+[kit.toml reference](manifest.md).
+
+```toml
+[[command]]
+name = "loom.pair"
+help = "Adds two empty meshes."
+run = ["mesh.new name:A", "mesh.new name:B"]
+
+[[menu]]
+path = "Loom/Add Pair"
+command = "loom.pair"
+```
+
+- These parts appear when you turn the kit on and leave when you turn it
+  off. They stay when the kit's worker fails. Only commands with a
+  `callback` need the worker, and grey out until it runs again.
+- A kit with only these parts (and `[[item]]`s that don't draw themselves)
+  needs no `[runtime]` and starts no worker. The Kit Manager shows **On**.
+- `[python]` is refused. Python runs in the worker, named by `[runtime]`.
+- The panel and view id `profile` belongs to the `[interaction]` widget.
+- A `[[command]]` can also run a function in the worker, named by
+  [`callback`](commands.md#run-a-function-of-the-kit).
+- **Reload** after changing the kit's files turns all of it off until you
+  review the kit again, unless you are [developing it](#develop-a-kit).
 
 ## Bundle a Python callback
 
@@ -38,7 +112,8 @@ def callback_bulk(request, data):
     return callback(request), data
 ```
 
-The worker calls `callback(request)` for a metadata-only exchange and
+An entry file whose kit only has commands with their own `callback` can
+leave this function out. The worker calls `callback(request)` for a metadata-only exchange and
 `callback_bulk(request, data)` for a request with one bulk packet. `data`
 is immutable Python `bytes`. Return the typed reply body and, for a bulk
 callback, any output bytes. The host supplies the reply stamp. The module
@@ -72,8 +147,52 @@ isolated interpreter.
 For native startup, use `[runtime.native]` with the target as the key and
 the library's package-relative path as the value. Use a lock for that target
 without `python_tag`. API 4.0 calls `op_kit_open` and checks the returned
-table. The echo probe is supplied by the worker. Native scene callbacks
-require additional table slots.
+table. The echo probe is supplied by the worker. A native library can move
+points (`op_mesh_positions_<callback>`) and, since API 4.1, run a tool or a
+whole-mesh step ([tools in C or C++](native-tools.md)). Other native scene
+callbacks require additional table slots.
+
+## Call Operandi from the worker
+
+The entry file can import `operandi`, the module
+[scripts use](../scripting/python-reference.md). Every function in it works
+the same way as in a script: commands, queries, meshes, undo groups, panels,
+`post` and `every`.
+
+```python
+import operandi
+
+def callback(request):
+    return {"kind": "echo", "value": request}
+
+def start(kit):
+    print("Started " + kit.name)
+    operandi.every(2.0, check, "Check")
+
+def check():
+    if operandi.selection()["item"] is None:
+        print("Nothing is selected")
+
+def stop():
+    print("Stopped")
+```
+
+- `start(kit)` runs when the kit is on and its worker is ready. `kit` has
+  `id`, `name`, `folder` and `python_folder`. The folder is a private copy
+  of the kit's files that goes when the worker stops: keep what you save
+  somewhere else.
+- `stop()` runs when the kit is turned off or reloaded. It has ten seconds.
+- `operandi.post(function, label)` asks for a turn, from any thread.
+  `operandi.every(seconds, function, label)` asks for one again and again.
+- `start`, `stop`, posted functions and timers take turns with scripts, one
+  at a time. Each is one undo step, named by its label. **Stop** in the
+  Script Console ends the one that runs.
+- What the kit prints goes to the Script Console.
+- A callback can't call Operandi: it gets its inputs and returns a reply. A
+  call from one, or from a thread the kit started, raises `RuntimeError`.
+  Use `operandi.post` there. Callbacks are answered while a turn is running.
+
+A worker without the Python runtime (native, echo) has no turns.
 
 ## Connect a host adapter
 
@@ -86,6 +205,8 @@ The adapter polls its own requests with the current document basis.
 
 Use `Worker::pages()` and `submit_bulk` to send a byte range in one call.
 The worker copies bytes across the pipe with a separate length prefix.
+One callback's packet holds up to 64 MiB each way. Calls from the worker
+into Operandi have no limit.
 Hold a `PageRead` if accepted output must survive a worker stop. Release
 the page handle when a read is finished. Scene adapters still validate
 the meaning of the returned picks, edits, forms and geometry.
@@ -132,7 +253,8 @@ The worker and kit communicate within the same process at this boundary.
 - Keep published offsets and signatures. Append new slots within the
   major and only write into the prefix supplied by the caller. The kit
   returns the initialized prefix size and its minor. `OpKitV4` at minor
-  zero contains only the header.
+  zero contains only the header; 4.1 appends the version of the
+  experimental [compiled tools](native-tools.md) the kit was built for.
 - `OpText` is counted UTF-8 in bytes. An empty span may use a null pointer.
   A tagged value carries a Boolean
   encoded as 0 or 1, a signed 64-bit integer, a double, text, or a scene
@@ -270,6 +392,9 @@ The Python worker requests `tool.input@1`, `ui.widget@1`, `scene.events@1`
 and `scene.channels.edit@1` in its manifest. The host still verifies the
 request's document, generation and revision. The edit capability permits
 built-in item channel edits. Event replies are read-only acknowledgements.
+For a tool that changes a mesh, a `[[tool]]` table is less work: see
+[modeling tools](tools.md).
+
 ## Run channel drivers in the Schematic
 
 A channel driver reads sampled channels and supplies values to other channels.
@@ -412,6 +537,10 @@ positions. It keeps the saved type ID `toy_ops.lift.item` and the
   step passes its input through. When the kit is available again, the
   same fields return to Properties. Freeze bakes a resolved result that
   you can use with the kit off.
+
+A step that adds, removes or retags anything uses `effect = "mesh"`
+instead: [steps that get the whole
+mesh](mesh-operations.md#steps-that-get-the-whole-mesh).
 
 Existing API 2 Python kits keep using `function(mesh, values, time)`.
 To exercise both installed API 4 callbacks on macOS or Linux, run

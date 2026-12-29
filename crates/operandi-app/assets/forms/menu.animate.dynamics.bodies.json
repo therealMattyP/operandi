@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.bodies",
+  "label": "Bodies",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.makeDynamic", "label": "Make Dynamic" },
+    { "command": "operandi.physics.makeKinematic", "label": "Make Kinematic" },
+    { "command": "operandi.physics.makeCollider", "label": "Make Collider" },
+    { "command": "operandi.physics.remove", "label": "Remove Physics" },
+    { "divider": "" },
+    { "command": "operandi.physics.replicas.freeze", "label": "Freeze Simulation" }
+  ]
+}

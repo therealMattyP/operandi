@@ -1,12 +1,11 @@
 <!-- help-ids: operandi.kit.check, operandi.kit.list, operandi.kit.install, operandi.kit.enable, operandi.kit.disable, operandi.kit.reload, operandi.kit.openFolder, operandi.kit.remove, operandi.kit.manager, Import Structure ; template: concept ; since: 0.1.0 -->
 # Kits and extensions
 
-A kit is an add-on that extends Operandi. In this version a kit can add
-file types to **File > Import**, read by a small program that comes with
-the kit, and commands of its own, made of command lines Operandi already
-runs, entries in a **Kits** menu and panels. This page shows how to
-install, turn on and manage kits, how to use their commands, what else you
-can extend today, and what isn't there yet.
+A kit is an add-on that extends Operandi. It can add file types to **File
+> Import**, commands, entries in a **Kits** menu, panels and views, mesh
+operations, items, materials and renderers. This page shows how to
+install, turn on and manage kits and how to use what they add. To make
+one, see [Making kits](../kits/README.md).
 
 Kits with a Python part use the interpreter included with Operandi on
 macOS, Windows and Linux.
@@ -44,6 +43,9 @@ It lists every kit in the **Kits** folder, each with:
 - **On**: turns the kit on or off. Turning one on shows what it adds
   first, and asks.
 - its version, licence, what it adds and any problem;
+- **Show in Operandi's panels and menus**, for a kit that adds toolbox
+  tabs, menu entries, pie entries or keys: turn it off to keep the kit and
+  its commands without those;
 - **Show Folder** and **Remove…** (asks first, then turns the kit off and
   deletes its folder).
 
@@ -53,6 +55,15 @@ you changed a kit by hand) and **Show Kits Folder**.
 A kit you copied into the **Kits** folder yourself shows as **New**, with
 a **Turn On…** button. Operandi never turns such a kit on by itself; when
 it starts with new kits there, the status line says so.
+
+## What kits add to Operandi's own menus
+
+A kit can add entries to Operandi's menus, a toolbox tab, entries in the
+empty places of a pie, and keys. They come and go with the kit. A kit's
+key never replaces one that is in use; the
+[Input Map](../interface/input-map.md#keys-from-kits) lists them all. You
+can change what a kit added in the
+[Form Editor](../interface/form-editor.md), like any other form.
 
 ## Kit menus and panels
 
@@ -148,7 +159,8 @@ Render item's **Settings** tab, in the **Renderer** choice at the top
 pictures land in the Render window and save as Cycles renders do. The
 rows only Cycles uses grey out but keep their values; Render Outputs the
 renderer can't make are skipped, and the status line names them. The
-**Preview** still uses Cycles for now.
+**Preview** draws with it too if the kit supports live drawing, and with
+Cycles if not.
 
 A scene saved with a kit's renderer opens on a computer without the kit:
 the Renderer choice shows the renderer's name in red, the scene saves it
@@ -284,15 +296,14 @@ You can type the same thing as a command line:
 
 ## Scenes made with kits
 
-A scene can hold items of a kind that comes from a kit, such as a point
-cloud. This version has no kits installed, so it treats such items with
-care instead of refusing the file:
+A scene can hold items of a kind that comes from a kit. When that kit
+isn't installed or is off, Operandi keeps such items safe instead of
+refusing the file:
 
 - the scene opens, and the item shows in the **Items** list marked as
   needing its kit;
 - the viewport draws it as a dashed box where it sits;
-- it is saved back exactly as it came, so a later build with the kit gets
-  it back whole;
+- it is saved back exactly as it came, and works again once the kit is on;
 - a script can read its values with
   `item.channel name:<value> value:? item:<id>`, but not change them.
 
@@ -301,10 +312,8 @@ Mesh operations of an unknown kind are kept the same way.
 ## Make a kit
 
 [Making kits](../kits/README.md) explains how to make a kit. Start with
-its [getting-started tutorial](../kits/getting-started.md), which builds a small importer with a command of its own. In the source,
-`examples/kits/tri_import` is that tutorial's kit,
-`examples/kits/off_import` a file importer with a compiled helper, and
-`examples/kits/command_macro` a kit that only adds commands.
+[your first kit](../kits/first-kit.md): it takes about ten minutes and
+needs no programming.
 
 ## For developers building Operandi
 
@@ -322,19 +331,14 @@ before you start; it covers licences and how changes get in.
 
 ## What isn't there yet
 
-This version has none of the following:
-
 - a list of kits to download from inside Operandi;
-- kit panels docked into a layout (they open as their own windows);
-- live previews from a kit's renderer in the Preview pane;
-- kits that export or draw and edit kit items;
+- kit panels docked into a layout (they open as their own windows; kit
+  views do dock);
+- file types added to **File > Export** (a kit can write files from its
+  own panel);
+- kit entries in Operandi's own menus, or keys that a kit sets;
 - any part of a kit written for the reference app working (the check
-  report lists what will);
-- dialogs for kit commands (give their values on the command line);
-- compiled modules loaded while Operandi runs.
-
-Until then, Python scripts and forms are the other way to extend Operandi
-without rebuilding it.
+  report lists what will).
 
 ## Related
 

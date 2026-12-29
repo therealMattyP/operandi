@@ -13,10 +13,17 @@
    turn the shape (**Start Angle**). Middle-drag changes **Weight**, and
    right-drag the **Smoothing Iterations**. Or set the shape in **Tool
    Properties**.
-   Click in the view to place the tool's handles: a centre point with a
-   small move gizmo, and a point on the circle's edge. Drag the edge point
-   to change **Radius**; the gizmo's arrows move the centre handle.
+   Your first click or drag also shows the tool's handles: a center point
+   with a small move gizmo, in the middle of the selection's border, and a
+   point on the circle's edge. It doesn't matter where you click. Drag the
+   edge point to change **Radius**; drag the center point or the
+   gizmo's arrows to move the circle. Your first click also starts
+   **Radius** at the selection's own size, even if you typed one before.
 4. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
+
+The **Radial Align** step in the Mesh Stack uses polygon selections. If
+you feed it an edge or point selection set, it reports an error. To align
+an edge or point loop directly, use the tool in the **Deform** tab.
 
 ### Properties
 
@@ -24,14 +31,14 @@
 |---|---|---|
 | **Mode** | **Circle**, **Arc** or **N-Sided** (a regular polygon). | Circle |
 | **Sides**, **Rotate** | **N-Sided**: how many sides, and how far it is turned. | 5, 0° |
-| **Radius** | The circle's radius; 0 fits it to the selection. | 0 m |
+| **Radius** | The circle's radius; 0 fits it to the selection. With several separate patches it is the size of the one with the lowest polygon number, and the others grow or shrink by the same amount (**Circle** only). | 0 m |
 | **Start Angle**, **Central Angle** | Where the shape starts, and how far an **Arc** goes round. | 0°, 360° |
 | **Weight** | How far points move toward the shape: 100% all the way. | 100% |
 | **Smoothing Iterations** | How many smoothing passes run on the points inside a polygon selection. With **Flatten** off, low values keep more of the bulge and 0 leaves the inside points in place. | 50 |
 | **Flatten** | Projects the inside points onto the border's plane before smoothing. The border follows the chosen shape either way. | On |
 | **Exponent** | Bends the spacing of the points along the shape. | 0 |
 
-**Center** and **Radial Handle** (X, Y and Z) are kept with the tool but show in grey: they only say where its handles sit, and don't change the result yet.
+**Center** (X, Y and Z) is the middle of the circle, filled in by your first click in the view. With several separate groups of polygons it belongs to the one with the lowest polygon number, and only that one moves. In **Arc** and **N-Sided** it only moves the handle. **Radial Handle** is kept with the tool but shows in grey: it doesn't change the result yet.
 
 ## Linear Align
 

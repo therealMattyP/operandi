@@ -15,15 +15,20 @@
 //! materials by reading this form back (`RenderShader::compile_through_graph`
 //! in operandi-cycles).
 use super::doc::{self, Element, Port};
+use super::from_cycles;
+use super::tree_graph_layer::{Generated, generated};
 use crate::Result;
 use crate::Scene;
 use crate::material_values::MaterialValue;
+use crate::materials::dot_field::DotField;
+use crate::node_view::NodeOut;
 use crate::shader_eval::{
-    AoToward, Expr, FaceKind, GeometryInput, ImageLookup, Input, Mix, NodeUse, PatternLookup,
-    Principled, SeeThrough, SeeThroughKind,
+    AoToward, Expr, FaceKind, GeometryInput, GraphStack, ImageLookup, Input, Mix, NodeUse,
+    PatternLookup, Principled, SeeThrough, SeeThroughKind,
 };
 use crate::shader_tree::Filtering;
 use crate::texture_locator::{FalloffType, Tiling};
+use glam::DVec3;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -195,13 +200,41 @@ struct In {
 }
 
 /// The surface and its nodes as MaterialX text; `name` names the
-/// material.
+/// material. A Node Material goes in as its bare graph: what the layers
+/// above it do is only in [`write_covered`].
 pub fn write(p: &Principled, scene: &Scene, name: &str) -> String {
+    write_with(p, None, scene, name).0
+}
+
+/// [`write`] with the graph `stack` in the Node Material's place: its
+/// coverage and drivers are the stack's (docs/GRAPH_STACKING.md). The nodes
+/// a driver reads in the graph go in as standard ones. Also gives notes on
+/// what those leave out.
+pub fn write_covered(
+    p: &Principled,
+    stack: &GraphStack,
+    scene: &Scene,
+    name: &str,
+) -> (String, Vec<String>) {
+    write_with(p, Some(stack), scene, name)
+}
+
+fn write_with(
+    p: &Principled,
+    stack: Option<&GraphStack>,
+    scene: &Scene,
+    name: &str,
+) -> (String, Vec<String>) {
     let mut w = Writer {
         scene,
         free: Default::default(),
         seen: Vec::new(),
         body: String::new(),
+        generated: (stack.and(p.node.as_ref()))
+            .map(|n| generated(scene, n.layer))
+            .unwrap_or_default(),
+        graph_outputs: 0,
+        notes: Default::default(),
     };
     let mut surface: Vec<In> = Vec::new();
     for (input, e) in &p.inputs {
@@ -249,7 +282,9 @@ pub fn write(p: &Principled, scene: &Scene, name: &str) -> String {
     for (v, e) in &p.values {
         surface.push(w.expr(&format!("value_{}", v.name()), e));
     }
-    if let Some(n) = &p.node {
+    if let Some(stack) = stack {
+        w.covered(stack);
+    } else if let Some(n) = &p.node {
         let mut ins = vec![
             w.string("layer", &n.layer.to_string()),
             w.string("graph", &n.graph.to_string()),
@@ -280,11 +315,17 @@ pub fn write(p: &Principled, scene: &Scene, name: &str) -> String {
         esc(&material)
     );
     out.push_str("</materialx>\n");
-    out
+    (out, w.notes.into_iter().collect())
 }
 
 struct Writer<'a> {
     scene: &'a Scene,
+    /// Where the Generated coordinates of covered graphs come from.
+    generated: Generated,
+    /// Outputs of covered graphs written so far, for their names.
+    graph_outputs: usize,
+    /// What the nodes of covered graphs leave out.
+    notes: std::collections::BTreeSet<String>,
     /// Free nodes already written (node editing).
     free: std::collections::BTreeSet<String>,
     /// Expressions already written, with their node names: a shared
@@ -294,6 +335,66 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// The Node Material standing for `stack`.
+    fn covered(&mut self, stack: &GraphStack) {
+        let mut ins = vec![self.expr("coverage", &stack.coverage)];
+        let shown = stack.surface_drivers();
+        for (i, (e, _)) in stack.drivers.iter().enumerate() {
+            if shown.contains(&i) {
+                ins.push(self.expr(&format!("driver_{i}"), e));
+            }
+        }
+        self.element(NODE_MATERIAL, "node_material", "color3", &ins);
+    }
+
+    /// Writes the nodes output `n` comes from and names the last. A free
+    /// node's (NE-03) are standard MaterialX nodes, written as they are,
+    /// each once, so the form is the combined graph.
+    fn standard_nodes(&mut self, n: &NodeOut) -> String {
+        if n.elements.is_empty() {
+            return self.graph_output(n);
+        }
+        for el in &n.elements {
+            if self.free.insert(el.name.clone()) {
+                super::write::element(&mut self.body, el, "  ");
+            }
+        }
+        n.node.clone()
+    }
+
+    /// Writes the nodes a covered graph's output `n` comes from, as standard
+    /// ones, and names the last.
+    fn graph_output(&mut self, n: &NodeOut) -> String {
+        let drivers: Vec<Port> = (n.drivers.iter())
+            .map(|e| {
+                let driver = self.expr("driver", e);
+                let (nodename, value) = match driver.v {
+                    V::Node(n) => (Some(n), None),
+                    V::Value(v) => (None, Some(v)),
+                };
+                Port {
+                    name: driver.name,
+                    ty: driver.ty.into(),
+                    nodename,
+                    value,
+                    ..Port::default()
+                }
+            })
+            .collect();
+        self.graph_outputs += 1;
+        let options = from_cycles::Options {
+            prefix: &format!("graph_value{}_", self.graph_outputs),
+            drivers: &drivers,
+            generated: self.generated,
+        };
+        let (elements, name, notes) = from_cycles::output(&n.flat, (n.at.0, &n.at.1), options);
+        for e in &elements {
+            super::write::element(&mut self.body, e, "  ");
+        }
+        self.notes.extend(notes);
+        name
+    }
+
     fn param(&self, name: &str, ty: &'static str, value: String) -> In {
         In {
             name: name.into(),
@@ -390,33 +491,23 @@ impl Writer<'_> {
             .collect()
     }
 
-    /// Writes `e`'s node (after the nodes it reads) and names it.
-    fn node(&mut self, e: &Expr) -> String {
-        if let Some((_, n)) = self.seen.iter().find(|(x, _)| x == e) {
-            return n.clone();
-        }
-        // A free node's output (NE-03): the standard MaterialX nodes as
-        // they are, each once, so the form is the combined graph.
-        if let Expr::Nodes(n) = e {
-            for el in &n.elements {
-                if self.free.insert(el.name.clone()) {
-                    super::write::element(&mut self.body, el, "  ");
-                }
-            }
-            self.seen.push((e.clone(), n.node.clone()));
-            return n.node.clone();
-        }
-        let (category, inputs): (String, Vec<In>) = match e {
-            Expr::Const(c) => ("operandi_constant".into(), vec![self.vector3("value", *c)]),
-            // Only graph layers' viewport stand-ins make these, never a
-            // tree surface; written as their average if one ever arrives.
-            Expr::Nodes(_) => unreachable!("written above"),
-            Expr::Func(_) => (
-                "operandi_constant".into(),
-                vec![self.vector3("value", e.eval(&|_, _| [0.5; 4]))],
-            ),
-            Expr::ImageColor(l) => ("operandi_image".into(), self.image(l)),
-            Expr::ImageAlpha(l) => ("operandi_image_alpha".into(), self.image(l)),
+    /// The category and inputs of Stitch Holes' dots.
+    fn dots(&mut self, of: &Expr, field: &DotField) -> (String, Vec<In>) {
+        let flat: Vec<f64> = field.points().iter().flatten().copied().collect();
+        (
+            "operandi_dots".into(),
+            vec![
+                self.expr("in", of),
+                self.floats("points", &flat),
+                self.float("radius", field.radius()),
+            ],
+        )
+    }
+
+    /// The category and inputs of a node that says where a texture is
+    /// looked up.
+    fn placement(&mut self, e: &Expr) -> (String, Vec<In>) {
+        match e {
             Expr::Locator(m) => ("operandi_locator".into(), self.rows(&m[..], 4)),
             // One node per projection axis, so each has a MaterialX
             // implementation; other numbers keep the general node.
@@ -502,6 +593,13 @@ impl Writer<'_> {
                     self.vector2("repeat", *repeat),
                 ],
             ),
+            _ => self.coverage(e),
+        }
+    }
+
+    /// [`Self::placement`] for normals, faces, falloffs, UVs and tiles.
+    fn coverage(&mut self, e: &Expr) -> (String, Vec<In>) {
+        match e {
             Expr::Normal(m) => ("operandi_normal".into(), self.rows(&m[..], 3)),
             Expr::FaceWeight { normal, face, kind } if face_category(*face, *kind).is_some() => {
                 let mut ins = vec![self.expr("in", normal)];
@@ -564,6 +662,42 @@ impl Writer<'_> {
                     self.boolean("vertical", b[1]),
                 ],
             ),
+            _ => unreachable!("node sends placements only"),
+        }
+    }
+
+    /// Writes `e`'s node (after the nodes it reads) and names it.
+    fn node(&mut self, e: &Expr) -> String {
+        if let Some((_, n)) = self.seen.iter().find(|(x, _)| x == e) {
+            return n.clone();
+        }
+        if let Expr::Nodes(n) = e {
+            let name = self.standard_nodes(n);
+            self.seen.push((e.clone(), name.clone()));
+            return name;
+        }
+        let (category, inputs): (String, Vec<In>) = match e {
+            Expr::Const(c) => ("operandi_constant".into(), vec![self.vector3("value", *c)]),
+            // Only graph layers' viewport stand-ins make these, never a
+            // tree surface; written as their average if one ever arrives.
+            Expr::Nodes(_) => unreachable!("written above"),
+            Expr::Func(_) => (
+                "operandi_constant".into(),
+                vec![self.vector3("value", e.eval(&|_, _| [0.5; 4]))],
+            ),
+            Expr::ImageColor(l) => ("operandi_image".into(), self.image(l)),
+            Expr::ImageAlpha(l) => ("operandi_image_alpha".into(), self.image(l)),
+            Expr::Locator(_)
+            | Expr::Planar { .. }
+            | Expr::Wrap { .. }
+            | Expr::Probe { .. }
+            | Expr::Normal(_)
+            | Expr::FaceWeight { .. }
+            | Expr::Facing(..)
+            | Expr::Falloff { .. }
+            | Expr::MeshUv { .. }
+            | Expr::Tile(..)
+            | Expr::Inside(..) => self.placement(e),
             Expr::Pattern(l) => ("operandi_pattern".into(), self.pattern(l)),
             Expr::CellRandom(l) => ("operandi_cell_random".into(), self.pattern(l)),
             Expr::BiasGain(v, b, g) => (
@@ -654,6 +788,7 @@ impl Writer<'_> {
                 .into(),
                 vec![self.string("attribute", name)],
             ),
+            Expr::Dots { of, field } => self.dots(of, field),
             Expr::Ramp {
                 input,
                 lo,
@@ -708,6 +843,7 @@ pub fn read(text: &str) -> Result<Principled> {
         thin_walled: false,
         glass_principled: false,
         node: None,
+        stack: None,
         values: Vec::new(),
     };
     let mut see_through: Option<SeeThroughKind> = None;
@@ -807,6 +943,10 @@ pub fn read(text: &str) -> Result<Principled> {
     Ok(p)
 }
 
+/// Input `k` of `el`, which can't do without it.
+fn needed<'e>(el: &'e Element, k: &str) -> Result<&'e Port> {
+    el.input(k).ok_or_else(|| format!("no input '{k}'"))
+}
 fn text_of(p: &Port) -> Result<String> {
     p.value
         .clone()
@@ -887,25 +1027,35 @@ impl Reader<'_> {
         Ok(e)
     }
 
-    fn build(&mut self, el: &Element) -> Result<Expr> {
-        let get = |k: &str| el.input(k).ok_or_else(|| format!("no input '{k}'"));
-        let input = |s: &mut Self, k: &str| -> Result<Box<Expr>> { Ok(Box::new(s.expr(get(k)?)?)) };
-        let pattern = |s: &mut Self| -> Result<Box<PatternLookup>> {
-            Ok(Box::new(PatternLookup {
-                pattern: serde_json::from_str(&text_of(get("pattern")?)?)
-                    .map_err(|e| format!("pattern: {e}"))?,
-                axis: integer(get("axis")?)?,
-                vector: s.expr(get("in")?)?,
-            }))
-        };
+    /// Input `k` of `el`, built.
+    fn input(&mut self, el: &Element, k: &str) -> Result<Box<Expr>> {
+        Ok(Box::new(self.expr(needed(el, k)?)?))
+    }
+
+    /// The dots [`Writer::dots`] wrote.
+    fn build_dots(&mut self, el: &Element) -> Result<Expr> {
+        let flat = numbers(needed(el, "points")?)?;
+        let points = flat.as_chunks::<3>().0.iter().map(|p| DVec3::from(*p));
+        let field = DotField::new(points, float(needed(el, "radius")?)?);
+        Ok(Expr::Dots {
+            of: self.input(el, "in")?,
+            field: Arc::new(field.ok_or("dots without a point or a size")?),
+        })
+    }
+
+    /// The nodes whose category carries a choice after its name, such as
+    /// `operandi_mix_<mode>`; `None` for any other.
+    fn build_named(&mut self, el: &Element) -> Result<Option<Expr>> {
+        let get = |k: &str| needed(el, k);
+        let input = |s: &mut Self, k: &str| s.input(el, k);
         let cat = el.category.as_str();
         if let Some(mode) = cat.strip_prefix("operandi_mix_") {
-            return Ok(Expr::Mix {
+            return Ok(Some(Expr::Mix {
                 mode: value_of(&MIXES, mode, "mix mode")?,
                 fac: input(self, "mix")?,
                 a: input(self, "bg")?,
                 b: input(self, "fg")?,
-            });
+            }));
         }
         let axis_of = |a: &str| -> Result<u8> {
             AXES.iter()
@@ -921,23 +1071,23 @@ impl Reader<'_> {
             } else {
                 return Err(format!("unknown wrap '{rest}'"));
             };
-            return Ok(Expr::Wrap {
+            return Ok(Some(Expr::Wrap {
                 of: input(self, "in")?,
                 axis: axis_of(axis)?,
                 spherical,
                 centre: float(get("centre")?)?,
                 repeat: fixed::<2>(get("repeat")?)?,
-            });
+            }));
         }
         if let Some(axis) = cat.strip_prefix("operandi_probe_") {
-            return Ok(Expr::Probe {
+            return Ok(Some(Expr::Probe {
                 of: input(self, "in")?,
                 axis: axis_of(axis)?,
                 repeat: fixed::<2>(get("repeat")?)?,
-            });
+            }));
         }
         if let Some(face) = cat.strip_prefix("operandi_box_") {
-            return Ok(Expr::FaceWeight {
+            return Ok(Some(Expr::FaceWeight {
                 normal: input(self, "in")?,
                 face: BOX_FACES
                     .iter()
@@ -945,24 +1095,24 @@ impl Reader<'_> {
                     .ok_or_else(|| format!("unknown box face '{face}'"))?
                     as u8,
                 kind: FaceKind::Signed,
-            });
+            }));
         }
         if let Some(axis) = cat.strip_prefix("operandi_cubic_") {
-            return Ok(Expr::FaceWeight {
+            return Ok(Some(Expr::FaceWeight {
                 normal: input(self, "in")?,
                 face: axis_of(axis)?,
                 kind: FaceKind::Dominant,
-            });
+            }));
         }
         if let Some(axis) = cat.strip_prefix("operandi_triplanar_") {
-            return Ok(Expr::FaceWeight {
+            return Ok(Some(Expr::FaceWeight {
                 normal: input(self, "in")?,
                 face: axis_of(axis)?,
                 kind: FaceKind::Power(float(get("power")?)?),
-            });
+            }));
         }
         if let Some(axis) = cat.strip_prefix("operandi_planar_") {
-            return Ok(Expr::Planar {
+            return Ok(Some(Expr::Planar {
                 of: input(self, "in")?,
                 axis: AXES
                     .iter()
@@ -972,25 +1122,43 @@ impl Reader<'_> {
                 repeat: fixed::<2>(get("repeat")?)?,
                 mirror: u8::from(boolean(get("mirror_u")?)?)
                     | u8::from(boolean(get("mirror_v")?)?) << 1,
-            });
+            }));
         }
         if let Some(shape) = cat.strip_prefix("operandi_falloff_") {
-            return Ok(Expr::Falloff {
+            return Ok(Some(Expr::Falloff {
                 of: input(self, "in")?,
                 kind: value_of(&FALLOFFS, shape, "falloff")?,
                 amount: fixed::<3>(get("amount")?)?,
-            });
+            }));
         }
         if let Some(modes) = cat.strip_prefix("operandi_tile_") {
             let (h, v) = TILINGS
                 .iter()
                 .find_map(|(t, n)| Some((*t, modes.strip_prefix(n)?.strip_prefix('_')?)))
                 .ok_or_else(|| format!("unknown tiling '{modes}'"))?;
-            return Ok(Expr::Tile(
+            return Ok(Some(Expr::Tile(
                 input(self, "in")?,
                 [h, value_of(&TILINGS, v, "tiling")?],
-            ));
+            )));
         }
+        Ok(None)
+    }
+
+    fn build(&mut self, el: &Element) -> Result<Expr> {
+        if let Some(e) = self.build_named(el)? {
+            return Ok(e);
+        }
+        let get = |k: &str| needed(el, k);
+        let input = |s: &mut Self, k: &str| s.input(el, k);
+        let pattern = |s: &mut Self| -> Result<Box<PatternLookup>> {
+            Ok(Box::new(PatternLookup {
+                pattern: serde_json::from_str(&text_of(get("pattern")?)?)
+                    .map_err(|e| format!("pattern: {e}"))?,
+                axis: integer(get("axis")?)?,
+                vector: s.expr(get("in")?)?,
+            }))
+        };
+        let cat = el.category.as_str();
         let rows = |n: usize| -> Result<Vec<f64>> {
             let mut out = Vec::new();
             for i in 0..3 {
@@ -1105,6 +1273,7 @@ impl Reader<'_> {
                 name: text_of(get("attribute")?)?,
                 alpha: cat == "operandi_attribute_alpha",
             },
+            "operandi_dots" => self.build_dots(el)?,
             "operandi_ramp" => {
                 let flat = numbers(get("stops")?)?;
                 if flat.len() % 4 != 0 {

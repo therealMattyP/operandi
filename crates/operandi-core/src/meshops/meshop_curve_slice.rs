@@ -13,7 +13,7 @@
 //! generator's alignment channels only matter for clones and aren't kept.
 use crate::mesh_stack_builtin::{check, count};
 use crate::meshop_curve_common::{kind_of, points_of};
-use crate::meshop_cutter_common::{cutter_fields, cutter_op};
+use crate::meshop_cutter_common::{cutter_field_unavailable, cutter_fields, cutter_op};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::path_slice::CutPath;
 use crate::{Mesh, Result};
@@ -137,6 +137,9 @@ impl CurveSliceOp {
 }
 
 impl TypedOp for CurveSliceOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        cutter_field_unavailable(key, values)
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let cutter = self.cutter()?;
         let Some(f) = pick_curve(ctx.input, self.index, "Curve Index")? else {

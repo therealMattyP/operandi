@@ -128,6 +128,80 @@ fn an_import_with_nothing_selected_reaches_the_render() {
     assert!(sh.node_graph.is_some(), "the graph reaches the render");
 }
 
+/// A cube in a red Material with a new Node Material layer added over it,
+/// as Add Layer makes one.
+pub(crate) fn new_node_material_over_red() -> Scene {
+    use operandi_core::shader_tree::{NewLayer, NodeKind, ShaderTreeEdit};
+    let mut e = operandi_core::Editor::default();
+    e.scene.new_mesh().unwrap();
+    e.scene.items.last_mut().unwrap().mesh =
+        Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
+    let mut red = e.scene.render_shader_tree().nodes.clone();
+    red.retain(|n| matches!(n.kind, NodeKind::Material(_)));
+    let mut red = red.remove(0);
+    if let NodeKind::Material(m) = &mut red.kind {
+        m.diffuse_color = [0.8, 0., 0.];
+    }
+    for edit in [
+        ShaderTreeEdit::Replace {
+            node: red,
+            continuing: false,
+        },
+        ShaderTreeEdit::Add {
+            layer: NewLayer::NodeMaterial,
+            selected: None,
+        },
+    ] {
+        e.dispatch(operandi_core::Command::ShaderTree(edit))
+            .unwrap();
+    }
+    e.scene
+}
+
+#[test]
+fn a_new_node_material_reaches_cycles_and_hydra() {
+    use operandi_core::render_snapshot::Param;
+    let scene = new_node_material_over_red();
+    let meshes = scene_meshes(&scene).unwrap();
+    let shader = meshes[0].shader.as_ref().expect("not the clay");
+    let graph = shader.node_graph.as_ref().expect("the graph is compiled");
+    assert!(
+        graph
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.cycles == "principled_bsdf")
+    );
+    let view = View::perspective(DVec3::new(0., 0., 4.), DVec3::X, DVec3::Y, -DVec3::Z, 0.4);
+    let settings = final_settings(&scene, 16, 16, view, &[]);
+    let s = snapshot::snapshot(&scene, &meshes, &settings, &["combined".into()]);
+    let sent = &s.materials[s.meshes[0].material].openpbr;
+    // The graph's grey, not the red under it.
+    let Some(Param::Colour(c)) = sent.get("base_color") else {
+        panic!("base_color isn't a colour: {sent:?}")
+    };
+    assert!(c.iter().all(|v| (v - 0.8).abs() < 1e-6), "{c:?}");
+}
+
+#[cfg(feature = "cycles")]
+#[test]
+fn a_new_node_material_renders_over_the_layers_below() {
+    let scene = new_node_material_over_red();
+    let mut settings = Settings::studio(
+        16,
+        16,
+        View::perspective(DVec3::new(0., 0., 5.5), DVec3::X, DVec3::Y, -DVec3::Z, 0.15),
+    );
+    settings.samples = 16;
+    settings.gpu = false;
+    settings.denoise = false;
+    let img = render(&scene_meshes(&scene).unwrap(), &settings).unwrap();
+    let centre = &img.rgba[(8 * 16 + 8) * 4..][..3];
+    assert!(centre[1] > 0.05, "drawn: {centre:?}");
+    // The red below would leave next to no green.
+    assert!(centre[1] > 0.7 * centre[0], "grey, not red: {centre:?}");
+}
+
 /// A colour map and a roughness from a noise: not simple (the noise), so
 /// it imports as a graph.
 pub(crate) const MAPPED_NOISE: &str = r#"<?xml version="1.0"?>

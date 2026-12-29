@@ -33,6 +33,26 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "string",
                 "USD: on (default; time samples once a frame over the scene range), off, or current (the current frame only).",
             ),
+            jopt(
+                "items",
+                "string",
+                "Export only these item ids (comma-separated), in this order; a group brings everything inside it. An item whose parent is left out keeps its world place.",
+            ),
+            jopt(
+                "local",
+                "boolean",
+                "With items: write each item in its own coordinates (no parent, no placement). Default false.",
+            ),
+            jopt(
+                "selected",
+                "boolean",
+                "true: only the selected items, everything under them and the items above them (which keep them in place); the rest is left out as if deleted. Default false, the whole scene.",
+            ),
+            jopt(
+                "smooth",
+                "boolean",
+                "true writes smoothed (subdivision) meshes as their smooth shape at the render level, false as their rough unsmoothed cage, in the formats that hold plain polygons (OBJ, STL, PLY, glTF, FBX, Alembic, 3MF, GEO, SVG). Default: smooth for STL and 3MF, the cage for the others unless the File I/O preference Smooth Shape is on. LXO, LWO, LWS and USD keep the smoothing itself; STEP and IGES are always smooth.",
+            ),
         ],
         )
         .args(&[
@@ -40,6 +60,10 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("format", EXPORT_FORMATS, N, None),
             opt("export", BOOL, N, Some("false")),
             opt("animation", ArgType::Choice(&["on", "off", "current"]), N, None),
+            opt("items", TEXT, N, None),
+            opt("local", BOOL, N, Some("false")),
+            opt("selected", BOOL, N, Some("false")),
+            opt("smooth", BOOL, N, None),
         ]).side_effect(),
     script("scene.close", Files, "Closes the current scene (asks first when it has unsaved changes).").side_effect(),
     script("scene.closeAll", Files, "Asks to close every open scene.").side_effect(),
@@ -125,6 +149,16 @@ pub(super) const COMMANDS: &[Entry] = &[
             opt("units", ArgType::Choice(&["m", "cm", "mm", "in"]), N, None),
             opt("groups", BOOL, N, None),
             opt("into", ArgType::Choice(&["new", "current"]), N, Some("new")),
+        ])
+        .side_effect(),
+    script("operandi.item.exportSelected", Files, "Exports only the selected items (Export Selected Layers in the Items list's right-click menu), each where it is in the scene. One selected item brings its children, except to OBJ; several bring only themselves. allLayers:true takes every mesh layer instead. separate:true writes one file per layer, named after it, into the folder filename names. justLayers:true leaves out children, material settings and the default camera and light. Without a filename opens the save panel; with no arguments, the dialog.")
+        .operandi()
+        .args(&[
+            opt("filename", ArgType::Path, N, None),
+            opt("format", EXPORT_FORMATS, N, None),
+            opt("allLayers", BOOL, N, Some("false")),
+            opt("separate", BOOL, N, Some("false")),
+            opt("justLayers", BOOL, N, Some("false")),
         ])
         .side_effect(),
     script("scene.importReference", Files, "Adds a scene or model file's items (Operandi or LXO scene, OBJ, STL, glTF, GEO, PLY, FBX, 3MF, Alembic, USD, SVG as curves; picked by extension) to the current scene, selected, as one undo step; meshes/shaders/lights/environments/cameras:false leave those out. options:{...} gives a kit importer's option values as JSON (keys from its [[importer.option]] tables; the rest take their defaults). Without a filename opens the import panel. scene.open opens a file as its own scene.")

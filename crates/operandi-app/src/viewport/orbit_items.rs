@@ -4,9 +4,10 @@
 use crate::{Operandi, gpu_scene, view_display::Group};
 use glam::DMat4;
 use operandi_core::fxhash::{FxHashMap, FxHashSet};
+use operandi_core::scene_items::hidden_selected::ShownItems;
 use operandi_core::{PolygonRepresentation, Scene};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A number no other call returned: what the views work out from the items
@@ -28,6 +29,8 @@ struct ViewKey {
     selected: Option<u64>,
     also: operandi_core::SharedList<u64>,
     remembered: Option<u64>,
+    /// Hidden meshes drawn while selected: they follow the mode too.
+    held: BTreeSet<u64>,
 }
 
 #[derive(Default)]
@@ -40,14 +43,13 @@ pub(crate) struct OrbitItems {
     poses: Option<operandi_core::physics_items::PhysicsPoses>,
     /// The document's items the lists were made for.
     document: Option<operandi_core::stamped_items::StampedItems>,
-    pivots: BTreeMap<u64, operandi_core::rig::Pivot>,
     #[cfg(test)]
     placements_built: std::cell::Cell<u64>,
     matrices: RefCell<FxHashMap<u64, Option<DMat4>>>,
     look_groups: FxHashMap<u64, bool>,
     looks: [Option<Group>; 2],
     pub active: FxHashSet<u64>,
-    pub hidden: BTreeSet<u64>,
+    pub shown: ShownItems,
     pub lines: Vec<(usize, Vec<usize>)>,
     pub smooth: Vec<usize>,
     pub resident: FxHashSet<u64>,
@@ -65,6 +67,22 @@ pub(crate) struct OrbitItems {
 }
 
 impl OrbitItems {
+    /// Swaps the kept copy of the document's items for the document's own
+    /// list when the two hold the same items (equal stamps). After the idle
+    /// packer packs a mesh and the scene sheds its open form
+    /// (`Editor::shed_open_copies`), this copy was the last holder of every
+    /// such open form until the next change to the view's key: the first
+    /// command after packing then freed them all in one frame (scene b:
+    /// a 0.25 s frame on entering Polygon mode), and the memory stayed
+    /// held until then (huge-scene E3e).
+    pub(crate) fn shed_open_copies(&mut self, document: &Scene) {
+        if let Some(kept) = &mut self.document
+            && kept.stamp() == document.items.stamp()
+        {
+            *kept = document.items.clone();
+        }
+    }
+
     pub(super) fn prepare(
         &mut self,
         app: &Operandi,
@@ -87,20 +105,19 @@ impl OrbitItems {
             selected: document.selection.item,
             also: document.selection.also.clone(),
             remembered: document.last_mesh.0,
+            held: document.held_in_view(),
         };
-        // Physics and rig pivots can move an entire branch without mutating
+        // Physics can move an entire branch without mutating
         // the item list, even twice at the same animation time.
         if self
             .poses
             .iter()
             .flat_map(|poses| poses.iter())
             .ne(scene.physics_poses.iter())
-            || self.pivots != scene.animation.rig.pivots
         {
             self.matrices.get_mut().clear();
             self.generation = next_generation();
             self.poses = Some(scene.physics_poses.clone());
-            self.pivots.clone_from(&scene.animation.rig.pivots);
         }
         if self.key.as_ref() == Some(&key) {
             return;
@@ -115,7 +132,7 @@ impl OrbitItems {
         self.generation = next_generation();
         self.matrices.get_mut().clear();
         self.active = document.active_item_set();
-        self.hidden = scene.display_hidden();
+        self.shown = scene.shown_in_view();
         self.look_groups = document
             .items
             .iter()
@@ -131,8 +148,7 @@ impl OrbitItems {
         self.muscles.clear();
         for (index, item) in scene.items.iter().enumerate() {
             let held = resident
-                && item.visible
-                && !self.hidden.contains(&item.id)
+                && self.shown.has(item)
                 && !app.show_meshes_hides(item)
                 && live != Some(item.id);
             if held {
@@ -140,7 +156,7 @@ impl OrbitItems {
                 if operandi_core::subdivision::slot_has_smooth(&item.mesh) {
                     self.smooth.push(index);
                 }
-                if item.mesh.polygon_count() >= gpu_scene::OWN_SPACE_POLYGONS {
+                if gpu_scene::shares_own_space(item) {
                     self.big.push(index);
                 }
             }
@@ -152,10 +168,7 @@ impl OrbitItems {
             }
             // The projected path uses the document's look. Generated copies
             // have none, including copies that draw through an instance batch.
-            if !item.visible
-                || self.hidden.contains(&item.id)
-                || !self.look_groups.contains_key(&item.id)
-            {
+            if !self.shown.has(item) || !self.look_groups.contains_key(&item.id) {
                 continue;
             }
             if !held && !app.show_meshes_hides(item) {
@@ -194,6 +207,7 @@ impl OrbitItems {
             document: key.document,
             revision: key.revision,
             also: old.also.clone(),
+            held: old.held.clone(),
             ..*old
         };
         old.document != key.document && same == *key && document.items.moved_since(items).is_some()

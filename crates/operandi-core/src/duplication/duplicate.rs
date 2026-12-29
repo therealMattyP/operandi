@@ -73,7 +73,8 @@ pub struct Mirror {
     pub center: DVec3,
     pub left: DVec3,
     pub up: DVec3,
-    /// MR-33: the centre grip snaps to the reference frame's origin.
+    /// Saved, but without effect and not shown: the snapping options'
+    /// World Axis decides (MIC-12, MIC-19).
     pub snap_world_axis: bool,
     pub copies: Copies,
 }
@@ -709,7 +710,7 @@ pub(crate) fn transformed_copy(src: &Mesh, m: DMat4, flip: bool) -> Mesh {
 
 /// Join many meshes into one, pairwise so each point is validated only a
 /// few times (`append_mesh` checks both sides on every call).
-fn concat(mut parts: Vec<Mesh>) -> Result<Mesh> {
+pub(crate) fn concat(mut parts: Vec<Mesh>) -> Result<Mesh> {
     if parts.is_empty() {
         return Ok(Mesh::default());
     }
@@ -836,22 +837,63 @@ fn cell(p: DVec3, size: f64) -> (i64, i64, i64) {
     (c.x as i64, c.y as i64, c.z as i64)
 }
 
+/// A mesh with each old polygon's and point's new index.
+type Welded = (Mesh, Vec<Option<u32>>, Vec<Option<u32>>);
+
 /// DS-22/23: weld every new point (index ≥ `start`) to a point within
 /// `tolerance`: an original point first (nearest), else a new point of
 /// another copy. Two original points never weld, nor two points of one
 /// copy (`per_copy` points each). Polygons left on the same points as
-/// another (an internal wall, MR-43) are removed in pairs. Returns the mesh
+/// another go as [`coincident_faces`] says. Returns the mesh
 /// with each old polygon's and point's new index.
-#[allow(clippy::type_complexity)]
 pub(crate) fn weld_new(
     mesh: &Mesh,
     start: usize,
     per_copy: usize,
     tolerance: f64,
     weld_at: WeldAt,
-) -> Result<(Mesh, Vec<Option<u32>>, Vec<Option<u32>>)> {
+) -> Result<Welded> {
     let n = mesh.vertices.len();
-    let used = mesh.used_points();
+    let groups = weld_groups(mesh, start, per_copy, tolerance);
+    let to = weld_targets(n, &groups);
+    let (walled, face_step) = without_faces(mesh, &coincident_faces(mesh, start, &to))?;
+    let positions: Vec<(Vec<u32>, DVec3)> = groups
+        .iter()
+        .map(|g| {
+            let at = match weld_at {
+                WeldAt::Mean => {
+                    g.iter().map(|&v| mesh.vertices[v as usize]).sum::<DVec3>() / g.len() as f64
+                }
+                WeldAt::Original => mesh.vertices[*g.iter().min().unwrap() as usize],
+            };
+            (g.clone(), at)
+        })
+        .collect();
+    let after = faces_after_weld(&walled, &to);
+    let (welded, remap) = if positions.is_empty() {
+        (walled, (0..n as u32).map(Some).collect())
+    } else {
+        crate::edge_commands::weld(&walled, &positions, "Merge Vertices").map_err(|e| {
+            format!(
+                "{e}. Merge Vertices would join the copies badly here: lower Distance or turn Merge off"
+            )
+        })?
+    };
+    let faces = face_step
+        .iter()
+        .map(|f: &Option<u32>| f.and_then(|f| after[f as usize]))
+        .collect();
+    Ok((welded, faces, remap))
+}
+
+/// The used points near the copies (index ≥ `start`), by grid cell.
+fn weld_grid(
+    mesh: &Mesh,
+    used: &[bool],
+    start: usize,
+    tolerance: f64,
+) -> HashMap<(i64, i64, i64), Vec<u32>> {
+    let n = mesh.vertices.len();
     // Only points near the copies can weld ("Fast drags": work near the
     // selection), so the grid holds the copies' box and a margin.
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
@@ -866,6 +908,14 @@ pub(crate) fn weld_new(
             grid.entry(cell(*p, tolerance)).or_default().push(v as u32);
         }
     }
+    grid
+}
+
+/// The points each weld joins, as [`weld_new`] says.
+fn weld_groups(mesh: &Mesh, start: usize, per_copy: usize, tolerance: f64) -> Vec<Vec<u32>> {
+    let n = mesh.vertices.len();
+    let used = mesh.used_points();
+    let grid = weld_grid(mesh, &used, start, tolerance);
     let copy_of = |v: usize| (v - start) / per_copy;
     // Group of each point; each group holds at most one original point.
     let mut group: Vec<Option<usize>> = vec![None; n];
@@ -925,14 +975,27 @@ pub(crate) fn weld_new(
             group[q] = Some(g);
         }
     }
+    groups
+}
+
+/// Where each of `n` points goes: its group's lowest point, or itself.
+fn weld_targets(n: usize, groups: &[Vec<u32>]) -> Vec<u32> {
     let mut to: Vec<u32> = (0..n as u32).collect();
-    for g in &groups {
+    for g in groups {
         let keep = *g.iter().min().expect("non-empty group");
         for &m in g {
             to[m as usize] = keep;
         }
     }
-    // Internal walls: two polygons on the same points after the weld.
+    to
+}
+
+/// The polygons that go because the weld `to` leaves two, at least one of
+/// them new, on the same points. Facing opposite ways they are an internal
+/// wall (MR-43) and both go; facing the same way the later one repeats the
+/// other, so only it goes (GitHub #2212: a closed mesh mirrored onto
+/// itself lost every polygon).
+fn coincident_faces(mesh: &Mesh, start: usize, to: &[u32]) -> BTreeSet<usize> {
     let mut walls: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         if mesh.is_polyline(fi) {
@@ -948,50 +1011,69 @@ pub(crate) fn weld_new(
     let is_new = |fi: usize| mesh.faces[fi].vertices.iter().any(|&v| v as usize >= start);
     let mut gone_faces = BTreeSet::new();
     for faces in walls.values() {
-        if faces.len() == 2 && faces.iter().any(|&f| is_new(f)) {
-            gone_faces.extend(faces.iter().copied());
+        // In polygon order, and the copies come after the originals.
+        let &[first, second] = faces.as_slice() else {
+            continue;
+        };
+        if !is_new(first) && !is_new(second) {
+            continue;
+        }
+        gone_faces.insert(second);
+        if !same_way_round(
+            &welded_corners(mesh, first, to),
+            &welded_corners(mesh, second, to),
+        ) {
+            gone_faces.insert(first);
         }
     }
-    let (walled, face_step) = if gone_faces.is_empty() {
-        (
+    gone_faces
+}
+
+/// Polygon `fi`'s corners after the weld `to`, without the ones joined to
+/// their neighbour.
+fn welded_corners(mesh: &Mesh, fi: usize, to: &[u32]) -> Vec<u32> {
+    let mut corners: Vec<u32> = Vec::new();
+    for &v in &mesh.faces[fi].vertices {
+        let w = to[v as usize];
+        if corners.last() != Some(&w) {
+            corners.push(w);
+        }
+    }
+    while corners.len() > 1 && corners.first() == corners.last() {
+        corners.pop();
+    }
+    corners
+}
+
+/// Whether two polygons run through the same corners in the same direction,
+/// whichever corner each starts at: they face the same way.
+fn same_way_round(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len() && (0..b.len()).any(|k| a.iter().eq(b[k..].iter().chain(&b[..k])))
+}
+
+/// `mesh` without the polygons `gone`, every point kept, and each old
+/// polygon's new index.
+fn without_faces(mesh: &Mesh, gone: &BTreeSet<usize>) -> Result<(Mesh, Vec<Option<u32>>)> {
+    if gone.is_empty() {
+        return Ok((
             mesh.clone(),
             (0..mesh.faces.len() as u32).map(Some).collect(),
-        )
-    } else {
-        let kept = whole_faces(mesh, |f| !gone_faces.contains(&f));
-        let mut map = vec![None; mesh.faces.len()];
-        for (i, k) in kept.iter().enumerate() {
-            map[k.source] = Some(i as u32);
-        }
-        let every: BTreeSet<u32> = (0..n as u32).collect();
-        (subset(mesh, &kept, &every)?.0, map)
-    };
-    let positions: Vec<(Vec<u32>, DVec3)> = groups
-        .iter()
-        .map(|g| {
-            let at = match weld_at {
-                WeldAt::Mean => {
-                    g.iter().map(|&v| mesh.vertices[v as usize]).sum::<DVec3>() / g.len() as f64
-                }
-                WeldAt::Original => mesh.vertices[*g.iter().min().unwrap() as usize],
-            };
-            (g.clone(), at)
-        })
-        .collect();
+        ));
+    }
+    let kept = whole_faces(mesh, |f| !gone.contains(&f));
+    let mut map = vec![None; mesh.faces.len()];
+    for (i, k) in kept.iter().enumerate() {
+        map[k.source] = Some(i as u32);
+    }
+    let every: BTreeSet<u32> = (0..mesh.vertices.len() as u32).collect();
+    Ok((subset(mesh, &kept, &every)?.0, map))
+}
+
+/// Each polygon's index after the weld `to`; `None` for one it collapses.
+fn faces_after_weld(walled: &Mesh, to: &[u32]) -> Vec<Option<u32>> {
     // Which polygons survive the weld (fewer than three corners go).
     let survives = |fi: usize| {
-        let f = &walled.faces[fi];
-        let mut vs: Vec<u32> = Vec::new();
-        for &v in &f.vertices {
-            let w = to[v as usize];
-            if vs.last() != Some(&w) {
-                vs.push(w);
-            }
-        }
-        while vs.len() > 1 && vs.first() == vs.last() {
-            vs.pop();
-        }
-        vs.len() >= if walled.is_polyline(fi) { 2 } else { 3 }
+        welded_corners(walled, fi, to).len() >= if walled.is_polyline(fi) { 2 } else { 3 }
     };
     let alive: Vec<bool> = (0..walled.faces.len()).map(survives).collect();
     let mut after = vec![None; walled.faces.len()];
@@ -1002,20 +1084,7 @@ pub(crate) fn weld_new(
             next += 1;
         }
     }
-    let (welded, remap) = if positions.is_empty() {
-        (walled, (0..n as u32).map(Some).collect())
-    } else {
-        crate::edge_commands::weld(&walled, &positions, "Merge Vertices").map_err(|e| {
-            format!(
-                "{e}. Merge Vertices would join the copies badly here: lower Distance or turn Merge off"
-            )
-        })?
-    };
-    let faces = face_step
-        .iter()
-        .map(|f: &Option<u32>| f.and_then(|f| after[f as usize]))
-        .collect();
-    Ok((welded, faces, remap))
+    after
 }
 
 // ---- the scene preview ----

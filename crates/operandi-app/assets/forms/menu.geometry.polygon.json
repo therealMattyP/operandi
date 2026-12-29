@@ -5,6 +5,10 @@
   "style": "menu",
   "controls": [
     {
+      "command": "poly.make",
+      "label": "Make Polygon..."
+    },
+    {
       "command": "Smooth Shift",
       "label": "Smooth Shift",
       "shortcut": "Smooth Shift"

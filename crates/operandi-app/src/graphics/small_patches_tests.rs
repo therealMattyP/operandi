@@ -29,7 +29,7 @@ fn sheet_of(n: u32, kind: Toggle) -> operandi_core::Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: true,
                 part: None,
                 material_label: None,
@@ -747,4 +747,53 @@ fn patches_made_ahead_are_the_ones_made_one_by_one() {
         assert_eq!((&*net.patches, &*net.wire), (&*ahead.patches, &*ahead.wire));
     }
     assert_eq!(cache.patch_builds(), 2);
+}
+
+/// A big scene's selected smooth mesh moving in Item mode (a morph playing,
+/// an undo): the card draws its wire, so it had no strokes and kept no
+/// blocks for them, and the next frame took it for a mesh with blocks to
+/// patch and crashed. It shows its new shape at every frame.
+#[test]
+fn a_smooth_mesh_on_the_card_moves_in_item_mode() {
+    // The scene's meshes with the `moving` one pushed up by `up`, drawn;
+    // then again at each of `later`.
+    let picture = |up: f64, later: &[f64]| {
+        let state = crate::performance_tests::headless_gpu()?;
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut a = Operandi::empty();
+        a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+        a.camera.view = crate::camera::View::Perspective;
+        let ids = sheets(&mut a);
+        a.run(Command::Mode(Mode::Item));
+        // The selected one: its lists stay for an edit to patch.
+        let moving = ids[SHEETS - 1];
+        a.frame(false);
+        let rest = item(&a, moving).mesh.shared().clone();
+        for up in std::iter::once(&up).chain(later) {
+            let mut mesh = (*rest).clone();
+            for v in &mut mesh.vertices {
+                v.z += up * (v.x * 9.).cos();
+            }
+            let items = &mut a.editor.scene.items;
+            items.iter_mut().find(|i| i.id == moving).unwrap().mesh = mesh.into();
+            for _ in 0..3 {
+                crate::tests::draw(&mut a, &ctx, vec2(900., 600.), vec![]);
+            }
+        }
+        let gpu = a.viewport_gpu.as_ref().unwrap();
+        assert_eq!(gpu.patched_items(), SHEETS, "drawn on the card");
+        gpu.read_views().into_iter().next().map(|(_, _, rgba)| rgba)
+    };
+    let (Some(rest), Some(moved), Some(fresh)) = (
+        picture(0., &[]),
+        picture(0., &[0.1, 0.2]),
+        picture(0.2, &[]),
+    ) else {
+        println!("no graphics device");
+        return;
+    };
+    let most = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(p, q)| p.abs_diff(*q)).max();
+    assert!(most(&rest, &fresh) > Some(40), "the move shows");
+    assert!(most(&moved, &fresh) <= Some(2), "as one opened there");
 }

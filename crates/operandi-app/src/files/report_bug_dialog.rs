@@ -138,12 +138,19 @@ fn parse_options(rest: &str) -> std::result::Result<Option<ReportOptions>, Strin
 pub(crate) const FIRST_RUN_TIP: &str =
     "Found a bug? Help > Report Bug or Idea… sends a report with a screenshot.";
 
-/// One-time tips already shown, in `<data folder>/tips.json`; its
-/// `reportBugShown` is the `tips.reportBugShown` flag (BUG-24).
+/// The tips already shown, in `<data folder>/tips.json`: the status
+/// line's (`reportBugShown` is the `tips.reportBugShown` flag, BUG-24) and
+/// the Tips window's (tips_window/).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Tips {
     pub report_bug_shown: bool,
+    /// Don't Show This Again is ticked.
+    pub hide: bool,
+    /// The tip shown last.
+    pub last_tip: String,
+    /// The news tips already shown; `None` until the first tip shows.
+    pub seen_news: Option<Vec<String>>,
 }
 impl crate::prefs_file::PrefsFile for Tips {
     const INVALID: &'static str = "Invalid tips file";

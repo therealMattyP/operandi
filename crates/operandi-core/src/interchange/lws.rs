@@ -180,33 +180,25 @@ impl Writer<'_> {
             None => DMat4::IDENTITY,
         };
         let item = s.item(o.id).ok_or("A written item went missing")?;
-        let animated_pivot = s
-            .animation
-            .rig
-            .pivots
-            .get(&o.id)
-            .copied()
-            .unwrap_or_default();
+        let animated_pivot = s.pivot_of(o.id).unwrap_or_default();
         // PivotPosition is a single row in this writer. Compensate
         // animated pivots against that fixed point on each sample.
-        let pivot = self
-            .scene
-            .animation
-            .rig
-            .pivots
-            .get(&o.id)
-            .copied()
-            .unwrap_or_default();
+        let pivot = self.scene.pivot_of(o.id).unwrap_or_default();
         // Preserve turns and signed scale when no skipped ancestor, rig or
         // driven rotation changed the primary channels' placement.
         let placement = s.local_matrix(item);
         let own = item.parent == o.parent && parent * placement == world;
         if own
             && pivot == animated_pivot
-            && pivot.rotation == DVec3::ZERO
-            && item.transform_stack.is_none()
-            && let Some((position, angles, scale)) =
-                self.axes.direct(&item.transform, pivot.position)
+            && pivot.axes() == DMat3::IDENTITY
+            && !item
+                .transform_stack
+                .as_ref()
+                .is_some_and(|s| s.has_extras())
+            && let Some((position, angles, scale)) = self.axes.direct(
+                &item.transform,
+                pivot.position + pivot.position_compensation,
+            )
         {
             return Ok((position, angles, scale, true));
         }
@@ -237,7 +229,7 @@ impl Writer<'_> {
     fn parent_line(&self, s: &mut String, o: &Out) {
         let lw_of = self.lw_of;
         let _ = writeln!(s, "RotationOrder 3");
-        if let Some(pivot) = self.scene.animation.rig.pivots.get(&o.id) {
+        if let Some(pivot) = self.scene.pivot_of(o.id) {
             let p = self.f.transform_vector3(pivot.position);
             let _ = writeln!(s, "PivotPosition {} {} {}", n(p.x), n(p.y), n(p.z));
         } else if o.lw >> 28 == OBJECT {
@@ -493,10 +485,9 @@ pub(super) fn export(path: &Path, scene: &Scene) -> Result<ExportReport> {
     write_object_file(path, scene, &mut report)?;
     write_atomic(path, s.as_bytes())?;
     if scene
-        .animation
-        .rig
-        .pivots
-        .values()
+        .items
+        .iter()
+        .filter_map(|item| item.pivot())
         .any(|p| p.rotation != DVec3::ZERO)
         || scene
             .animation

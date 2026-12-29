@@ -87,13 +87,19 @@ pub fn names_on(mesh: &Mesh, kind: InfluenceType) -> Vec<String> {
         InfluenceType::EntireMesh => BTreeSet::new(),
         InfluenceType::WeightMap => a.point_weights.keys().cloned().collect(),
         InfluenceType::VertexSet => a.vertex_sets.keys().cloned().collect(),
-        InfluenceType::PolygonSet => a.polygon_sets.keys().cloned().collect(),
+        InfluenceType::PolygonSet => crate::workplane_bookmarks::named_polygon_sets(a)
+            .map(|(name, _)| name.clone())
+            .collect(),
         InfluenceType::Material => mesh
             .faces
             .iter()
             .map(|f| crate::scene_items::statistics::material_name(&f.material).to_owned())
             .collect(),
-        InfluenceType::Part => mesh.faces.iter().filter_map(|f| f.part.clone()).collect(),
+        InfluenceType::Part => mesh
+            .faces
+            .iter()
+            .filter_map(|f| f.part.map(String::from))
+            .collect(),
     };
     names.into_iter().collect()
 }
@@ -318,6 +324,12 @@ fn split(values: &serde_json::Value, takes_effector: bool) -> Result<Split> {
         pending,
         rest: serde_json::Value::Object(rest),
     })
+}
+/// [`own_values`] of a step that moves every point fully and has nothing
+/// to say on its row; `None` for any other.
+pub(crate) fn entire_mesh_values(values: &serde_json::Value) -> Option<serde_json::Value> {
+    let s = split(values, false).ok()?;
+    (s.kind == InfluenceType::EntireMesh && !s.dropped).then_some(s.rest)
 }
 /// A deformer step's own values, without the Influence ones: what its
 /// value struct reads (Wrap's and Cage's Bind read their step's values).

@@ -13,7 +13,7 @@
 //!   when the control has none) on the control. Esc or a right-click stops;
 //!   the Form Editor's own lines still run. The pointer is the system's
 //!   pointing hand while picking, as for Pick to Add.
-use crate::form::command_form::{Control, Form, Style};
+use crate::form::command_form::{Control, Form, FormRef, Style};
 use crate::workbench::{bound, index_arg, word};
 use crate::*;
 use std::path::Path;
@@ -140,7 +140,7 @@ impl Operandi {
 
     /// The label and icon a button running `line` wears: its control in
     /// any form, else its tool's.
-    fn picked_face(&self, line: &str) -> (String, Option<String>, Option<String>) {
+    pub(crate) fn picked_face(&self, line: &str) -> (String, Option<String>, Option<String>) {
         let control = self
             .forms
             .ids()
@@ -339,12 +339,12 @@ impl Operandi {
 pub(crate) fn embed_icons(forms: &mut [Form]) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
     let mut by_path: BTreeMap<String, String> = BTreeMap::new();
-    for c in forms.iter_mut().flat_map(|f| f.controls.iter_mut()) {
-        let Some(path) = c.icon_file.clone() else {
+    for icon_file in icon_files_mut(forms) {
+        let Some(path) = icon_file.clone() else {
             continue;
         };
         if let Some(name) = by_path.get(&path) {
-            c.icon_file = Some(format!("{EMBEDDED}{name}"));
+            *icon_file = Some(format!("{EMBEDDED}{name}"));
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else {
@@ -362,9 +362,31 @@ pub(crate) fn embed_icons(forms: &mut [Form]) -> BTreeMap<String, String> {
         }
         out.insert(name.clone(), base64_encode(&bytes));
         by_path.insert(path, name.clone());
-        c.icon_file = Some(format!("{EMBEDDED}{name}"));
+        *icon_file = Some(format!("{EMBEDDED}{name}"));
     }
     out
+}
+
+/// Every control's custom icon file in `forms`, the buttons inside their
+/// rows and button stacks too (a toolbox tab's buttons sit in those).
+fn icon_files_mut(forms: &mut [Form]) -> Vec<&mut Option<String>> {
+    let mut out = Vec::new();
+    for f in forms {
+        push_icon_files(&mut f.controls, &mut out);
+    }
+    out
+}
+
+fn push_icon_files<'a>(list: &'a mut [Control], out: &mut Vec<&'a mut Option<String>>) {
+    for c in list {
+        let Control {
+            icon_file, form, ..
+        } = c;
+        out.push(icon_file);
+        if let Some(FormRef::Inline(inner)) = form {
+            push_icon_files(&mut inner.controls, out);
+        }
+    }
 }
 
 /// The icon files carried by an import, written into this user's icons
@@ -376,9 +398,8 @@ pub(crate) fn unpack_icons(
     icons: &BTreeMap<String, String>,
 ) -> std::result::Result<(), String> {
     let mut written: BTreeMap<String, String> = BTreeMap::new();
-    for c in forms.iter_mut().flat_map(|f| f.controls.iter_mut()) {
-        let Some(name) = c
-            .icon_file
+    for icon_file in icon_files_mut(forms) {
+        let Some(name) = icon_file
             .as_deref()
             .and_then(|p| p.strip_prefix(EMBEDDED))
             .map(str::to_owned)
@@ -386,10 +407,10 @@ pub(crate) fn unpack_icons(
             continue;
         };
         if let Some(path) = written.get(&name) {
-            c.icon_file = Some(path.clone());
+            *icon_file = Some(path.clone());
             continue;
         }
-        c.icon_file = match icons.get(&name) {
+        *icon_file = match icons.get(&name) {
             Some(data) => {
                 let bytes = base64_decode(data).ok_or_else(|| format!("icon {name} is damaged"))?;
                 let path = a.adopt_icon_bytes(&name, &bytes)?.display().to_string();

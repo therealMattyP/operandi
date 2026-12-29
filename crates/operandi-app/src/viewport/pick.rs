@@ -47,21 +47,6 @@ impl Operandi {
         }
         scene.shown_active_meshes()
     }
-    /// What the pointer pre-highlights at `p`: the current mode's element,
-    /// or with Closest rollovers in a component mode, the nearest of any
-    /// kind.
-    pub(super) fn rollover_component_on(
-        &self,
-        p: Pos2,
-        r: Rect,
-        surface: &picking::Surface,
-    ) -> Option<(u64, Component)> {
-        if self.closest_rollovers() {
-            self.pick_closest_on(p, r, surface)
-        } else {
-            self.pick_component_on(p, r, surface)
-        }
-    }
     /// The item a hovered polygon of `id` pre-highlights whole: in Item mode
     /// the pointer's item lights up as one, the way it shows once selected
     /// (Jason, 2026-11-27), unless a click there would pass over it (Select
@@ -171,18 +156,18 @@ impl Operandi {
         let near_path = |q: Pos2| input::segment_distance(q, from, to) < radius;
         // The view basis once, not per point.
         let projector = self.camera.projector(r);
-        let display_hidden = self.editor.scene.display_hidden();
+        let shown = self.editor.scene.shown_to_pick();
         let only = self.pick_only();
         // As picking sees them: a mesh with a Mesh Stack at the selected
         // row (MSS-31).
         let pick = self
             .editor
             .evaluated(operandi_core::evaluate::Purpose::Pick);
-        for item in pick.items.iter().filter(|i| {
-            i.visible
-                && !display_hidden.contains(&i.id)
-                && (only.is_empty() || only.contains(&i.id))
-        }) {
+        for item in pick
+            .items
+            .iter()
+            .filter(|i| shown.has(i) && (only.is_empty() || only.contains(&i.id)))
+        {
             let Ok(matrix) = self.editor.scene.world_matrix(item.id) else {
                 continue;
             };
@@ -321,16 +306,28 @@ impl Operandi {
         candidates: &PickCandidates,
         only: &[u64],
     ) -> Option<(u64, Component)> {
+        let only = crate::picking::limit(only);
+        self.nearest_candidate(p, candidates, |world| {
+            surface.visible_in(&self.camera, world, r, only)
+        })
+    }
+    /// The candidate nearest `p` on screen among those whose picked point
+    /// `reachable` accepts.
+    pub(super) fn nearest_candidate(
+        &self,
+        p: Pos2,
+        candidates: &PickCandidates,
+        reachable: impl Fn(DVec3) -> bool,
+    ) -> Option<(u64, Component)> {
         let radius = self.pick_radius();
         // Point Selection Priority: a point counts this much nearer when
         // weighed against edges (it only matters when both are candidates).
         let priority = self.selection_preferences.point_priority as f32;
         let mut best: Option<(f32, u64, Component)> = None;
         let mut nearest_point = radius;
-        let only = crate::picking::limit(only);
         for &(id, v, q, world) in &candidates.points {
             let d = q.distance(p);
-            if d < nearest_point && surface.visible_in(&self.camera, world, r, only) {
+            if d < nearest_point && reachable(world) {
                 nearest_point = d;
                 best = Some((d - priority, id, Component::Vertex(v)));
             }
@@ -340,12 +337,7 @@ impl Operandi {
             let t = ((p - qa).dot(d) / d.length_sq().max(1e-8)).clamp(0., 1.);
             let distance = input::segment_distance(p, qa, qb);
             if distance < best.as_ref().map_or(radius, |b| b.0)
-                && surface.visible_in(
-                    &self.camera,
-                    wa.lerp(wb, picking::span_world_parameter(&self.camera, t, za, zb)),
-                    r,
-                    only,
-                )
+                && reachable(wa.lerp(wb, picking::span_world_parameter(&self.camera, t, za, zb)))
             {
                 best = Some((distance, id, Component::Edge(a, b)));
             }

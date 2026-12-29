@@ -1,13 +1,13 @@
 //! Curve Boolean as a Mesh Stack op (`curveBoolean.meshop.item`,
-//! TYPE-IDS.md): the chosen closed curves cut against the others, as the
+//! TYPE-IDS.md): the chosen curves cut against the others, as the
 //! Curve Boolean command does (CB-10..19): Slice, Union, Intersect or
 //! Subtract, in the plane Axis names (Auto: the curves' best fit).
 //!
 //! Provisional (MOQ-44): the op's Selection plays the command's selected
 //! curves, so the driver is always the unselected curves (Driver Curve is
 //! kept, not shown); with no Selection every curve is selected and they
-//! cut each other (CB-18). Close and Trim Open Curves, Offset and Self
-//! Intersection aren't built and are kept, not shown. Merge Curves starts
+//! cut each other (CB-18). Close Open Curves and Offset aren't built and are
+//! kept, not shown. Merge Curves starts
 //! off, as the op's reference default says (the button starts it on).
 use crate::curve_boolean::{CurveBooleanOp, CurveBooleanOptions, curve_boolean};
 use crate::mesh_stack_builtin::{check, choice};
@@ -51,6 +51,8 @@ impl TypedOp for CurveBooleanMeshOp {
             axis: self.axis as u8,
             clip: self.clip,
             merge: self.merge,
+            trim: self.trim,
+            self_intersection: self.self_int,
         };
         curve_boolean(ctx.input, &curves, &o)
     }
@@ -69,9 +71,9 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
             check("clip", "Clip"),
             check("merge", "Merge Curves"),
             hidden("close"),
-            hidden("trim"),
+            check("trim", "Trim Open Curves"),
             hidden("offset"),
-            hidden("selfInt"),
+            check("selfInt", "Self Intersection"),
         ],
     ))]
 }

@@ -29,6 +29,10 @@
 | **Polygon Angle Weighting** | Weights each normal by its polygons' angles. |
 | **Both Sides** | Thickens both ways from the surface. |
 
+## Tips
+
+- On a scaled item, the distances you type are in the mesh's own units: 0.2 on an item scaled by 2 looks like 0.4 in the scene. Dragging still follows the pointer.
+
 ## Related
 
 - [Polygon tab](index.md)

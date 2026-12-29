@@ -619,3 +619,95 @@ fn unmeasured_clamps_blend_close_enough() {
         (d - n * d.dot(n)).length() < 1e-9
     }));
 }
+
+/// `size`×`size` one-unit quads on XZ; point `r * (size + 1) + c`.
+fn square_grid(size: u32) -> Mesh {
+    let row = size + 1;
+    let mut m = Mesh {
+        vertices: (0..row * row)
+            .map(|i| xz(f64::from(i % row), f64::from(i / row)))
+            .collect(),
+        ..Default::default()
+    };
+    for r in 0..size {
+        for c in 0..size {
+            let i = r * row + c;
+            m.faces.push(face(vec![i, i + row, i + row + 1, i + 1]));
+        }
+    }
+    m
+}
+
+/// A case's name, the points beveled, and the points, polygons and edges
+/// it leaves.
+type CountCase = (&'static str, &'static [u32], (usize, usize, usize));
+
+#[test]
+fn cuts_that_meet_stay_separate_points() {
+    // VX-B12 to VX-B16 (#2342): points, polygons and edges are the same
+    // at every Inset, before, at and past the neighbouring points.
+    let g = square_grid(6);
+    let cases: [CountCase; 4] = [
+        ("one point", &[24], (52, 37, 88)),
+        ("two neighbours", &[24, 25], (55, 38, 92)),
+        ("two by two", &[24, 25, 31, 32], (61, 40, 100)),
+        (
+            "point and the one below, on a border",
+            &[3, 10],
+            (54, 38, 91),
+        ),
+    ];
+    for (case, points, expected) in cases {
+        for inset in [0.2, 0.5, 0.7, 1., 1.2, 2.] {
+            let (out, _) = vertex_bevel_round(&g, points, inset, 0, None).unwrap();
+            let got = (out.vertices.len(), out.faces.len(), out.edge_counts().len());
+            assert_eq!(got, expected, "{case}, Inset {inset}");
+        }
+    }
+}
+
+#[test]
+fn a_full_inset_keeps_polygons_without_area_and_selects_every_cut() {
+    // VX-B17 and VX-B20 (#2342).
+    let g = square_grid(6);
+    let flat = |m: &Mesh| {
+        m.faces
+            .iter()
+            .filter(|f| {
+                let p: Vec<DVec3> = f.vertices.iter().map(|&v| m.vertices[v as usize]).collect();
+                let twice: DVec3 = (0..p.len()).map(|i| p[i].cross(p[(i + 1) % p.len()])).sum();
+                twice.length() < 1e-9
+            })
+            .count()
+    };
+    let (pair, sel) = vertex_bevel_round(&g, &[24, 25], 1., 0, None).unwrap();
+    assert_eq!((flat(&pair), sel.len()), (2, 8), "two neighbours");
+    let (block, sel) = vertex_bevel_round(&g, &[24, 25, 31, 32], 1., 0, None).unwrap();
+    assert_eq!((flat(&block), sel.len()), (4, 16), "two by two");
+}
+
+#[test]
+fn the_tool_takes_a_full_inset_on_neighbours_and_undoes_and_reopens() {
+    // #2342: this Inset used to be refused with a "Degenerate face" error.
+    let mut e = editor(square_grid(6), vec![24, 25]);
+    let before = e.scene.clone();
+    for level in 0..=3 {
+        e.dispatch(Command::Activate(Tool::VertexBevel)).unwrap();
+        let mut p = e.session.live.as_ref().unwrap().params.clone();
+        (p.inset, p.vertex_round_level) = (1., level);
+        e.dispatch(Command::Preview(p)).unwrap();
+        e.dispatch(Command::Drop).unwrap();
+        let made = (*e.scene.active().unwrap().mesh).clone();
+        let name = format!("vertex-bevel-full-{level}-{}.opscene", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        persistence::save(&path, &e.scene).unwrap();
+        let back = persistence::load(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(*back.active().unwrap().mesh, made, "Round Level {level}");
+        e.dispatch(Command::Undo).unwrap();
+        let undone = &e.scene.active().unwrap().mesh;
+        assert_eq!(undone, &before.active().unwrap().mesh);
+        e.scene.selection.mode = Mode::Vertex;
+        e.scene.selection.vertices = vec![24, 25].into();
+    }
+}

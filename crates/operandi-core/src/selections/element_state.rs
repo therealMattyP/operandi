@@ -69,25 +69,24 @@ impl ElementState {
     }
     pub fn validate(&self, mesh: &Mesh) -> Result<()> {
         for mask in [&self.locked, &self.hidden] {
-            Self::validate_mask(mask, mesh)?;
+            Self::validate_mask(mask, mesh.vertices.len(), mesh.faces.len())?;
         }
         Ok(())
     }
-    pub(crate) fn validate_locked(&self, mesh: &Mesh) -> Result<()> {
-        Self::validate_mask(&self.locked, mesh)
+    /// The saved (locked) set's check, from the mesh's point and polygon
+    /// counts, which a packed mesh answers without opening.
+    pub(crate) fn validate_locked(&self, points: usize, polygons: usize) -> Result<()> {
+        Self::validate_mask(&self.locked, points, polygons)
     }
 
-    fn validate_mask(mask: &ElementMask, mesh: &Mesh) -> Result<()> {
-        let v = mesh.vertices.len() as u32;
+    fn validate_mask(mask: &ElementMask, points: usize, polygons: usize) -> Result<()> {
+        let v = points as u32;
         // The sets are sorted, so the largest member answers for all of
         // them: a walk over each was a pass over every point and polygon
         // of a mesh hidden whole, on every command.
         if mask.vertices.last().is_some_and(|&i| i >= v)
             || mask.edges.iter().any(|&(a, b)| a >= b || b >= v)
-            || mask
-                .faces
-                .last()
-                .is_some_and(|&f| f as usize >= mesh.faces.len())
+            || mask.faces.last().is_some_and(|&f| f as usize >= polygons)
         {
             return Err("Locked or hidden geometry refers to missing elements".into());
         }
@@ -104,7 +103,8 @@ pub enum ElementOp {
     Unselected,
     /// Cmd+J / Ctrl+H: swap.
     Invert,
-    /// I / U: unlock or show everything in the selected items.
+    /// I / U: unlock or show everything in the selected items. U in Item
+    /// mode or with no selected mesh shows hidden elements in every mesh.
     Clear,
 }
 /// Which of the two sets a request edits.
@@ -338,12 +338,16 @@ fn kind_of(mask: &ElementMask, mode: Mode) -> ElementMask {
 
 impl Scene {
     /// The mesh items a lock/hide request covers: the selected items, or
-    /// every mesh item for Unhide with nothing selected (HID-13).
+    /// every mesh item for Unhide in Item mode or with no mesh selected
+    /// (HID-13, #1803).
     fn element_targets(&self, kind: ElementKind, op: ElementOp) -> Vec<u64> {
         let mut ids: Vec<u64> = self.selection.item.into_iter().collect();
         ids.extend(self.selection.also.iter().copied());
         ids.retain(|id| self.items.iter().any(|i| i.id == *id && i.is_mesh()));
-        if ids.is_empty() && kind == ElementKind::Hide && op == ElementOp::Clear {
+        if kind == ElementKind::Hide
+            && op == ElementOp::Clear
+            && (self.selection.mode == Mode::Item || ids.is_empty())
+        {
             ids = self
                 .items
                 .iter()
@@ -355,7 +359,7 @@ impl Scene {
     }
     /// LCK-30..33 / HID-10..13. Component modes work on the active mesh
     /// (where the component selection lives); Item mode and Unlock/Unhide
-    /// on every selected mesh item. Errors when nothing would change.
+    /// use the targets above. Errors when nothing would change.
     pub fn edit_elements(&mut self, kind: ElementKind, op: ElementOp) -> Result<()> {
         let mode = self.selection.mode;
         let targets = if op == ElementOp::Clear || mode == Mode::Item {

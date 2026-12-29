@@ -338,7 +338,7 @@ mod tests {
                 uv: None,
                 material: material.into(),
                 smooth,
-                part: part.map(str::to_owned),
+                part: part.map(Into::into),
                 material_label: None,
             });
             builder

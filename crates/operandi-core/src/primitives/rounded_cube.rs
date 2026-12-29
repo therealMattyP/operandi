@@ -317,7 +317,7 @@ impl Builder {
         self.mesh.faces.push(Face {
             vertices: corners,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

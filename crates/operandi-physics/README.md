@@ -25,18 +25,18 @@ Setup, sent by core (`src/setup.rs`):
 
 | Type | What |
 |---|---|
-| `SolverSettings` | frame range, frame rate, substeps, iterations, gravity, seed, checkpoint interval, method (Rapier or AVBD), compute (CPU, or particles on the graphics card with the `gpu` feature: `src/particle_gpu.rs`, `src/particle_world_gpu.rs`) |
+| `SolverSettings` | frame range, frame rate, substeps, iterations, gravity, seed, checkpoint interval, method (Rapier or AVBD), compute (CPU, or particles on the graphics card with the `gpu` feature: `src/particle_gpu.rs`, `src/particle_world_gpu.rs`), time scale (slow motion: the simulated seconds of each frame's step as a share of the frame, one value or one per frame; every solver, force and rule reads its step length from `src/clock.rs`) |
 | `BodyDesc` | id, kind (dynamic / kinematic / static), mass or density, start pose and velocity, may sleep |
 | `ColliderDesc` | shape (box, sphere, capsule; from stage 1 convex hull, triangle mesh for unmoved bodies, convex decomposition), offset from its body, friction, restitution, margin, collision group |
 | `KinematicTrack` | a kinematic body's pose per frame, evaluated by core; physics fills the substeps |
-| `ConstraintDesc` | stage 2: a joint between body A and body B (or the world) with one frame in world space at the start frame; fixed (glue), bond (stage 8b: on Rapier, bonded dynamic bodies are one compound until a hit breaks bonds near it, `src/rapier_bonds.rs`), ball, hinge and slider about or along the frame's X axis with limits and a velocity motor, spring; break force and torque; collide connected (`src/constraint.rs`) |
+| `ConstraintDesc` | stage 2: a joint between body A and body B (or the world) with one frame in world space at the start frame; fixed (glue), bond (stage 8b: on Rapier, bonded dynamic bodies are one compound until a hit breaks bonds near it, `src/rapier_bonds.rs`, loads spread by `src/rapier_bond_stress.rs`), ball, hinge and slider about or along the frame's X axis with limits and a velocity motor, spring; break force and torque; collide connected (`src/constraint.rs`) |
 | `ForceDesc` | stage 3: a force field with a frame (Y is its direction or axis): directional, wind, radial, Newton, drag, vortex, turbulence; strength per mass or in newtons; sphere, box, cylinder or linear falloff with a curve; optional body list and per-frame track (`src/forces.rs`) |
 | `GoalDesc` | stage 3: a damped spring pulling a dynamic body's origin (and optionally its turn) to a pose per frame |
-| `ParticleSystemDesc` | stage 4: a particle system's radius, mass, drag, gravity scale, collisions (bounce, friction, roll, die on hit), most alive, seed (`src/particles.rs`) |
+| `ParticleSystemDesc` | stage 4: a particle system's radius, mass, drag, gravity scale, collisions (bounce, friction, roll, die on hit), `push_bodies` (the particles push the dynamic bodies back, `src/particle_couple.rs`, carried through the frame as by cloth, `src/carry.rs`), most alive, seed (`src/particles.rs`) |
 | `EmitterDesc` | stage 4: where particles start (point, sphere, box, disc, surface triangles, body impacts, particle hits or deaths), its frame and track, rate and burst, speed, spread, lifetime, size, spin, random rotation |
-| `ClothDesc` | stage 6: a triangle mesh in world space (also its rest shape), pinned points riding on a frame and its track, mass per area, stretch and bend compliance, strain limit, tethers, pressure, air drag, damping, collisions with thickness and friction, self-collision, substeps, and the solver (`ClothSolver`: XPBD, or Vertex Block Descent after Chen et al. 2024 in `src/cloth_vbd.rs`, with contacts as penalty planes inside its sweeps); stage 6b: rope lines with a mass per length, and a keep-shape stiffness that makes a closed mesh a soft body (`src/cloth.rs`) |
+| `ClothDesc` | stage 6: a triangle mesh in world space (also its rest shape), pinned points riding on a frame and its track, mass per area, stretch and bend compliance, strain limit, tethers, pressure, air drag, damping, collisions with thickness and friction, `push_bodies` (the cloth pushes the dynamic bodies back, `src/cloth_couple.rs`, carried through the frame as by liquid, `src/carry.rs`), self-collision, substeps, and the solver (`ClothSolver`: XPBD, or Vertex Block Descent after Chen et al. 2024 in `src/cloth_vbd.rs`, with contacts as penalty planes inside its sweeps); stage 6b: rope lines with a mass per length, and a keep-shape stiffness that makes a closed mesh a soft body (`src/cloth.rs`) |
 | `MpmDesc` | stage 8: sand, snow, soil or liquid (`MpmMaterial`, `#[non_exhaustive]`) as material points from given points or a filled closed mesh (`MpmSource`) at a spacing, in a grid of `cell_size` over a domain box (its faces are walls, or with `open_sides` the grid follows the points past them, `src/mpm_axes.rs`); stiffness, density, friction, substeps (fixed, or from a CFL number), initial velocity, MLS or position-based solving (`MpmSolver`); collides with the bodies and, with `push_bodies`, pushes the dynamic ones back (`src/mpm.rs`, solver `src/mpm_world.rs`, coupling `src/mpm_couple.rs`) |
-| `SmokeDesc` | stage 9: a smoke and fire domain (an axis-aligned box of voxels, at most `MAX_VOXELS` = 256³), its sources (sphere, box, mesh surface shell or points, on a frame with a track; density and fuel per second, temperature, a push, frame range), buoyancy, fading, vorticity confinement, fire (ignition, burn rate, heat, smoke), closed or open walls, `grow` (the solver follows the smoke past the open ones), collisions with bodies, substeps, CFL and `max_substeps` (the most steps a frame takes, however fast the smoke; 64 unless set), pressure iterations (`src/smoke.rs`) |
+| `SmokeDesc` | stage 9: a smoke and fire domain (an axis-aligned box of voxels, at most `MAX_DOMAIN_VOXELS` = 2048³ when its boxes follow the smoke (CFL above 0), else `MAX_VOXELS` = 256³), its sources (sphere, box, mesh surface shell or points, on a frame with a track; density and fuel per second, temperature, a push, frame range), buoyancy, fading, vorticity confinement, fire (ignition, burn rate, heat, smoke), closed or open walls, `grow` (the solver follows the smoke past the open ones), collisions with bodies, substeps, CFL and `max_substeps` (the most steps a frame takes, however fast the smoke; 64 unless set), pressure iterations (`src/smoke.rs`) |
 | `FlipDesc` | stage 10: a FLIP liquid domain (an axis-aligned box of voxels, at most `MAX_FLIP_VOXELS` = 256³), particles per voxel (8, jittered from the seed), starting liquid (`FlipFill`: box, sphere, closed triangle mesh filled by ray parity, or points as given, with a velocity), emitters (`FlipEmitter`: sphere or box on a frame with a track, m³ per second, velocity, frame range), FLIP ratio (0.95), gravity scale, collide, `push_bodies` (the liquid pushes the dynamic bodies back: their velocity is solved with the pressure, `src/flip_couple.rs`), no-slip, closed walls per side, `grow` (the solver follows the liquid past the open ones), substeps, CFL and `max_substeps` (the most steps a frame takes; particles then move in hops no longer than the CFL number, so they can't skip a thin body), pressure iterations and tolerance, a particle cap (at most `MAX_FLIP_PARTICLES` = 4 million) (`src/flip.rs`) |
 | `SimSetup` | all of the above, `validate()`, `setup_hash()`; `hook_key` names an attached `StepHook` |
 
@@ -60,11 +60,13 @@ left unset doesn't change `setup_hash()`.
 
 Stage 9, smoke and fire (`src/smoke_world.rs`, `smoke_advect.rs`,
 `smoke_pressure.rs`, `smoke_multigrid.rs`, `smoke_window.rs`,
-`smoke_islands.rs`): a MAC grid
-stepped after the cloth, after Stam 1999 and Fedkiw, Stam and Jensen
+`smoke_islands.rs`, `smoke_matter.rs`): a MAC grid
+stepped after every other solver, after Stam 1999 and Fedkiw, Stam and Jensen
 2001. MacCormack advection (Selle et al. 2008, clamped), buoyancy,
 vorticity confinement, the setup's forces on each voxel's air, voxels
-inside bodies solid with the body's velocity, and a pressure projection
+inside bodies solid with the body's velocity (and, `smoke_matter.rs`,
+voxels that cloth, big particles or packed points fill; sparse points
+draw the air along), and a pressure projection
 by conjugate gradients preconditioned with a multigrid V-cycle (McAdams,
 Sifakis and Teran 2010; aggregation coarsening, red-black Gauss-Seidel,
 f32). With `SmokeDesc::advection` set to `Reflection`, a step is
@@ -81,10 +83,14 @@ separate places gets a box each (`smoke_islands.rs`): busy voxels are
 gathered in 8³ tiles, tiles whose boxes would meet share one, and boxes
 join or part as the smoke does. Plumes in separate boxes don't feel each
 other's air. Only the boxes are stored, so memory too follows the smoke
-(`OPSMOKE3` checkpoints). Advection,
+(`OPSMOKE3` checkpoints). The boxes together hold at most `MAX_VOXELS`
+(256³); the domain itself can be up to 2048³, and a frame whose box round
+all the smoke would pass 256³ keeps only its busy 8³ tiles
+(`SmokeFrame::tiles`, `smoke_frame_tiles.rs`). Advection,
 forces and the pressure solve run on every core in fixed blocks, so
 reruns, resumes and thread counts give the same bits. The `.opsim` file
-keeps the frames' voxels in a `SMOK` chunk; the dense state is appended
+keeps the frames' voxels in a `SMOK` chunk (format 2 with tiles; format 1
+still reads); the dense state is appended
 to each solver checkpoint.
 Per frame on `smoke_tests::smoke_big_domain_probe` (a small fire in a
 2 × 3 × 2 m domain, 48 frames, 4-core cloud machine): 32 voxels a metre
@@ -111,9 +117,17 @@ Stage 10 uses a MAC grid for incompressible liquid (`src/flip_world.rs`,
 particle velocity to the grid, applies gravity and other forces, and
 projects the velocity to preserve volume. The projection uses a ghost-fluid
 free surface, cut-cell wall fractions and volume correction
-(`flip_pressure.rs`, `flip_level.rs`). The resulting grid velocity advances
-the particles. Optional surface tension, reseeding and thin-sheet support
-shape the free surface. A narrow band can store only the surface particles
+(`flip_pressure.rs`, `flip_level.rs`). A voxel packed with more particles
+than fill it counts as liquid wherever in it they lie, and beside a body its
+share is only the room the body leaves; without that, shallow water on a
+floor that cuts through its voxels runs together into a corner. The resulting
+grid velocity advances the particles. Optional surface tension, reseeding and thin-sheet support
+shape the free surface. Optional viscosity (`flip_viscosity.rs`) is one
+implicit step on the whole viscous stress with a traction-free surface
+(Batty and Bridson 2008), so thick liquid buckles, coils and keeps a
+rigid spin; with `no_slip` it sticks to bodies and closed walls. Its
+solve runs over the liquid's own faces and samples
+(`flip_viscosity_compact.rs`), not the whole box. A narrow band can store only the surface particles
 and carry the deeper liquid on the grid. Each step works only in a box
 around the liquid, so an empty part of the domain costs nothing (a dam
 break in a tank 16 times as tall: 48 ms a frame, 109 ms on the whole
@@ -123,8 +137,17 @@ domain). Pieces of liquid with enough air between them get a box each
 the far corner of a 4 m tank went from about 545 to about 102 ms a frame,
 and two dams in opposite corners from 165-201 to 134-159 ms; where little
 air is saved the liquid stays in one box, because splitting it costs time
-too. Reseeding moves particles from crowded voxels to thin ones and
-never adds volume. The `.opsim` file keeps the particle
+too. Bodies that stand still are measured once (`flip_solid_cache.rs`):
+their solid voxels and the grid points' distances to them are kept for
+the whole domain (up to 4M voxels; past that a region well around the
+box) and each step's box is cut out of them, until a body moves. Syrup
+poured onto a plate and three pancakes at 1.2 mm voxels went from 100 to
+50 s for its first 24 frames (528 steps). A body without an inside the
+grid can see (a triangle mesh, a plate thinner than a voxel) counts as
+solid for two voxels on its dry side, and no particle hops through it
+(`flip_thin.rs`; static and kinematic bodies). Reseeding moves particles
+from crowded voxels to thin ones, never across such a body, and never
+adds volume. The `.opsim` file keeps the particle
 state in the `FLIP` chunk, with deep cells added in format 4.
 Per frame on the dam-break probe (single run on a busy
 machine, `flip_tests::flip_speed_probe`): 24 voxels a metre (2.6k
@@ -145,8 +168,49 @@ anchored again where the particle is; the layers start spread over that
 limit, so a shader can blend them with `rest_weight` and never shows a
 layer jumping. Moving and turning are not distortion. They ride in
 `FlipFrame::rest` and `rest_distortion` (format 3 of the `FLIP` chunk).
+Whitewater (`whitewater.rs`, `whitewater_field.rs`, after Ihmsen et al.
+2012, written fresh on the liquid's voxels) makes spray, foam and bubbles
+from a liquid's frames: `whitewater_step` reads one `FlipFrame` and moves
+one `WhitewaterFrame` on by a frame. It never acts back on the liquid, so
+it can be run again over cached frames. A liquid voxel makes particles by
+how fast liquid runs into itself there (trapped air), by whether it is a
+crest moving outward, and by its speed; a particle is spray, foam or a
+bubble by how deep in the liquid it is, and changes as it moves. A setup
+names its whitewaters (`SimSetup::whitewaters`, each with the liquid it
+is made from); a `Simulation` steps them after the liquid
+(`whitewater_world.rs`) and keeps them in every frame
+(`FrameState::whitewaters`), in the cache's memory budget and spill file,
+and in the `WHWT` chunk of the `.opsim` file. A frame holds a whitewater's
+whole state, so a resume needs nothing else. When only the whitewater of a
+setup changes (`SimSetup::hash_without_whitewater`), `update_setup` leaves
+every frame's bodies and liquid alone: the frames turn stale in their
+whitewater only, and the next `advance_to` makes it again from the liquid
+they hold, without a step of the solver. Each such frame is a `FrameStep`
+of its own (`begin_frame`), so it too is made away from the simulation
+and can be given up.
+`WhitewaterWorld::bodies` says where bodies are: none is made in one,
+liquid against one is not at a surface, spray that reaches one is gone,
+and foam and bubbles stay before it. A moving body doesn't push
+whitewater yet; what it moves over is gone. The defaults were set by eye
+on one dam break.
+On that dam break at 64 voxels a metre (393k liquid particles, 44k of
+whitewater, single run, 4 cores) a frame of whitewater took 29-51 ms next
+to about 2.6 s for the liquid.
+
+Ocean (`src/ocean/`, Tessendorf 2001 with the JONSWAP/TMA spectra and
+Donelan-Banner spreading after Horvath 2015) makes periodic sea tiles by
+FFT: height, choppy displacement, velocity, normal and the Jacobian that
+marks breaking crests. It depends on nothing else in the crate, so it can
+move into a kit. `water_surface.rs` is the shared read side of any water
+(`WaterSurface::sample`, also used by Shallow Water) and `foam_field.rs`
+the shared lasting foam (advected, fading, wrapping for the ocean).
+Floating (`water_float.rs`, `water_float_world.rs`) is a solver world of
+kind `float` at stage `Last`: it fills each collider shape with sample
+points and pushes the bodies in every substep with Archimedes lift and
+drag towards the water's velocity, on flat water, an ocean or another
+world's water grid.
 Operandi core can mesh the liquid points as a Particle Surface. The liquid
-solver still lacks spray, foam, bubbles, viscosity, two-way body coupling,
+solver still lacks viscosity, two-way body coupling,
 tiles only where liquid is inside a box (OpenVDB-style sparse grids),
 graphics-card stepping and multigrid.
 
@@ -163,6 +227,33 @@ sim.save(&path, solver_key)?;                    // or opsim::write_all for seve
 Simulation::load(&path, solver_key, setup)?;     // another setup hash: all frames stale
 sim.to_usda();                                   // transform time samples
 ```
+
+A frame can also be stepped away from its simulation, so a host that
+keeps the simulation behind a lock holds it only to hand the frame out
+and to take it back, and reads the cache in between:
+
+```rust
+if let Some(step) = sim.begin_frame(48)? {       // the next missing frame up to 48
+    let stepped = step.run(&last, &abort);       // on any thread, without `sim`
+    match sim.end_frame(stepped)? {
+        FrameEnd::Stepped(frame) => {}           // in the cache, with its checkpoint if due
+        FrameEnd::GaveUp => {}                   // `abort` was set: nothing kept, made again later
+        FrameEnd::Outdated => {}                 // the setup changed meanwhile: thrown away
+    }
+}
+```
+
+`advance_to` is this loop. `last` asks for a checkpoint after this frame
+(a run that stops here resumes here); `abort` is looked at between the
+substeps of every solver that loops on the processor (particles, cloth,
+material points, smoke, liquid), so a heavy frame ends within one
+substep. The rigid solver's own step and a frame of material points on
+the graphics card are not interrupted. A frame that is given up goes back to the frame
+before when a small snapshot was taken for it (`stepper.rs`,
+`ROLLBACK_ROOM`), otherwise to the checkpoint before. One step is out at
+a time: `begin_frame` gives `None` and `advance_to` an error while one
+is. `update_setup`, `set_hook` and dropping the simulation tell a step
+that is out to give up, and what it brings back is `Outdated`.
 
 `update_setup` keeps frames before `from_frame` valid only when nothing
 but kinematic tracks (or the last frame) changed; any other change makes
@@ -227,7 +318,9 @@ every pose (`avbd_tests.rs`), which CI checks on other machines.
 
 Stage 8: material bodies are MLS-MPM with APIC transfers (Hu et al.
 2018) on a dense grid over each body's domain box, or with
-`MpmDesc::open_sides` over the planes its points reach (at most
+`MpmDesc::open_sides` over the planes its points reach. MLS bodies on
+the same cell size whose boxes overlap step on one grid over the union
+of their boxes, so they push on each other (`src/mpm_group.rs`) (at most
 `MAX_MPM_GRID_NODES`, 128 MB, allocated while a frame steps; at most
 `MAX_MPM_POINTS` points). Snow is Stomakhin et al. 2013, sand Klár et al.
 2016's Drucker-Prager, soil the same with a cohesion, liquids weakly

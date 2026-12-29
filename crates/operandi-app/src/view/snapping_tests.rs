@@ -65,7 +65,7 @@ fn two_quads(vertex: u32, targets: Targets) -> (Operandi, Rect) {
                     .map(|v| v.as_u64().unwrap() as u32)
                     .collect(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -301,12 +301,13 @@ fn tweak_grab_point_snaps_to_a_vertex() {
             item,
             element: operandi_core::TweakElement::Vertex(2),
         },
+        more: Vec::new(),
         at: DVec3::new(1., 1., 0.),
     };
     let base = app.editor.session.live.as_ref().unwrap().params.clone();
     let target = screen(&app, DVec3::new(3., 1., 0.), rect);
     let press = screen(&app, DVec3::new(1., 1., 0.), rect);
-    app.tweak_drag(pick, &base, press, target - vec2(10., 4.), rect);
+    app.tweak_drag(&pick, &base, press, target - vec2(10., 4.), rect);
     assert!(
         (points(&app)[2] - DVec3::new(3., 1., 0.)).length() < 1e-9,
         "{} {}",
@@ -315,7 +316,7 @@ fn tweak_grab_point_snaps_to_a_vertex() {
     );
     // A small drag isn't held back by the grabbed point itself.
     let start = screen(&app, DVec3::new(1., 1., 0.), rect);
-    app.tweak_drag(pick, &base, start, start + vec2(5., 0.), rect);
+    app.tweak_drag(&pick, &base, start, start + vec2(5., 0.), rect);
     assert!((points(&app)[2].x - (1. + 5. / 288.3)).abs() < 1e-6);
 }
 
@@ -368,7 +369,7 @@ fn points_hidden_behind_a_surface_are_not_targets() {
         mesh.faces.push(Face {
             vertices: vec![base, base + 1, base + 2, base + 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -463,7 +464,7 @@ fn slanted_edge(targets: Targets) -> (Operandi, Rect) {
     let quad = |v: [u32; 4]| Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

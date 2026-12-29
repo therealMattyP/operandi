@@ -14,12 +14,18 @@
 /.claude/               @manfriday
 /.github/               @manfriday
 
-# Area owners merge their own pull requests here once checks are green
+# Pull requests by the area owners that stay in their folders are merged by the
+# maintainer's side without Jason's separate OK, once the checks pass
 # (see "Area owners" in CONTRIBUTING.md). Later lines win, so these come last.
 # Leo: physics and kits.
 /crates/operandi-physics/                 @Hesekiel2517
 /crates/operandi-core/src/physics/        @Hesekiel2517
+/crates/operandi-core/src/command_registry/commands/physics.rs @Hesekiel2517
+/crates/operandi-core/tests/physics_*     @Hesekiel2517
+/crates/operandi-core/tests/kit*          @Hesekiel2517
 /crates/operandi-core/src/kits/           @Hesekiel2517
+/crates/operandi-app/src/items/physics_*  @Hesekiel2517
+/crates/operandi-app/tests/kit_worker.rs  @Hesekiel2517
 /crates/operandi-app/src/kits/            @Hesekiel2517
 /crates/operandi-kit-api/                 @Hesekiel2517
 /crates/operandi-kit-worker/              @Hesekiel2517

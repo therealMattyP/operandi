@@ -245,12 +245,13 @@ fn insert_chunk(b: &mut Vec<u8>, after: &[u8; 4], id: &[u8; 4], payload: &[u8]) 
 #[test]
 fn unknown_maps_tags_and_chunks_are_left_out_not_the_mesh() {
     let c = patched("LG-01-v40-appv9-tail70.lxo", |b| {
-        // An empty weight map, an unknown polygon tag type and an unknown
-        // layer chunk on the first mesh, plus an unknown top-level chunk.
-        let mut wght = b"WGHT".to_vec();
-        wght.extend_from_slice(&1u16.to_be_bytes());
-        wght.extend_from_slice(b"Falloff\0");
-        insert_chunk(b, b"POLS", b"VMAP", &wght);
+        // A map kind LXO import doesn't read, an unknown polygon tag type
+        // and an unknown layer chunk on the first mesh, plus an unknown
+        // top-level chunk.
+        let mut tngt = b"TNGT".to_vec();
+        tngt.extend_from_slice(&1u16.to_be_bytes());
+        tngt.extend_from_slice(b"Falloff\0");
+        insert_chunk(b, b"POLS", b"VMAP", &tngt);
         insert_chunk(b, b"POLS", b"PTAG", b"SMGP\0\0\0\0");
         insert_chunk(b, b"POLS", b"XYZW", &[1, 2, 3]);
         insert_chunk(b, b"ENCO", b"QQQQ", &[0; 4]);
@@ -260,13 +261,92 @@ fn unknown_maps_tags_and_chunks_are_left_out_not_the_mesh() {
     assert_eq!(c.scene.items.len(), 2);
     let summary = c.report.summary();
     for note in [
-        "WGHT map not imported",
+        "TNGT map not imported",
         "SMGP polygon tags not imported",
         "XYZW chunk",
         "QQQQ chunk",
     ] {
         assert!(summary.contains(note), "{note}: {summary}");
     }
+}
+
+/// LXV-30: formats 2 to 4 read the other map kinds too. An empty weight
+/// map is kept (LXV-05), colours and sets come in.
+#[test]
+fn lxv_30_weight_colour_and_set_maps_are_kept() {
+    let map = |kind: &[u8; 4], dim: u16, name: &str, rows: &[(u16, Option<u16>, &[f32])]| {
+        let mut out = kind.to_vec();
+        out.extend_from_slice(&dim.to_be_bytes());
+        s0(&mut out, name);
+        for (a, b, v) in rows {
+            out.extend_from_slice(&a.to_be_bytes());
+            if let Some(b) = b {
+                out.extend_from_slice(&b.to_be_bytes());
+            }
+            v.iter()
+                .for_each(|x| out.extend_from_slice(&x.to_be_bytes()));
+        }
+        out
+    };
+    let c = patched("LG-01-v40-appv9-tail70.lxo", |b| {
+        insert_chunk(b, b"POLS", b"PTAG", b"PICK\0\0\0\0");
+        insert_chunk(
+            b,
+            b"POLS",
+            b"VMED",
+            &map(b"EPCK", 0, "Rim", &[(0, Some(1), &[])]),
+        );
+        insert_chunk(
+            b,
+            b"POLS",
+            b"VMAD",
+            &map(b"RGBA", 4, "Paint", &[(0, Some(0), &[0., 0., 1., 0.5])]),
+        );
+        insert_chunk(
+            b,
+            b"POLS",
+            b"VMAP",
+            &map(b"PICK", 0, "Pins", &[(0, None, &[]), (1, None, &[])]),
+        );
+        insert_chunk(
+            b,
+            b"POLS",
+            b"VMAP",
+            &map(b"RGB ", 3, "Paint", &[(1, None, &[1., 0., 0.])]),
+        );
+        insert_chunk(b, b"POLS", b"VMAP", &map(b"WGHT", 1, "Falloff", &[]));
+    })
+    .and_then(|c| c.strict())
+    .unwrap_or_else(|e| panic!("{e}"));
+    let item = c
+        .scene
+        .items
+        .iter()
+        .find(|i| !i.mesh.faces.is_empty())
+        .unwrap();
+    let a = &item.mesh.attributes;
+    assert!(
+        a.point_weights["Falloff"].is_empty(),
+        "{:?}",
+        a.point_weights
+    );
+    assert_eq!(
+        a.point_colors["Paint"][&1],
+        glam::DVec4::new(1., 0., 0., 1.)
+    );
+    let corner = item.mesh.faces[0]
+        .vertices
+        .iter()
+        .position(|&v| v == 0)
+        .unwrap();
+    assert_eq!(
+        a.corner_colors["Paint"][0][corner],
+        Some(glam::DVec4::new(0., 0., 1., 0.5))
+    );
+    assert_eq!(a.vertex_sets["Pins"], [0, 1].into());
+    assert_eq!(a.edge_sets["Rim"], [(0, 1)].into());
+    assert_eq!(a.polygon_sets.len(), 1);
+    assert!(a.polygon_sets.values().next().unwrap().contains(&0));
 }
 
 /// Like OBJ/glTF import, the first visible mesh is the active item after an

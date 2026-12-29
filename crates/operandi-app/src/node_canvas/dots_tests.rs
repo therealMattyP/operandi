@@ -4,7 +4,7 @@ use super::dots::{Edge, Fan, Orientation, facing, fan_ports};
 use super::geometry::ScreenGeometry;
 use super::geometry_tests::{at, node, port, wire};
 use super::gesture::CanvasState;
-use super::model::{BoxId, CanvasModel, Display, PortRef, Side};
+use super::model::{BoxId, CanvasModel, Display, Port, PortRef, Side};
 use super::style::CanvasStyle;
 use eframe::egui::{Pos2, pos2};
 
@@ -176,7 +176,14 @@ fn ng78_while_a_wire_is_drawn_other_compact_boxes_fan_the_ports_that_take_it() {
     let model = compact_trio();
     let from = PortRef::new("src", "spare", Side::Output);
     let only_right = |_: &PortRef, to: &PortRef| to.node.0 == "right";
-    let fan = fan_ports(&model, &Fan::Accepting(from.clone()), &only_right);
+    let fan = fan_ports(
+        &model,
+        &Fan::Accepting {
+            from: from.clone(),
+            near: None,
+        },
+        &only_right,
+    );
     assert_eq!(fan.get(&BoxId::new("src")), Some(&vec![from]));
     assert_eq!(
         fan.get(&BoxId::new("right")),
@@ -332,4 +339,75 @@ fn a_compact_nodes_dots_follow_where_their_wires_go() {
         dots_of(&geo, "src", "b")[0].0,
     );
     assert!(b.y < a.y, "a {a:?} b {b:?}");
+}
+
+#[test]
+fn ng77_a_box_with_fixed_sides_keeps_its_dots_on_the_flows_edges() {
+    // A stack's nodes in a frame keep the flow's sides (the mockup's
+    // Fixed sides): flowing right, the input on the left edge even when
+    // its source is below, and the output on the right.
+    let mut model = compact_trio();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    assert_eq!(dots_of(&geo, "below", "in")[0].1, Edge::Top, "free");
+    model.fixed_sides.insert(BoxId::new("below"));
+    model.fixed_sides.insert(BoxId::new("src"));
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let edges = |n, p| -> Vec<Edge> { dots_of(&geo, n, p).iter().map(|d| d.1).collect() };
+    assert_eq!(edges("below", "in"), [Edge::Left]);
+    assert_eq!(edges("src", "out"), [Edge::Right]);
+}
+
+/// `compact_trio` with IN and OUT "+" buttons on every box.
+fn trio_with_plus() -> CanvasModel {
+    let mut model = compact_trio();
+    for b in &mut model.boxes {
+        for side in [Side::Input, Side::Output] {
+            b.ports.push(Port {
+                name: "+".into(),
+                side,
+                button: true,
+                declared: false,
+                ..Port::default()
+            });
+        }
+    }
+    model
+}
+
+#[test]
+fn ng178d_a_dragged_wire_keeps_the_nearest_boxs_plus_buttons_up() {
+    let model = trio_with_plus();
+    let style = CanvasStyle {
+        port_fan: true,
+        ..Default::default()
+    };
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let mut state = CanvasState::default();
+    let from = PortRef::new("src", "out", Side::Output);
+    let mut near = |p| match state.accepting(&geo, from.clone(), Some(p)) {
+        Fan::Accepting { near, .. } => near.map(|id| id.0),
+        other => panic!("{other:?}"),
+    };
+    let below = geo.rect(&BoxId::new("below")).unwrap();
+    let right = geo.rect(&BoxId::new("right")).unwrap();
+    // Past the outline but within reach of the buttons, then too far.
+    let under = pos2(below.center().x, below.bottom() + 40.);
+    assert_eq!(near(under).as_deref(), Some("below"));
+    assert_eq!(near(pos2(under.x, below.bottom() + 50.)), None);
+    assert_eq!(near(right.center()).as_deref(), Some("right"));
+    // The wire's own box never takes its wire.
+    let src = geo.rect(&BoxId::new("src")).unwrap();
+    assert_ne!(near(src.center()).as_deref(), Some("src"));
+    // Only the near box's "+" fans, and only the side that takes the wire.
+    let fan = Fan::Accepting {
+        from: from.clone(),
+        near: Some(BoxId::new("below")),
+    };
+    let fan = fan_ports(&model, &fan, &|_, _| true);
+    let plus = |id: &str| {
+        let ports = fan.get(&BoxId::new(id)).cloned().unwrap_or_default();
+        ports.into_iter().filter(|p| p.port == "+").count()
+    };
+    assert_eq!((plus("below"), plus("right"), plus("src")), (1, 0, 0));
 }

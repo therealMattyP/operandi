@@ -654,7 +654,9 @@ impl Operandi {
             .editor
             .scene
             .active()
-            .map(|i| i.mesh.attributes.polygon_sets.keys().cloned().collect())
+            .map(|i| {
+                operandi_core::selection_sets::set_names(&i.mesh, operandi_core::SetKind::Polygon)
+            })
             .unwrap_or_default();
         let rows = UnsubdivideDialog::rows(
             self.editor

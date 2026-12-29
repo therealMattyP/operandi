@@ -159,6 +159,9 @@ fn pieces_of_material_far_apart_fall_like_one_alone() {
 #[cfg(feature = "gpu")]
 #[test]
 fn open_material_falls_the_same_on_the_card() {
+    if crate::test_scenes::gpu_tests_off() {
+        return;
+    }
     let fall = |compute: Compute| {
         let points = cube_points([-0.2; 3], 8);
         let mut s = low_ground(30);

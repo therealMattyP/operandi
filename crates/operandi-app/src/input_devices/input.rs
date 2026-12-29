@@ -330,6 +330,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Top View", "Numpad1"),
     ("Front View", "Numpad2"),
     ("Right View", "Numpad3"),
+    ("Bottom View", "Shift+Numpad1"),
+    ("Back View", "Shift+Numpad2"),
+    ("Left View", "Shift+Numpad3"),
     ("Perspective View", "NumpadDecimal"),
     // BEHAVIOR-VIEWPORT-BUTTONS: Maximise/Restore the view under the
     // pointer; Alt+0 for keyboards without a keypad.
@@ -346,8 +349,25 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Rotate Work Plane X", "Shift+PageUp"),
     ("Rotate Work Plane Z", "Shift+PageDown"),
     ("Offset Work Plane to Surface", "Alt+O"),
+    // The tabs of the panel under the pointer (panel_tab_keys.rs).
+    ("First Panel Tab", "Ctrl+Shift+Home"),
+    ("Last Panel Tab", "Ctrl+Shift+End"),
+    ("Next Panel Tab", "Ctrl+Shift+PageUp"),
+    ("Previous Panel Tab", "Ctrl+Shift+PageDown"),
     ("Shaded View", "Numpad4"),
     ("Wireframe View", "Numpad7"),
+    // SC-062..066, SC-073 (shortcut audit 2026-12-22): the other styles,
+    // like Numpad 4 and 7 for the active meshes; the keypad's * shows or
+    // hides the work plane.
+    ("Texture View", "Numpad5"),
+    ("Matcap View", "Numpad6"),
+    ("Solid View", "Numpad8"),
+    ("Lux View", "Cmd+Numpad0"),
+    (crate::render::cycles_view::STEP_ACTION, "Cmd+Numpad1"),
+    // The keypad's =, which Mac keyboards have.
+    ("Toggle Smooth Shade", "NumpadEquals"),
+    ("Vertex Map View", "Numpad9"),
+    (WORK_PLANE_ACTION, "NumpadMultiply"),
     // VP-30..34: the active meshes' Wireframe Overlay in the view under the
     // pointer, on the keypad's / (FK-4, forum report 2026-12-02); the main
     // row's / and Shift+/ stay Turn and Turn Upright (VP-Q01).
@@ -363,6 +383,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (crate::viewport_buttons::TRANSPARENCY_ACTIONS[4], ""),
     (crate::viewport_buttons::TRANSPARENCY_ACTIONS[5], ""),
     (crate::viewport_buttons::TOGGLE_XRAY, ""),
+    // The header's Transparency and Analysis buttons, side by side on the
+    // keypad's top row (the maintainer, 2026-12-28).
+    (crate::viewport_buttons::TOGGLE_TRANSPARENCY, "Cmd+Numpad7"),
+    (crate::viewport_buttons::TOGGLE_ANALYSIS, "Cmd+Numpad8"),
     // OST-02: unbound; the user gives it any key.
     (crate::viewport_properties::TOGGLE_ORBIT_SELECTED, ""),
     ("New Mesh", "N"),
@@ -415,9 +439,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Vertex Map Smooth", ""),
     ("Vertex Map Scale Down", ""),
     ("Vertex Map Erase", ""),
-    // KD-01 (key defaults 2026-12-02): the reference's Set Weight tool key,
-    // component modes only (Items mode keeps Shift+W = Key Position).
-    ("Vertex Map Set Value", "Shift+W"),
+    // SW-01 (shift-w-edge-weights 2026-12-22): Shift+W is Edge Weight in
+    // component modes (Items mode keeps Shift+W = Key Position); the Set
+    // Value brush is left without a key.
+    ("Vertex Map Set Value", ""),
     ("Polygon Pen", ""),
     // KEY-01/02: plain B is Polygon Bevel in Polygon mode (Shift+B stays
     // in the reference's key map but isn't needed here).
@@ -439,7 +464,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Extend", "Z"),
     ("Edge Extrude", "Shift+X"),
     ("Slide", "S"),
-    ("Edge Weight", ""),
+    ("Edge Weight", "Shift+W"),
     // KEY-02: B opens Edge Bevel in Edge mode (measured).
     ("Edge Bevel", "B"),
     ("Edge Chamfer", ""),
@@ -490,6 +515,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Flare", ""),
     // KD-01: "Ctrl" is the real Control key on macOS, like Ctrl+E (Bend).
     ("Soft Drag", "Ctrl+T"),
+    // SC-098: component modes; Shift+S keys the items in Items mode.
+    ("Smooth", "Shift+S"),
     ("Bend", "Ctrl+E"),
     ("Move", "W"),
     // TWK-01 / KEY-O-KEY-P06: plain T is Tweak (Element Move).
@@ -502,7 +529,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // CV-03 / UIC-66: Space opens Mini Properties by default; both are
     // remappable (Jason, 2026-11-30), e.g. Space for Select Next Mode.
     (crate::mini_properties::ACTION, "Space"),
-    ("Select Next Mode", "Alt+Shift+Space"),
+    // Not Alt+Shift+Space, the window menu key on Windows (#2597).
+    ("Select Next Mode", "Ctrl+Shift+Space"),
     // Items and back to the last component mode (space_mode_keys.rs).
     (
         crate::input_devices::space_mode_keys::TOGGLE_ACTION,
@@ -541,12 +569,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Make Open Curve", "Shift+O"),
     ("Redo", "Shift+Cmd+Z"),
     ("Preferences", "Cmd+,"),
-    // MN-05.3 / SC-083: Ctrl+D (Cmd+D on a Mac) while a tool is active.
-    ("Reset Tool Attributes", "Cmd+D"),
+    // MN-05.3 / SC-083: Ctrl+D while a tool is active. The real Control
+    // key on a Mac too (Jason, 2026-12-22, #1990: "with modo it IS
+    // CTRL-D"); maps saved with the old Cmd+D move over (`load_keys`).
+    ("Reset Tool Attributes", "Ctrl+D"),
     // KD-03: in Items mode with no tool on, the same chord duplicates the
-    // selected items with their children; Ctrl+Alt+D (the real Control
+    // selected items with their children (and over the Items list in any
+    // mode: keymap.rs extra key, #1990); Ctrl+Alt+D (the real Control
     // key: Cmd+Option+D is the Dock's) copies the items alone.
-    ("Items: Duplicate Hierarchy", "Cmd+D"),
+    ("Items: Duplicate Hierarchy", "Ctrl+D"),
     ("Items: Duplicate", "Ctrl+Alt+D"),
     ("Flip", "F"),
     // SDV-01/02 (subdivision-2026-11-03), keys swapped by Jason
@@ -566,6 +597,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Subdivide Options", "Shift+D"),
     (UV_TEAR_OFF_ACTION, "Shift+D"),
     ("Instance", "Shift+D"),
+    ("Instance Without Children", "Shift+Alt+D"),
     ("UnSubdivide", ""),
     // Edit tab Center row (CEN).
     ("Center X", ""),
@@ -586,6 +618,13 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Parent", "Ctrl+P"),
     ("Unparent", "Ctrl+Shift+P"),
     ("Add Locator", "L"),
+    (crate::items::add_item_key::ACTION, "Shift+N"),
+    // Commands and scene items in one search (Jason, 2026-12-25).
+    (crate::window_layout::find_window::ACTION, "Cmd+F"),
+    // The toolboxes at the pointer (tool_set_popover.rs).
+    (crate::window_layout::tool_set_popover::MODELING_LINE, "F2"),
+    (crate::window_layout::tool_set_popover::BRUSH_LINE, "F3"),
+    (crate::window_layout::tool_set_popover::SETUP_LINE, "F4"),
     ("Select Item Channels", "Z"),
     ("Select Animated Items", "Shift+Z"),
     // SN-01/SN-04 (snapping-2026-11-05).
@@ -598,7 +637,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (crate::background_ui::ACTION, ""),
     (crate::background_ui::POPOVER_ACTION, ""),
     // RP-Q1: final render and the Preview window.
+    ("Load Image", "Cmd+I"),
     ("Render", "F9"),
+    ("Render Selected", "Shift+F9"),
+    ("Render Visible", "Cmd+F9"),
     ("Preview", "F8"),
     // IV-02: the Render window without rendering, from anywhere.
     (crate::image_viewer_ui::OPEN, "Alt+Shift+F9"),
@@ -629,6 +671,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // Edge Slice (Jason, 2026-11-07).
     ("Zoom In", "Period"),
     ("Zoom Out", "Comma"),
+    // Component modes, twice as far (shortcut audit 2026-12-22).
+    ("Zoom In More", "Shift+Period"),
+    ("Zoom Out More", "Shift+Comma"),
+    ("Work Plane Settings", "Shift+End"),
+    ("Go to Command Line", "Alt+Enter"),
+    ("Swap Active and Background", "Quote"),
     (RECENTRE, ""),
     ("Turn", "Slash"),
     ("Turn Upright", "Shift+Slash"),
@@ -659,6 +707,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Convert to Edges", "Alt+2"),
     ("Convert to Polygons", "Alt+3"),
     ("Boundary", ""),
+    ("Boundary Edges", "Cmd+Alt+2"),
+    // The view levels of the selected mesh (shortcut audit, 2026-12-22).
+    ("Subdivision Level Up", "NumpadPlus"),
+    ("Subdivision Level Down", "NumpadMinus"),
+    ("Catmull-Clark Level Up", "Alt+NumpadPlus"),
+    ("Catmull-Clark Level Down", "Alt+NumpadMinus"),
     // PART-005: no shipped default; remappable through the Input Map.
     ("Set Part", ""),
     ("Set Position", ""),
@@ -695,6 +749,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Select More", "ArrowUp"),
     ("Select Less", "ArrowDown"),
     ("Select Between", "Shift+G"),
+    // SC-161.
+    ("Select Through", "Semicolon"),
     // KBD-125/127 (SEL-057): Left/Right step to the previous/next loop.
     ("Previous Loop", "ArrowLeft"),
     ("Next Loop", "ArrowRight"),
@@ -790,8 +846,11 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // the factory map and every shipped layout's keys.
     (crate::pie_menu::INACTIVE_LINE, "Ctrl+6"),
     // Layouts stage 2 (UIC-18, LAY-32): "Ctrl" is the real Control key on
-    // macOS (Cmd+Shift+Tab and Cmd+` are the system's).
-    (crate::pie_menu::LAYOUTS_LINE, "Ctrl+`"),
+    // macOS (Cmd+Shift+Tab and Cmd+` are the system's). Jason, 2026-12-22:
+    // the Layouts pie moves to Ctrl+Alt+`. The Dynamic Toolbox has no key
+    // of its own: holding Space opens it (space_hold.rs; Jason, 2026-12-27).
+    (crate::pie_menu::LAYOUTS_LINE, "Ctrl+Alt+`"),
+    (crate::form_editor::dynamic::OPEN_LINE, ""),
     // The Windows pie (window_pie.rs): Option+Space, as Leo asked
     // (2026-11-29). Deviates from UIC-63, which gives Alt+Space to the
     // quick-access popover (not built yet); WIN-PIE-Q2 asks the maintainer.
@@ -823,12 +882,13 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // where Ctrl+Shift+L is free; "Ctrl" is the real Control key on macOS.
     ("UI Build Mode", "Ctrl+Shift+L"),
     // Animation keys (anim_ui.rs, SC-241..249), Items mode only.
-    ("Play/Stop", ""),
+    // SC-243/246: Items mode; , . and / zoom and turn the view elsewhere.
+    ("Play/Stop", "Slash"),
     ("Play Backwards", ""),
     ("Back One Frame", "Shift+ArrowLeft"),
     ("Forward One Frame", "Shift+ArrowRight"),
-    ("Step Back", ""),
-    ("Step Forward", ""),
+    ("Step Back", "Comma"),
+    ("Step Forward", "Period"),
     ("First Frame", "Shift+ArrowUp"),
     ("Last Frame", "Shift+ArrowDown"),
     ("Previous Key", "Ctrl+ArrowLeft"),
@@ -839,8 +899,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Key Selected Items", "Shift+S"),
     ("Key Position", "Shift+W"),
     ("Key Rotation", "Shift+E"),
-    ("Key Scale", ""),
-    ("Key Transforms", ""),
+    ("Key Scale", "Shift+R"),
+    ("Key Transforms", "Shift+Y"),
     // #1204: F7 toggles the Graph Editor, in every mode.
     ("Graph Editor", "F7"),
 ];
@@ -884,6 +944,8 @@ const M2_EDGE_ACTIONS: &[&str] = &[
     "Edge Remove",
     "Edge Subdivide",
 ];
+/// The action that shows or hides the work plane's grid (keypad *).
+pub(crate) const WORK_PLANE_ACTION: &str = "Toggle Work Plane Display";
 /// NAV-12: the view centre moves to the point under the pointer.
 pub const RECENTRE: &str = "Re-centre";
 /// Navigation, geometry lock and hide actions (nav-lock-hide-2026-11-07).
@@ -954,7 +1016,7 @@ pub fn same_chord(a: &str, b: &str) -> bool {
 /// A version 2 file is a diff on the factory keys plus the key maps in
 /// the Key Maps folder beside it (G9, key_map_files.rs).
 pub fn load_keys(path: &std::path::Path) -> crate::input_devices::keymap_file::Keys {
-    use crate::input_devices::{key_map_files, keymap_file};
+    use crate::input_devices::{key_map_files, keymap_file, new_defaults};
     let Some(bytes) = std::fs::read(path).ok() else {
         // No map of the user's own yet: the factory and Key Maps folder.
         return key_map_files::base_beside(path);
@@ -962,12 +1024,14 @@ pub fn load_keys(path: &std::path::Path) -> crate::input_devices::keymap_file::K
     if let Some(file) = keymap_file::read(&bytes) {
         return keymap_file::apply_onto(key_map_files::base_beside(path), &file);
     }
-    let bytes = Some(bytes);
-    keymap_file::Keys {
-        actions: migrate_version_1(bytes),
+    let mut keys = keymap_file::Keys {
+        actions: migrate_version_1(Some(bytes)),
         extras: crate::input_devices::keymap::default_extra_keys(),
         modifiers: vec![],
-    }
+    };
+    let changed = new_defaults::changed_rows(&keys.actions);
+    new_defaults::yield_to_own_keys(&mut keys, &changed, &[], 0);
+    keys
 }
 
 /// `keys` as the bytes of the input map file at `path`: only what differs
@@ -998,6 +1062,11 @@ fn migrate_version_1(bytes: Option<Vec<u8>>) -> std::collections::BTreeMap<Strin
         && stored.get("Layout Switcher").map(String::as_str) == Some("Ctrl+Shift+Tab")
     {
         stored.insert("Layout Switcher".into(), String::new());
+    }
+    // Select Next Mode moved off Alt+Shift+Space, the Windows window menu
+    // (#2597): a map saved with the old factory key takes the new one.
+    if stored.get("Select Next Mode").map(String::as_str) == Some("Alt+Shift+Space") {
+        stored.remove("Select Next Mode");
     }
     // Tweak was renamed Element Move (Jason, 2026-11-06): a saved map keeps
     // its binding under the new name.
@@ -1092,6 +1161,10 @@ fn migrate_version_1(bytes: Option<Vec<u8>>) -> std::collections::BTreeMap<Strin
         ("Edge Chamfer", "B"),
         ("Edge Bevel", ""),
         ("Transform", ""),
+        // #1990 (Jason, 2026-12-22): Ctrl+D is the real Control key on a
+        // Mac; the old factory Cmd+D moves over.
+        ("Reset Tool Attributes", "Cmd+D"),
+        ("Items: Duplicate Hierarchy", "Cmd+D"),
     ] {
         if stored.get(action).map(String::as_str) != Some(old_default) {
             continue;
@@ -1161,6 +1234,14 @@ fn chord_on(text: &str, cmd_is_ctrl: bool) -> Option<(Modifiers, eframe::egui::K
                     eframe::egui::Key::Period
                 } else if suffix == "Divide" {
                     eframe::egui::Key::Slash
+                } else if suffix == "Minus" {
+                    eframe::egui::Key::Minus
+                } else if suffix == "Plus" {
+                    eframe::egui::Key::Plus
+                } else if suffix == "Multiply" {
+                    KEYPAD_MULTIPLY
+                } else if suffix == "Equals" {
+                    KEYPAD_EQUALS
                 } else if suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit() {
                     eframe::egui::Key::from_name(suffix)?
                 } else {
@@ -1190,26 +1271,39 @@ fn chord_on(text: &str, cmd_is_ctrl: bool) -> Option<(Modifiers, eframe::egui::K
     }
     None
 }
+/// The keypad's * ("NumpadMultiply"). egui has no key for it, so our
+/// patched egui-winit reports it as F35, which no keyboard we know has.
+pub const KEYPAD_MULTIPLY: eframe::egui::Key = eframe::egui::Key::F35;
+/// The keypad's = ("NumpadEquals"), reported as F34 the same way, so it is
+/// never mistaken for the main row's = (Larger Handles).
+pub const KEYPAD_EQUALS: eframe::egui::Key = eframe::egui::Key::F34;
 /// `NumberKey::digit` for the keypad's / and the main row's (FK-4): like
 /// the digits and the decimal point, the native layer says which it was.
 pub const SLASH_DIGIT: u8 = 11;
+/// The same for the two minus keys.
+pub const MINUS_DIGIT: u8 = 12;
+/// The same for the main row's = and the keypad's +, which share a key
+/// once Shift is held.
+pub const PLUS_DIGIT: u8 = 13;
 /// The keys that come in a main-row and a keypad twin, as the native
-/// layer numbers them: digits 0-9, 10 the decimal point, `SLASH_DIGIT`.
-/// Shift+/ arrives as "?".
+/// layer numbers them: digits 0-9, 10 the decimal point, `SLASH_DIGIT`,
+/// `MINUS_DIGIT`, `PLUS_DIGIT`. Shift+/ arrives as "?".
 pub fn physical_digit(key: eframe::egui::Key) -> Option<u8> {
     use eframe::egui::Key;
     match key {
         Key::Period => Some(10),
         Key::Slash | Key::Questionmark => Some(SLASH_DIGIT),
+        Key::Minus => Some(MINUS_DIGIT),
+        Key::Equals | Key::Plus => Some(PLUS_DIGIT),
         k => k.name().parse::<u8>().ok().filter(|&d| d <= 9),
     }
 }
 /// Whether `digit`'s key came from the keypad, from the native layer's
-/// report (`reported`). A / it didn't report counts as the main row's, so
-/// Turn keeps working where nothing reports (a keyboard without a keypad,
+/// report (`reported`). A / - or = it didn't report counts as the main
+/// row's, so Turn and the handle sizes keep working where nothing reports (a keyboard without a keypad,
 /// synthetic events); an unreported digit stays unknown.
 pub fn key_location(digit: Option<u8>, reported: Option<bool>) -> Option<bool> {
-    reported.or_else(|| (digit == Some(SLASH_DIGIT)).then_some(false))
+    reported.or_else(|| digit.is_some_and(|d| d >= SLASH_DIGIT).then_some(false))
 }
 /// The key a shifted symbol is typed on (US layout). With Shift held the
 /// window reports the symbol it types, so Shift+] arrives as "}" and
@@ -1277,6 +1371,7 @@ pub fn keeps_transform(action: &str) -> bool {
             | "Convert to Edges"
             | "Convert to Polygons"
             | "Boundary"
+            | "Boundary Edges"
             | "Select More"
             | "Select Less"
             | "Select Between"
@@ -1285,6 +1380,12 @@ pub fn keeps_transform(action: &str) -> bool {
             | "Add Next Loop"
             | "Add Previous Loop"
     )
+}
+
+/// Whether `mode` takes the Items-mode keys: Items, Center and Pivot.
+pub fn uses_item_keys(mode: operandi_core::Mode) -> bool {
+    use operandi_core::Mode;
+    matches!(mode, Mode::Item | Mode::Center | Mode::Pivot)
 }
 
 pub fn available(action: &str, mode: operandi_core::Mode, live: bool) -> bool {
@@ -1304,6 +1405,7 @@ pub fn available(action: &str, mode: operandi_core::Mode, live: bool) -> bool {
         | "Convert to Edges"
         | "Convert to Polygons"
         | "Boundary"
+        | "Boundary Edges"
         | "Select More"
         | "Select Less"
         | "Select Between"
@@ -1374,17 +1476,22 @@ pub fn available(action: &str, mode: operandi_core::Mode, live: bool) -> bool {
         // KEY-02: B is Polygon Bevel only in Polygon mode.
         "Bevel" => mode == operandi_core::Mode::Polygon,
         "Inset" | "Shift" | "Smart Inset" | "Twist Bevel" => mode == operandi_core::Mode::Polygon,
-        "Edge Extrude" | "Extend" | "Slide" | "Edge Weight" | "Edge Bevel" | "Edge Chamfer"
-        | "Edge Relax" => mode == operandi_core::Mode::Edge,
+        "Edge Extrude" | "Extend" | "Slide" | "Edge Bevel" | "Edge Chamfer" | "Edge Relax" => {
+            mode == operandi_core::Mode::Edge
+        }
         "Grow Quads" | "Fill Quads" | "Edge Split" | "Split Normals" | "Edge Spin" | "Join"
         | "Join Averaged" | "Edge Collapse" | "Edge Remove" | "Edges To Curves" | "Unbevel"
         | "Edge Subdivide" => mode == operandi_core::Mode::Edge,
+        "Instance Without Children" => matches!(
+            mode,
+            operandi_core::Mode::Item | operandi_core::Mode::Center | operandi_core::Mode::Pivot
+        ),
         // SUB-03: D runs SDS Subdivide in every mode but Edge.
         "SDS Subdivide" => mode != operandi_core::Mode::Edge,
         // SUB-03: Shift+D is the options in component modes, Instance in
         // Item mode.
         "Subdivide Options" => mode != operandi_core::Mode::Item,
-        "Instance" => mode == operandi_core::Mode::Item,
+        "Instance" => uses_item_keys(mode),
         "Extrude" => !matches!(
             mode,
             operandi_core::Mode::Edge | operandi_core::Mode::Vertex
@@ -1392,16 +1499,18 @@ pub fn available(action: &str, mode: operandi_core::Mode, live: bool) -> bool {
         "Drop" | "Drop Cube" => live,
         // KD-01: component-mode keys (Items mode has its own Shift+W and
         // Ctrl+P meanings); the commands refuse a live tool with feedback.
-        "Vertex Map Set Value" | "Make Closed Curve" | "Make Open Curve" => {
-            mode != operandi_core::Mode::Item
-        }
+        // SW-01/SW-04: Edge Weight's Shift+W reaches Vertex mode too, where
+        // it weights the points (VW-02).
+        // SC-098: Shift+S is Smooth there, Key Selected Items in Items mode.
+        "Edge Weight" | "Vertex Map Set Value" | "Make Closed Curve" | "Make Open Curve"
+        | "Smooth" | "Zoom In More" | "Zoom Out More" => mode != operandi_core::Mode::Item,
         // KD-03: Ctrl+D resets the live tool; in Items mode with no tool on
         // it duplicates instead (MN-05.3: with no tool the reset is a no-op).
         "Reset Tool Attributes" => live || mode != operandi_core::Mode::Item,
         "Items: Duplicate Hierarchy" | "Items: Duplicate" => {
-            mode == operandi_core::Mode::Item && !live
+            uses_item_keys(mode) && !live
         }
-        "Items: Frame Selection" => mode == operandi_core::Mode::Item,
+        "Items: Frame Selection" => uses_item_keys(mode),
         // KD-03: Items-mode keys; P is Make in Edge and Vertex mode, L
         // Loop and Z Extend in component modes.
         "Parent"
@@ -1410,7 +1519,7 @@ pub fn available(action: &str, mode: operandi_core::Mode, live: bool) -> bool {
         | "Unparent in Place"
         | "Add Locator"
         | "Select Item Channels"
-        | "Select Animated Items" => mode == operandi_core::Mode::Item && !live,
+        | "Select Animated Items" => uses_item_keys(mode) && !live,
         // TK-65 / UIC-201: the animation keys are Items-mode keys.
         // #1204: the Graph Editor key works in every mode.
         "Graph Editor" => crate::anim_switch::enabled(),

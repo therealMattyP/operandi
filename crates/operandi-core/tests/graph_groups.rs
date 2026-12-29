@@ -404,12 +404,14 @@ fn rects(e: &Editor, ws: u64) -> std::collections::BTreeMap<String, [f32; 4]> {
     w.nodes
         .iter()
         .map(|n| {
-            let h = model
+            let [w, h] = model
                 .nodes
                 .iter()
                 .find(|x| x.key == n.key)
-                .map_or(m.head_h + m.row_h + 6., |x| m.height(x));
-            (n.key.clone(), [n.x, n.y, n.x + m.node_w, n.y + h])
+                .map_or([m.node_w, m.head_h + m.row_h + 6.], |x| {
+                    operandi_core::schematic_layout::expanded_size(x, &m)
+                });
+            (n.key.clone(), [n.x, n.y, n.x + w, n.y + h])
         })
         .collect()
 }

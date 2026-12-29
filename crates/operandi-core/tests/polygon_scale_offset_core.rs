@@ -533,7 +533,7 @@ fn bad_selection_and_context_refuse_atomically() {
     assert_refused(e, 0.25, "visible mesh");
     let mut e = editor_with(square_mesh(), vec![0]);
     e.scene.active_mut().unwrap().visible = false;
-    assert_refused(e, 0.25, "visible mesh");
+    offset(&mut e, 0.25).expect("a selected hidden mesh is edited (#2764)");
     let mut e = editor_with(square_mesh(), vec![0]);
     e.scene.workplane.fixed = true;
     assert_refused(e, 0.25, "neutral");

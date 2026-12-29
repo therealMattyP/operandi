@@ -15,6 +15,8 @@ The SDK is these paths (whole folders include everything inside them):
                                     the Python `operandi` module's
                                     public face, which kits import
   examples/kits/                    example kits, meant to be copied
+                                    (except random_falloff/, MPL-2.0; its
+                                    folder has the licence)
   fixtures/kit-api/                 small native kits and hosts that
                                     test the C interface
   fixtures/kits/reference_demo/     a hand-written sample kit for

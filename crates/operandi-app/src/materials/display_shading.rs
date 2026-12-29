@@ -196,8 +196,21 @@ struct Look {
   advanced: vec4<f32>, advanced_effects: vec4<f32>,
   // The colour space (gpu/view_colour.wgsl): (0 sRGB, 1 Linear, 2 OCIO; -, -, -).
   colour: vec4<f32>,
+  // The falloff's and weight maps' colours (gpu_scene.rs tint_rows).
+  falloff_cool: vec4<f32>, falloff_warm: vec4<f32>,
+  weight_zero: vec4<f32>, weight_positive: vec4<f32>, weight_negative: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> look: Look;
+// What the view's Performance switches leave out (gpu.rs Look::left_out):
+// 1 displacement, 2 textures, 4 the whole Shader Tree.
+fn op_leaves_out(bit: u32) -> bool { return (u32(look.t_mode.w + 0.5) & bit) != 0u; }
+// Texture, Default and Advanced: the styles that draw materials (GS-45b).
+fn op_material_style() -> bool { return look.mode.x > 6.5 && look.mode.x < 9.5; }
+fn op_neutral_look() -> bool { return op_material_style() && op_leaves_out(4u); }
+fn op_untextured_look() -> bool {
+  return (op_material_style() && op_leaves_out(2u)) || (look.mode.x > 8.5 && look.mode.x < 9.5 && look.advanced.y < 0.5);
+}
+const op_neutral_grey: vec3<f32> = vec3<f32>({grey});
 // A view-space direction in world space (display_shading.rs ViewBasis).
 fn view_to_world(v: vec3<f32>) -> vec3<f32> {
   return normalize(cam.right.xyz * v.x + cam.up.xyz * v.y - cam.forward.xyz * v.z);

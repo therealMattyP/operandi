@@ -14,7 +14,7 @@ const W: u32 = 48;
 const H: u32 = 48;
 
 /// A 2 m square facing the camera (+Z), filling the middle of the frame.
-fn facing_plane(colour: [f64; 3]) -> Editor {
+pub(super) fn facing_plane(colour: [f64; 3]) -> Editor {
     let mut e = Editor::default();
     e.dispatch(Command::NewMesh).unwrap();
     e.scene.active_mut().unwrap().mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::new(2., 2., 0.02), 0)
@@ -28,8 +28,11 @@ fn facing_plane(colour: [f64; 3]) -> Editor {
     e
 }
 
-fn view() -> View {
-    View::perspective(DVec3::new(0., 0., 4.), DVec3::X, DVec3::Y, -DVec3::Z, 0.3)
+/// From 4 m away, `degrees` to the right of straight on.
+pub(super) fn view_from(degrees: f64) -> View {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let back = DVec3::new(sin, 0., cos);
+    View::perspective(back * 4., DVec3::new(cos, 0., -sin), DVec3::Y, -back, 0.3)
 }
 
 /// The mean colour of the picture's middle 8x8 pixels.
@@ -53,9 +56,35 @@ fn both(
     scene: &operandi_core::Scene,
     world: Option<Vec<EnvironmentLayer>>,
 ) -> Option<([f32; 3], [f32; 3])> {
+    both_from(0., tag, scene, world)
+}
+
+/// `both`, seen from `degrees` to the side.
+fn both_from(
+    degrees: f64,
+    tag: &str,
+    scene: &operandi_core::Scene,
+    world: Option<Vec<EnvironmentLayer>>,
+) -> Option<([f32; 3], [f32; 3])> {
     let kits = kit_with_3delight()?;
+    let _turn = one_render_at_a_time();
+    let out = temp(tag);
+    let renderer = delight(&kits, &out.join("caches"));
+    let found = against_cycles(&renderer, tag, scene, world, view_from(degrees));
+    let _ = std::fs::remove_dir_all(&out);
+    found
+}
+
+/// The middle's colour in Cycles and in `renderer`; `None` without Cycles.
+pub(super) fn against_cycles(
+    renderer: &operandi_core::kit_render::KitRenderer,
+    tag: &str,
+    scene: &operandi_core::Scene,
+    world: Option<Vec<EnvironmentLayer>>,
+    view: View,
+) -> Option<([f32; 3], [f32; 3])> {
     let meshes = scene_meshes(scene).unwrap();
-    let mut settings = final_settings(scene, W, H, view(), &[]);
+    let mut settings = final_settings(scene, W, H, view, &[]);
     if let Some(world) = world {
         settings.world = world;
     }
@@ -69,9 +98,7 @@ fn both(
             return None;
         }
     };
-    let _turn = one_render_at_a_time();
-    let out = temp(tag);
-    let mut renderer = delight(&kits, &out.join("caches"));
+    let mut renderer = renderer.clone();
     renderer
         .env
         .push(("OPERANDI_HYDRA_DUMP_USDA".into(), "1".into()));
@@ -81,48 +108,45 @@ fn both(
     let started = std::time::Instant::now();
     let image =
         kit_renderer::render(&renderer, prepared, &meshes, &settings, None, &control).unwrap();
-    let delight = middle(&image);
+    let other = middle(&image);
     eprintln!(
-        "{tag}: cycles {cycles:?} 3delight {delight:?} ({:.1} s)",
+        "{tag}: cycles {cycles:?} {} {other:?} ({:.1} s)",
+        renderer.id,
         started.elapsed().as_secs_f64()
     );
     if std::env::var_os("OPERANDI_KEEP_USDA").is_some() {
         let _ = std::fs::copy(
             renderer.cache_dir.join("last-scene.usda"),
-            std::env::temp_dir().join(format!("3delight-{tag}.usda")),
+            std::env::temp_dir().join(format!("{}-{tag}.usda", renderer.id)),
         );
     }
-    let _ = std::fs::remove_dir_all(&out);
-    Some((cycles, delight))
+    Some((cycles, other))
 }
 
 /// Each channel within `tolerance` (a fraction) of Cycles'.
-fn assert_matches(tag: &str, cycles: [f32; 3], delight: [f32; 3], tolerance: f32) {
+pub(super) fn assert_matches(tag: &str, cycles: [f32; 3], other: [f32; 3], tolerance: f32) {
     for c in 0..3 {
         let allowed = tolerance * cycles[c].max(0.02);
         assert!(
-            (delight[c] - cycles[c]).abs() <= allowed,
-            "{tag}: 3Delight {delight:?} isn't within {tolerance} of Cycles {cycles:?}"
+            (other[c] - cycles[c]).abs() <= allowed,
+            "{tag}: {other:?} isn't within {tolerance} of Cycles {cycles:?}"
         );
     }
 }
 
 /// How far 3Delight's diffuse part may stray from Cycles'. Measured
 /// 2026-12-01 (3Delight 2.9.220): 4% under the environment, 14% under
-/// point and area lights, 20% under a distant light. Most of that is the
-/// Fresnel fault below: with its specular layer misbehaving, 3Delight
-/// doesn't take the dielectric's reflected share off the diffuse base as
-/// Cycles does. Wrong light units (π, normalisation) or an undecoded
+/// point and area lights, 20% under a distant light. Most of that was
+/// 3Delight's gloss reflecting everything, before the helper's
+/// `delight_material` gave it its share. Wrong light units (π, normalisation) or an undecoded
 /// sRGB map are 2-3x off, far outside this.
 const TOLERANCE: f32 = 0.25;
 
 /// The diffuse part of a scene's colour in Cycles and 3Delight: the
 /// scene with its base colour less the same scene with a black one.
-/// 3Delight 2.9.220's MaterialX microfacet lobes reflect at full
-/// strength whatever their Fresnel (see
-/// `a_dielectric_reflects_only_its_fresnel_share`), which adds the same
-/// amount to both renders, so the difference still compares light
-/// intensities and colour spaces with Cycles.
+/// The gloss adds the same amount to both renders, so the difference
+/// compares light intensities and colour spaces with Cycles;
+/// `a_dielectric_reflects_only_its_fresnel_share` compares the gloss.
 fn diffuse_part(
     tag: &str,
     scene: impl Fn(bool) -> operandi_core::Scene,
@@ -134,11 +158,11 @@ fn diffuse_part(
     Some((minus(c, c0), minus(d, d0)))
 }
 
-fn white_world() -> Vec<EnvironmentLayer> {
+pub(super) fn white_world() -> Vec<EnvironmentLayer> {
     vec![EnvironmentLayer::flat([1., 1., 1.], 1.0)]
 }
 
-fn no_world() -> Vec<EnvironmentLayer> {
+pub(super) fn no_world() -> Vec<EnvironmentLayer> {
     Vec::new()
 }
 
@@ -231,21 +255,115 @@ fn an_unlit_plane_is_black() {
     );
 }
 
+/// `facing_plane` with its material changed by `change`.
+pub(super) fn plane_of(
+    change: impl Fn(&mut operandi_core::shader_tree::MaterialChannels),
+) -> Editor {
+    let mut e = facing_plane([0.; 3]);
+    for n in &mut e.scene.shader_tree.nodes {
+        if let NodeKind::Material(m) = &mut n.kind {
+            change(m);
+        }
+    }
+    e
+}
+
 /// A black dielectric under a white environment reflects only its
-/// Fresnel share (about 8% here in Cycles). 3Delight 2.9.220's MaterialX
-/// microfacet closures (`dielectric_bsdf`, `generalized_schlick_bsdf`)
-/// reflect at full strength whatever their IOR or F0, so every OpenPBR
-/// surface gets a white sheen as bright as its lighting: the biplane's
-/// washed-out colours and blown-out lit side. Not ours to fix; run with
-/// `--ignored` to see whether a newer 3Delight does.
+/// Fresnel share. On its own 3Delight 2.9.223 reflects everything; the
+/// helper's `delight_material` gives it the share.
 #[test]
-#[ignore = "3Delight 2.9.220's MaterialX microfacet lobes ignore Fresnel"]
 fn a_dielectric_reflects_only_its_fresnel_share() {
     let e = facing_plane([0.; 3]);
     let Some((c, d)) = both("fresnel", &e.scene, Some(white_world())) else {
         return;
     };
     assert_matches("black dielectric", c, d, 0.25);
+}
+
+/// The share grows towards the outline: seen from 75 degrees to the side a
+/// black dielectric reflects several times what it does straight on.
+#[test]
+fn a_dielectric_reflects_more_from_the_side() {
+    // A smooth surface reflects more from there than a rough one.
+    for roughness in [0.4, 0.15] {
+        let e = plane_of(|m| {
+            m.diffuse_color = [0.; 3];
+            m.roughness = roughness;
+        });
+        let Some((c, d)) = both_from(75., "side", &e.scene, Some(white_world())) else {
+            return;
+        };
+        let what = format!("black dielectric of roughness {roughness} from the side");
+        assert_matches(&what, c, d, TOLERANCE);
+    }
+}
+
+/// A metal reflects its own colour. On its own 3Delight 2.9.223 draws
+/// every metal white (`delight_material`).
+#[test]
+fn a_metal_keeps_its_colour() {
+    let e = plane_of(|m| {
+        m.diffuse_color = [0.8, 0.4, 0.1];
+        m.metallic = 1.0;
+    });
+    let Some((c, d)) = both("metal", &e.scene, Some(white_world())) else {
+        return;
+    };
+    assert_matches("metal", c, d, TOLERANCE);
+}
+
+/// A normal map leans along the UVs, the same on both triangles of a
+/// face. On its own 3Delight 2.9.223 leans it along each triangle's edges
+/// (`add_uv_frame`).
+#[test]
+fn a_normal_map_leans_along_the_uvs() {
+    let dir = temp("lean");
+    std::fs::create_dir_all(&dir).unwrap();
+    // To the right, to the left, up and down, by 17 degrees. Cycles shades
+    // steep leans darker than the other renderers do (at 72 degrees Storm is
+    // a quarter brighter, Arnold and 3Delight 40%), so those say nothing
+    // about the direction.
+    for (i, lean) in [
+        [166, 128, 249],
+        [90, 128, 249],
+        [128, 166, 249],
+        [128, 90, 249],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let picture = dir.join(format!("lean-{i}.png"));
+        image::RgbImage::from_pixel(4, 4, image::Rgb(lean))
+            .save(&picture)
+            .unwrap();
+        let mut e = super::kit_renderer_hydra_tests::normal_mapped_cube(Some(&picture));
+        for n in &mut e.scene.shader_tree.nodes {
+            if let NodeKind::Material(m) = &mut n.kind {
+                m.specular_amount = 0.;
+            }
+        }
+        let scene = e
+            .evaluated(operandi_core::evaluate::Purpose::Final)
+            .into_owned();
+        let Some((c, d)) = both(&format!("lean-{i}"), &scene, Some(no_world())) else {
+            break;
+        };
+        assert_matches(&format!("lean {lean:?}"), c, d, TOLERANCE);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A clear coat adds its own share only (`delight_material`).
+#[test]
+fn a_clear_coat_reflects_only_its_share() {
+    let e = plane_of(|m| {
+        m.diffuse_color = [0.5, 0.2, 0.05];
+        m.clearcoat_amount = 1.0;
+    });
+    let Some((c, d)) = both("coat", &e.scene, Some(white_world())) else {
+        return;
+    };
+    assert_matches("clear coat", c, d, TOLERANCE);
 }
 
 /// Noise: the RMS difference between each middle pixel and the mean of
@@ -293,7 +411,7 @@ fn probe_3delight_sampling() {
         )
         .unwrap();
     let meshes = scene_meshes(&e.scene).unwrap();
-    let mut settings = final_settings(&e.scene, PW, PH, view(), &[]);
+    let mut settings = final_settings(&e.scene, PW, PH, view_from(0.), &[]);
     settings.world = vec![EnvironmentLayer::flat([0.3, 0.3, 0.3], 1.0)];
     settings.dome = [0.; 3];
     settings.samples = samples;
@@ -375,7 +493,7 @@ fn samples_set_3delight_s_shading_samples() {
     let meshes = scene_meshes(&e.scene).unwrap();
     let _turn = one_render_at_a_time();
     let at = |samples: u32| {
-        let mut settings = final_settings(&e.scene, SW, SH, view(), &[]);
+        let mut settings = final_settings(&e.scene, SW, SH, view_from(0.), &[]);
         settings.world = Vec::new();
         settings.samples = samples;
         settings.denoise = false;

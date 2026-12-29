@@ -20,7 +20,13 @@ don't pull in the background colour.
 The bake commands are registered in
 `command_registry/commands/remesh_bake.rs`. The app's
 [`render/`](../../../operandi-app/src/render/README.md) area runs them and
-saves the images. Renderer-based bakes (through Cycles) are not here.
+saves the images. Bakes of render outputs, through Cycles, are in
+[`operandi-cycles`](../../../operandi-cycles/README.md) `bake.rs`; they use
+`uv_triangle_pixels` and `bvh.rs` from here. The app's
+`render/render_bake_items.rs` runs those a scene keeps
+(`render/bake_items/`) and pads them with `padding.rs`. Occlusion and
+Stitch Holes for MaterialX are in `../materialx/baked/`, on the rasteriser,
+rays and padding here.
 
 ## Testing
 

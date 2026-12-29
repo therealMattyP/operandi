@@ -60,6 +60,12 @@ impl When {
     pub const IDLE: Self = Self(0x55);
 
     fn bit(mode: Mode, live: bool) -> u8 {
+        // Center and Pivot modes use the Items keys (measured 2026-12-22).
+        let mode = if input::uses_item_keys(mode) {
+            Mode::Item
+        } else {
+            mode
+        };
         let index = MODES.iter().position(|m| *m == mode).unwrap_or(0);
         1 << (index * 2 + usize::from(live))
     }
@@ -309,8 +315,84 @@ fn zone_key(chord: &str, zone: crate::window_pie::Zone) -> Binding {
     }
 }
 
+/// The extra keys of the shortcut audit's second batch (2026-12-22).
+fn audit_extra_keys() -> Vec<Binding> {
+    let extra = |chord: &str, command: String, scope| Binding {
+        chord: chord.into(),
+        command,
+        scope,
+    };
+    let mut keys = vec![
+        // The same command as U (measured).
+        extra("Shift+U", "Unhide".into(), Scope::of_action("Unhide")),
+        extra(
+            "F5",
+            "operandi.panel.show kind:{Command History}".into(),
+            Scope::default(),
+        ),
+    ];
+    // Shift+1 to 9 and 0 over the Items list: its first ten meshes.
+    keys.extend((1..=10).map(|n| {
+        extra(
+            &format!("Shift+{}", n % 10),
+            format!("Select Mesh Number {n}"),
+            Scope {
+                panel: Panel::ItemsList,
+                when: When::IDLE,
+                ..Scope::default()
+            },
+        )
+    }));
+    // Poly Haul's modes on the keypad while the tool is active (measured
+    // 2026-12-22). 3 is Add Loop's, which isn't built (Q-PH-05), so it
+    // keeps its everyday key.
+    keys.extend(
+        [
+            (0, "offset"),
+            (1, "extrude"),
+            (2, "split"),
+            (4, "scale"),
+            (5, "bevel"),
+        ]
+        .map(|(digit, mode)| {
+            extra(
+                &format!("Numpad{digit}"),
+                format!("tool.attr poly.haul poly-haul-mode {mode}"),
+                Scope {
+                    tools: vec![operandi_core::Tool::PolyHaul.label().to_owned()],
+                    ..Scope::default()
+                },
+            )
+        }),
+    );
+    keys
+}
+
 pub fn default_extra_keys() -> Vec<Binding> {
-    vec![
+    let mut keys = vec![
+        // SC-157: Shift+[ inverts like [ (measured 2026-12-22).
+        Binding {
+            chord: "Shift+[".into(),
+            command: "Invert".into(),
+            scope: Scope::of_action("Invert"),
+        },
+        // SC-046: / plays in Items mode, so Shift+/ is the turntable there
+        // (Turn Upright in the component modes).
+        Binding {
+            chord: "Shift+Slash".into(),
+            command: "Turn".into(),
+            scope: Scope {
+                when: When::from_parts(MODES.map(|m| m == Mode::Item), true, true),
+                ..Scope::default()
+            },
+        },
+        // Shift+F5 opens Run Script… (shortcut audit 2026-12-22). An extra
+        // key, as the command is a line, not an Input Map row.
+        Binding {
+            chord: "Shift+F5".into(),
+            command: "operandi.python.runScript".into(),
+            scope: Scope::default(),
+        },
         // #1449 / UIC-160: use the same command as Shift+A to reveal the
         // selected item in the list, regardless of selection mode.
         Binding {
@@ -328,6 +410,19 @@ pub fn default_extra_keys() -> Vec<Binding> {
         Binding {
             chord: "L".into(),
             command: "Add Locator".into(),
+            scope: Scope {
+                panel: Panel::ItemsList,
+                when: When::IDLE,
+                ..Scope::default()
+            },
+        },
+        // #1990 (Jason, 2026-12-22): over the Items list with no tool
+        // active, Ctrl+D duplicates the selected items with their children
+        // in every selection mode (in Items mode it does so anywhere: its
+        // own row). With a tool active it stays Reset Tool Attributes.
+        Binding {
+            chord: "Ctrl+D".into(),
+            command: "Items: Duplicate Hierarchy".into(),
             scope: Scope {
                 panel: Panel::ItemsList,
                 when: When::IDLE,
@@ -424,5 +519,7 @@ pub fn default_extra_keys() -> Vec<Binding> {
                 ..Scope::default()
             },
         },
-    ]
+    ];
+    keys.extend(audit_extra_keys());
+    keys
 }

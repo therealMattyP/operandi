@@ -8,7 +8,6 @@
 //! - a step: Freeze (bake it and every step below it into the Base Mesh;
 //!   later steps stay live), Duplicate and Freeze, Delete;
 //! - Result: Freeze All (bake the top step, so the whole stack);
-//! - a linked mesh: Go In (its own stack level), Unlink;
 //! - a selection or falloff row: Unlink;
 //! - the background, the Base Mesh and a step: Add Step… / Add Step
 //!   After… first (plan 4.6, NG-170); the Base Mesh also has a hint, so
@@ -82,7 +81,7 @@ impl Operandi {
             self.stack_add_open(super::stack_add::AddTo::After(after), at);
         }
         if !lines.is_empty() {
-            self.schematic.stack.selected.clear();
+            self.schematic.stack.shell.selected.clear();
         }
         lines
     }
@@ -202,25 +201,6 @@ fn menu_entries(
                 ui.weak("The stack is empty");
             }
         },
-        Some(("item", n)) => {
-            if let Some(id) = n.key.strip_prefix("item:")
-                && ui
-                    .button("Go In")
-                    .on_hover_text("This mesh's own stack\noperandi.graph.openLevel")
-                    .clicked()
-            {
-                lines.push(format!("operandi.graph.openLevel level:stack:{id}"));
-                return true;
-            }
-            if ui
-                .button("Unlink")
-                .on_hover_text("operandi.graph.delete")
-                .clicked()
-            {
-                lines.push(delete(&n.key));
-                return true;
-            }
-        }
         Some((_, n)) if n.key.starts_with("sel:") || n.key.starts_with("falloff:") => {
             if ui
                 .button("Unlink")

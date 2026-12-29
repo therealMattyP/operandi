@@ -63,6 +63,9 @@ mod override_layer_tests;
 mod patch_export_tests;
 pub mod plan;
 pub mod plan_extras;
+mod plan_networks;
+#[cfg(test)]
+mod plan_networks_tests;
 #[cfg(test)]
 mod plan_tests;
 pub mod point_instancer;
@@ -337,7 +340,8 @@ fn copy_images(
     let mut sources: Vec<(u64, String, String)> = used_images(plan)
         .into_iter()
         .filter_map(|id| {
-            let image = scene.images.iter().find(|i| i.id == id)?;
+            let mut images = scene.images.iter().chain(&plan.baked);
+            let image = images.find(|i| i.id == id)?;
             Some((id, image.path.clone(), image.name.clone()))
         })
         .collect();

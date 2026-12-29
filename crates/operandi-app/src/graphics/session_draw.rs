@@ -13,7 +13,8 @@ use operandi_core::shapes::ShapeParameters;
 const HEIGHT_HANDLE_PIXELS: f32 = 14.;
 
 impl Operandi {
-    /// The flat session base's centre (world) and normal axis, if any.
+    /// The flat session base's centre and normal axis, if any, in the
+    /// shapes' axes (`shape_plane.rs`).
     pub(crate) fn session_flat_base(&self) -> Option<(DVec3, usize)> {
         if let Some(s) = &self.editor.session.cone {
             let p = &s.requested;
@@ -36,7 +37,7 @@ impl Operandi {
     /// The flat base's height handle on screen.
     pub(crate) fn session_height_handle(&self, r: Rect) -> Option<Pos2> {
         let (center, _) = self.session_flat_base()?;
-        self.camera.project(center, r).map(|(p, _)| p)
+        self.project_shape(center, r)
     }
 
     /// A press on the height handle starts the height drag.
@@ -84,12 +85,11 @@ impl Operandi {
                     t.position = center;
                 }
                 ShapeParameters::Capsule(c) => {
-                    // Rounded ends first, then straight sides. This used to
-                    // clamp End Size to the previous frame's value, so the
-                    // first small drag step shrank the ends to almost
-                    // nothing and left a cylinder.
+                    // End Size stays as set (CES-01): the shape limits its
+                    // ends to half the height, so a short capsule is round
+                    // and a tall one has straight sides.
                     c.axis = axis;
-                    c.set_drawn_height(half);
+                    c.radius[axis] = half;
                     c.position = center;
                 }
                 _ => return,

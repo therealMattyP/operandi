@@ -20,6 +20,7 @@
 use crate::colour_field::{Options, fill_color, next_gesture};
 use crate::controls::colour_eyedropper;
 use crate::controls::colour_presets::{self, ColourDrag};
+use crate::controls::os_color_place::Caller;
 use crate::unavailable::Gate;
 use crate::value_display;
 use crate::value_display::ColorUnits;
@@ -238,6 +239,15 @@ pub fn close() {
 pub fn is_open() -> bool {
     OPEN.with(|o| o.borrow().is_some())
 }
+/// Whether the picker is open for field `owner`.
+pub fn is_open_for(owner: Id) -> bool {
+    OPEN.with(|o| o.borrow().as_ref().is_some_and(|o| o.owner == owner))
+}
+
+/// The popover's id: one is open at a time.
+pub(crate) fn popover_id() -> Id {
+    Id::new("colour-picker-popover")
+}
 
 /// Draw the popover when field `owner` opened it. Returns the gesture of a
 /// change made in it this frame.
@@ -289,7 +299,7 @@ pub fn show_pair(
     } else {
         field.left_top() - vec2(0., height + 2.)
     };
-    let area = egui::Area::new(Id::new("colour-picker-popover"))
+    let area = egui::Area::new(popover_id())
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
@@ -453,7 +463,7 @@ fn new_swatch(ui: &mut Ui, owner: Id, rgb: [f64; 3], dialog_open: &mut bool) -> 
         egui::DragAndDrop::set_payload(ui.ctx(), ColourDrag(rgb));
     }
     let picked = if response.clicked() {
-        system_dialog(owner, rgb, dialog_open)
+        system_dialog(owner, rgb, Caller::new(ui, r), dialog_open)
     } else {
         None
     };
@@ -468,9 +478,14 @@ fn new_swatch(ui: &mut Ui, owner: Id, rgb: [f64; 3], dialog_open: &mut bool) -> 
 
 /// Open the system colour dialog (CS-01). Returns a colour the (modal)
 /// dialog picked; sets `dialog_open` when the panel follows instead.
-fn system_dialog(owner: Id, rgb: [f64; 3], dialog_open: &mut bool) -> Option<[f64; 3]> {
+fn system_dialog(
+    owner: Id,
+    rgb: [f64; 3],
+    caller: Option<Caller>,
+    dialog_open: &mut bool,
+) -> Option<[f64; 3]> {
     use crate::os_color::{SystemDialog, open_dialog_for};
-    match open_dialog_for(owner, rgb) {
+    match open_dialog_for(owner, rgb, caller) {
         SystemDialog::Following => {
             *dialog_open = true;
             None
@@ -527,14 +542,20 @@ fn picker_tab(
             if hdr {
                 stops_row(ui, opts);
             }
-            if crate::os_color::system_dialog_available()
-                && ui
+            if crate::os_color::system_dialog_available() {
+                let button = ui
                     .button("System Picker…")
-                    .on_hover_text("Open the system color dialog")
-                    .clicked()
-                && let Some(c) = system_dialog(swatches.owner, *rgb, &mut swatches.dialog_open)
-            {
-                *rgb = c;
+                    .on_hover_text("Open the system color dialog");
+                if button.clicked()
+                    && let Some(c) = system_dialog(
+                        swatches.owner,
+                        *rgb,
+                        Caller::new(ui, button.rect),
+                        &mut swatches.dialog_open,
+                    )
+                {
+                    *rgb = c;
+                }
             }
         });
     });

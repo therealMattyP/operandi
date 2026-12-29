@@ -107,6 +107,23 @@ fn op_pt_cells(p: vec3<f32>, randomness: f32, flat: bool) -> OpPtCells {
   let b = op_v_octave(pr, coord, n, 1u);
   return OpPtCells(a.d, b.d, a.c);
 }
+// procedural.rs yarn_height, for one direction of yarn.
+fn op_pt_yarn(across: f32, along: f32, over: f32, width: f32, roundness: f32) -> f32 {
+  let cell = floor(across);
+  let t = abs(across - cell - 0.5) / max(width * 0.5, 1e-6);
+  if (t >= 1.0) { return 0.0; }
+  let odd = cell - 2.0 * floor(cell * 0.5);
+  let wave = over * (1.0 - 2.0 * odd) * sin(3.14159265 * along);
+  let s = max((t - (1.0 - roundness)) / max(roundness, 1e-6), 0.0);
+  let edge = 1.0 - sqrt(max(1.0 - s * s, 0.0));
+  return 0.75 + 0.25 * wave - roundness * width * edge;
+}
+fn op_pt_yarn_height(u: f32, v: f32, width: f32, roundness: f32) -> f32 {
+  let p = vec2<f32>(u, v) * 2.0;
+  let upright = op_pt_yarn(p.x, p.y, 1.0, width, roundness);
+  let flat = op_pt_yarn(p.y, p.x, -1.0, width, roundness);
+  return max(max(upright, flat), 0.0);
+}
 fn op_pt_weave(u: f32, v: f32, width: f32, roundness: f32) -> f32 {
   let pu = 2.0 * u;
   let pv = 2.0 * v;
@@ -237,6 +254,7 @@ fn op_pat(mode: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, p: vec3<f32>) -> 
       return 0.5 - 0.5 * sum / f32(n);
     }
     case 7u: {
+      if (b.x > 0.5) { return 1.0 - op_pt_yarn_height(u, v, a.z, a.w); }
       return 1.0 - op_pt_weave(u, v, a.z, a.w);
     }
     case 8u: {

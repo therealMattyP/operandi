@@ -34,10 +34,12 @@
 use parry3d::math::{Matrix, Vector};
 use rapier3d::math::Pose as RPose;
 use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::query::PointQueryWithLocation;
+use rapier3d::parry::query::{PointQuery, PointQueryWithLocation};
 use rapier3d::prelude::{SharedShape, TriMeshFlags};
 use rayon::prelude::*;
 
+use crate::abort::Abort;
+use crate::clock::{Clock, Slice};
 use crate::error::{PhysicsError, Result};
 use crate::forces::{ForceField, Probe};
 use crate::mpm::{
@@ -46,14 +48,18 @@ use crate::mpm::{
 use crate::mpm_axes::Axis;
 use crate::mpm_fill::{fill_mesh, mix};
 use crate::mpm_material::Law;
+use crate::mpm_melt::Melt;
 use crate::mpm_pb::{Constants, constrain, longest_step, settle};
+use crate::mpm_swell::Swell;
 use crate::particle_world::blend;
 use crate::rapier_solver::{rapier_pose, shared_shape};
 use crate::rest;
 use crate::results::FrameState;
+use crate::rule_fields::Fields;
 use crate::setup::{BodyId, ColliderShape, IDENTITY_QUAT, SimSetup};
 use crate::shape_cache::ShapeCache;
 use crate::smoke::GROW_REACH;
+use crate::values::{SLEEP, Values};
 
 #[cfg(feature = "gpu")]
 #[path = "mpm_world_gpu.rs"]
@@ -61,9 +67,23 @@ mod gpu;
 
 #[path = "mpm_couple.rs"]
 pub(crate) mod couple;
+
+#[path = "mpm_still.rs"]
+mod still;
+
+#[path = "mpm_group.rs"]
+mod group;
+
+#[path = "mpm_cloth.rs"]
+mod cloth;
+
+#[path = "mpm_water.rs"]
+mod water;
 use couple::Carried;
 pub(crate) use couple::{Meeting, find_supports};
 pub use couple::{Mover, Pushed};
+use group::Group;
+use still::StillContacts;
 
 /// Points one task of the parallel passes takes at least: fewer cost
 /// more to hand out than to step.
@@ -79,7 +99,7 @@ struct MpmCollider {
     shape: SharedShape,
     offset: RPose,
     /// A triangle mesh: a surface, not a solid. Nodes collide with it in a
-    /// band around its triangles (`surface_normal`), so a one-polygon
+    /// band around its triangles (`surface_contact`), so a one-polygon
     /// ground plane holds the material up while far-off nodes behind an
     /// open mesh are left alone.
     thin: bool,
@@ -119,6 +139,23 @@ struct MpmRun {
     volume: f32,
 }
 
+impl MpmRun {
+    /// The same body on cells `k` times as big; without its start frame,
+    /// which stepping doesn't read.
+    fn coarsened(&self, k: f32) -> MpmRun {
+        MpmRun {
+            desc: MpmDesc {
+                cell_size: self.desc.cell_size * k,
+                ..self.desc.clone()
+            },
+            law: self.law,
+            start: MpmFrame::default(),
+            mass: self.mass,
+            volume: self.volume,
+        }
+    }
+}
+
 pub(crate) struct MpmWorld {
     /// The graphics card's kernels, when the solver computes there and a
     /// card can (`mpm_world_gpu.rs`).
@@ -128,13 +165,51 @@ pub(crate) struct MpmWorld {
     #[cfg(feature = "gpu")]
     used_gpu: std::sync::atomic::AtomicBool,
     runs: Vec<MpmRun>,
+    /// The runs that share a grid (`mpm_group.rs`), each run in one.
+    groups: Vec<Group>,
     colliders: Vec<MpmCollider>,
     forces: ForceField,
     gravity: Vector,
+    /// Simulated seconds of the step being taken: set by `pace` before
+    /// each step, from `clock`.
     frame_seconds: f32,
+    clock: Clock,
+    /// The part of the frame being stepped (`pace_slice`).
+    pub(super) slice: Slice,
+    /// The cloths the material meets (`mpm_cloth.rs`), where they were
+    /// at the end of the frame before (`see_cloths`).
+    sheets: Vec<crate::flip_cloth::ClothSheet>,
+    cloths: Vec<crate::cloth::ClothFrame>,
+    /// What the material did to the cloth this frame: per sheet and
+    /// point, the impulse (`take_cloth_grains`).
+    grains: std::sync::Mutex<Vec<(u32, u32, Vector)>>,
+    /// How much of the material leant on each cloth point (per sheet and
+    /// point, kg), the most in any substep (`take_cloth_grain_masses`).
+    grain_mass: std::sync::Mutex<std::collections::BTreeMap<(u32, u32), f32>>,
+    /// The material's velocity where it met each cloth point (per sheet
+    /// and point), summed over the stops by the mass in each, and that
+    /// mass (`take_cloth_grain_flow`).
+    grain_flow: std::sync::Mutex<std::collections::BTreeMap<(u32, u32), (Vector, f32)>>,
+    /// The liquids the material meets (`mpm_water.rs`), as they are at
+    /// the frame's start (`see_liquids`).
+    liquids: Vec<crate::cloth_liquid::LiquidOf>,
+    water: water::Water,
 }
 
 impl MpmWorld {
+    /// Takes the step length of the step into `frame` from the clock
+    /// (slow motion, clock.rs). The stepper calls it before each step.
+    pub fn pace(&mut self, frame: i32) {
+        self.pace_slice(frame, Slice::WHOLE);
+    }
+
+    /// Like `pace`, for only `slice` of the frame: the material takes
+    /// turns with the cloth through the frame (`stepper_slices.rs`).
+    pub(crate) fn pace_slice(&mut self, frame: i32, slice: Slice) {
+        self.frame_seconds = (self.clock.step_seconds(frame) * f64::from(slice.share())) as f32;
+        self.slice = slice;
+    }
+
     /// `None` when the setup has no material bodies. Fills meshes with
     /// points, which can fail (nothing inside, too many points).
     pub fn new(setup: &SimSetup, shapes: &mut ShapeCache) -> Result<Option<MpmWorld>> {
@@ -169,6 +244,7 @@ impl MpmWorld {
             .into_iter()
             .map(|d| prepare(d, s.seed))
             .collect::<Result<Vec<_>>>()?;
+        let groups = group::groups(&runs);
         Ok(Some(MpmWorld {
             #[cfg(feature = "gpu")]
             gpu: (s.compute == crate::setup::Compute::Gpu)
@@ -177,16 +253,41 @@ impl MpmWorld {
             #[cfg(feature = "gpu")]
             used_gpu: Default::default(),
             runs,
+            groups,
             colliders,
-            forces: ForceField::new(
-                &setup.forces,
-                &[],
-                s.frame_rate.frame_seconds(),
-                s.frame_start,
-            ),
+            forces: ForceField::new(&setup.forces, &[], &Clock::new(s)),
             gravity: vector(s.gravity),
             frame_seconds: s.frame_rate.frame_seconds() as f32,
+            clock: Clock::new(s),
+            slice: Slice::WHOLE,
+            sheets: crate::flip_cloth::ClothSheet::of(&setup.cloths),
+            cloths: Vec::new(),
+            grains: Default::default(),
+            grain_mass: Default::default(),
+            grain_flow: Default::default(),
+            liquids: crate::cloth_liquid::LiquidOf::of(&setup.flips),
+            water: Default::default(),
         }))
+    }
+
+    /// One frame of heat for every melting body (`mpm_melt.rs`): its
+    /// points take up heat from the smoke and fire in `fields` and share
+    /// it, in their `temperature` values.
+    pub fn exchange_heat(&self, state: &mut [MpmFrame], fields: &Fields) {
+        for (run, p) in self.runs.iter().zip(state) {
+            let Some(m) = &run.desc.melting else {
+                continue;
+            };
+            let n = p.positions.len();
+            let temperature = p.values.channel_mut(crate::values::TEMPERATURE, n);
+            let cell = run.desc.cell_size;
+            crate::mpm_melt::exchange_heat(
+                m,
+                (&p.positions, temperature),
+                (fields, cell),
+                self.frame_seconds,
+            );
+        }
     }
 
     /// Every material body at the start frame.
@@ -197,20 +298,43 @@ impl MpmWorld {
     /// Steps every material body from the frame before into `frame`.
     /// `before` and `now` are the bodies at those frames, `movers` the
     /// dynamic ones as the solver left them. Returns how far the material
-    /// pushed them, to be done in order.
+    /// pushed them, to be done in order. Told to give up by `abort`, it
+    /// leaves between two substeps with the state part-way.
     pub fn step(
         &self,
         state: &mut [MpmFrame],
         (before, now): (&FrameState, &FrameState),
         mut movers: Vec<Mover>,
-        frame: i32,
+        (frame, air): (i32, &crate::rule_fields::Fields),
+        abort: &Abort,
     ) -> Vec<Pushed> {
         let mut pushes = Vec::new();
         // The next material meets the bodies where this one left them.
         let mut now = std::borrow::Cow::Borrowed(now);
-        for (run, points) in self.runs.iter().zip(state.iter_mut()) {
-            let mut carried = self.carry(run, points, (before, &now), &movers);
-            self.step_run(run, points, (before, &now), frame, &mut carried);
+        let mut state: Vec<Option<&mut MpmFrame>> = state.iter_mut().map(Some).collect();
+        for g in &self.groups {
+            let mut points: Vec<&mut MpmFrame> = (g.members.iter())
+                .filter_map(|&m| state.get_mut(m)?.take())
+                .collect();
+            let carried = if let [only] = &mut points[..] {
+                let run = &self.runs[g.members[0]];
+                let mut carried = self.carry(run, only, (before, &now), &movers);
+                self.step_run(run, only, (before, &now), (frame, air, abort), &mut carried);
+                carried
+            } else {
+                let mut carried = self.carry_group(g, &points, (before, &now), &movers);
+                self.step_group(
+                    g,
+                    &mut points,
+                    (before, &now),
+                    (frame, air, abort),
+                    &mut carried,
+                );
+                carried
+            };
+            if abort.gave_up() {
+                break;
+            }
             let pushed = self.pushes(&carried, &movers);
             if !pushed.is_empty() {
                 couple::move_on(&pushed, &mut movers, now.to_mut());
@@ -230,7 +354,7 @@ impl MpmWorld {
     fn substeps(&self, run: &MpmRun, points: &MpmFrame, gravity: Vector) -> u32 {
         let d = &run.desc;
         if d.substeps > 0 {
-            return d.substeps;
+            return self.slice.substeps(d.substeps);
         }
         let fastest = points
             .velocities
@@ -244,10 +368,13 @@ impl MpmWorld {
             return ((self.frame_seconds / dt).ceil() as u32).clamp(1, MAX_MPM_SUBSTEPS);
         }
         let plastic_min = points.plastic.iter().copied().fold(f32::INFINITY, f32::min);
-        let wave = run.law.wave_speed_sq(d.density, plastic_min).sqrt();
+        let grown = Swell::of(points, &run.law).wave_factor();
+        let wave = (run.law.wave_speed_sq(d.density, plastic_min) * grown).sqrt();
         let speed = wave + motion;
         let mut dt = d.cfl * d.cell_size / speed.max(TINY);
-        let viscosity = run.law.viscosity();
+        // A melt is as thick as its viscosity says once a point is molten.
+        let melt_viscosity = d.melting.map_or(0.0, |m| m.viscosity);
+        let viscosity = run.law.viscosity().max(melt_viscosity);
         if viscosity > 0.0 {
             // Explicit viscosity's own limit.
             dt = dt.min(d.density * d.cell_size * d.cell_size / (8.0 * viscosity));
@@ -260,13 +387,34 @@ impl MpmWorld {
         run: &MpmRun,
         points: &mut MpmFrame,
         (before, now): (&FrameState, &FrameState),
-        frame: i32,
+        (frame, air, abort): (i32, &crate::rule_fields::Fields, &Abort),
         carried: &mut [Carried],
     ) {
-        #[cfg(feature = "gpu")]
-        if carried.is_empty() && self.step_on_gpu(run, points, before, now) {
+        if abort.asked() {
             return;
         }
+        #[cfg(feature = "gpu")]
+        if carried.is_empty()
+            && points.values.is_empty()
+            && !self.forces.by_value()
+            && !self.forces.reads_smoke()
+            && !self.meets(run)
+            && !self.wets(run)
+            && self.step_on_gpu(run, points, before, now)
+        {
+            return;
+        }
+        // A swollen body's points spread apart: its grid coarsens with them
+        // (mpm_swell.rs).
+        let coarse;
+        let run = match Swell::of(points, &run.law).cell_scale(run.desc.spacing, run.desc.cell_size)
+        {
+            k if k > 1.0 => {
+                coarse = run.coarsened(k);
+                &coarse
+            }
+            _ => run,
+        };
         let d = &run.desc;
         let gravity = self.gravity * d.gravity_scale;
         let mut substeps = self.substeps(run, points, gravity);
@@ -276,29 +424,42 @@ impl MpmWorld {
         }
         let dt = self.frame_seconds / substeps as f32;
         let mls = d.solver == MpmSolver::Mls;
-        let mut s = State::from_frame(points, &run.law, mls);
+        let mut s = State::from_frame(points, run, mls);
+        let held = Held::of(points, &s);
         let mut grid = Grid::new(d);
+        grid.still = StillContacts::new(&self.colliders, (before, now), grid.dims);
         let mut reached = Reached::new(grid.size);
         let mut posed = Vec::new();
         for k in 0..substeps {
-            let t = (k + 1) as f32 / substeps as f32;
-            if !self.forces.is_empty() {
-                self.push_with_forces(run, &mut s, frame, t, dt);
+            if abort.asked() {
+                return;
             }
+            let t = (k + 1) as f32 / substeps as f32;
+            s.swell.ease(t);
+            if !self.forces.is_empty() {
+                self.push_with_forces(run, &mut s, (&points.values, air), (frame, t, dt));
+            }
+            self.soak(run, &mut s, dt);
             posed.clear();
             if d.collide {
                 self.pose_colliders(before, now, t, &mut posed);
             }
             let own = self.pose_carried(carried, before, t, &mut posed);
             grid.follow(&mut s.x, &mut s.v);
+            let walls = self.cloth_walls(run, k as f32 * dt);
+            let from = cloth::from_of(walls.as_ref(), &s);
             if let MpmSolver::PositionBased { iterations } = d.solver {
+                // A node's mass there is how full its cell is.
+                let kilos = d.density * d.cell_size.powi(3);
                 let walls = Walls {
-                    friction: d.friction,
+                    hold: Hold {
+                        friction: d.friction,
+                        grip: d.adhesion * d.cell_size * d.cell_size * dt / kilos,
+                        dt,
+                    },
                     posed: &posed,
                     colliders: &self.colliders,
                 };
-                // A node's mass there is how full its cell is.
-                let kilos = d.density * d.cell_size.powi(3);
                 pb_substep(
                     (&mut grid, &mut reached),
                     run,
@@ -319,7 +480,12 @@ impl MpmWorld {
             } else {
                 grid.clear_around(&s.x, &mut reached);
                 grid.scatter(run, &s, dt);
-                grid.update(&reached, gravity * dt, d.friction, &posed, &self.colliders);
+                let hold = Hold {
+                    friction: d.friction,
+                    grip: d.adhesion * d.cell_size * d.cell_size * dt,
+                    dt,
+                };
+                grid.update(&reached, gravity * dt, hold, &posed, &self.colliders);
                 self.meet(
                     (&mut grid, &reached),
                     carried,
@@ -329,16 +495,26 @@ impl MpmWorld {
                 );
                 grid.gather(run, &mut s, dt);
             }
-            self.keep_out_of_bodies(run, &mut s, &posed);
+            self.keep_out_of_bodies(run, &mut s, &posed, &grid.lattice());
+            if let (Some(w), Some(from)) = (&walls, &from) {
+                self.stop_at_cloth(run, &mut s, from, (w, dt));
+            }
             self.move_carried(run, &mut s, carried, &own, dt);
             grid.keep_inside(&mut s.x);
+            held.put_back(&mut s);
             advance_rest(run, &s, points, dt);
         }
         s.write_to(points, &run.law);
     }
 
     /// Forces as velocity changes on every point.
-    fn push_with_forces(&self, run: &MpmRun, s: &mut State, frame: i32, t: f32, dt: f32) {
+    fn push_with_forces(
+        &self,
+        run: &MpmRun,
+        s: &mut State,
+        (values, air): (&Values, &crate::rule_fields::Fields),
+        (frame, t, dt): (i32, f32, f32),
+    ) {
         let probes: Vec<Probe> = (0..s.x.len())
             .map(|i| Probe {
                 id: BodyId(run.desc.id.0),
@@ -350,10 +526,13 @@ impl MpmWorld {
                 mass: run.mass,
             })
             .collect();
-        for (v, push) in
-            s.v.iter_mut()
-                .zip(self.forces.pushes_on_points(&probes, frame, t, dt))
-        {
+        for (v, push) in s.v.iter_mut().zip(self.forces.pushes_on_points(
+            &probes,
+            (Some(values), air),
+            frame,
+            self.slice.frame_t(t),
+            dt,
+        )) {
             *v += vector(push.linear);
         }
     }
@@ -383,32 +562,87 @@ impl MpmWorld {
     /// The nearest place on the surface of `p` and its normal there, when
     /// `x` is inside it.
     fn way_out(&self, run: &MpmRun, x: Vector, p: &Posed) -> Option<(Vector, Vector)> {
-        if !p.aabb.contains_local_point(x) {
+        let collider = &self.colliders[p.collider];
+        let band = THIN_DEPTH_CELLS * run.desc.cell_size;
+        if !p
+            .aabb
+            .loosened(behind(collider, band))
+            .contains_local_point(x)
+        {
             return None;
         }
-        let collider = &self.colliders[p.collider];
-        let proj = collider.shape.project_point(&p.pose, x, false);
+        let proj = match collider.shape.as_trimesh().filter(|_| collider.thin) {
+            // Behind a surface collider only its contact band counts, so
+            // the search for the nearest triangle stops there.
+            Some(mesh) => {
+                let local = p.pose.inverse_transform_point(x);
+                let mut proj = mesh.project_local_point_with_max_dist(local, false, band)?;
+                proj.point = p.pose * proj.point;
+                proj
+            }
+            None => collider.shape.project_point(&p.pose, x, false),
+        };
         if !proj.is_inside {
             return None;
         }
         let out = proj.point - x;
         let depth = out.length();
-        // Behind a surface collider only its contact band counts.
-        let too_deep = collider.thin && depth > THIN_DEPTH_CELLS * run.desc.cell_size;
+        let too_deep = collider.thin && depth > band;
         (depth > TINY && !too_deep).then(|| (proj.point, out / depth))
+    }
+
+    /// Whether the point at `x` is surely not behind still surface collider
+    /// `p` (`mpm_still.rs`): the lattice node nearest it lies further in
+    /// front of the surface than the point is from the node, or so far
+    /// from it that the point is past the contact band either way.
+    fn clear_of(&self, run: &MpmRun, grid: &Lattice, x: Vector, p: &Posed) -> bool {
+        let (Some(still), Some(mesh)) = (grid.still, self.colliders[p.collider].shape.as_trimesh())
+        else {
+            return false;
+        };
+        let dx = run.desc.cell_size;
+        let cells = (x - grid.origin) / dx;
+        let node: [usize; 3] = std::array::from_fn(|a| {
+            (cells[a].round() as i64 + grid.lead[a] as i64).max(0) as usize
+        });
+        let reach = (THIN_DEPTH_CELLS + NODE_TO_POINT_CELLS) * dx * BAND_REACH_SLACK;
+        let find = || {
+            let at = p.pose.inverse_transform_point(grid.position(node));
+            match mesh.project_local_point_with_max_dist(at, false, reach) {
+                Some(proj) if proj.is_inside => -(proj.point - at).length(),
+                Some(proj) => (proj.point - at).length(),
+                None => f32::INFINITY,
+            }
+        };
+        still
+            .clearance(p.collider, node, find)
+            .is_some_and(|signed| {
+                signed.is_infinite() || signed > NODE_TO_POINT_CELLS * dx * BAND_REACH_SLACK
+            })
     }
 
     /// Puts points that ended up inside a body back on its surface, without
     /// velocity into it.
-    fn keep_out_of_bodies(&self, run: &MpmRun, s: &mut State, posed: &[Posed]) {
-        for i in 0..s.x.len() {
-            for p in posed {
-                if let Some((point, normal)) = self.way_out(run, s.x[i], p) {
-                    s.x[i] = point;
-                    s.v[i] = coulomb(s.v[i], p.velocity_at(point), normal, run.desc.friction);
-                }
-            }
+    fn keep_out_of_bodies(&self, run: &MpmRun, s: &mut State, posed: &[Posed], grid: &Lattice) {
+        if posed.is_empty() {
+            return;
         }
+        let clear = |x: Vector, p: &Posed| self.clear_of(run, grid, x, p);
+        // Every point on its own: all cores.
+        (&mut s.x[..], &mut s.v[..])
+            .into_par_iter()
+            .with_min_len(POINTS_PER_TASK)
+            .for_each(|(x, v)| {
+                for p in posed {
+                    if clear(*x, p) {
+                        continue;
+                    }
+                    if let Some((point, normal)) = self.way_out(run, *x, p) {
+                        *x = point;
+                        *v = coulomb(*v, p.velocity_at(point), normal, run.desc.friction);
+                    }
+                }
+            });
     }
 }
 
@@ -421,6 +655,17 @@ struct State {
     f: Vec<Matrix>,
     plastic: Vec<f32>,
     tau: Vec<Matrix>,
+    /// Each point's extra cohesion in pascals (its `cohesion` value);
+    /// empty when no point has one.
+    cohesion: Vec<f32>,
+    /// Each point's melt from its temperature (`mpm_melt.rs`), for the
+    /// whole frame; empty when the body doesn't melt.
+    melt: Vec<Melt>,
+    /// How wet each point is (its `wet` value, `mpm_water.rs`); empty
+    /// while it has met no liquid.
+    wet: Vec<f32>,
+    /// Each point's size over the frame (mpm_swell.rs).
+    swell: Swell,
 }
 
 impl State {
@@ -428,17 +673,24 @@ impl State {
     /// resumed frame starts exactly like a straight run.
     /// `stress`: work out each point's stress (MLS-MPM needs it,
     /// position-based MPM doesn't).
-    fn from_frame(p: &MpmFrame, law: &Law, stress: bool) -> State {
-        let n = p.positions.len();
+    fn from_frame(p: &MpmFrame, run: &MpmRun, stress: bool) -> State {
+        let (law, n) = (&run.law, p.positions.len());
+        let temperature = p.values.get(crate::values::TEMPERATURE);
+        let melt = crate::mpm_melt::melts(run.desc.melting.as_ref(), temperature, n);
+        let melt_of = |i: usize| melt.get(i).copied().unwrap_or(Melt::SOLID);
         let c: Vec<Matrix> = p.affine.iter().map(Matrix::from_cols_array).collect();
         let f: Vec<Matrix> = if p.deformation.is_empty() {
             vec![Matrix::IDENTITY; n]
         } else {
             p.deformation.iter().map(Matrix::from_cols_array).collect()
         };
+        let swell = Swell::of(p, law);
         let tau = if stress {
             (0..n)
-                .map(|i| law.stress(f[i], p.plastic[i], c[i]))
+                .map(|i| {
+                    let grown = swell.at(i).powi(3);
+                    law.stress(swell.seen(i, f[i]), p.plastic[i], c[i], melt_of(i)) * grown
+                })
                 .collect()
         } else {
             Vec::new()
@@ -450,6 +702,11 @@ impl State {
             f,
             plastic: p.plastic.clone(),
             tau,
+            cohesion: (p.values.get(crate::values::COHESION))
+                .map_or_else(Vec::new, <[f32]>::to_vec),
+            melt,
+            wet: (p.values.get(crate::values::WET)).map_or_else(Vec::new, <[f32]>::to_vec),
+            swell,
         }
     }
 
@@ -463,6 +720,40 @@ impl State {
             Vec::new()
         };
         p.plastic = self.plastic;
+        if !self.wet.is_empty() {
+            let n = self.wet.len();
+            *p.values.channel_mut(crate::values::WET, n) = self.wet;
+        }
+        self.swell.write(p);
+    }
+}
+
+/// The points whose `sleep` is above 0.5, as they were at the frame's
+/// start: each substep puts them back, still. Others still land on them.
+struct Held {
+    points: Vec<(usize, Vector, Matrix, f32)>,
+}
+
+impl Held {
+    fn of(p: &MpmFrame, s: &State) -> Held {
+        let Some(sleep) = p.values.get(SLEEP) else {
+            return Held { points: Vec::new() };
+        };
+        let points = (sleep.iter().enumerate())
+            .filter(|(_, v)| **v > 0.5)
+            .map(|(i, _)| (i, s.x[i], s.f[i], s.plastic[i]))
+            .collect();
+        Held { points }
+    }
+
+    fn put_back(&self, s: &mut State) {
+        for &(i, x, f, plastic) in &self.points {
+            s.x[i] = x;
+            s.v[i] = Vector::ZERO;
+            s.c[i] = Matrix::ZERO;
+            s.f[i] = f;
+            s.plastic[i] = plastic;
+        }
     }
 }
 
@@ -482,6 +773,8 @@ struct Grid {
     size: [usize; 3],
     /// The kept nodes, x fastest (there may be more than `size` needs).
     nodes: Vec<[f32; 4]>,
+    /// The still surface colliders' contacts found so far this frame.
+    still: Option<StillContacts>,
 }
 
 /// The most nodes a grid that follows its material may keep (512 MB).
@@ -518,14 +811,25 @@ impl Reached {
 
     /// Finds the nodes `x` reach on `grid`.
     fn find(&mut self, grid: &Lattice, x: &[Vector]) {
-        let ny = grid.size[1];
         self.fit(grid.size);
+        self.mark(grid, x);
+        self.spread(grid.size[1]);
+    }
+
+    /// Marks the blocks `x`'s stencils start in.
+    fn mark(&mut self, grid: &Lattice, x: &[Vector]) {
+        let ny = grid.size[1];
         for &p in x {
             let (base, _, _) = stencil_in(grid, p);
             let (first, last) = (base[0] / self.block, (base[0] + 2) / self.block);
             self.rows[base[2] * ny + base[1]] |=
                 (1 << first) | (1 << ((first + last) / 2)) | (1 << last);
         }
+    }
+
+    /// Spreads the marks over the rows the stencils cover (`ny` rows of
+    /// nodes along y).
+    fn spread(&mut self, ny: usize) {
         // A stencil covers three rows each way from the one it starts in.
         // Going down, every row still reads the ones before as marked above.
         for row in (0..self.rows.len()).rev() {
@@ -601,12 +905,13 @@ impl Grid {
         Grid {
             dims,
             lead,
-            origin: vector(d.domain_min),
+            origin: vector(d.grid_corner()),
             dx: d.cell_size,
             open: d.open_sides,
             axes: [0, 1, 2].map(|a| Axis::range(dims[a], lead[a], lead[a] + n[a])),
             size: n,
             nodes: vec![[0.0; 4]; n[0] * n[1] * n[2]],
+            still: None,
         }
     }
 
@@ -752,7 +1057,7 @@ impl Grid {
         &mut self,
         reached: &Reached,
         dv: Vector,
-        friction: f32,
+        hold: Hold,
         posed: &[Posed],
         colliders: &[MpmCollider],
     ) {
@@ -772,15 +1077,10 @@ impl Grid {
                         }
                         let mut v = Vector::new(node[0], node[1], node[2]) / node[3] + dv;
                         let at = lattice.on_lattice([i, j, k]);
-                        v = lattice.walls(at, v, friction);
+                        v = lattice.walls(at, v, hold.friction);
                         if !posed.is_empty() {
-                            v = lattice.collide_node(
-                                lattice.position(at),
-                                v,
-                                friction,
-                                posed,
-                                colliders,
-                            );
+                            let pull = hold.grip / node[3];
+                            v = lattice.collide_node(at, v, (hold, pull), posed, colliders);
                         }
                         layer[n] = [v.x, v.y, v.z, node[3]];
                     }
@@ -797,6 +1097,7 @@ impl Grid {
             dx: self.dx,
             open: self.open,
             axes: &self.axes,
+            still: self.still.as_ref(),
         }
     }
 
@@ -810,6 +1111,7 @@ impl Grid {
             dx: self.dx,
             open: self.open,
             axes: &self.axes,
+            still: self.still.as_ref(),
         };
         (lattice, &mut self.nodes)
     }
@@ -826,6 +1128,8 @@ struct Lattice<'a> {
     dx: f32,
     open: [bool; 6],
     axes: &'a [Axis; 3],
+    /// Contacts kept for the frame (`mpm_still.rs`).
+    still: Option<&'a StillContacts>,
 }
 
 /// How many z layers one point's stencil covers.
@@ -877,36 +1181,53 @@ impl Lattice<'_> {
         v
     }
 
-    /// A node inside (or on) a body may not move into it.
+    /// A node inside (or on) a body may not move into it, one in front of
+    /// a surface collider may close the gap but not cross it in this
+    /// substep, and one touching it may leave it only faster than `pull`
+    /// (m/s, the material's adhesion over this node's mass) takes off.
     fn collide_node(
         &self,
-        at: Vector,
+        node: [usize; 3],
         mut v: Vector,
-        friction: f32,
+        (hold, pull): (Hold, f32),
         posed: &[Posed],
         colliders: &[MpmCollider],
     ) -> Vector {
+        let at = self.position(node);
         for p in posed {
-            if let Some(normal) = self.node_normal(at, p, &colliders[p.collider]) {
-                v = coulomb(v, p.velocity_at(at), normal, friction);
-            }
+            let find = || self.node_normal(at, p, &colliders[p.collider]);
+            let contact = match self.still {
+                Some(still) => still.get(p.collider, node, find),
+                None => None,
+            };
+            let Some((normal, signed)) = contact.unwrap_or_else(find) else {
+                continue;
+            };
+            let surface = p.velocity_at(at);
+            v = if signed > 0.0 {
+                coulomb_gap(v, surface, normal, signed / hold.dt, hold.friction)
+            } else {
+                stick(v, surface, normal, hold.friction, pull)
+            };
         }
         v
     }
 
-    /// The outward normal of posed collider `p` at node `at` when the node
-    /// is inside (or, for a surface collider, in the contact band of) it.
-    fn node_normal(&self, at: Vector, p: &Posed, collider: &MpmCollider) -> Option<Vector> {
-        if !p.aabb.loosened(self.dx).contains_local_point(at) {
+    /// The outward normal of posed collider `p` at node `at` and the
+    /// node's signed distance from its surface (positive in front) when
+    /// the node is inside a solid or in a surface collider's contact band.
+    fn node_normal(&self, at: Vector, p: &Posed, collider: &MpmCollider) -> Option<(Vector, f32)> {
+        let reach = self.dx.max(behind(collider, THIN_DEPTH_CELLS * self.dx));
+        if !p.aabb.loosened(reach).contains_local_point(at) {
             return None;
         }
         if collider.thin {
-            return surface_normal(collider, &p.pose, at, self.dx);
+            return surface_contact(collider, &p.pose, at, self.dx, SURFACE_GAP_CELLS);
         }
         let proj = collider.shape.project_point(&p.pose, at, false);
         let offset = proj.point - at;
         let distance = offset.length();
-        (distance > TINY && proj.is_inside).then(|| offset / distance)
+        (distance > TINY && proj.is_inside).then(|| (offset / distance, -distance))
     }
 }
 
@@ -914,6 +1235,7 @@ impl Grid {
     /// G2P: every point's velocity and velocity gradient from the grid;
     /// then it moves and its material advances.
     fn gather(&self, run: &MpmRun, s: &mut State, dt: f32) {
+        let (cohesion, melt, wet, swell) = (&s.cohesion, &s.melt, &s.wet, &s.swell);
         // Every point reads the grid and writes only itself: all cores.
         (
             &mut s.x[..],
@@ -924,16 +1246,26 @@ impl Grid {
             &mut s.tau[..],
         )
             .into_par_iter()
+            .enumerate()
             .with_min_len(POINTS_PER_TASK)
-            .for_each(|(x, vel, c, f, plastic, tau)| {
+            .for_each(|(i, (x, vel, c, f, plastic, tau))| {
                 let (v, affine, _) = self.sample(*x);
                 *vel = v;
                 *c = affine;
                 *x += v * dt;
-                let (next_f, next_plastic, next_tau) = run.law.advance(*f, *plastic, affine, dt);
-                *f = next_f;
+                let law = match cohesion.get(i) {
+                    Some(&pa) => run.law.with_cohesion(pa),
+                    None => run.law,
+                };
+                let melt = melt.get(i).copied().unwrap_or(Melt::SOLID);
+                let law = wet.get(i).map_or(law, |&w| law.wetted(w));
+                // A swollen point's deformation is kept against its size
+                // as made (mpm_swell.rs).
+                let (next_f, next_plastic, next_tau) =
+                    law.advance((swell.seen(i, *f), *plastic), affine, dt, melt);
+                *f = next_f * swell.at(i);
                 *plastic = next_plastic;
-                *tau = next_tau;
+                *tau = next_tau * swell.at(i).powi(3);
             });
     }
 
@@ -987,7 +1319,7 @@ impl Grid {
 /// What a grid node may not move into: the domain's walls and the posed
 /// bodies, with Coulomb friction.
 struct Walls<'a> {
-    friction: f32,
+    hold: Hold,
     posed: &'a [Posed],
     colliders: &'a [MpmCollider],
 }
@@ -1017,20 +1349,24 @@ fn pb_substep(
         *v += dv;
     }
     grid.clear_around(&s.x, reached);
+    let swell = &s.swell;
     for iteration in 0..iterations {
         if iteration > 0 {
             grid.clear(reached);
         }
         (&mut s.c[..], &s.f[..], &s.plastic[..])
             .into_par_iter()
+            .enumerate()
             .with_min_len(POINTS_PER_TASK)
-            .for_each(|(c, f, plastic)| *c = constrain(law, k, *f, *plastic, *c * dt) / dt);
+            .for_each(|(i, (c, f, plastic))| {
+                *c = constrain(law, k, swell.seen(i, *f), *plastic, *c * dt) / dt;
+            });
         let (v, c) = (&s.v, &s.c);
         grid.scatter_with(&s.x, share, |p| (v[p] * share, c[p] * share));
         grid.update(
             reached,
             Vector::ZERO,
-            walls.friction,
+            walls.hold,
             walls.posed,
             walls.colliders,
         );
@@ -1055,10 +1391,13 @@ fn pb_substep(
         &mut s.plastic[..],
     )
         .into_par_iter()
+        .enumerate()
         .with_min_len(POINTS_PER_TASK)
-        .for_each(|(x, v, c, f, plastic)| {
+        .for_each(|(i, (x, v, c, f, plastic))| {
             *x += *v * dt;
-            (*f, *plastic) = settle(law, *f, *plastic, *c * dt);
+            let settled;
+            (settled, *plastic) = settle(law, swell.seen(i, *f), *plastic, *c * dt);
+            *f = settled * swell.at(i);
         });
 }
 
@@ -1104,6 +1443,80 @@ fn safe_box(origin: Vector, dims: [usize; 3], dx: f32) -> (Vector, Vector) {
     (origin + Vector::splat(dx), origin + last * dx)
 }
 
+/// How far outside its bounding box a point or node may still be behind
+/// collider `c`: a surface collider's contact band reaches `band` behind
+/// it, and behind a mesh whose normals face in (a glass, a bowl) is
+/// outside its box. Without this, grains that slipped past the corner of
+/// a glass's floor were never put back.
+fn behind(c: &MpmCollider, band: f32) -> f32 {
+    if c.thin { band } else { 0.0 }
+}
+
+/// How grid nodes meet bodies in a substep.
+#[derive(Clone, Copy)]
+pub(super) struct Hold {
+    /// Coulomb friction.
+    pub friction: f32,
+    /// The material's adhesion as the m/s it takes off a node of unit
+    /// mass leaving a body it touches.
+    pub grip: f32,
+    /// The substep's length.
+    pub dt: f32,
+}
+
+/// How far in front of a surface collider (cells) a node meets it: it may
+/// close the gap within the substep but not cross it. A band that stopped
+/// every node half a cell in front of the surface held the material off
+/// it, which choked narrow openings (an hourglass neck three cells wide
+/// let through a fifth of the sand). The card does the same
+/// (`mpm_world_gpu.rs`'s `GAP_CELLS`).
+const SURFACE_GAP_CELLS: f32 = 1.0;
+
+/// [`coulomb`] for a node a gap in front of a surface, which it may close
+/// at up to `room` (m/s) within the substep but not cross; Coulomb
+/// friction takes `friction` × what is stopped off the slide (the card's
+/// `coulomb_gap`).
+fn coulomb_gap(v: Vector, surface: Vector, n: Vector, room: f32, friction: f32) -> Vector {
+    let relative = v - surface;
+    let normal_part = relative.dot(n);
+    let into = normal_part + room;
+    if into >= 0.0 {
+        return v;
+    }
+    let slide = relative - n * normal_part;
+    let slide_len = slide.length();
+    let kept = if slide_len <= -friction * into || slide_len <= TINY {
+        Vector::ZERO
+    } else {
+        slide * (1.0 + friction * into / slide_len)
+    };
+    surface - n * room + kept
+}
+
+/// [`coulomb`] for a node that touches the surface and is held to it:
+/// up to `pull` (m/s) of its velocity away from it is taken off, and that
+/// hold presses like a normal force for the friction along it. What the
+/// hold doesn't spend pulling it back also holds it against sliding, so
+/// sticky material stays on a wall instead of running down it.
+fn stick(v: Vector, surface: Vector, n: Vector, friction: f32, pull: f32) -> Vector {
+    let relative = v - surface;
+    let away = relative.dot(n);
+    if pull <= 0.0 {
+        return coulomb(v, surface, n, friction);
+    }
+    let held = away.clamp(0.0, pull);
+    let pressed = (-away).max(0.0);
+    let slide = relative - n * away;
+    let slide_len = slide.length();
+    let grip = friction * (held + pressed) + (pull - held);
+    let kept = if slide_len <= grip || slide_len <= TINY {
+        Vector::ZERO
+    } else {
+        slide * (1.0 - grip / slide_len)
+    };
+    surface + n * (away.max(0.0) - held) + kept
+}
+
 /// A velocity that may not move into a surface (normal `n`, moving at
 /// `surface`): the part into it goes, and Coulomb friction takes
 /// `friction` × that much off the slide along it.
@@ -1123,17 +1536,12 @@ fn coulomb(v: Vector, surface: Vector, n: Vector, friction: f32) -> Vector {
     surface + kept
 }
 
-/// The outward normal of surface collider `c` (posed at `pose`) when node
-/// `at` lies in its contact band: at most half a cell in front of a
-/// triangle or up to `THIN_DEPTH_CELLS` behind it, over the triangle
-/// rather than past the mesh's edge. A node exactly on the surface counts
-/// too, which a solid's inside test can't see.
-fn surface_normal(c: &MpmCollider, pose: &RPose, at: Vector, dx: f32) -> Option<Vector> {
-    surface_contact(c, pose, at, dx, 0.5).map(|(n, _)| n)
-}
-
-/// [`surface_normal`] with the node's signed distance from the surface
-/// (positive in front), for a band reaching `front` cells in front of it.
+/// The outward normal of surface collider `c` (posed at `pose`) and node
+/// `at`'s signed distance from it (positive in front) when the node lies
+/// in its contact band: at most `front` cells in front of a triangle or
+/// up to `THIN_DEPTH_CELLS` behind it, over the triangle rather than past
+/// the mesh's edge. A node exactly on the surface counts too, which a
+/// solid's inside test can't see.
 fn surface_contact(
     c: &MpmCollider,
     pose: &RPose,
@@ -1143,7 +1551,11 @@ fn surface_contact(
 ) -> Option<(Vector, f32)> {
     let mesh = c.shape.as_trimesh()?;
     let local = pose.inverse_transform_point(at);
-    let (proj, (triangle, _)) = mesh.project_local_point_and_get_location(local, false);
+    // Nothing further than this can be in the band: the search for the
+    // nearest triangle stops there.
+    let reach = dx * (THIN_DEPTH_CELLS.max(front).powi(2) + 0.25).sqrt() * BAND_REACH_SLACK;
+    let (proj, (triangle, _)) =
+        mesh.project_local_point_and_get_location_with_max_dist(local, false, reach)?;
     let n = mesh.triangle(triangle).normal()?;
     let offset = local - proj.point;
     let signed = offset.dot(n);
@@ -1155,6 +1567,14 @@ fn surface_contact(
     }
     Some((pose.rotation * n, signed))
 }
+
+/// How far (cells) a point is from the lattice node nearest it at most:
+/// half a cell's diagonal.
+const NODE_TO_POINT_CELLS: f32 = 0.866_025_4;
+
+/// A little more than the band's corner distance, so rounding can't cut
+/// off a node the band would take.
+const BAND_REACH_SLACK: f32 = 1.01;
 
 /// A surface collider for the grid: the triangles with duplicate points
 /// merged and Parry's pseudo-normals (`ORIENTED`); a mesh Parry can't
@@ -1190,7 +1610,7 @@ fn prepare(desc: MpmDesc, seed: u64) -> Result<MpmRun> {
         )));
     }
     let (lead, dims) = lattice_of(&desc);
-    let first = vector(desc.domain_min) - whole(lead) * desc.cell_size;
+    let first = vector(desc.grid_corner()) - whole(lead) * desc.cell_size;
     let (lo, hi) = safe_box(first, dims, desc.cell_size);
     let positions: Vec<_> = positions
         .iter()
@@ -1213,8 +1633,12 @@ fn prepare(desc: MpmDesc, seed: u64) -> Result<MpmRun> {
         plastic: vec![1.0; n],
         rest: Vec::new(),
         rest_distortion: Vec::new(),
+        values: Values::default(),
     };
     let mut start = start;
+    for (name, v) in &desc.values {
+        *start.values.channel_mut(name, n) = vec![*v; n];
+    }
     if let Some(settings) = &desc.rest {
         for &p in &start.positions {
             rest::start(settings, p, &mut start.rest, &mut start.rest_distortion);
@@ -1289,6 +1713,7 @@ mod reached_tests {
                 dx: 1.0,
                 open: [false; 6],
                 axes: &axes,
+                still: None,
             };
             let far = nx as f32 - 2.0;
             let points = [

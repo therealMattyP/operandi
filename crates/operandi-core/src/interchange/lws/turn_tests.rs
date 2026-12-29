@@ -54,7 +54,7 @@ fn measured_parent_rotation_precedes_hpb_and_preserves_nonuniform_scale_in_all_u
         );
         let reopened = persistence::decode(&persistence::encode(&shot.scene).unwrap()).unwrap();
         for scene in [&shot.scene, &reopened] {
-            assert_eq!(scene.animation.rig.pivots[&parent].rotation, DVec3::ZERO);
+            assert_eq!(scene.pivot_of(parent).unwrap().rotation, DVec3::ZERO);
             let actual = scene.world_matrix(parent).unwrap();
             assert!(actual.abs_diff_eq(f.inverse() * matrix * f, 1e-10));
             let point = scene.world_matrix(child).unwrap().w_axis.truncate();
@@ -108,7 +108,9 @@ fn rotated_source_copy_refuses_native_basis_or_hpb_change_without_creating_outpu
     }
     let mut scene = shot.scene.clone();
     scene.select_item(Some(id));
-    scene.animation.rig.pivots.get_mut(&id).unwrap().rotation.x = 0.5;
+    let mut pivot = scene.pivot_of(id).unwrap();
+    pivot.rotation.x = 0.5;
+    scene.set_pivot_of(id, pivot).unwrap();
     assert!(save_layout_copy(&scene, &path, &target).is_err());
     assert!(!target.exists());
     assert_eq!(fs::read_to_string(path).unwrap(), raw);

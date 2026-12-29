@@ -1,7 +1,7 @@
 //! MN-05: Reset Tool Attributes for every tool, from the Edit menu, its
-//! key (Ctrl+D, Cmd+D on a Mac) and `tool.reset`. One undo step named
-//! "Reset <tool>"; the tool stays active.
-use crate::tests::{PLATFORM_CMD, box_app, draw};
+//! key (Ctrl+D, the real Control key on a Mac too, #1990) and
+//! `tool.reset`. One undo step named "Reset <tool>"; the tool stays active.
+use crate::tests::{box_app, draw};
 use crate::*;
 
 const ACTION: &str = "Reset Tool Attributes";
@@ -145,7 +145,7 @@ fn remembered_last_use_values_are_not_the_reset_target() {
 
 #[test]
 fn ctrl_d_resets_while_a_tool_is_active_and_does_nothing_otherwise() {
-    assert_eq!(input::default_bindings()[ACTION], "Cmd+D");
+    assert_eq!(input::default_bindings()[ACTION], "Ctrl+D");
     let ctx = Context::default();
     let size = vec2(1440., 900.);
     let press = Event::Key {
@@ -153,7 +153,7 @@ fn ctrl_d_resets_while_a_tool_is_active_and_does_nothing_otherwise() {
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: PLATFORM_CMD,
+        modifiers: Modifiers::CTRL,
     };
     let mut a = polygon_app();
     draw(&mut a, &ctx, size, vec![]);
@@ -165,7 +165,7 @@ fn ctrl_d_resets_while_a_tool_is_active_and_does_nothing_otherwise() {
         physical_key: None,
         pressed: false,
         repeat: false,
-        modifiers: PLATFORM_CMD,
+        modifiers: Modifiers::CTRL,
     };
     draw(&mut a, &ctx, size, vec![press.clone(), release]);
     assert_eq!(a.editor.scene, scene);

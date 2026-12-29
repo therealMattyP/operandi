@@ -11,23 +11,26 @@
 //! - The Torus squares set its Radius X/Y/Z as the panel does (Modo's
 //!   convention, NPR-TOR-03): along the axis Height, across it Cross
 //!   Section with Hole Size kept.
-//! - Text gets the move arrows only. Arc and Teapot (#42) have one size
-//!   each, so their squares all set that size: the Arc's sit on its circle
-//!   along the world axes in its plane (none when it lies at a slant), the
-//!   Teapot's on the box's sides across its up axis.
+//! - Text gets the move arrows only. The Teapot (#42) has one size, so its
+//!   squares, on the box's sides across its up axis, all set that size.
+//! - The Arc gets a Start and an End handle instead (`arc_handles.rs`).
 //! - A flat base (no height yet) keeps its green height handle instead
 //!   (session_draw.rs).
+use crate::arc_handles::ArcEnd;
 use crate::*;
 use operandi_core::shapes::ShapeParameters;
 
-/// Where the open session's shape is, read at the press.
+/// Where the open session's shape is, read at the press, in the shapes'
+/// axes (`shape_plane.rs`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SessionShape {
     pub position: DVec3,
-    /// Half size along each world axis; `None` for Text (move only).
+    /// Half size along each of the shape's axes; `None` for Text (move only).
     pub radius: Option<DVec3>,
     /// The squares resize about the centre (else the far side stays).
     pub from_center: bool,
+    /// An Arc's Start and End, which its own two handles drag.
+    pub arc_ends: Option<[DVec3; 2]>,
 }
 
 impl Operandi {
@@ -42,6 +45,7 @@ impl Operandi {
                 position,
                 radius: radius.map(DVec3::abs),
                 from_center,
+                arc_ends: None,
             })
         };
         if let Some(s) = &self.editor.session.cone {
@@ -58,7 +62,12 @@ impl Operandi {
             ShapeParameters::Torus(t) => shape(t.position, Some(t.radius()), true),
             ShapeParameters::Capsule(c) => shape(c.position, Some(c.radius), false),
             ShapeParameters::Text(t) => shape(t.position, None, false),
-            ShapeParameters::Arc(arc) => shape(arc.center, Some(arc_radius(arc)), true),
+            ShapeParameters::Arc(arc) => Some(SessionShape {
+                position: arc.center,
+                radius: None,
+                from_center: true,
+                arc_ends: Some([arc.start(), arc.end()]),
+            }),
             ShapeParameters::Teapot(t) => shape(t.position, Some(teapot_radius(t)), true),
             _ => None,
         }
@@ -73,16 +82,17 @@ impl Operandi {
         if self.editor.is_armed() || !self.handle_preferences.selected_shown() {
             return Vec::new();
         }
-        let Some((center, _)) = self.camera.project(shape.position, r) else {
+        let origin = self.shape_to_world(shape.position);
+        let Some((center, _)) = self.camera.project(origin, r) else {
             return Vec::new();
         };
-        let zoom = self.handle_zoom_at(shape.position);
+        let zoom = self.handle_zoom_at(origin);
         self.handle_zoom.set(zoom);
         let s = self.handle_preferences.scale * zoom;
         let mut out = Vec::new();
         for axis in 0..3 {
-            let direction = [DVec3::X, DVec3::Y, DVec3::Z][axis];
-            if let Some((_, arrow)) = self.handle_arrow(shape.position, direction, 72. * s, r) {
+            let direction = self.shape_axis(axis);
+            if let Some((_, arrow)) = self.handle_arrow(origin, direction, 72. * s, r) {
                 out.push((
                     axis,
                     center,
@@ -91,18 +101,19 @@ impl Operandi {
                 ));
             }
         }
+        out.extend(self.arc_end_handles(&shape, r));
         let Some(radius) = shape.radius else {
             return out;
         };
         for axis in 0..3 {
-            let direction = [DVec3::X, DVec3::Y, DVec3::Z][axis];
             if radius[axis] <= 0. {
                 continue;
             }
             for maximum in [false, true] {
                 let sign = if maximum { 1. } else { -1. };
-                let at = shape.position + direction * radius[axis] * sign;
-                if let Some((point, _)) = self.camera.project(at, r) {
+                let mut at = shape.position;
+                at[axis] += radius[axis] * sign;
+                if let Some(point) = self.project_shape(at, r) {
                     out.push((
                         3 + axis * 2 + usize::from(maximum),
                         point,
@@ -137,9 +148,12 @@ impl Operandi {
         pos: Pos2,
         r: Rect,
     ) {
+        if let (Some(end), Some(ends)) = (ArcEnd::of_handle(id), base.arc_ends) {
+            return self.arc_end_drag(end, ends, start, pos, r);
+        }
         let axis = if id < 3 { id } else { (id - 3) / 2 };
-        let direction = [DVec3::X, DVec3::Y, DVec3::Z][axis];
-        let Some((screen, end_on)) = self.axis_per_unit(base.position, direction, r) else {
+        let (origin, direction) = (self.shape_to_world(base.position), self.shape_axis(axis));
+        let Some((screen, end_on)) = self.axis_per_unit(origin, direction, r) else {
             return;
         };
         if end_on {
@@ -150,9 +164,9 @@ impl Operandi {
         if id < 3 {
             let mut at = base.position;
             at[axis] += amount;
-            let at = self.snap_placement(at, &[], Some((at, direction)), r);
+            // #1919: the snap aim follows the pointer, off the arrow's line.
             let mut position = base.position;
-            position[axis] = at[axis];
+            position[axis] = self.snap_shape_side(at, base.position, pos - start, axis, r);
             self.set_session_shape(position, None);
             return;
         }
@@ -163,7 +177,9 @@ impl Operandi {
         let side = base.position[axis] + sign * radius[axis];
         let mut at = base.position;
         at[axis] = side + amount;
-        let amount = self.snap_placement(at, &[], Some((at, direction)), r)[axis] - side;
+        let mut from = base.position;
+        from[axis] = side;
+        let amount = self.snap_shape_side(at, from, pos - start, axis, r) - side;
         let mut position = base.position;
         let value = if base.from_center {
             radius[axis] + amount * sign
@@ -209,17 +225,10 @@ impl Operandi {
                     c.position = position;
                     if let Some((axis, value)) = radius {
                         c.radius[axis] = value;
-                        // The rounded ends can't be longer than the capsule.
-                        c.end_size = c.end_size.min(c.radius[c.axis.min(2)]);
                     }
                 }
                 ShapeParameters::Text(t) => t.position = position,
-                ShapeParameters::Arc(arc) => {
-                    arc.center = position;
-                    if let Some((_, value)) = radius {
-                        arc.radius = value;
-                    }
-                }
+                ShapeParameters::Arc(arc) => arc.center = position,
                 ShapeParameters::Teapot(t) => {
                     t.position = position;
                     if let Some((_, value)) = radius {
@@ -232,29 +241,6 @@ impl Operandi {
         }
         self.clear_fields();
     }
-}
-
-/// A world axis counts as lying in an Arc's plane when the plane's normal
-/// leans this little towards it (cosine), so a square on it sits on the
-/// circle. Arcs drawn on a slant get no squares, only the move arrows.
-const ARC_AXIS_IN_PLANE: f64 = 1e-6;
-
-/// #42: the Arc's radius on each world axis in its plane, zero on the
-/// others (the squares skip zero axes).
-fn arc_radius(arc: &operandi_core::shapes::ArcParameters) -> DVec3 {
-    let normal = arc.normal.normalize_or_zero();
-    let mut out = DVec3::ZERO;
-    for axis in 0..3 {
-        if normal[axis].abs() <= ARC_AXIS_IN_PLANE {
-            out[axis] = arc.radius;
-        }
-    }
-    // A slanted arc has only one axis (or none) in its plane; a lone
-    // square would sit off the circle, so it gets none.
-    if out.cmpgt(DVec3::ZERO).bitmask().count_ones() < 2 {
-        return DVec3::ZERO;
-    }
-    out
 }
 
 /// #42: half the Teapot's size on the axes across its up axis (its size is

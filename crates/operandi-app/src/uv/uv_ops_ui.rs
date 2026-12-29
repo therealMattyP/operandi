@@ -17,7 +17,8 @@ pub(crate) enum OpDialog {
     Split,
     Sew,
     MoveSew,
-    Errors,
+    /// Holds the UV map names its UV Map row lists.
+    Errors(Vec<String>),
     SetValue,
     Paste,
     QuickAlign,
@@ -38,7 +39,7 @@ impl OpDialog {
             "split" => Self::Split,
             "sew" => Self::Sew,
             "movesew" => Self::MoveSew,
-            "errors" => Self::Errors,
+            "errors" => Self::Errors(Vec::new()),
             "setvalue" => Self::SetValue,
             "paste" => Self::Paste,
             "quickalign" => Self::QuickAlign,
@@ -58,7 +59,7 @@ impl OpDialog {
             Self::Split => "Split UVs",
             Self::Sew => "Sew UVs",
             Self::MoveSew => "Move and Sew",
-            Self::Errors => "Select Error UVs",
+            Self::Errors(_) => "Select Error UVs",
             Self::SetValue => "Set UV Value",
             Self::Paste => "Paste UVs",
             Self::QuickAlign => "Quick Align",
@@ -68,6 +69,25 @@ impl OpDialog {
             Self::SelectTile => "Select UVs in Tile",
             Self::MergeMaps(_) => "Merge UV Maps",
             Self::RealWorldSize => "Real World Size",
+        }
+    }
+    /// Whether the window opens with what was last OK'd (UIC-95). The rest
+    /// keep their choices elsewhere, or list one mesh's maps.
+    fn remembers(&self) -> bool {
+        match self {
+            Self::Split
+            | Self::Sew
+            | Self::MoveSew
+            | Self::Errors(_)
+            | Self::SetValue
+            | Self::Paste
+            | Self::QuickAlign
+            | Self::Orient
+            | Self::Symmetrize
+            | Self::ToOrigin
+            | Self::SelectTile
+            | Self::RealWorldSize => true,
+            Self::Texel | Self::SeamMap | Self::MergeMaps(_) => false,
         }
     }
 }
@@ -87,6 +107,8 @@ const AXIS_VALUES: [AxisChoice; 3] = [
 
 /// The existing Real World Size command defaults to one metre per UV unit.
 const DEFAULT_METRES_PER_UV: f64 = 1.;
+
+const TEXEL_SAMPLE_CHOICE: usize = 3;
 
 // UIC-96: gather the destination and sources before running one command.
 // Show the map names in the chooser and let the user pick the
@@ -123,6 +145,37 @@ fn merge_map_sources(names: &[String], values: &form::Values) -> Result<Vec<Stri
     Ok(maps)
 }
 
+/// Keeps the name of the map Select Error UVs last checked. The name, not
+/// the row's place in the list, because the list differs per mesh.
+fn last_checked_map_row() -> form::Row {
+    form::Row::text("last_map", "UV Map", "")
+}
+
+/// Select Error UVs' checks (SEU-01), remembered after OK (UIC-95). UV Map
+/// is remembered by name instead (`last_checked_map_row`).
+fn error_rows(maps: &[String]) -> Vec<form::Row> {
+    use form::Row;
+    let d = ErrorTests::default();
+    let names: Vec<&str> = maps.iter().map(String::as_str).collect();
+    vec![
+        Row::choice("map", "UV Map", &names, 0)
+            .fresh()
+            .tip("The map to check, on every selected mesh that has it"),
+        Row::check("cross", "Cross Intersection", d.cross)
+            .tip("UV polygons that overlap another on the same mesh"),
+        Row::check("self", "Self Intersection", d.self_intersection)
+            .tip("UV polygons whose own edges cross, like a bow tie"),
+        Row::check("flipped", "Flipped", d.flipped)
+            .tip("Mirrored UV polygons: their corners run clockwise"),
+        Row::check("stacked", "Stacked", d.stacked)
+            .tip("Identical UV polygons in exactly the same place"),
+        Row::check("udim", "Crossing UDIM Borders", d.udim_border)
+            .tip("UV polygons that lie across a tile border"),
+        Row::check("zero", "Zero Area", d.zero_area)
+            .tip("UV polygons squashed to a line or a point"),
+    ]
+}
+
 fn rows(kind: &OpDialog, texel: &TexelOptions, seam: &str, seams: Vec<String>) -> Vec<form::Row> {
     use form::{Row, Unit, When};
     match kind {
@@ -134,11 +187,11 @@ fn rows(kind: &OpDialog, texel: &TexelOptions, seam: &str, seams: Vec<String>) -
         OpDialog::Texel => vec![
             Row::choice(
                 "action",
-                "Apply",
-                &["Individually", "Overall", "Normalize UVs"],
+                "Action",
+                &["Individually", "Overall", "Normalize UVs", "Sample"],
                 0,
             )
-            .tip("Each island on its own, all together, or all to their combined average"),
+            .tip("Apply to each island, all together, normalize to their combined average, or remember their density"),
             Row::number("image", "Image Size", Unit::Suffix(" px"), texel.image_size)
                 .range(1., 65536.)
                 .tip("The texture resolution the density is measured for"),
@@ -148,7 +201,9 @@ fn rows(kind: &OpDialog, texel: &TexelOptions, seam: &str, seams: Vec<String>) -
                 .tip("Target pixels per metre"),
             Row::check("world", "World Space", texel.world_space)
                 .tip("Item scale counts when measuring 3D size"),
+            // UIC-92: sampling only reads the selected islands.
             Row::check("upright", "Turn Upright", false)
+                .when(When::ChoiceIn("action", vec![0, 1, 2]))
                 .tip("Turn each island upright first (Alt+click on the buttons)"),
         ],
         OpDialog::Split => vec![
@@ -167,30 +222,20 @@ fn rows(kind: &OpDialog, texel: &TexelOptions, seam: &str, seams: Vec<String>) -
         ],
         OpDialog::MoveSew => vec![
             Row::choice("connect", "Connect To", &["Average", "Selected", "Unselected"], 0)
-                .tip("Which island moves: both halfway, the other one to the selected, or the selected one"),
+                .tip("The island that stays: the one you picked the edge on, the other one, or neither (they meet halfway)"),
             Row::check("scale", "Scale", true).tip("Scale the moving island so the seam fits"),
         ],
-        OpDialog::Errors => {
-            let d = ErrorTests::default();
-            vec![
-                Row::check("cross", "Cross Intersection", d.cross)
-                    .tip("UV polygons overlapping another"),
-                Row::check("self", "Self Intersection", d.self_intersection)
-                    .tip("Twisted (bow-tie) UV polygons"),
-                Row::check("flipped", "Flipped", d.flipped).tip("UV polygons wound clockwise"),
-                Row::check("stacked", "Stacked", d.stacked)
-                    .tip("UV polygons exactly on top of another"),
-                Row::check("udim", "Crossing UDIM Borders", d.udim_border)
-                    .tip("UV polygons crossing a tile edge"),
-                Row::check("zero", "Zero Area", d.zero_area)
-                    .tip("UV polygons squashed to a line or point"),
-            ]
-        }
+        OpDialog::Errors(maps) => error_rows(maps),
         OpDialog::SetValue => vec![
             Row::check("set_u", "Set U", true),
-            Row::number("u", "U", Unit::Scalar, 0.).when(When::Checked("set_u")),
+            // Measured: the numbers start at 0 every time.
+            Row::number("u", "U", Unit::Scalar, 0.)
+                .fresh()
+                .when(When::Checked("set_u")),
             Row::check("set_v", "Set V", false),
-            Row::number("v", "V", Unit::Scalar, 0.).when(When::Checked("set_v")),
+            Row::number("v", "V", Unit::Scalar, 0.)
+                .fresh()
+                .when(When::Checked("set_v")),
         ],
         OpDialog::Paste => vec![
             Row::choice("mode", "Mode", &["Connectivity", "Selection"], 0).tip(
@@ -262,7 +307,8 @@ fn op_of(kind: &OpDialog, v: &form::Values) -> UvOp {
             connect: CONNECT_VALUES[v.choice("connect").min(2)],
             scale: v.bool("scale"),
         },
-        OpDialog::Errors => UvOp::SelectErrors(ErrorTests {
+        OpDialog::Errors(maps) => UvOp::SelectErrors(ErrorTests {
+            map: maps.get(v.choice("map")).cloned(),
             cross: v.bool("cross"),
             self_intersection: v.bool("self"),
             flipped: v.bool("flipped"),
@@ -325,6 +371,13 @@ impl Operandi {
                 names[..=index].rotate_right(1);
             }
         }
+        if let OpDialog::Errors(maps) = &mut kind {
+            *maps = self.error_check_maps();
+            if maps.is_empty() {
+                self.status = "Select Error UVs: no selected mesh has a UV map".into();
+                return;
+            }
+        }
         let seams = self
             .editor
             .scene
@@ -337,10 +390,54 @@ impl Operandi {
             &self.editor.uv_seam_name(),
             seams,
         );
-        self.uv_dialog = Some(uv_dialogs::UvDialog::Op(
-            self.form_dialog(kind.title(), rows),
-            kind,
-        ));
+        let mut dialog = self.form_dialog(kind.title(), rows);
+        if let OpDialog::Errors(maps) = &kind {
+            // SEU-01: the last checked map, even when another is selected.
+            let last = self
+                .dialog_memory
+                .values(kind.title(), &[last_checked_map_row()]);
+            if let Some(index) = maps.iter().position(|name| name == last.text("last_map")) {
+                dialog.values.set("map", form::Value::Choice(index));
+            }
+        }
+        self.uv_dialog = Some(uv_dialogs::UvDialog::Op(dialog, kind));
+    }
+
+    /// Keeps a window's values for the next time it opens. Called after OK
+    /// only, so Cancel leaves what was last OK'd.
+    pub(crate) fn remember_uv_op(&mut self, dialog: &form::Dialog, kind: &OpDialog) {
+        if !kind.remembers() {
+            return;
+        }
+        if let OpDialog::Errors(maps) = kind
+            && let Some(name) = maps.get(dialog.values.choice("map"))
+        {
+            let row = last_checked_map_row();
+            let mut values = form::Values::defaults(std::slice::from_ref(&row));
+            values.set(&row.key, form::Value::Text(name.clone()));
+            self.dialog_memory.remember(&dialog.title, &[row], &values);
+        }
+        self.remember_form(dialog);
+    }
+
+    /// The UV maps of every selected mesh, the primary's selected map first.
+    fn error_check_maps(&self) -> Vec<String> {
+        let mut maps: Vec<String> = Vec::new();
+        for id in self.editor.scene.selected_meshes() {
+            let Some(item) = self.editor.scene.item(id) else {
+                continue;
+            };
+            let current = operandi_core::uv_maps::current_map(&item.mesh);
+            for name in current
+                .into_iter()
+                .chain(operandi_core::vertex_map_order::ordered_uv_maps(&item.mesh))
+            {
+                if !maps.contains(&name) {
+                    maps.push(name);
+                }
+            }
+        }
+        maps
     }
 
     /// OK in a stage 3 dialog: run it once; Texel Density keeps its values.
@@ -373,6 +470,22 @@ impl Operandi {
             self.status = format!("Seam map: {name}");
             return Ok(());
         }
+        if *kind == OpDialog::Texel && values.choice("action") == TEXEL_SAMPLE_CHOICE {
+            // UIC-160: the dialog and script command use the same sampling operation.
+            let command = operandi_core::uv_ops::sample_texel_command(
+                &self.editor,
+                values.number("image"),
+                values.bool("world"),
+            )?;
+            if !self.run_ok(command) {
+                return Err(self.status.clone());
+            }
+            self.status = format!(
+                "Sampled Texel Density: {:.3} px/m",
+                self.editor.uv_texel.density
+            );
+            return Ok(());
+        }
         let op = match kind {
             OpDialog::MergeMaps(names) => UvOp::MergeMaps(merge_map_sources(names, values)?),
             _ => op_of(kind, values),
@@ -382,8 +495,14 @@ impl Operandi {
         }
         let label = op.label();
         if self.run_ok(Command::UvOp(op)) {
-            self.status = format!("{label} done");
-        } else if matches!(kind, OpDialog::MergeMaps(_) | OpDialog::RealWorldSize) {
+            self.status = match self.editor.command_note.take() {
+                Some(note) => format!("{label}: {note}"),
+                None => format!("{label} done"),
+            };
+        } else if matches!(
+            kind,
+            OpDialog::Errors(_) | OpDialog::MergeMaps(_) | OpDialog::RealWorldSize
+        ) {
             return Err(self.status.clone());
         }
         Ok(())

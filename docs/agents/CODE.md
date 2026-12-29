@@ -25,6 +25,12 @@ Moved out of AGENTS.md (2026-12-18) so agents load it only when the task needs i
   versioned; core runs headless on a copy of the scene. Check your work
   against "Keep the door open for scene meaning" in
   [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) before calling it done.
+- **New saved data gets its scene file version when it lands** (the
+  maintainer, 2026-12-24). Add one `.feature` file with its name, its check
+  and what it holds; code and tests use the name, and nobody writes a number
+  or edits `numbers.txt`. How, and how to convert a branch that already
+  claims a number:
+  [scene-features/README.md](../../crates/operandi-core/scene-features/README.md).
 - Previews, committed edits, undo/redo and save/reopen must agree. Cancel and
   errors leave the scene as it was.
 - Buttons, menus, shortcuts and commands go through the same operations.

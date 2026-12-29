@@ -225,7 +225,13 @@ impl Operandi {
                         .editor
                         .scene
                         .active()
-                        .map(|i| i.mesh.faces.iter().filter_map(|f| f.part.clone()).collect())
+                        .map(|i| {
+                            i.mesh
+                                .faces
+                                .iter()
+                                .filter_map(|f| f.part.map(String::from))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     self.status = format!("Auto Part: {} part names on the mesh", parts.len());
                 }

@@ -107,10 +107,33 @@ pub struct Parameters {
     pub absolute_handles: Option<crate::AbsoluteHandles>,
     /// Edge Weight's Additive option (EW2-05): add to each edge's weight.
     pub edge_weight_additive: bool,
+    /// Edge Weight's Show Weight (SW-05/SW-10): each target edge's value
+    /// as text in the view. Factory off (SW-05a).
+    pub edge_weight_show: bool,
+    /// Edge Weight's Fine Steps (SW-07): drags move Weight at 1/32 of the
+    /// normal rate. Factory off (SW-05a).
+    pub edge_weight_fine: bool,
+    /// Vertex Color's settings (vertex_color.rs, CLR-20).
+    pub vertex_color: crate::vertex_color::VertexColorOptions,
     /// Tweak: the element the current drag holds; `None` between drags.
     /// One use only: not kept in tool memory (tool_memory.rs).
     #[serde(skip)]
     pub tweak: Option<crate::TweakGrab>,
+    /// Other elements of the same item that the drag holds with `tweak`:
+    /// Element Move's Always Raycast off grabs all that line up (EMV-21..25).
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
+    pub tweak_more: Vec<crate::TweakElement>,
+    /// Drag Snap and Drag Snap Rigid run Element Move on anything, whatever
+    /// is selected (EMV-40 was measured on Element Move alone).
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
+    pub tweak_ignores_selection: bool,
+    /// Where the press took hold of `tweak`, in world space: Element Move's
+    /// handle sits there, moved along with the element (EMV-35).
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
+    pub tweak_at: Option<DVec3>,
     /// Tweak's Mode, Range, Shape and Connected Elements.
     pub tweak_options: crate::TweakOptions,
     /// What the current Tweak drag moves (weights and Symmetry
@@ -180,6 +203,14 @@ pub struct Parameters {
     #[serde(skip)]
     pub relax_session: crate::uv_relax::RelaxControls,
     pub uv_box: crate::uv_box::BoxTransform,
+    /// A kit tool's values by key (kit_tools.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub kit: crate::kit_tools::Values,
+    /// What a kit's event tool made so far (kit_tool_events.rs). Here so
+    /// that the tool's undo steps bring it back with the values.
+    /// One use only: not kept in tool memory (tool_memory.rs).
+    #[serde(skip)]
+    pub kit_event: Option<std::sync::Arc<crate::kit_tool_events::Session>>,
 }
 impl Default for Parameters {
     fn default() -> Self {
@@ -206,7 +237,7 @@ impl Default for Parameters {
             extrude_sides: 1,
             extrude_mode: Default::default(),
             extrude_uvs: Default::default(),
-            extrude_uv_map: Some("Texture".into()),
+            extrude_uv_map: Some(crate::user_defaults::texture_map()),
             extrude_uv_selected: true,
             delta: DVec3::ZERO,
             rotation_delta: DVec3::ZERO,
@@ -237,7 +268,13 @@ impl Default for Parameters {
             transform_duplicate: Default::default(),
             absolute_handles: None,
             edge_weight_additive: false,
+            edge_weight_show: false,
+            edge_weight_fine: false,
+            vertex_color: Default::default(),
             tweak: None,
+            tweak_more: Vec::new(),
+            tweak_ignores_selection: false,
+            tweak_at: None,
             tweak_options: Default::default(),
             tweak_plan: None,
             topology_pen: Default::default(),
@@ -268,6 +305,8 @@ impl Default for Parameters {
             uv_peel: Default::default(),
             relax_session: Default::default(),
             uv_box: Default::default(),
+            kit: Default::default(),
+            kit_event: None,
         }
     }
 }

@@ -1,4 +1,4 @@
-<!-- help-ids: operandi.view3d.advancedTransparency, operandi.view3d.advancedTransparencyCull, operandi.view3d.advancedTransparencyDepth, operandi.view3d.advancedTransparencyLayers ; template: panel ; since: 0.1.0 -->
+<!-- help-ids: operandi.view3d.toggleTransparency, operandi.view3d.advancedTransparency, operandi.view3d.advancedTransparencyCull, operandi.view3d.advancedTransparencyDepth, operandi.view3d.advancedTransparencyLayers ; template: panel ; since: 0.1.0 -->
 # Advanced viewport transparency
 
 Open **Viewport Properties** with **O** and go to the **Lux Options** tab.
@@ -12,6 +12,10 @@ adapter cannot allocate the required multisampled targets.
 Correct uses straight-through coloured glass. Fast also shows the existing
 viewport refraction approximation. Ghost and X-ray appearance use the
 separate **Transparency Overrides** controls.
+
+**Ctrl+Numpad 7** switches the active meshes, in the view under the pointer,
+between Normal and the last of **Ghost** and **X-Ray** you used there. It does
+the same as clicking the Transparency button at the top of the view.
 
 | Setting | What it does |
 | --- | --- |

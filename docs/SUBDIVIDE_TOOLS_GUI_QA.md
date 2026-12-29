@@ -111,3 +111,14 @@ Start each block from a new scene with a Cube (Create tab), then open the
     subdivides (one undo step); Escape changes nothing. A pass needing
     more than all of the free memory is refused with those numbers in the
     status bar.
+
+## Subdivision level keys (2026-12-22)
+
+1. Select one box, press Tab, then the keypad's + twice: the surface gets
+   finer and Subdivision Level in Properties reads 4. The keypad's - goes
+   back down; at 0 both levels read 0 and the box looks plain. + brings
+   them back.
+2. Shift+Tab on a new box, then Alt with the keypad's + and -: the same for
+   Catmull-Clark Level.
+3. The main row's - and = still resize Move's handles.
+4. In the Input Map, record the keypad's +: it reads NumpadPlus.

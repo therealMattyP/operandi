@@ -174,7 +174,9 @@ impl Operandi {
             _ => {}
         }
         params.tweak = Some(grab);
-        params.delta = glam::DVec3::new(d.x, d.y, 0.);
+        // A UV view places the handle itself; this only marks the hold.
+        params.tweak_at = Some(glam::DVec3::ZERO);
+        params.delta += glam::DVec3::new(d.x, d.y, 0.);
         // What moves was worked out at the first frame; keep it.
         let live = self.editor.session.live.as_ref();
         params.tweak_plan = live.and_then(|l| l.params.tweak_plan.clone());
@@ -189,6 +191,21 @@ impl Operandi {
         }
         self.run(Command::Preview(params));
         self.clear_fields();
+    }
+
+    /// EMV-33/34 in a UV view: a click holds the element unmoved, so
+    /// Position starts again at 0.
+    pub(super) fn uv_hold_element(&mut self, grab: TweakGrab) {
+        let live = self.editor.session.live.as_ref();
+        let Some(mut params) = live.map(|l| l.params.clone()) else {
+            return;
+        };
+        params.tweak = Some(grab);
+        params.tweak_at = Some(glam::DVec3::ZERO);
+        params.delta = glam::DVec3::ZERO;
+        if self.run_ok(Command::Preview(params)) {
+            self.run(Command::CommitViewportTransformStep);
+        }
     }
 
     /// TWR-06..08 in a UV view: a right-drag grows (right) or shrinks
@@ -708,6 +725,7 @@ impl Operandi {
                 return None;
             }
         };
+        self.twist_bevel_turn = None;
         Some(Drag::Boxed {
             grab,
             start: at,
@@ -756,15 +774,12 @@ impl Operandi {
             }
             BoxGrab::Turn => {
                 let c = b0.pivot_of(lo, hi) + b0.offset;
-                let (u, v) = (a - c, z - c);
-                if u.length() > 1e-12 && v.length() > 1e-12 {
-                    let mut deg = (v.y.atan2(v.x) - u.y.atan2(u.x)).to_degrees();
-                    if ctrl {
-                        let step = b0.snap_angle.max(0.1);
-                        deg = (deg / step).round() * step;
-                    }
-                    b.angle = b0.angle + deg;
+                let mut deg = self.swept_turn(a - c, z - c);
+                if ctrl {
+                    let step = b0.snap_angle.max(0.1);
+                    deg = (deg / step).round() * step;
                 }
+                b.angle = b0.angle + deg;
             }
             BoxGrab::Pivot => {
                 // Snaps to the box's sides, corners and centre within 8 px.
@@ -872,13 +887,15 @@ impl Operandi {
                 Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 140, 230)),
             );
             let c = uv.to_screen(r, pivot);
+            // UIC-328: use the tool handle colour to distinguish the movable pivot.
+            let pivot_ink = theme::viewport::handle();
             painter.line_segment(
                 [c - egui::vec2(6., 0.), c + egui::vec2(6., 0.)],
-                Stroke::new(1.5_f32, ink),
+                Stroke::new(1.5_f32, pivot_ink),
             );
             painter.line_segment(
                 [c - egui::vec2(0., 6.), c + egui::vec2(0., 6.)],
-                Stroke::new(1.5_f32, ink),
+                Stroke::new(1.5_f32, pivot_ink),
             );
         }
     }

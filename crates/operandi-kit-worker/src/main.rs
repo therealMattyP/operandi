@@ -6,7 +6,7 @@ use std::time::Duration;
 
 fn main() -> io::Result<()> {
     let mode = std::env::args().nth(1);
-    serve_bulk(io::stdin().lock(), io::stdout().lock(), || {
+    serve_bulk(io::stdin().lock(), io::stdout(), || {
         Ok(move |request, packet| match mode.as_deref() {
             Some("stall") => {
                 std::thread::sleep(Duration::from_secs(30));
@@ -20,6 +20,13 @@ fn main() -> io::Result<()> {
                     edit: None,
                 },
                 Vec::new(),
+            )),
+            Some("mesh") => Ok((
+                Reply::Evaluated {
+                    basis: request.basis,
+                    values: Vec::new(),
+                },
+                packet,
             )),
             _ => echo(request).map(|reply| (reply, packet)),
         })

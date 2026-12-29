@@ -301,9 +301,8 @@ fn native_project_move_preserves_materialx_relative_texture_bases() {
     ]) {
         let graph = graph.materialx.as_ref().unwrap();
         assert_eq!(Path::new(&graph.folder), folder);
-        let translated = graph.translate().unwrap();
+        let translated = graph.cycles_nodes().unwrap();
         let filename = translated
-            .graph
             .nodes
             .iter()
             .filter(|node| node.cycles == "image_texture")
@@ -318,4 +317,80 @@ fn native_project_move_preserves_materialx_relative_texture_bases() {
     }
     assert!(!old.exists());
     std::fs::remove_dir_all(base).unwrap();
+}
+
+/// VDB Volume files, Gaussian Splat files and MDD caches move with the
+/// project like pictures do (they were saved as full paths before).
+#[test]
+fn caches_volumes_and_splats_move_with_the_project() {
+    let base = scratch("caches");
+    let a = base.join("A");
+    Project::create(&a, "A").unwrap();
+    let vdb = a.join(native("cache/smoke/smoke_0001.vdb"));
+    let ply = a.join(native("cache/scan.ply"));
+    let mdd = a.join(native("cache/wave.mdd"));
+    for f in [&vdb, &ply, &mdd] {
+        touch(f);
+    }
+    let mut e = Editor::default();
+    e.scene.new_mesh().unwrap();
+    let item = e.scene.items.last_mut().unwrap();
+    item.volume = Some(Box::new(volume::Volume {
+        file: s(&vdb),
+        ..Default::default()
+    }));
+    item.splats = Some(Box::new(splat_item::SplatItem {
+        file: s(&ply),
+        ..Default::default()
+    }));
+    let stack = item.mesh_stack.get_or_insert_with(Default::default);
+    stack.ops.push(mesh_stack::MeshOp {
+        name: None,
+        id: stack.next_id,
+        enabled: true,
+        kind: mesh_stack::OpKind::Op {
+            type_id: "deform.mddPlayback.item".into(),
+            values: serde_json::json!({
+                "path": s(&mdd), "digest": "", "rest": "",
+                "offsetSeconds": 0.0, "space": "local"
+            }),
+        },
+        selection: Vec::new(),
+        falloffs: Vec::new(),
+        stash: None,
+        unplugged: false,
+    });
+    stack.next_id += 1;
+    let scene = e.scene;
+    let file = a.join(native("scenes/smoke.opscene"));
+    persistence::save(&file, &scene).unwrap();
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    for rel in [
+        "cache/smoke/smoke_0001.vdb",
+        "cache/scan.ply",
+        "cache/wave.mdd",
+    ] {
+        assert!(text.contains(&format!("\"project:{rel}\"")), "{rel}");
+    }
+    assert_eq!(persistence::load(&file).unwrap(), scene);
+
+    let b = base.join("B");
+    copy_dir(&a, &b);
+    std::fs::remove_dir_all(&a).unwrap();
+    let back = persistence::load(&b.join(native("scenes/smoke.opscene"))).unwrap();
+    let item = back.items.iter().find(|i| i.volume.is_some()).unwrap();
+    assert_eq!(
+        item.volume.as_ref().unwrap().file,
+        s(&b.join(native("cache/smoke/smoke_0001.vdb")))
+    );
+    assert_eq!(
+        item.splats.as_ref().unwrap().file,
+        s(&b.join(native("cache/scan.ply")))
+    );
+    let op = &item.mesh_stack.as_ref().unwrap().ops[0];
+    assert_eq!(
+        meshop_mdd::cache_file(op),
+        Some(s(&b.join(native("cache/wave.mdd"))).as_str())
+    );
 }

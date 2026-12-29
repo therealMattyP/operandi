@@ -1,15 +1,16 @@
 //! Select More/Less, Select Between and Polygon Selection Fill. All traversal is
 //! topological: loops follow edges through vertices, and rings and polygon loops
 //! cross quads to the opposite edge.
+use super::selection_walk;
 use crate::{Mesh, Mode, Result};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 /// Edge/face incidence built once per command; O(components) to construct.
-struct Topology {
-    edges: Vec<(u32, u32)>,
-    face_edges: Vec<Vec<usize>>,
-    edge_faces: Vec<Vec<usize>>,
-    vertex_edges: Vec<Vec<usize>>,
+pub(super) struct Topology {
+    pub(super) edges: Vec<(u32, u32)>,
+    pub(super) face_edges: Vec<Vec<usize>>,
+    pub(super) edge_faces: Vec<Vec<usize>>,
+    pub(super) vertex_edges: Vec<Vec<usize>>,
 }
 
 /// One way of walking away from a component.
@@ -63,13 +64,13 @@ impl Topology {
         }
     }
 
-    fn other_end(&self, edge: usize, vertex: u32) -> u32 {
+    pub(super) fn other_end(&self, edge: usize, vertex: u32) -> u32 {
         let (a, b) = self.edges[edge];
         if a == vertex { b } else { a }
     }
 
     /// The edge across a quad from `edge`, or None for non-quads.
-    fn opposite_in(&self, face: usize, edge: usize) -> Option<usize> {
+    pub(super) fn opposite_in(&self, face: usize, edge: usize) -> Option<usize> {
         let es = &self.face_edges[face];
         if es.len() != 4 {
             return None;
@@ -77,7 +78,7 @@ impl Topology {
         es.iter().position(|&e| e == edge).map(|i| es[(i + 2) % 4])
     }
 
-    fn other_face(&self, edge: usize, face: usize) -> Option<usize> {
+    pub(super) fn other_face(&self, edge: usize, face: usize) -> Option<usize> {
         match self.edge_faces[edge].as_slice() {
             [a, b] if *a == face => Some(*b),
             [a, b] if *b == face => Some(*a),
@@ -87,7 +88,7 @@ impl Topology {
 
     /// Straight continuation of an edge loop at `vertex`: follow a two-edge
     /// interior chain or take the unique edge that shares no polygon with `edge`.
-    fn continue_loop(&self, edge: usize, vertex: u32) -> Option<usize> {
+    pub(super) fn continue_loop(&self, edge: usize, vertex: u32) -> Option<usize> {
         let incident = &self.vertex_edges[vertex as usize];
         let faces = &self.edge_faces[edge];
         // An inside Edge Slice point has two edges with the same polygon on
@@ -268,18 +269,35 @@ impl Topology {
 }
 
 /// Select More: append the element one stride beyond the last pick, where the
-/// stride is the loop distance between the last two picks.
+/// stride is the loop distance between the last two picks. Points and edges
+/// walk by SMR-03 (`selection_walk`); polygons follow their loop.
 pub(crate) fn more(mesh: &Mesh, mode: Mode, ordered: &[usize]) -> Result<Vec<usize>> {
     let [.., previous, last] = ordered else {
         return Err("Select More needs at least two picks to set a direction".into());
     };
     let topology = Topology::new(mesh);
-    let limit = component_count(mesh, &topology, mode);
+    let next = if mode == Mode::Polygon {
+        next_polygon(&topology, *previous, *last)?
+    } else {
+        selection_walk::next_pick(&topology, mode, *previous, *last)?
+    };
+    if ordered.contains(&next) {
+        return Err("Select More: the next element is already selected".into());
+    }
+    let mut result = ordered.to_vec();
+    result.push(next);
+    Ok(result)
+}
+
+/// Select More in Polygon mode: the polygon one stride beyond `last` on the
+/// polygon loop through both.
+fn next_polygon(topology: &Topology, previous: usize, last: usize) -> Result<usize> {
+    let limit = topology.face_edges.len();
     let mut found: Option<(usize, Direction)> = None;
     let mut tied = false;
-    for direction in topology.directions(mode, *previous) {
-        let path = topology.walk(mode, *previous, direction, limit);
-        if let Some(index) = path.iter().position(|e| e == last) {
+    for direction in topology.directions(Mode::Polygon, previous) {
+        let path = topology.walk(Mode::Polygon, previous, direction, limit);
+        if let Some(index) = path.iter().position(|e| *e == last) {
             let stride = index + 1;
             match found {
                 Some((best, _)) if best < stride => {}
@@ -297,16 +315,10 @@ pub(crate) fn more(mesh: &Mesh, mode: Mode, ordered: &[usize]) -> Result<Vec<usi
     if tied {
         return Err("Select More: the last two picks are equally far apart both ways around; pick a nearer pair".into());
     }
-    let path = topology.walk(mode, *previous, direction, 2 * stride);
-    let next = *path
-        .get(2 * stride - 1)
-        .ok_or("Select More: the loop ends before the next element")?;
-    if ordered.contains(&next) {
-        return Err("Select More: the next element is already selected".into());
-    }
-    let mut result = ordered.to_vec();
-    result.push(next);
-    Ok(result)
+    let path = topology.walk(Mode::Polygon, previous, direction, 2 * stride);
+    path.get(2 * stride - 1)
+        .copied()
+        .ok_or_else(|| "Select More: the loop ends before the next element".into())
 }
 
 /// Select Less: drop the most recent pick.
@@ -320,9 +332,9 @@ pub(crate) fn less(ordered: &[usize]) -> Result<Vec<usize>> {
 /// Select Between (SEL-BT-01..06). Only the last two picks are connected;
 /// earlier picks stay (SEL-BT-03). When the two lie on one loop or ring, one
 /// shortest route is added in order from the first to the second, ties
-/// resolved like the reference (SEL-BT-05, see `route`). Polygons or edges
-/// on no shared loop get the whole rectangle of shortest routes (SEL-BT-02);
-/// points on no shared loop add nothing (SEL-BT-04).
+/// resolved like the reference (SEL-BT-05, see `route`). Polygons on no
+/// shared loop get the whole rectangle of shortest routes (SEL-BT-02);
+/// points (SEL-BT-04) and edges (SRB-09) on no shared loop add nothing.
 pub(crate) fn between(mesh: &Mesh, mode: Mode, ordered: &[usize]) -> Result<Vec<usize>> {
     if mode == Mode::Item {
         return Err("Select Between works on points, edges or polygons".into());
@@ -349,7 +361,7 @@ pub(crate) fn between(mesh: &Mesh, mode: Mode, ordered: &[usize]) -> Result<Vec<
         }
         return Ok(result);
     }
-    if mode == Mode::Vertex {
+    if mode != Mode::Polygon {
         return Ok(ordered.to_vec());
     }
     let from_first = topology.distances(mode, first, count);
@@ -363,9 +375,7 @@ pub(crate) fn between(mesh: &Mesh, mode: Mode, ordered: &[usize]) -> Result<Vec<
         })
         .collect();
     rectangle.sort_unstable();
-    if mode == Mode::Polygon
-        && let Some(lines) = rectangle_in_lines(&topology, first, &rectangle)
-    {
+    if let Some(lines) = rectangle_in_lines(&topology, first, &rectangle) {
         rectangle = lines;
     }
     // Picks first, then the added elements.

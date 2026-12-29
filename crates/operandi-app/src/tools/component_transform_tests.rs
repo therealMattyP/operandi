@@ -48,7 +48,7 @@ fn beveled_scaled_sphere_component_frames_preserve_scene_history_and_attributes(
         .enumerate()
     {
         face.uv = Some(vec![glam::DVec2::splat(i as f64); face.vertices.len()]);
-        face.material = format!("surface-{i}");
+        face.material = format!("surface-{i}").into();
         face.part = Some("original fixture".into());
     }
     a.editor.scene.selection.faces = vec![50, 51].into();
@@ -530,7 +530,7 @@ fn local_scale_y_handle_drag_lengthens_two_leaning_edges() {
             faces.push(operandi_core::Face {
                 vertices: vec![p, q, q + sides, p + sides],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -612,7 +612,7 @@ fn tube(sides: u32) -> operandi_core::Mesh {
             faces.push(operandi_core::Face {
                 vertices: vec![p, p + sides, q + sides, q],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

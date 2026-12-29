@@ -145,6 +145,29 @@ struct Node {
     bounds: Bounds,
     children: Children,
 }
+
+fn visit_ray_leaves(
+    nodes: &[Node],
+    node: usize,
+    origin: DVec3,
+    direction: DVec3,
+    far: f64,
+    visit: &mut impl FnMut(std::ops::Range<usize>),
+) {
+    let Some(node) = nodes.get(node) else {
+        return;
+    };
+    if node.bounds.entry(origin, direction, far).is_none() {
+        return;
+    }
+    match &node.children {
+        Children::Leaf(range) => visit(range.clone()),
+        Children::Branch(a, b) => {
+            visit_ray_leaves(nodes, *b, origin, direction, far, visit);
+            visit_ray_leaves(nodes, *a, origin, direction, far, visit);
+        }
+    }
+}
 /// One item's share of the picking surface, in world space, with its own
 /// bounds tree. Kept per item so that editing one mesh rebuilds only that
 /// mesh's part, not every mesh in the scene (bug report "Lag after
@@ -256,6 +279,22 @@ impl Placed {
             None => (o, d, camera::TRIANGLE_HIT_LEAST),
         }
     }
+    fn visit_crossings(&self, o: DVec3, d: DVec3, far: f64, mut visit: impl FnMut(u32, f64)) {
+        let (o, d, least) = self.ray(o, d);
+        let part = &self.part;
+        visit_ray_leaves(&part.nodes, 0, o, d, far, &mut |range| {
+            for triangle in &part.triangles[range] {
+                let [a, b, c] = part.triangle_points(triangle);
+                let hit = camera::triangle_hit_over(o, d, a, b, c, least)
+                    .or_else(|| camera::triangle_hit_over(o, d, a, c, b, least));
+                if let Some(at) = hit
+                    && at <= far
+                {
+                    visit(triangle.face, at);
+                }
+            }
+        });
+    }
     /// A point of the part in the world.
     fn world(&self, p: DVec3) -> DVec3 {
         self.place.map_or(p, |at| at.to_world.transform_point3(p))
@@ -290,8 +329,10 @@ impl Placed {
 /// places, as they keep their drawing.
 fn own_space(item: &operandi_core::Item, matrix: glam::DMat4) -> bool {
     // An Instancer's copies share theirs whatever the mesh's size: a part
-    // for each of 88,000 took 0.3 s to build.
-    (item.mesh.polygon_count() >= crate::gpu_scene::OWN_SPACE_POLYGONS
+    // for each of 88,000 took 0.3 s to build. So do Mesh Instances
+    // (gpu_scene.rs `shares_own_space`): the first edit of a mesh shown by
+    // 1,250 of them built 1.6 GB of parts (huge-scene nightly, 2026-12-20).
+    (crate::gpu_scene::shares_own_space(item)
         || operandi_core::replicator::copy_replicator(item.id).is_some())
         && matrix.is_finite()
         && matrix.determinant() > OWN_SPACE_FLAT
@@ -432,6 +473,53 @@ type Warming = std::sync::Arc<std::sync::OnceLock<Option<std::sync::Arc<Part>>>>
 /// edits aren't slowed by it.
 const WARM_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
 impl SurfaceCache {
+    /// Lets go of the open copies of packed meshes (`MeshSlot::has_spare_open`)
+    /// in the items the kept surfaces and parts were built from, as
+    /// `Editor::shed_open_copies` does for the scene: a copy of the item's
+    /// data, equal to it, without the open form. Otherwise the surfaces
+    /// keep every packed mesh's open form alive (huge-scene E3e: 1,937 of
+    /// 2,003 meshes on scene b). Says how many items it copied.
+    ///
+    /// An item the scene still holds unchanged is replaced by the scene's
+    /// own handle, so the cache's per-frame comparisons stay pointer checks
+    /// (a copy of its own made every orbit frame compare item contents:
+    /// 3 -> 8-12 s on scene b's orbit).
+    pub fn shed_open_copies(&self, scene: &Scene) -> usize {
+        let mut shed = 0;
+        let mut one = |item: &mut operandi_core::Item| {
+            if item.mesh.has_spare_open() {
+                *item = match scene.item(item.id) {
+                    Some(now) if now == item && !now.mesh.has_spare_open() => now.clone(),
+                    _ => item.deep_copy(),
+                };
+                shed += 1;
+            }
+        };
+        for (picked, _) in self.entry.borrow_mut().iter_mut() {
+            picked.items.iter_mut().for_each(&mut one);
+        }
+        if let Some(seen) = self.rollover_seen.borrow_mut().as_mut() {
+            seen.items.iter_mut().for_each(&mut one);
+        }
+        for kept in self.parts.borrow_mut().values_mut() {
+            kept.iter_mut().for_each(|(key, _)| one(&mut key.item));
+        }
+        // Big meshes' parts keep the slot they were built from.
+        let mut slot = |mesh: &mut operandi_core::MeshSlot| {
+            if mesh.has_spare_open() {
+                // A copy of a slot with a packed form leaves the open one.
+                *mesh = mesh.clone();
+                shed += 1;
+            }
+        };
+        for kept in self.shared.borrow_mut().values_mut() {
+            kept.iter_mut().for_each(|(key, ..)| slot(&mut key.mesh));
+        }
+        for (key, _) in self.warming.borrow_mut().iter_mut() {
+            slot(&mut key.mesh);
+        }
+        shed
+    }
     pub fn builds(&self) -> u64 {
         self.builds.get()
     }
@@ -440,14 +528,22 @@ impl SurfaceCache {
     pub fn part_builds(&self) -> u64 {
         self.part_builds.get()
     }
+    /// Makes the surfaces anew on the next look, for a change to which items
+    /// show that isn't in the items themselves (the Items list's isolate).
+    /// The parts built for each item are kept.
+    pub fn forget_shown(&self) {
+        self.entry.borrow_mut().clear();
+        *self.rollover_seen.borrow_mut() = None;
+    }
     /// The kept surface of `scene`'s items, wherever its Instancers have
     /// moved their copies since. Stamps first: comparing the items with the
     /// other scene's surface goes over all of them, on every pointer move.
     fn kept(entry: &mut [(Picked, std::sync::Arc<Surface>)], scene: &Scene) -> Option<usize> {
         let stamp = scene.items.stamp();
+        let held = scene.held_to_pick();
         entry
             .iter()
-            .position(|(picked, _)| picked.stamp == stamp)
+            .position(|(picked, _)| picked.stamp == stamp && picked.held == held)
             .or_else(|| {
                 entry
                     .iter_mut()
@@ -466,7 +562,9 @@ impl SurfaceCache {
         // a lower level of detail), so its own stamp is asked before they
         // are compared: that went over every copy on each pointer move.
         let stamp = scene.items.stamp();
-        if seen.as_ref().is_some_and(|picked| picked.stamp == stamp) {
+        if (seen.as_ref())
+            .is_some_and(|picked| picked.stamp == stamp && picked.held == scene.held_to_pick())
+        {
             return true;
         }
         let current = Self::kept(&mut self.entry.borrow_mut(), scene).is_some();
@@ -567,11 +665,11 @@ fn small_waiting<'a>(
     smooth: Option<&crate::subdivision_view::SubdivisionCache>,
     parts: &std::collections::HashMap<u64, Vec<KeptPart>>,
 ) -> Vec<(&'a operandi_core::Item, glam::DMat4)> {
-    let display_hidden = scene.display_hidden();
+    let shown = scene.shown_to_pick();
     scene
         .items
         .iter()
-        .filter(|item| item.visible && !display_hidden.contains(&item.id))
+        .filter(|item| shown.has(item))
         .filter(|item| !operandi_core::subdivision::slot_has_smooth(&item.mesh))
         .filter_map(|item| Some((item, scene.kept_world_matrix(item.id).ok()?)))
         .filter(|(item, matrix)| {
@@ -719,14 +817,14 @@ impl SurfaceCache {
     /// part isn't kept or started yet. Parts started for meshes no longer
     /// shown are dropped.
     fn start_warming(&self, scene: &Scene) {
-        let display_hidden = scene.display_hidden();
+        let shown = scene.shown_to_pick();
         let shared = self.shared.borrow();
         let mut warming = self.warming.borrow_mut();
         let mut wanted: Vec<(SharedKey, Warming)> = Vec::new();
         for item in scene
             .items
             .iter()
-            .filter(|i| i.visible && !display_hidden.contains(&i.id))
+            .filter(|i| shown.has(i))
             .filter(|i| !operandi_core::subdivision::slot_has_smooth(&i.mesh))
         {
             let Ok(matrix) = scene.world_matrix(item.id) else {
@@ -943,6 +1041,9 @@ struct Picked {
     items: Vec<operandi_core::Item>,
     /// What a moved Instancer carried its copies by (`Scene::carried`).
     carried: operandi_core::replica_carry::Carried,
+    /// The hidden meshes it picks because they were selected
+    /// (hidden_selected.rs): these change with no change to the items.
+    held: std::collections::BTreeSet<u64>,
 }
 impl Picked {
     fn of(scene: &Scene) -> Self {
@@ -950,6 +1051,7 @@ impl Picked {
             stamp: scene.items.stamp(),
             items: picked_items(scene),
             carried: scene.carried.clone(),
+            held: scene.held_to_pick(),
         }
     }
     /// Whether `scene` still shows these items, wherever a moved Instancer
@@ -959,6 +1061,9 @@ impl Picked {
     /// Another stamp only says the items were reachable for a change:
     /// they are compared, and a match keeps the new stamp.
     fn same_items(&mut self, scene: &Scene) -> bool {
+        if self.held != scene.held_to_pick() {
+            return false;
+        }
         if self.stamp == scene.items.stamp() {
             // Until workstream D's counters are trusted everywhere.
             debug_assert!(
@@ -1015,6 +1120,19 @@ impl crate::Operandi {
     }
 
     pub(crate) fn pick_surface(&self) -> std::sync::Arc<Surface> {
+        // A picked Mesh Stack selection row shows the op's input even in
+        // Item mode (#1920). Use that displayed scene directly, since
+        // running the stack on its own input level again would change it.
+        if self.editor.scene.selection.mode == operandi_core::Mode::Item
+            && self.editor.picked_sel_row().is_some()
+        {
+            let shown = self
+                .editor
+                .evaluated(operandi_core::evaluate::Purpose::Display {
+                    base_edit: self.editor.base_edit,
+                });
+            return self.surface_cache.get(&shown, &self.subdivision_cache);
+        }
         let scene = self
             .editor
             .evaluated(operandi_core::evaluate::Purpose::Pick);
@@ -1453,12 +1571,8 @@ impl Surface {
         let mut index = std::collections::HashMap::new();
         // CP-D01: items Display Visible hides aren't drawn, so they neither
         // pick nor hide what's behind them.
-        let display_hidden = scene.display_hidden();
-        for item in scene
-            .items
-            .iter()
-            .filter(|item| item.visible && !display_hidden.contains(&item.id))
-        {
+        let shown = scene.shown_to_pick();
+        for item in scene.items.iter().filter(|item| shown.has(item)) {
             let Ok(matrix) = scene.kept_world_matrix(item.id) else {
                 continue;
             };
@@ -1730,42 +1844,41 @@ impl Surface {
         }
         let d = (b - a) / length;
         for placed in &self.parts {
-            let part = &placed.part;
-            // The segment as the part sees it, the same distances along it.
-            let (a, d, least) = placed.ray(a, d);
-            let mut stack = vec![0usize];
-            while let Some(node) = stack.pop() {
-                let Some(n) = part.nodes.get(node) else {
-                    continue;
-                };
-                if n.bounds.entry(a, d, length).is_none() {
-                    continue;
+            placed.visit_crossings(a, d, length, |face, at| {
+                if at > length * 1e-6 && at < length * (1. - 1e-6) {
+                    out.push((placed.item, face, at / length));
                 }
-                match &n.children {
-                    Children::Leaf(range) => {
-                        for t in &part.triangles[range.clone()] {
-                            let [p, q, r] = part.triangle_points(t);
-                            // Either side: an edge may pass through from behind.
-                            let hit = camera::triangle_hit_over(a, d, p, q, r, least)
-                                .or_else(|| camera::triangle_hit_over(a, d, p, r, q, least));
-                            if let Some(at) = hit
-                                && at > length * 1e-6
-                                && at < length * (1. - 1e-6)
-                            {
-                                out.push((placed.item, t.face, at / length));
-                            }
-                        }
-                    }
-                    Children::Branch(x, y) => {
-                        stack.push(*x);
-                        stack.push(*y);
-                    }
-                }
-            }
+            });
         }
         out.sort_by(|x, y| x.2.total_cmp(&y.2));
         out.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
         out
+    }
+    /// All polygon layers under a wireframe paint sample, including back faces.
+    pub(crate) fn paint_through_polygons(
+        &self,
+        camera: &Camera,
+        p: Pos2,
+        r: Rect,
+        only: Option<&[u64]>,
+        mut visit: impl FnMut(u64, u32),
+    ) {
+        let (o, d) = camera.ray(p, r);
+        let far = f64::INFINITY;
+        visit_ray_leaves(&self.nodes, 0, o, d, far, &mut |range| {
+            for &part in &self.order[range] {
+                let placed = &self.parts[part];
+                if only.is_none_or(|only| only.contains(&placed.item)) {
+                    placed.visit_crossings(o, d, far, |face, _| visit(placed.item, face));
+                }
+            }
+        });
+        // Curves and polylines are also polygon elements in selection mode.
+        if !self.lined.is_empty()
+            && let Some((id, element, _)) = self.pick_in(camera, p, r, only)
+        {
+            visit(id, element);
+        }
     }
     /// The polygon under `p` (item, face, distance along the pointer's
     /// ray), ignoring curves and polylines: what Polygon snapping lands on.
@@ -1829,6 +1942,32 @@ impl Surface {
     /// `visible` with only `only`'s surfaces able to hide `world` when
     /// it is set.
     pub fn visible_in(&self, camera: &Camera, world: DVec3, r: Rect, only: Option<&[u64]>) -> bool {
+        self.visible_unless(camera, world, r, only, None)
+    }
+    /// `visible` for a point on polygon `face` of `item`: that polygon
+    /// never hides its own point. A four-sided polygon that isn't flat (a
+    /// Quad Ball's) is drawn as two triangles, and the average of its
+    /// corners can sit just under them, so it hid itself and a lasso
+    /// skipped about half of a Quad Ball's polygons in a checkerboard
+    /// (Greg's video, 2026-12-21).
+    pub fn polygon_visible(
+        &self,
+        camera: &Camera,
+        world: DVec3,
+        r: Rect,
+        item: u64,
+        face: u32,
+    ) -> bool {
+        self.visible_unless(camera, world, r, None, Some((item, face)))
+    }
+    fn visible_unless(
+        &self,
+        camera: &Camera,
+        world: DVec3,
+        r: Rect,
+        only: Option<&[u64]>,
+        own: Option<(u64, u32)>,
+    ) -> bool {
         if camera.project(world, r).is_none() {
             return false;
         }
@@ -1852,7 +1991,7 @@ impl Surface {
         let tolerance = 1e-5_f64.max(depth.abs() * 1e-6);
         self.query_in(o, d, only)
             .0
-            .is_none_or(|(_, _, t)| t + tolerance >= depth)
+            .is_none_or(|(item, face, t)| own == Some((item, face)) || t + tolerance >= depth)
     }
     /// Every triangle as (scene-order rank, item, face, corners).
     #[cfg(test)]
@@ -2516,7 +2655,7 @@ mod tests {
             faces: vec![Face {
                 vertices: vec![0, 1, 2],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -2623,6 +2762,7 @@ mod tests {
             .unwrap()
             .into();
         scene.items[2].visible = false;
+        scene.selection.item = Some(scene.items[0].id);
         let surface = Surface::new(&scene);
         let reference = reference(&scene);
         let r = Rect::from_min_size(Pos2::ZERO, vec2(700., 700.));

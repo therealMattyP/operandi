@@ -4,7 +4,11 @@
 use crate::create_utility::Utility;
 use crate::tests::draw;
 use crate::*;
-use operandi_core::mesh_paint::{MeshPaintSettings, PaintMode};
+use operandi_core::mesh_paint::{MeshPaintSettings, PaintEffect, PaintMode};
+
+/// The cube's place in the list: the plane, made while the cube is
+/// selected, goes directly before it (PCL-21).
+const CUBE: usize = 1;
 
 /// A unit cube (the background) and a 10 m plane facing up (the target,
 /// selected), seen from the top.
@@ -110,7 +114,7 @@ fn strokes_scatter_copies_inside_the_brush() {
 fn mesh_paint_instance_makes_instance_items() {
     let ctx = Context::default();
     let mut a = app(&ctx);
-    let cube = a.editor.scene.items[0].id;
+    let cube = a.editor.scene.items[CUBE].id;
     a.execute("Mesh Paint Instance");
     assert!(matches!(
         a.utility,
@@ -142,11 +146,71 @@ fn mesh_paint_instance_makes_instance_items() {
 }
 
 #[test]
+fn mesh_paint_places_base_on_subdivided_surface() {
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    // Paint a small cube whose origin is at the centre of its bottom face
+    // onto a much larger, rounded cube.
+    let mut target = (*a.editor.scene.items[CUBE].mesh).clone();
+    for v in &mut target.vertices {
+        *v *= 10.;
+    }
+    let count = target.vertices.len();
+    a.editor.scene.active_mut().unwrap().mesh = target.into();
+    let mut source = (*a.editor.scene.items[CUBE].mesh).clone();
+    for v in &mut source.vertices {
+        v.y += 0.5;
+    }
+    a.editor.scene.items[CUBE].mesh = source.into();
+    a.editor.synchronize_identities().unwrap();
+    a.run(Command::ToggleSubdivision(
+        operandi_core::subdivision::Toggle::CatmullClark,
+    ));
+    a.camera.target = DVec3::ZERO;
+    a.camera.distance = 20.;
+    draw(&mut a, &ctx, vec2(1440., 900.), vec![]);
+    let r = a.viewport_rect;
+    let (expected, _) = a
+        .pick_surface()
+        .pick_point_normal(&a.camera, r.center(), r)
+        .unwrap();
+    assert!(expected.y > 1. && expected.y < 5., "{expected}");
+    let (origin, direction) = a.camera.ray(r.center(), r);
+    let target_id = a.editor.scene.active().unwrap().id;
+    let (core_hit, _) = a
+        .editor
+        .scene
+        .surface_hit(target_id, origin, direction)
+        .unwrap();
+    assert!(core_hit.abs_diff_eq(expected, 1e-9));
+
+    a.execute("Mesh Paint");
+    let drag = press_and_drag(&mut a, PaintMode::Slide, Vec2::ZERO, Vec2::ZERO, 0);
+    let check_base = |a: &Operandi| {
+        let mesh = &a.editor.scene.active().unwrap().mesh;
+        let source = &a.editor.scene.items[CUBE].mesh;
+        assert_eq!(mesh.vertices.len(), count + source.vertices.len());
+        let base = source
+            .vertices
+            .iter()
+            .zip(&mesh.vertices[count..])
+            .filter(|(v, _)| v.y == 0.)
+            .map(|(_, &v)| v)
+            .sum::<DVec3>()
+            / 4.;
+        assert!(base.abs_diff_eq(expected, 1e-9), "{base} vs {expected}");
+    };
+    check_base(&a);
+    a.utility_release(&drag, r.center(), r);
+    check_base(&a);
+}
+
+#[test]
 fn without_a_background_it_says_so() {
     let ctx = Context::default();
     let mut a = app(&ctx);
     // Hide the cube: no visible background.
-    a.editor.scene.items.remove(0);
+    a.editor.scene.items.remove(CUBE);
     a.execute("Mesh Paint");
     let r = a.viewport_rect;
     a.utility_press(r.center(), r, Modifiers::NONE, false);
@@ -337,6 +401,12 @@ fn strokes_build_up_while_dragging() {
     let ctx = Context::default();
     let mut a = app(&ctx);
     a.execute("Mesh Paint");
+    // Every copy stays: by default one stays by chance (MP-12), and about one
+    // stroke in 3,400 this short has none yet.
+    if let Some(Utility::MeshPaint(s)) = &mut a.utility {
+        s.parameter1.1 = PaintEffect::None;
+        s.parameter2.1 = PaintEffect::None;
+    }
     let (before, steps) = (faces(&a), a.editor.history.undo.len());
     let (from, to) = (vec2(-200., 0.), vec2(200., 0.));
     let drag = press_and_drag(&mut a, PaintMode::Strokes, from, to, 3);
@@ -360,7 +430,7 @@ fn strokes_build_up_while_dragging() {
 fn instances_show_while_dragging() {
     let ctx = Context::default();
     let mut a = app(&ctx);
-    let cube = a.editor.scene.items[0].id;
+    let cube = a.editor.scene.items[CUBE].id;
     a.execute("Mesh Paint Instance");
     let copies = |a: &Operandi| {
         a.editor

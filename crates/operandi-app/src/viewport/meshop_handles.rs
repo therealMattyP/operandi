@@ -18,6 +18,7 @@ use super::*;
 use crate::viewport::falloff_view::FalloffHandle;
 use operandi_core::ShapeWeights;
 use operandi_core::mesh_stack_editor::OpRef;
+use operandi_core::meshop_tool_chain::FalloffEdit;
 
 /// One handle of the selected primitive op.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,11 +163,19 @@ impl Operandi {
             .map(|(_, f)| f);
         let id = picked.or_else(|| chain.first().map(|l| l.falloff))?;
         let f = scene.item(id)?.falloff.as_ref()?;
-        // A falloff group (MSS-80) has no shape of its own to drag.
-        if f.is_group() {
+        // Groups (MSS-80) and weight maps (WMF-01) have no shape of their
+        // own to draw or hit (UIC-76). Their stored layers are unused.
+        if f.is_group() || f.weight_map.is_some() {
             return None;
         }
-        let layers = f.layers.clone();
+        let layers = match f.kit {
+            // A kit's falloff has its handles on itself; its layers are unused.
+            Some(kit) => operandi_core::ShapeWeights {
+                first: Falloff::Kit(kit),
+                added: Vec::new(),
+            },
+            None => f.layers.clone(),
+        };
         Some(OpFalloff {
             item: id,
             layers,
@@ -280,11 +289,18 @@ impl Operandi {
             .first()
             .and_then(|&(p, _)| self.camera.project(p, r))
             .map(|(q, _)| q);
-        let centre = handles
+        let falloff_handles: Vec<(DVec3, FalloffHandle)> = handles
             .iter()
-            .find(|(_, h)| *h == OpHandle::Falloff(FalloffHandle::Point(0)))
-            .and_then(|&(p, _)| self.camera.project(p, r))
-            .map(|(q, _)| q);
+            .filter_map(|&(p, h)| match h {
+                OpHandle::Falloff(h) => Some((p, h)),
+                _ => None,
+            })
+            .collect();
+        let space = falloff.as_ref().map_or(glam::DMat4::IDENTITY, |f| f.world);
+        let edge_on = |p, h| {
+            let centre = self.size_box_centre(h, field, space, &falloff_handles, r);
+            self.box_edge_on(p, centre, r)
+        };
         let falloff_points = falloff
             .as_ref()
             .map(|f| falloff_view::falloff_points_in(field, f.world, &[]));
@@ -292,9 +308,7 @@ impl Operandi {
             .into_iter()
             // TP-19: a Size box seen end-on sits on the centre; skip it.
             .filter(|&(p, h)| match h {
-                OpHandle::Falloff(f) => {
-                    !falloff_view::is_size_box_for(f, field) || !self.box_edge_on(p, centre, r)
-                }
+                OpHandle::Falloff(f) => !falloff_view::is_size_box_for(f, field) || !edge_on(p, f),
                 _ => true,
             })
             .filter_map(|(p, h)| {
@@ -377,15 +391,21 @@ impl Operandi {
                 if next.validate().is_err() {
                     return;
                 }
-                let mut layers = f.layers.clone();
-                layers.first = next;
-                let previous = self.editor.history.undo_fold.replace(grab.gesture);
-                self.run(Command::MeshOpFalloff(Box::new(
-                    operandi_core::meshop_tool_chain::FalloffEdit::Set {
+                let edit = match next {
+                    Falloff::Kit(kit) => FalloffEdit::SetKit {
                         falloff: f.item,
-                        layers,
+                        values: kit.values(),
                     },
-                )));
+                    first => FalloffEdit::Set {
+                        falloff: f.item,
+                        layers: operandi_core::ShapeWeights {
+                            first,
+                            added: f.layers.added.clone(),
+                        },
+                    },
+                };
+                let previous = self.editor.history.undo_fold.replace(grab.gesture);
+                self.run(Command::MeshOpFalloff(Box::new(edit)));
                 self.editor.history.undo_fold = previous;
                 return;
             }

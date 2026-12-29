@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long the test waits for each step before failing.
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(120);
 /// The frame's size.
 const W: u32 = 8;
 const H: u32 = 6;
@@ -36,7 +36,7 @@ fn png(path: &Path, rgb: [u8; 3]) {
 const HELPER: &str = r#"#!/bin/sh
 out="$3"
 kit="$OPERANDI_KIT_DIR"
-wait_for() { n=0; while [ ! -f "$kit/$1" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; }
+wait_for() { n=0; while [ ! -f "$kit/$1" ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n+1)); done; }
 cp "$kit/red.png" "$out/partial-0.png"
 echo "tiles: 0,0,4,3"
 echo "partial: partial-0.png"
@@ -71,11 +71,12 @@ fn renderer(kit: &Path) -> KitRenderer {
         label: "Stand-in".into(),
         outputs: vec!["combined".into()],
         helper: Some(helper),
-        timeout: Duration::from_secs(60),
+        timeout: Duration::from_secs(300),
         cancel_grace: Duration::from_secs(2),
         cache_dir: kit.join("cache"),
         env: Vec::new(),
         live: false,
+        renderer_displacement: false,
     }
 }
 

@@ -1,4 +1,6 @@
-//! Mini Properties' size (MP-03, UIC-66, issue #8).
+//! Mini Properties' key, and the size and typing of the separate window
+//! Channel Haul's panel still uses (MP-03, UIC-66, issue #8). The panel
+//! Space shows: `window_layout/floating_props_tests.rs`.
 use crate::tests::{box_app, draw, pointer};
 use crate::*;
 
@@ -154,9 +156,9 @@ fn the_mini_properties_key_is_remappable() {
         vec![Event::PointerMoved(pos2(600., 500.))],
     );
     tap(&mut a, Key::Space, Modifiers::NONE);
-    assert!(a.mini_properties.is_some(), "Space opens it by default");
+    assert!(a.floating_props_shown(), "Space opens it by default");
     tap(&mut a, Key::Space, Modifiers::NONE);
-    assert!(a.mini_properties.is_none(), "Space again closes it");
+    assert!(!a.floating_props_shown(), "Space again closes it");
 
     // Remapped.
     let mut a = box_app();
@@ -174,7 +176,7 @@ fn the_mini_properties_key_is_remappable() {
         vec![Event::PointerMoved(pos2(600., 500.))],
     );
     tap(&mut a, Key::Space, Modifiers::NONE);
-    assert!(a.mini_properties.is_none(), "Space no longer opens it");
+    assert!(!a.floating_props_shown(), "Space no longer opens it");
     assert_eq!(
         a.editor.scene.selection.mode,
         Mode::Edge,
@@ -187,7 +189,84 @@ fn the_mini_properties_key_is_remappable() {
         "Shift+Space: Toggle Item Mode"
     );
     tap(&mut a, Key::Q, Modifiers::NONE);
-    assert!(a.mini_properties.is_some(), "Q opens it");
+    assert!(a.floating_props_shown(), "Q opens it");
     tap(&mut a, Key::Q, Modifiers::NONE);
-    assert!(a.mini_properties.is_none(), "Q again closes it");
+    assert!(!a.floating_props_shown(), "Q again closes it");
+}
+
+/// Greg via Jason (2026-12-22): a Mini Properties number field opened for
+/// typing, then the nudge of the mouse that lets you see what you type
+/// threw it back to dragging. Mini Properties floats over the 3D view, and
+/// an idle field lets go of the keyboard when the pointer moves over a
+/// view (field_handoff.rs). A Mini Properties field keeps typing wherever
+/// the pointer goes, until Enter, Tab, Esc or a click elsewhere.
+#[test]
+fn a_mini_properties_field_keeps_typing_when_the_pointer_moves_over_it() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1440., 1100.);
+    let mut a = box_app();
+    a.editor.scene.selection.mode = Mode::Polygon;
+    a.editor.scene.selection.faces = [0].into_iter().collect();
+    a.activate(Tool::Move);
+    let _ = draw(&mut a, &ctx, size, vec![]);
+    a.mini_properties = Some(mini_properties::MiniProperties {
+        at: a.viewport_rect.center() + vec2(150., 150.),
+        moved: Vec2::ZERO,
+        top_left: None,
+        by_haul: false,
+    });
+    for _ in 0..3 {
+        let _ = draw(&mut a, &ctx, size, vec![]);
+    }
+    let pop = ctx
+        .memory(|m| m.area_rect(Id::new("mini-properties")))
+        .expect("Mini Properties drew");
+    assert!(a.viewport_rect.contains_rect(pop), "{pop:?} over the view");
+    // Mini Properties draws after the panel, so its field's rect wins.
+    let field = *a
+        .field_rects
+        .iter()
+        .find(|(k, r)| !k.ends_with("-link") && pop.contains_rect(**r))
+        .unwrap_or_else(|| panic!("a field in {pop:?}: {:?}", a.field_rects))
+        .1;
+    // A still click on the value opens it for typing (UIC-51).
+    let at = pos2(field.left() + 12., field.center().y);
+    let _ = draw(&mut a, &ctx, size, vec![Event::PointerMoved(at)]);
+    let _ = draw(&mut a, &ctx, size, vec![pointer(at, true, Modifiers::NONE)]);
+    let _ = draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![pointer(at, false, Modifiers::NONE)],
+    );
+    let _ = draw(&mut a, &ctx, size, vec![]);
+    let typing = ctx.memory(|m| m.focused());
+    assert!(typing.is_some(), "the click opened the field for typing");
+    for nudge in [vec2(3., 1.), vec2(40., 0.), vec2(-20., 30.)] {
+        let _ = draw(&mut a, &ctx, size, vec![Event::PointerMoved(at + nudge)]);
+        assert_eq!(ctx.memory(|m| m.focused()), typing, "nudged {nudge:?}");
+    }
+    // Off it, onto the view, to see what you type: still typing, and the
+    // digits go into the field, not to the view's shortcuts.
+    let off = pos2(a.viewport_rect.left() + 40., a.viewport_rect.top() + 60.);
+    assert!(!pop.contains(off));
+    let _ = draw(&mut a, &ctx, size, vec![Event::PointerMoved(off)]);
+    let _ = draw(&mut a, &ctx, size, vec![]);
+    assert_eq!(ctx.memory(|m| m.focused()), typing, "moved onto the view");
+    // A click in the view confirms it and hands the keyboard back.
+    let _ = draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![pointer(off, true, Modifiers::NONE)],
+    );
+    let _ = draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![pointer(off, false, Modifiers::NONE)],
+    );
+    let _ = draw(&mut a, &ctx, size, vec![]);
+    assert_eq!(ctx.memory(|m| m.focused()), None, "the view has the keys");
 }

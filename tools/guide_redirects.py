@@ -13,6 +13,10 @@ control without knowing where its page is. It also writes go/help-ids.json
 guide's 404 page there, and theme/operandi.js turns that into a search of
 the guide for the id.
 
+mdBook turns a README.md into index.html but leaves links to it pointing at
+README.html, so each folder with one also gets a README.html that sends the
+browser on.
+
 Run after `mdbook build` (scripts/guide-build.sh does both). Uses only the
 standard library.
 """
@@ -96,6 +100,18 @@ def write(book: Path, ids):
     )
 
 
+def write_readme_pages(src: Path, book: Path):
+    """README.html beside each index.html made from a README.md."""
+    for md in src.rglob("README.md"):
+        folder = book / md.parent.relative_to(src)
+        (folder / "README.html").write_text(
+            REDIRECT.format(
+                title="this page", target="index.html", target_js="index.html"
+            ),
+            encoding="utf-8",
+        )
+
+
 def main():
     guide = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/guide")
     src, book = guide / "src", guide / "book"
@@ -105,6 +121,7 @@ def main():
     if errors:
         sys.exit("\n".join(errors))
     write(book, ids)
+    write_readme_pages(src, book)
     print(f"go/: {len(ids)} help ids")
 
 

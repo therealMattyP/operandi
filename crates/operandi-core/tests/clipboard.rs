@@ -1,6 +1,7 @@
 //! Create panel Edit group: Cut, Copy, Paste, Paste Tool (CLP/PST).
 use glam::DVec3;
 use operandi_core::*;
+use std::sync::Arc;
 
 fn cube_editor() -> Editor {
     let mut e = Editor::default();
@@ -199,8 +200,9 @@ fn items_copy_into_another_scene() {
     e.scene.active_mut().unwrap().transform.translation = DVec3::new(2., 0., 0.);
     e.scene.active_mut().unwrap().name = "Copied Cube".into();
     e.dispatch(Command::Mode(Mode::Item)).unwrap();
+    let steps = e.history.undo.len();
     e.copy_selection().unwrap();
-    assert!(e.history.undo.is_empty(), "Copy isn't an undo step");
+    assert_eq!(e.history.undo.len(), steps, "Copy isn't an undo step");
     // Switch to a second, empty scene.
     let mut other = Editor::default();
     e.swap_document_state(&mut other);
@@ -252,4 +254,48 @@ fn paste_tool_centres_scales_and_biases_in_world_space() {
     // PST-Q05 decided: centred on the world Center, not Modo's offset.
     assert!(((lo + hi) / 2. - DVec3::new(0., 5., 1.)).length() < 1e-9);
     assert!((hi - lo - DVec3::splat(2.)).length() < 1e-9);
+}
+
+/// Every command runs on a copy of the editor. The clipboards (and a
+/// remesh worked out ahead) hold whole meshes, so that copy must share
+/// them: after Copy on a 2M-polygon mesh every later command, and every
+/// frame of a drag, used to copy the 2M polygons again.
+#[test]
+fn commands_share_the_clipboards_instead_of_copying_them() {
+    let mut e = cube_editor();
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    e.scene.selection.faces = vec![0].into();
+    e.dispatch(Command::UvMap(uv_maps::UvMapEdit::New(Some(
+        "Texture".into(),
+    ))))
+    .unwrap();
+    e.copy_selection().unwrap();
+    e.dispatch(Command::UvMap(uv_maps::UvMapEdit::Copy("Texture".into())))
+        .unwrap();
+    e.uv_clipboard = Some(Arc::new(uv_ops::UvClipboard {
+        rows: Vec::new(),
+        source: Some((mesh(&e).clone(), vec![0])),
+    }));
+    e.remesh_prepared = Some(Arc::new(remesh::RemeshPrepared {
+        revision: u64::MAX,
+        item: 0,
+        op: RemeshOp::Voxel(Default::default()),
+        mesh: mesh(&e).clone(),
+    }));
+    let held = |e: &Editor| {
+        (
+            e.clipboard.clone().unwrap(),
+            e.uv_map_clipboard.clone().unwrap(),
+            e.uv_clipboard.clone().unwrap(),
+            e.remesh_prepared.clone().unwrap(),
+        )
+    };
+    let before = held(&e);
+    e.dispatch(Command::Mode(Mode::Vertex)).unwrap();
+    e.dispatch(Command::Undo).unwrap();
+    let after = held(&e);
+    assert!(Arc::ptr_eq(&before.0, &after.0), "geometry clipboard");
+    assert!(Arc::ptr_eq(&before.1, &after.1), "UV map clipboard");
+    assert!(Arc::ptr_eq(&before.2, &after.2), "UV clipboard");
+    assert!(Arc::ptr_eq(&before.3, &after.3), "prepared remesh");
 }

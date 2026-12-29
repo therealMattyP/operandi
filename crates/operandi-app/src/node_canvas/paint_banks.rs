@@ -7,11 +7,14 @@ use super::geometry::ScreenGeometry;
 use super::model::{CanvasBox, PortRef};
 use super::style::PaintStyle;
 use eframe::egui::epaint::CornerRadius;
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, pos2};
+use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, pos2};
 
 /// How dark a bank is over the frame's fill (Sylvain's sketch: a clearly
 /// darker column).
 const BANK_SHADE: u8 = 70;
+/// The card look's line along a bank's inner side, in points (mockup
+/// `.frame .bank`, 1 px).
+const BANK_LINE: f32 = 1.;
 /// How much an unused port's name fades (the sketch's greyed row).
 const UNUSED_FADE: f32 = 0.45;
 
@@ -45,7 +48,28 @@ pub(crate) fn paint_bank_fills(
     r: Rect,
     corner: CornerRadius,
 ) {
-    let shade = Color32::from_black_alpha(BANK_SHADE);
+    paint_banks_in(
+        painter,
+        geo,
+        b,
+        r,
+        corner,
+        Color32::from_black_alpha(BANK_SHADE),
+        None,
+    );
+}
+
+/// The banks in `shade`, with a `line` along each one's inner side when
+/// given (the card look's banks, mockup `.frame .bank`).
+pub(crate) fn paint_banks_in(
+    painter: &Painter,
+    geo: &ScreenGeometry,
+    b: &CanvasBox,
+    r: Rect,
+    corner: CornerRadius,
+    shade: Color32,
+    line: Option<Color32>,
+) {
     for k in 0..2 {
         let Some(bank) = bank_rect(geo, b, r, k) else {
             continue;
@@ -66,6 +90,19 @@ pub(crate) fn paint_bank_fills(
             },
         };
         painter.rect_filled(bank, round, shade);
+        if let Some(colour) = line {
+            painter.line_segment(inner_side(geo, bank, k), Stroke::new(BANK_LINE, colour));
+        }
+    }
+}
+
+/// The line between bank `k` and the frame's middle.
+fn inner_side(geo: &ScreenGeometry, bank: Rect, k: usize) -> [Pos2; 2] {
+    match (geo.style().orientation, k) {
+        (Orientation::Horizontal, 0) => [bank.right_top(), bank.right_bottom()],
+        (Orientation::Horizontal, _) => [bank.left_top(), bank.left_bottom()],
+        (Orientation::Vertical, 0) => [bank.left_bottom(), bank.right_bottom()],
+        (Orientation::Vertical, _) => [bank.left_top(), bank.right_top()],
     }
 }
 

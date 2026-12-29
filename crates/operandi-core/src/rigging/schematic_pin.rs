@@ -81,7 +81,8 @@ pub struct Hold<'a> {
     pub size: &'a dyn Fn(&str) -> [f32; 2],
     /// The flow runs down the page.
     pub vertical: bool,
-    /// The smallest gap between two nodes (NG-212f).
+    /// The smallest gap between two nodes across the flow (NG-212f: the
+    /// safe zone, plus the + buttons' room on a rig page).
     pub gap: f32,
 }
 
@@ -177,11 +178,15 @@ fn slide_past(h: &Hold, arranged: &mut [(String, [f32; 2])], fixed: &dyn Fn(&str
         {
             at = at.max(end + h.gap);
         }
-        // Past every pin in the way, again until nothing is.
+        // Past every pin in the way, again until nothing is. Only boxes
+        // that share the column's span along the flow count, with no
+        // margin along it: the gap across can be wider than the one
+        // along, and must not push the next column's nodes aside
+        // (NG-212f, Sylvain 2026-12-20).
         loop {
             let hit = obstacles.iter().find(|(lo, hi)| {
-                p[a] < hi[a] + h.gap
-                    && p[a] + size[a] + h.gap > lo[a]
+                p[a] < hi[a]
+                    && p[a] + size[a] > lo[a]
                     && at < hi[c] + h.gap
                     && at + size[c] + h.gap > lo[c]
             });

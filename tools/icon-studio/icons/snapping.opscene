@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0585563295288827,
+            1.0585563295288827,
+            1.0585563295288827
           ],
           "zxy": false
         },
@@ -1259,9 +1259,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.0585563295288827,
+            1.0585563295288827,
+            1.0585563295288827
           ],
           "zxy": false
         },
@@ -1325,7 +1325,7 @@
                 2
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -1337,7 +1337,7 @@
                 0
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -1349,7 +1349,7 @@
                 6
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -1361,7 +1361,7 @@
                 4
               ],
               "uv": null,
-              "material": "Ivory",
+              "material": "Selected",
               "smooth": false,
               "part": null,
               "material_label": null

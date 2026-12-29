@@ -93,3 +93,26 @@ should come back with one Cmd+Z after the tool drops.
 - Add a Curve Circle operator on a second mesh. Select one face of a cube,
   activate Curve Extrude, and pick the circle from Follow Curve. Cancel
   restores the cube.
+
+## Bank Angle, Weight and Curve Cage (2026-12-22)
+
+1. Select a polygon, **Curve Extrude**, click three points. Click the middle
+   point: it lights up and the panel says Current Point 2 of 3. Bank Angle 40:
+   the tube rolls there and eases out to both ends. Click another point: its
+   own angle shows.
+2. **B-Spline Extrude**, five points. Weight 500 % on the middle one pulls the
+   path to it; -100 % lets go. Bank Angle is greyed on the last two points.
+3. Draw a B-Spline curve, select it alone in Polygon mode, **Curve Extrude**,
+   click a path: a smooth sheet. **Curve Cage** on: flat strips.
+
+## Extrude and Bridge on a curve (#1868, 2026-12-24)
+
+1. Make a cube and draw a Curve of four points beside it in the same mesh.
+   In Polygon mode select only the curve, **Extrude**, drag up: the curve
+   becomes a smooth strip of quads following it, and the curve itself is
+   gone. Drop: nothing is selected. **Undo** brings the curve back.
+2. Nothing selected, **Extrude**, drag: the cube extrudes and the curve
+   becomes a strip; the strip is selected after Drop.
+3. Select the cube's top face and the curve, **Bridge**: a band of quads and
+   triangles joins the face to the curve; the face and curve are gone and
+   nothing is selected.

@@ -15,25 +15,25 @@ pub(crate) struct ToolInfo {
     pub names: &'static [&'static str],
 }
 
-pub(crate) const TOOLS: [ToolInfo; 64] = [
+pub(crate) const TOOLS: [ToolInfo; 65] = [
     ToolInfo {
         tool: Tool::Box,
         icon: icons::Icon::Cube,
-        tooltip: "Draw a live Cube · Ctrl before drawing: start is center, cursor is outer extent (1 m drag = 2 m size)",
+        tooltip: "Draw a live Cube · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
         command_id: "prim.cube",
         names: &["cube", "box"],
     },
     ToolInfo {
         tool: Tool::Sphere,
         icon: icons::Icon::Sphere,
-        tooltip: "Face Globe · ordinary draw: flat draft; Ctrl before drawing: start is center, cursor sets equal radii (1 m drag = 2 m diameter)",
+        tooltip: "Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
         command_id: "prim.sphere",
         names: &["sphere"],
     },
     ToolInfo {
         tool: Tool::Cylinder,
         icon: icons::Icon::Cylinder,
-        tooltip: "Face Cylinder · Ctrl before drawing: start is center, cursor sets radius; diameter and height = twice drag",
+        tooltip: "Face Cylinder · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
         command_id: "prim.cylinder",
         names: &["cylinder"],
     },
@@ -169,7 +169,7 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
     ToolInfo {
         tool: Tool::EdgeCrease,
         icon: icons::Icon::EdgeCrease,
-        tooltip: "Set the subdivision weight of the selected edges (0 removes it; positive pulls the surface toward the edge, negative pushes it away on Tab surfaces; the effect stops at ±100%) · drag the handle · weighted edges are drawn in Edge mode",
+        tooltip: "Set the subdivision weight of the selected edges, or of every edge with none selected (0 removes it; positive pulls the surface toward the edge, negative pushes it away on Tab surfaces; the effect stops at ±100%) · drag left or right anywhere · Shift+W · weighted edges are drawn in Edge mode",
         command_id: "edge.crease",
         names: &["edge weight", "edge crease"],
     },
@@ -266,6 +266,14 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
         tooltip: "Moves each selected point by a random offset within Range X/Y/Z (whole mesh with nothing selected); the same Seed gives the same result. Drag right for more Range",
         command_id: "xfrm.jitter",
         names: &["jitter"],
+    },
+    ToolInfo {
+        tool: Tool::VertexColor,
+        // Placeholder: Set Value's icon until the icon studio makes one.
+        icon: icons::Icon::VmapSetValue,
+        tooltip: "Click in the view to put one color on the selected points, edges or polygons (whole mesh with nothing selected) in the color map picked in the Vertex Maps list",
+        command_id: "vertMap.setColor",
+        names: &["vertex color"],
     },
     ToolInfo {
         tool: Tool::Quantize,
@@ -488,10 +496,42 @@ pub(crate) const TOOLS: [ToolInfo; 64] = [
 
 /// The entry for `tool`.
 pub(crate) fn info(tool: Tool) -> &'static ToolInfo {
+    if let Tool::Kit(tool) = tool {
+        return kit_info(tool);
+    }
     TOOLS
         .iter()
         .find(|t| t.tool == tool)
         .expect("every Tool has a TOOLS entry (checked by tests)")
+}
+
+/// The entry of a kit's tool, made once. The icon stands in for a kit's own
+/// picture, which buttons show (`Operandi::control_picture_file`).
+fn kit_info(tool: operandi_core::kit_tools::KitTool) -> &'static ToolInfo {
+    thread_local! {
+        static MADE: std::cell::RefCell<Vec<&'static ToolInfo>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    MADE.with_borrow_mut(|made| {
+        let tool = Tool::Kit(tool);
+        if let Some(info) = made.iter().find(|info| info.tool == tool) {
+            return *info;
+        }
+        let Tool::Kit(kit) = tool else { unreachable!() };
+        let declared = kit.info();
+        let info = Box::leak(Box::new(ToolInfo {
+            tool,
+            icon: icons::Icon::ScriptAction,
+            tooltip: declared
+                .decl
+                .hint
+                .as_deref()
+                .unwrap_or(&declared.decl.label),
+            command_id: &declared.name,
+            names: &[],
+        }));
+        made.push(info);
+        info
+    })
 }
 
 /// The tool started by a typed command-line name, if any.

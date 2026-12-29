@@ -62,7 +62,14 @@
     {
       "command": "Make",
       "compactIcon": "vertex-make-polygon",
-      "tooltip": "Make · fill the four-corner opening from two selected adjacent boundary edges · poly.make auto{binding}"
+      "tooltip": "Make · fill the four-corner opening from two selected adjacent boundary edges · poly.make auto{binding}\n{variants}",
+      "variants": {
+        "alt": {
+          "line": "poly.make",
+          "label": "Make Polygon...",
+          "tooltip": "Make Polygon... · choose the type (Face, Subdivs, Catmull-Clark, Curve, Bezier, Polyline) and Close Curve · poly.make\n{variants}"
+        }
+      }
     },
     {
       "command": "Set Position",

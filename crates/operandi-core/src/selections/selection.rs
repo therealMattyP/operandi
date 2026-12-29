@@ -19,6 +19,11 @@ pub enum SelectionOperation {
     /// MB-Q9: Boundary that adds the border edges to the edge selection
     /// already stored instead of replacing it.
     BoundaryAdd,
+    /// Boundary from any component mode (measured 2026-12-22): the outline
+    /// of the selected polygons in Polygons mode, else every open border.
+    /// It replaces the stored edges and adds the border's points to the
+    /// stored points.
+    BoundaryEdges,
     More,
     Less,
     Between,
@@ -49,6 +54,7 @@ impl SelectionOperation {
             Self::Convert(Mode::Item | Mode::Center | Mode::Pivot) => "Convert to Items",
             Self::Boundary => "Boundary",
             Self::BoundaryAdd => "Add Boundary",
+            Self::BoundaryEdges => "Boundary Edges",
             Self::More => "Select More",
             Self::Less => "Select Less",
             Self::Between => "Select Between",
@@ -206,7 +212,7 @@ impl Scene {
     pub fn selection_operation(&mut self, operation: SelectionOperation) -> Result<()> {
         self.validate()?;
         let item = self.active().ok_or("Select a visible mesh")?;
-        if !self.shows(item) {
+        if !self.shows_to_edit(item) {
             return Err("Show the selected mesh before selecting components".into());
         }
         let mesh = &item.mesh;
@@ -322,9 +328,20 @@ impl Scene {
             }
             SelectionOperation::Convert(target) => self.convert(&p, target)?,
             SelectionOperation::Boundary | SelectionOperation::BoundaryAdd => boundary(&p)?,
+            SelectionOperation::BoundaryEdges => border_edges(&p, mode != Mode::Polygon),
         };
         let edges = p.edges;
         self.selection.mode = target;
+        if operation == SelectionOperation::BoundaryEdges {
+            let mut kept: BTreeSet<u32> = self.selection.vertices.iter().copied().collect();
+            for &i in &result {
+                for v in [edges[i].0, edges[i].1] {
+                    if kept.insert(v) {
+                        self.selection.vertices.push(v);
+                    }
+                }
+            }
+        }
         if operation == SelectionOperation::BoundaryAdd {
             // Keep the stored edges in their order; append new border edges.
             let mut kept: BTreeSet<(u32, u32)> = self.selection.edges.iter().copied().collect();
@@ -1019,7 +1036,7 @@ fn connected(p: &Picked, operation: SelectionOperation) -> Picks {
 
 /// Boundary: the border edges of the selected polygons.
 fn boundary(p: &Picked) -> Result<Picks> {
-    let (mesh, mode, edges, selected) = (p.mesh, p.mode, &p.edges, &p.selected);
+    let (mode, selected) = (p.mode, &p.selected);
     // PF-04: in Edge mode with nothing selected, every open
     // border edge of the mesh (as with no polygons selected).
     let whole_mesh = mode == Mode::Edge && selected.is_empty();
@@ -1028,9 +1045,17 @@ fn boundary(p: &Picked) -> Result<Picks> {
             "Boundary requires Polygon context; it is separate from Convert to Edges".into(),
         );
     }
+    Ok(border_edges(p, whole_mesh))
+}
+
+/// The border edges of the selected polygons; of the whole mesh when none
+/// are selected or `whole_mesh`.
+fn border_edges(p: &Picked, whole_mesh: bool) -> Picks {
+    let (mesh, edges, selected) = (p.mesh, &p.edges, &p.selected);
+    let whole_mesh = whole_mesh || selected.is_empty();
     let mut incidence = vec![0usize; edges.len()];
     for (i, face) in mesh.faces.iter().enumerate() {
-        if selected.is_empty() || selected.contains(&i) {
+        if whole_mesh || selected.contains(&i) {
             for edge in face_edges(&face.vertices) {
                 if let Ok(index) = edges.binary_search(&edge) {
                     incidence[index] += 1;
@@ -1038,14 +1063,14 @@ fn boundary(p: &Picked) -> Result<Picks> {
             }
         }
     }
-    Ok((
+    (
         Mode::Edge,
         incidence
             .iter()
             .enumerate()
             .filter_map(|(i, n)| (n % 2 == 1).then_some(i))
             .collect(),
-    ))
+    )
 }
 
 impl Scene {
@@ -1178,7 +1203,7 @@ impl Scene {
             return Err("Selection Fill works in Polygons mode".into());
         }
         let active = self.active().ok_or("Select a visible mesh")?;
-        if active.id != item || !self.shows(active) {
+        if active.id != item || !self.shows_to_edit(active) {
             return Err("Selection Fill works on the active visible mesh".into());
         }
         let ordered: Vec<usize> = self.selection.faces.iter().map(|&f| f as usize).collect();

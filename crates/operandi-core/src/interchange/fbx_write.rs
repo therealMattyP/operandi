@@ -13,8 +13,9 @@
 //! kept order, VMO-02), per-polygon smoothing flags and one
 //! `Material` (Phong, diffuse colour) per polygon tag. Coordinates are
 //! metres with `UnitScaleFactor` 100 (FBX counts in centimetres), Y up.
-//! Polylines, cameras, lights, hierarchy and animation are not written.
-use super::{WorldMesh, corner_normals};
+//! Morph maps go out as blend shapes (morph_io.rs, FXM-01..04). Polylines, cameras, lights, hierarchy and animation are not written.
+use super::surface_normals::corner_normals;
+use super::{WorldMesh, morph_io};
 use crate::Result;
 use std::collections::BTreeMap;
 
@@ -241,7 +242,7 @@ fn geometry_node(m: &WorldMesh, faces: &[usize], geometry_id: i64) -> Result<(No
         let slot = match slots.iter().position(|s| *s == face.material) {
             Some(i) => i,
             None => {
-                slots.push(face.material.clone());
+                slots.push(face.material.to_string());
                 slots.len() - 1
             }
         };
@@ -397,18 +398,94 @@ fn material_node(m: &WorldMesh, name: &str, mid: i64) -> Node {
 }
 
 /// How many objects of each kind the file holds.
-fn definitions_node(models: usize, geometries: usize, materials: usize) -> Node {
+fn definitions_node(models: usize, geometries: usize, materials: usize, deformers: usize) -> Node {
     let count = |kind: &str, n: usize| {
         Node::with("ObjectType", vec![Prop::str(kind)]).child(single("Count", Prop::I32(n as i32)))
     };
-    let total = 1 + models + geometries + materials;
-    Node::new("Definitions")
+    let total = 1 + models + geometries + materials + deformers;
+    let mut node = Node::new("Definitions")
         .child(single("Version", Prop::I32(100)))
         .child(single("Count", Prop::I32(total as i32)))
         .child(count("GlobalSettings", 1))
         .child(count("Model", models))
         .child(count("Geometry", geometries))
-        .child(count("Material", materials))
+        .child(count("Material", materials));
+    if deformers > 0 {
+        node.add(count("Deformer", deformers));
+    }
+    node
+}
+
+/// FXM-01..03: a mesh's morph maps as one BlendShape deformer on its
+/// geometry, a BlendShapeChannel per map and a Shape per channel (the
+/// offsets of the points that move, normals zero). DeformPercent is the
+/// map's Morph Influence strength now × 100, 0 with none (FXM-04/05).
+/// Says how many deformers and shapes it added.
+fn blend_shapes(
+    m: &WorldMesh,
+    geometry_id: i64,
+    id: &mut impl FnMut() -> i64,
+    objects: &mut Node,
+    connections: &mut Node,
+) -> Result<(usize, usize)> {
+    let morphs = morph_io::exported(&m.mesh);
+    if morphs.is_empty() {
+        return Ok((0, 0));
+    }
+    let deformer_id = id();
+    objects.add(
+        Node::with(
+            "Deformer",
+            vec![
+                Prop::I64(deformer_id),
+                Prop::object_name(&format!("{}_blendShape", m.name), "Deformer"),
+                Prop::str("BlendShape"),
+            ],
+        )
+        .child(single("Version", Prop::I32(100))),
+    );
+    connect(connections, deformer_id, geometry_id);
+    for morph in &morphs {
+        let (channel_id, shape_id) = (id(), id());
+        let mut indexes = Vec::with_capacity(morph.offsets.len());
+        let mut vertices = Vec::with_capacity(morph.offsets.len() * 3);
+        for (&v, d) in &morph.offsets {
+            indexes.push(i32::try_from(v).map_err(|_| "Too many points for FBX")?);
+            vertices.extend([d.x, d.y, d.z]);
+        }
+        let normals = vec![0.0; vertices.len()];
+        let percent = 100.0 * m.morph_strengths.get(&morph.name).copied().unwrap_or(0.0);
+        objects.add(
+            Node::with(
+                "Geometry",
+                vec![
+                    Prop::I64(shape_id),
+                    Prop::object_name(&morph.name, "Geometry"),
+                    Prop::str("Shape"),
+                ],
+            )
+            .child(single("Version", Prop::I32(100)))
+            .child(single("Indexes", Prop::I32s(indexes)))
+            .child(single("Vertices", Prop::F64s(vertices)))
+            .child(single("Normals", Prop::F64s(normals))),
+        );
+        objects.add(
+            Node::with(
+                "Deformer",
+                vec![
+                    Prop::I64(channel_id),
+                    Prop::object_name(&morph.name, "SubDeformer"),
+                    Prop::str("BlendShapeChannel"),
+                ],
+            )
+            .child(single("Version", Prop::I32(100)))
+            .child(single("DeformPercent", Prop::F64(percent)))
+            .child(single("FullWeights", Prop::F64s(vec![100.0]))),
+        );
+        connect(connections, channel_id, deformer_id);
+        connect(connections, shape_id, channel_id);
+    }
+    Ok((1 + morphs.len(), morphs.len()))
 }
 
 fn header_node(creator: &str) -> Node {
@@ -485,7 +562,7 @@ pub(super) fn write(meshes: &[WorldMesh], notes: &mut Vec<String>) -> Result<Vec
     let mut connections = Node::new("Connections");
     // Materials are shared by name across meshes, written once.
     let mut material_ids: BTreeMap<String, i64> = BTreeMap::new();
-    let (mut models, mut geometries) = (0, 0);
+    let (mut models, mut geometries, mut deformers) = (0, 0, 0);
     let mut lines = 0;
     for m in meshes {
         lines += m.polyline.iter().filter(|&&p| p).count();
@@ -499,6 +576,17 @@ pub(super) fn write(meshes: &[WorldMesh], notes: &mut Vec<String>) -> Result<Vec
         objects.add(model_node(m, model_id));
         connect(&mut connections, model_id, 0);
         connect(&mut connections, geometry_id, model_id);
+        let (d, shapes) = blend_shapes(m, geometry_id, &mut id, &mut objects, &mut connections)?;
+        deformers += d;
+        geometries += shapes;
+        let left_out = morph_io::not_exported(&m.mesh);
+        if !left_out.is_empty() {
+            notes.push(format!(
+                "{}: morph map(s) {} not written (only morph maps made in Operandi are)",
+                m.name,
+                left_out.join(", ")
+            ));
+        }
         // A model's materials connect in slot order: slot i is the i-th.
         for name in &slots {
             let material_id = match material_ids.get(name) {
@@ -524,7 +612,7 @@ pub(super) fn write(meshes: &[WorldMesh], notes: &mut Vec<String>) -> Result<Vec
         ));
     }
 
-    let definitions = definitions_node(models, geometries, material_ids.len());
+    let definitions = definitions_node(models, geometries, material_ids.len(), deformers);
     let creator = format!("Operandi {}", env!("CARGO_PKG_VERSION"));
     let header = header_node(&creator);
     let settings = settings_node();

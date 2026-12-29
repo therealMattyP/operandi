@@ -508,3 +508,134 @@ fn uv_seam_delete_and_rectangle_run_with_a_tool_on() {
         assert_ne!(after, &before, "{tool:?}: {}", input.app.status);
     }
 }
+
+/// Presses `from` from the centre in the UV view and goes `twelfths` of a
+/// turn round `center`, a twelfth at a time.
+fn drag_round(input: &mut UvInput, center: Pos2, from: Vec2, twelfths: i32) {
+    let at = |step: i32| {
+        let turn = egui::emath::Rot2::from_angle(step as f32 * std::f32::consts::TAU / 12.);
+        center + turn * from
+    };
+    input.press(at(0), PointerButton::Primary, Modifiers::NONE);
+    for step in 1..=twelfths.abs() {
+        let to = at(step * twelfths.signum());
+        input.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+    }
+}
+
+/// TRN-01 in a UV view: Rotate counts on past 360, either way round, and a
+/// new drag starts from nothing.
+#[test]
+fn uv_rotate_counts_whole_turns() {
+    for (twelfths, degrees) in [(27, -810.), (-27, 810.)] {
+        let mut input = UvInput::new();
+        input.app.editor.scene.selection.faces = vec![0].into();
+        input.app.run(Command::Activate(Tool::Rotate));
+        input.frame(Modifiers::NONE, vec![]);
+        let pivot = input.app.uv_tool_pivot().unwrap();
+        let center = input.screen(pivot.x, pivot.y);
+        // To the left of the centre, where the angle used to jump at once.
+        let from = vec2(-RING, 0.);
+        let angle = |input: &UvInput| {
+            let live = input.app.editor.session.live.as_ref();
+            live.unwrap().params.delta.z
+        };
+        drag_round(&mut input, center, from, twelfths);
+        assert!((angle(&input) - degrees).abs() < 0.1, "{}", angle(&input));
+        let turn = egui::emath::Rot2::from_angle(twelfths as f32 * std::f32::consts::TAU / 12.);
+        input.release(
+            center + turn * from,
+            PointerButton::Primary,
+            Modifiers::NONE,
+        );
+        drag_round(&mut input, center, from, 1);
+        assert!((angle(&input) + 30.).abs() < 0.1, "{}", angle(&input));
+    }
+}
+
+/// The same for Box Transform's rotation handle in a UV view.
+#[test]
+fn uv_box_transform_counts_whole_turns() {
+    let mut input = UvInput::new();
+    input.app.editor.scene.selection.faces = vec![0].into();
+    input.app.run(Command::Activate(Tool::UvBoxTransform));
+    input.frame(Modifiers::NONE, vec![]);
+    let (corners, pivot, _) = input.app.uv_box_now().unwrap();
+    let on_screen = |p: DVec2| input.screen(p.x, p.y);
+    let top = on_screen((corners[2] + corners[3]) * 0.5);
+    let handle = top - vec2(0., 22.);
+    let center = on_screen(pivot);
+    drag_round(&mut input, center, handle - center, 27);
+    let live = input.app.editor.session.live.as_ref().unwrap();
+    let angle = live.params.uv_box.angle;
+    assert!((angle + 810.).abs() < 0.1, "{angle}");
+}
+
+/// The system pointer the frame after `event` in UV view 1.
+fn uv_icon(app: &mut Operandi, ctx: &Context, event: Event) -> eframe::egui::CursorIcon {
+    let mut shown = eframe::egui::CursorIcon::Default;
+    for events in [vec![event], vec![]] {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 480.))),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            CentralPanel::default().show(ctx, |ui| app.uv_view_ui(ui, 1, true));
+        });
+        shown = out.platform_output.cursor_icon;
+    }
+    shown
+}
+
+/// MPT-14: a UV view shows the selection mode's pointer, the arrow in Items.
+#[test]
+fn a_uv_view_shows_the_selection_modes_pointer() {
+    use eframe::egui::CursorIcon;
+    let mut app = UvInput::new().app;
+    let ctx = Context::default();
+    for (mode, expected) in [
+        (Mode::Vertex, CursorIcon::Crosshair),
+        (Mode::Edge, CursorIcon::Crosshair),
+        (Mode::Polygon, CursorIcon::Crosshair),
+        (Mode::Item, CursorIcon::Default),
+    ] {
+        app.run(Command::Mode(mode));
+        let shown = uv_icon(&mut app, &ctx, Event::PointerMoved(pos2(320., 300.)));
+        assert_eq!(shown, expected, "{mode:?}");
+    }
+}
+
+/// MPT-08..10 in a UV view: the tool pointer with Move on, the arrow on its
+/// handle, and nothing from the press to the release.
+#[test]
+fn a_uv_view_shows_the_tool_pointer_and_hides_it_while_pressed() {
+    use eframe::egui::CursorIcon;
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon] {
+        let mut input = UvInput::new();
+        input.app.run(Command::Mode(mode));
+        let selection = &mut input.app.editor.scene.selection;
+        match mode {
+            Mode::Vertex => selection.vertices = vec![0].into(),
+            Mode::Polygon => selection.faces = vec![0].into(),
+            _ => {}
+        }
+        let (mut app, ctx) = (input.app, Context::default());
+        app.run(Command::Activate(Tool::Move));
+        let empty = pos2(60., 420.);
+        uv_icon(&mut app, &ctx, Event::PointerMoved(empty));
+        assert!(app.uv_tool_live(), "{mode:?}");
+        let shown = uv_icon(&mut app, &ctx, Event::PointerMoved(empty));
+        assert_eq!(shown, CursorIcon::Crosshair, "{mode:?}");
+
+        let uv = app.uv_views[&1].clone();
+        let pivot = app.uv_tool_pivot().unwrap();
+        let handle = uv.to_screen(uv.rect, pivot) + vec2(ARROW / 2., 0.);
+        let shown = uv_icon(&mut app, &ctx, Event::PointerMoved(handle));
+        assert_eq!(shown, CursorIcon::Default, "{mode:?}: on the U arrow");
+        for (pressed, expected) in [(true, CursorIcon::None), (false, CursorIcon::Default)] {
+            let shown = uv_icon(&mut app, &ctx, pointer(handle, pressed, Modifiers::NONE));
+            assert_eq!(shown, expected, "{mode:?}: pressed {pressed}");
+        }
+    }
+}

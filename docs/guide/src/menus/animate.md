@@ -4,7 +4,7 @@
 
 The entries of the **Animate** menu, in order. A **▸** opens a submenu. Keys in brackets run the entry; the `code` is the command it runs.
 
-- **Play** · `Play/Stop`
+- **Play** (**Slash**) · `Play/Stop`
 - **Play Backwards** · `Play Backwards`
 - **Auto Key ▸**
   - **Off** · `operandi.key.autoKey mode:off`
@@ -15,8 +15,8 @@ The entries of the **Animate** menu, in order. A **▸** opens a submenu. Keys i
   - **Selected Items** (**Shift+S**) · `Key Selected Items`
   - **Position** (**Shift+W**) · `Key Position`
   - **Rotation** (**Shift+E**) · `Key Rotation`
-  - **Scale** · `Key Scale`
-  - **Transforms** · `Key Transforms`
+  - **Scale** (**Shift+R**) · `Key Scale`
+  - **Transforms** (**Shift+Y**) · `Key Transforms`
   - **Apply Edits** · `operandi.key.apply`
   - **Discard Edits** · `operandi.key.discard`
 - **Setup** · `operandi.anim.setup`

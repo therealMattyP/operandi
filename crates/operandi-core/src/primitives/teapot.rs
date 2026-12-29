@@ -201,7 +201,7 @@ pub fn teapot_geometry(p: &TeapotParameters) -> Result<Mesh> {
         mesh.faces.push(Face {
             vertices: poly.vertices,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

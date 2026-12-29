@@ -68,9 +68,10 @@ built as a graph.
 7. **The same gesture means the same thing everywhere.** One Add menu
    with search, drag to connect, Delete always deletes data (never a scene
    item), refusals always say why. *(page 04)*
-8. **Horizontal or vertical, as the user prefers.** Positions are stored
-   along and across the flow, so the orientation is a user preference
-   that turns the graph 90° without touching the file. Compact nodes
+8. **Horizontal or vertical, per graph.** Each graph has its own flow;
+   a new one starts with its domain's default from Preferences. Switching
+   it arranges the whole graph along the new flow, in one undo step
+   (Sylvain, 2026-12-20). Positions are stored along and across the flow. Compact nodes
    (name and dots) draw each wire from the side facing the other node,
    so both arrangements can mix in one graph. *(NG-40a, NG-44, NG-75..79)*
 9. **Groups organise.** A group holds a set of nodes as one box, with
@@ -114,9 +115,9 @@ live). *(NG-300, NG-301)*
 | [04 Interaction](04-interaction.md) | Moving around, selecting, adding, connecting, delete / remove / hide, arranging, editing, links, keys, undo | NG-140..249 |
 | [05 Domains](05-domains.md) | What rigging, materials, mesh and tool each add | NG-250..349 |
 | [06 Commands and scripting](06-commands-scripting.md) | Addresses, the `graph.*` commands, the query, old commands, scripts, tests | NG-350..449 |
-| [07 Open questions](07-open-questions.md) | The question still open (Q36), Jason's group A decisions, and every decision made so far | Q1..Q49 |
-| [Mockup](mockup/node-graph-mockup.html) | Interactive HTML mockup of the canvas and its gestures; open it in a browser | (illustrates 03, 04, 06) |
-| [Mesh Stack mockup](mockup/mesh-stack-mockup.html) | Draft for discussion: tabs with follow selection, Mesh Stack graphs with free layout, one Add menu, the order made by wires, one toolbar for every domain, stacks unfolding and editable on the rig page; its Spec notes list rules S1–S13 settled with Sylvain | (proposes additions to 03, 04, 05) |
+| [07 Open questions](07-open-questions.md) | The question still open (Q36), Jason's group A decisions, and every decision made so far | Q1..Q61 |
+| [08 Implementation plan](08-implementation-plan.md) | The reference mockup's rules in the app: where the app stands, contradictions settled, the order of work in lots, decisions waiting | — |
+| [Reference mockup](mockup/mesh-stack-mockup.html) | The node graph as the app draws it today, every domain in one panel (Sylvain, 2026-12-26): rig pages, Mesh Stacks, tool presets (the 5.2 mockup moved here), a Material Group's board and a Node Material graph; its As built tab lists where the domains still differ, its Spec notes the rules S1–S22 | (illustrates 03, 04, 05) |
 
 ## How it fits with what's planned
 

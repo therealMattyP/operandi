@@ -180,3 +180,21 @@ Use a fresh data folder (`OPERANDI_DEV_DATA`) and add
    Folder, Clear Cache. Tick Poly Haven here: Preferences > Defaults >
    Application shows it ticked too, and the browser gains the Poly Haven
    root. Untick it in Preferences: the gear's box is unticked.
+
+## Preset Browser in a viewport zone (branch preset-browser-in-zone)
+
+1. **Icon.** Open the Lower Viewport (mode bar zone button). Its icon row
+   has a Preset Browser icon (a folder with a gold ball) between Images
+   and Timeline; hover names it.
+2. **Opens on tiles.** Click it: the zone shows the Preset Browser with
+   folders as big tiles (Folder Tiles lit in the footer), even if the side
+   column's browser uses the tree.
+3. **Own layout.** Turn Folder Tiles off in the zone: the tree appears
+   there. Put the Preset Browser in a side column tab: it still shows the
+   layout it had there.
+4. **Remembered.** Quit and relaunch, open the zone with the browser
+   again: it shows the layout you left it in.
+5. **Other zones.** Show it in the Left or Right Viewport: same, it starts
+   on Folder Tiles (all zones share the one zone layout).
+6. **Folders load.** In the zone, go into a folder with presets: its tiles
+   appear and the small spinner beside the path drop-down stops.

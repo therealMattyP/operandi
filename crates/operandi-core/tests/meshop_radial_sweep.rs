@@ -67,3 +67,30 @@ fn radial_sweep_refuses_a_zero_axis() {
         operandi_core::mesh_stack::OpStatus::Failed(_)
     ));
 }
+
+/// LT-32, as in the tool's panel: picking an Axis alone points the
+/// direction along it (it used to change nothing); a direction given with
+/// it wins. Radial Array has the same two values.
+#[test]
+fn picking_an_axis_turns_the_direction() {
+    for kind in ["radial.sweep.item", "radial.array.item"] {
+        let direction = |values: serde_json::Value| {
+            let (mut e, id) = with_base(line());
+            add(&mut e, id, kind, values);
+            let stack = e.scene.item(id).unwrap().mesh_stack.as_ref().unwrap();
+            let v = stack.ops[0].kind.values();
+            ["vecX", "vecY", "vecZ"].map(|k| v[k].as_f64().unwrap())
+        };
+        assert_eq!(direction(json!({ "axis": 0 })), [1., 0., 0.]);
+        assert_eq!(direction(json!({ "axis": 2 })), [0., 0., 1.]);
+        assert_eq!(
+            direction(json!({ "axis": 0, "vecX": 0., "vecY": 1. }))[1],
+            1.
+        );
+        assert_eq!(direction(json!({ "sides": 5 })), [0., 1., 0.]);
+    }
+    // The tube runs along X now.
+    let (mut e, id) = with_base(line());
+    add(&mut e, id, "radial.sweep.item", json!({ "axis": 2 }));
+    assert!(ok(&e, id).vertices.iter().all(|v| v.z.abs() < 1e-9));
+}

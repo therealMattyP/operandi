@@ -159,6 +159,35 @@ fn force_settings_edit_check_undo_and_query() {
     );
 }
 
+/// Changing a force's Type gives untouched settings the new type's
+/// starting values (a Wind made a Vortex pushes like a new Vortex), keeps
+/// the ones the person set, and undo puts the old ones back.
+#[test]
+fn a_new_type_brings_its_own_starting_values() {
+    let (mut e, _) = floating(DVec3::ZERO);
+    ok(&mut e, "operandi.physics.force.add type:wind");
+    let id = forces(&e)[0];
+    let f = |e: &Editor| e.scene.item(id).unwrap().physics_force().unwrap().clone();
+    ok(&mut e, "operandi.physics.force.set attr:type value:vortex");
+    let vortex = physics_forces::PhysicsForce::new(ForceType::Vortex);
+    assert_eq!(f(&e).kind, ForceType::Vortex);
+    assert_eq!(f(&e).strength, vortex.strength);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(f(&e).kind, ForceType::Wind);
+    assert_eq!((f(&e).strength, f(&e).speed), (2.0, 5.0));
+    ok(&mut e, "operandi.physics.force.set attr:strength value:3");
+    ok(
+        &mut e,
+        "operandi.physics.force.set attr:type value:turbulence",
+    );
+    assert_eq!(f(&e).strength, 3.0, "a value the person set stays");
+    assert_eq!(
+        f(&e).speed,
+        1.0,
+        "Wind's untouched speed becomes Turbulence's"
+    );
+}
+
 /// A force and a goal save and reopen with every setting, as native
 /// version 102.
 #[test]
@@ -298,4 +327,48 @@ fn a_landing_is_one_impact_event() {
     let soft = answer(&mut e, "operandi.physics.events minImpulse:1e9");
     assert!(soft["events"].as_array().unwrap().is_empty());
     assert!(err(&mut e, "operandi.physics.events minImpulse:-1").contains("minImpulse"));
+}
+
+/// Scale by Value (PHYS-Q42): set, checked, listed, saved as native
+/// version 190 (older files refuse it), and a body, which has no values,
+/// isn't pushed by such a force.
+#[test]
+fn scale_by_value_is_set_saved_and_leaves_bodies_alone() {
+    let (mut e, b) = floating(dvec3(0., 2., 0.));
+    ok(
+        &mut e,
+        "operandi.physics.force.add type:directional position:[0,2,0]",
+    );
+    let id = forces(&e)[0];
+    ok(
+        &mut e,
+        "operandi.physics.force.set attr:byValue value:windy",
+    );
+    let says = err(
+        &mut e,
+        "operandi.physics.force.set attr:byValue value:\"a b\"",
+    );
+    assert!(says.contains("Scale by Value"), "{says}");
+    let q = answer(&mut e, "operandi.physics.query");
+    assert_eq!(q["forces"][0]["byValue"], "windy");
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 190);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(
+        back.item(id).unwrap().physics_force(),
+        e.scene.item(id).unwrap().physics_force()
+    );
+    doc["version"] = 189.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("190"));
+    let start = position(&e, b);
+    ok(&mut e, "operandi.physics.simulate frame:12");
+    go_to(&mut e, 12);
+    assert!((position(&e, b) - start).length() < 1e-6, "not pushed");
+    ok(&mut e, "operandi.physics.force.set attr:byValue value:none");
+    assert_eq!(
+        e.scene.item(id).unwrap().physics_force().unwrap().by_value,
+        None
+    );
 }
