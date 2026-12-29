@@ -324,7 +324,7 @@ fn topology(a: &Operandi, materials_before: &BTreeSet<String>) -> std::result::R
             if set.len() != f.vertices.len() {
                 return Err("a polygon repeats a point (keyhole)".into());
             }
-            if !materials_before.contains(&f.material) {
+            if !materials_before.contains(f.material.as_str()) {
                 return Err("a polygon got a material the scene didn't have".into());
             }
         }
@@ -341,7 +341,7 @@ fn materials(a: &Operandi) -> BTreeSet<String> {
             i.mesh
                 .faces
                 .iter()
-                .map(|f| f.material.clone())
+                .map(|f| f.material.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
         .collect()
