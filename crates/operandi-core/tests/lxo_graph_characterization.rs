@@ -1076,7 +1076,7 @@ fn path_constraints_import_and_unsupported_rig_items_are_reported() {
     );
     assert_eq!(omission(&c, "matrix blends not imported"), Some(1));
     assert_eq!(
-        omission(&c, "morph influences (animated morph amounts) not imported"),
+        omission(&c, "morph influences whose mesh isn't imported"),
         Some(1)
     );
     assert_eq!(
