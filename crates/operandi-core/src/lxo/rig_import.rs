@@ -375,6 +375,7 @@ pub fn pieces(
         map: Pieces::new(),
         stats: BTreeMap::new(),
         left: plan.left_out.clone(),
+        unread: 0,
     };
     maker.skins()?;
     maker.constraints()?;
@@ -399,6 +400,9 @@ struct Maker<'a> {
     stats: BTreeMap<&'static str, usize>,
     /// How many of each kind were left out.
     left: BTreeMap<String, usize>,
+    /// Expression pieces kept switched off because Operandi can't parse
+    /// their formula yet.
+    unread: usize,
 }
 
 impl Maker<'_> {
@@ -626,19 +630,24 @@ impl Maker<'_> {
             } else {
                 ("mod.expression", Some(substitute(&expr, &constants)))
             };
-            if let Some(e) = &expr
-                && crate::rig_expression::Expr::parse(e).is_err()
-            {
-                self.leave("expressions Operandi can't read".into());
-                continue;
-            }
+            // A formula Operandi can't parse yet is kept, switched off, so
+            // nothing is lost and no value changes (provisional).
+            let unread = expr
+                .as_ref()
+                .is_some_and(|e| crate::rig_expression::Expr::parse(e).is_err());
             for out in outs {
                 if self.scene.item(out.item).is_none() {
                     self.leave("modifiers driving items not imported".into());
                     continue;
                 }
                 let mut p = Piece::new(new_id(self.scene)?, kind, out.item, Vec::new());
-                let _ = p.set("enable", number(m, "enable").unwrap_or(1.));
+                let enable = if unread {
+                    0.
+                } else {
+                    number(m, "enable").unwrap_or(1.)
+                };
+                let _ = p.set("enable", enable);
+                self.unread += usize::from(unread);
                 p.names.insert("driven".into(), out.channel.clone());
                 for (name, k) in &wired {
                     p.names.insert(format!("in.{name}"), k.text());
@@ -897,6 +906,12 @@ impl Maker<'_> {
                     .map(|(k, v)| format!("{v} {k}"))
                     .collect::<Vec<_>>()
                     .join(", ")
+            ));
+        }
+        if self.unread > 0 {
+            self.report.notes.push(format!(
+                "{} expression modifier(s) Operandi can't read yet were imported switched off, with their formula kept",
+                self.unread
             ));
         }
         for (what, n) in self.left {

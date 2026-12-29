@@ -250,6 +250,12 @@ pub fn apply(
             *no_equivalent.entry(what).or_default() += 1;
             continue;
         };
+        if switches_unread_expression(scene, &key) {
+            *no_equivalent
+                .entry("keys on Enable of expressions Operandi can't read".into())
+                .or_default() += 1;
+            continue;
+        }
         if animation::read(scene, &key).is_none() || !keyable(scene, &key) {
             *no_equivalent
                 .entry(format!(
@@ -317,6 +323,17 @@ pub fn apply(
         report.omissions.insert(format!("{what} not imported"), n);
     }
     Ok(())
+}
+
+/// Whether `key` is the Enable of an expression piece Operandi can't
+/// parse. The import keeps those switched off (`rig_import`), and keys
+/// would switch them back on and drive their channel to 0.
+fn switches_unread_expression(scene: &Scene, key: &ChannelKey) -> bool {
+    key.channel == "enable"
+        && scene.animation.rig.piece(key.item).is_some_and(|p| {
+            let formula = p.names.get("expr");
+            formula.is_some_and(|e| crate::rig_expression::Expr::parse(e).is_err())
+        })
 }
 
 /// Whether Operandi can key `key` (transforms, the item tables, pieces).

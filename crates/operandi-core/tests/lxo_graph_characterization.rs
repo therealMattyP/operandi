@@ -9,7 +9,7 @@
 //! make them assert instead; a fix flips them on purpose.
 use operandi_core::animation::ChannelKey;
 use operandi_core::persistence;
-use operandi_core::{Scene, lxo, rig_eval};
+use operandi_core::{Scene, lxo, rig, rig_eval, rig_expression};
 
 // --- writing --------------------------------------------------------------
 
@@ -1164,4 +1164,158 @@ fn two_bone_chain(f: &mut File) {
         ],
     );
     locator(f, 4, "Goal", [1., 1., 0.], &[], &[]);
+}
+
+// --- expressions Operandi can't parse yet -----------------------------------
+
+const UNREAD_FORMULA: &str = "A * (B +";
+const UNREAD_NOTE: &str = "1 expression modifier(s) Operandi can't read yet were imported switched off, with their formula kept";
+
+/// A wired from its X into an Expression (41) that Operandi can't parse,
+/// driving B's Y.
+fn unread_expression(f: &mut File, a_links: &[Sub]) {
+    locator(f, A, "A", [2., 0., 0.], a_links, &[]);
+    locator(f, B, "B", [0.; 3], &[], &[]);
+    f.item(
+        "Expression",
+        "",
+        41,
+        &[
+            named_string("expression", UNREAD_FORMULA),
+            clink("chanLinks", "output", pos(B), "pos.Y"),
+        ],
+    );
+}
+
+/// The rig piece that drives `name`'s `channel`.
+fn piece_driving<'a>(s: &'a Scene, name: &str, channel: &str) -> &'a rig::Piece {
+    let item = id(s, name);
+    s.animation
+        .rig
+        .pieces
+        .iter()
+        .find(|p| p.item == item && p.names.get("driven").map(String::as_str) == Some(channel))
+        .unwrap_or_else(|| panic!("nothing drives {name} {channel}"))
+}
+
+#[test]
+fn an_expression_operandi_cant_parse_is_kept_switched_off_and_reported() {
+    let mut f = File::new();
+    unread_expression(&mut f, &[clink("chanLinks", "pos.X", 41, "inputA")]);
+    let c = import(&f);
+    assert_eq!(kinds(&c.scene), ["mod.expression"]);
+    let p = piece_driving(&c.scene, "B", "pos.Y");
+    assert!(!p.flag("enable"));
+    assert!(rig_expression::Expr::parse(&p.names["expr"]).is_err());
+    assert!(
+        c.report.notes.iter().any(|n| n == UNREAD_NOTE),
+        "{:?}",
+        c.report.notes
+    );
+    assert_eq!(
+        omission(&c, "expressions Operandi can't read not imported"),
+        None
+    );
+    assert_eq!(driven(&c.scene, "B", "pos.Y"), None);
+}
+
+#[test]
+fn a_kept_unparsed_expression_survives_save_and_reopen() {
+    let mut f = File::new();
+    unread_expression(&mut f, &[clink("chanLinks", "pos.X", 41, "inputA")]);
+    let c = import(&f);
+    let before = piece_driving(&c.scene, "B", "pos.Y").clone();
+    let s = reopen(&c.scene);
+    let after = piece_driving(&s, "B", "pos.Y");
+    assert!(!after.flag("enable"));
+    assert_eq!(after.names, before.names);
+    assert_eq!(driven(&s, "B", "pos.Y"), None);
+}
+
+#[test]
+fn an_unparsed_expression_leaves_a_readable_one_working() {
+    let mut f = File::new();
+    let a_links = [
+        clink("chanLinks", "pos.X", 41, "inputA"),
+        clink("chanLinks", "pos.X", 42, "inputA"),
+    ];
+    unread_expression(&mut f, &a_links);
+    locator(&mut f, C, "C", [0.; 3], &[], &[]);
+    f.item(
+        "Expression",
+        "",
+        42,
+        &[
+            named_string("expression", "A + 1"),
+            clink("chanLinks", "output", pos(C), "pos.Z"),
+        ],
+    );
+    let c = import(&f);
+    assert_eq!(kinds(&c.scene), ["mod.expression", "mod.expression"]);
+    assert!(!piece_driving(&c.scene, "B", "pos.Y").flag("enable"));
+    assert!(piece_driving(&c.scene, "C", "pos.Z").flag("enable"));
+    assert!(
+        c.report.notes.iter().any(|n| n == UNREAD_NOTE),
+        "{:?}",
+        c.report.notes
+    );
+    assert_eq!(driven(&c.scene, "B", "pos.Y"), None);
+    assert_eq!(driven(&c.scene, "C", "pos.Z"), Some(3.));
+}
+
+// --- keys on rig pieces -----------------------------------------------------
+
+/// The `enable` channel's index in `NAMES`.
+const ENABLE: u32 = 8;
+
+/// A channel index or envelope id as Modo writes it: two bytes when small.
+fn vx(out: &mut Vec<u8>, v: u32) {
+    if v < 0xff00 {
+        u16(out, v as u16);
+    } else {
+        u32(out, v | 0xff00_0000);
+    }
+}
+
+/// A scene action keying channel `name_index` of `item` with envelope
+/// `envelope` (rest value `rest`).
+fn keyed_action(f: &mut File, item: u32, name_index: u32, envelope: u32, rest: f64) {
+    let mut d = Vec::new();
+    text(&mut d, "scene");
+    text(&mut d, "scene");
+    u32(&mut d, 1);
+    let mut owner = Vec::new();
+    u32(&mut owner, item);
+    let mut chan = Vec::new();
+    vx(&mut chan, name_index);
+    u16(&mut chan, 18);
+    vx(&mut chan, envelope);
+    f32(&mut chan, rest);
+    for (id, body) in [(b"ITEM", owner), (b"CHAN", chan)] {
+        d.extend_from_slice(id);
+        u16(&mut d, body.len() as u16);
+        d.extend_from_slice(&body);
+        if body.len() % 2 == 1 {
+            d.push(0);
+        }
+    }
+    f.chunk(b"ACTN", &d);
+}
+
+#[test]
+fn keys_on_enable_dont_switch_an_unparsed_expression_back_on() {
+    let mut f = File::new();
+    unread_expression(&mut f, &[clink("chanLinks", "pos.X", 41, "inputA")]);
+    f.envelope(0, &[(0., 1.), (1., 1.)]);
+    keyed_action(&mut f, 41, ENABLE, 0, 1.);
+    let c = import(&f);
+    let p = piece_driving(&c.scene, "B", "pos.Y");
+    let key = ChannelKey::new(p.id, "enable");
+    assert!(!c.scene.animation.channels.contains_key(&key));
+    assert_eq!(driven(&c.scene, "B", "pos.Y"), None);
+    assert!(
+        omissions(&c).contains("keys on Enable of expressions Operandi can't read"),
+        "{}",
+        omissions(&c)
+    );
 }
